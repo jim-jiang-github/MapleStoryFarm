@@ -1,0 +1,217 @@
+# -*- coding: utf-8 -*-
+"""自动寻路主循环：抓屏 → 定位 → 规划 → 执行一步 → 反馈 → 再规划，闭环往上爬。
+
+设计成「依赖注入」，同一套逻辑既能连真机、也能跑离线仿真（用户睡觉时自测）：
+    AutoRunner(graph, observe, send, goal, ...)
+      observe()  -> (player_world | None, frame)   定位 + 取帧
+      send(name, down)                             按键出口
+      fg()       -> bool                           游戏是否在前台（安全闸门）
+      focus()                                      把窗口抬到前台
+
+真机：observe 用 NavPipeline.update(grab_window())，send 用 bot.Sender，
+      fg/focus 用 server 的窗口判断/前置，且必须管理员启动（SendInput 同权限）。
+离线：observe 直接返回 SimWorld.player_world()，send 塞给 SimWorld，
+      fg 恒真、focus 空操作 —— 不碰系统按键、不碰游戏窗口。
+
+安全（和 bot.Bot 同一套前提）：
+  - **只在游戏前台时发按键**；一旦失焦立刻 release_all，绝不往别的窗口打字。
+  - 定位连续丢失 → 松键等待，不盲按。
+  - 到达目标 / 超时 / 卡死重试耗尽 → 松键停机，返回可读结果。
+"""
+from __future__ import annotations
+
+import math
+import time
+
+from .pilot import Pilot
+
+# 判定「爬到最顶端」：y 进入顶端带（goal_y + 这段容差）且 x 大致在目标附近
+GOAL_Y_TOL = 55.0
+GOAL_X_TOL = 260.0
+LOST_FRAMES = 25          # 连续多少帧定位丢失就松键等待
+MAX_REPLAN = 120          # 最多重规划次数（滚动时域每跳一次都会重规划，要留够）
+DEFAULT_TICK = 0.033      # ~30Hz
+REPLAN_ACTS = ("jump", "climb", "drop")   # 这些动作落点由物理决定，完成后从实际位置重规划
+
+
+class AutoRunner:
+    def __init__(self, graph, observe, send, goal=None, fg=None, focus=None,
+                 on_event=None, tick=DEFAULT_TICK, max_seconds=180.0,
+                 replan_every=None, anchor_dy=0.0):
+        self.graph = graph
+        self.observe = observe
+        self.send = send
+        self.goal = tuple(goal) if goal else graph.top_goal()
+        self.fg = fg or (lambda: True)
+        self.focus = focus or (lambda: True)
+        self.on_event = on_event or (lambda kind, data: None)
+        self.tick = float(tick)
+        self.max_seconds = float(max_seconds)
+        self.replan_every = replan_every     # 每 N 步主动重规划一次（None=只在卡住时）
+        # NavPipeline 给的 player_world 是人物中心(小地图黄点)，比脚底高约 96px；
+        # 图节点/路径都是脚底坐标。规划与反馈前统一 +anchor_dy 还原成脚底。
+        # 0 = 纯几何仿真（SimWorld 直接给脚底）。
+        self.anchor_dy = float(anchor_dy)
+        self.pilot = Pilot(send)
+        self.start = None
+        self.replans = 0
+        self.frames = 0
+        self.result = None
+        self.history = []
+        self.min_y = None
+        self._lost = 0
+        self._steps_since_replan = 0
+
+    @staticmethod
+    def _split_observe(got):
+        """observe() 允许两种返回，统一拆成 (player_world, frame)：
+
+          - (player_world, frame) 二元组，player_world 是 [x,y]/None；
+          - 直接返回 player_world 本身（[x,y]、(x,y) 或 None）。
+
+        关键是别把裸坐标 tuple (x, y) 误当成 (pw, frame) —— 那种情况 got[0]
+        是 float，不满足下面的容器判断，会整体当作 player_world 返回。
+        """
+        if (isinstance(got, tuple) and len(got) == 2
+                and (got[0] is None or isinstance(got[0], (tuple, list)))):
+            return got[0], got[1]
+        return got, None
+
+    # ---- 规划 -----------------------------------------------------------
+    def _plan_from(self, pw):
+        ids, acts, cost = self.graph.path(pw, self.goal)
+        if ids is None:
+            return None, None
+        steps = self.graph.steps(ids, acts)
+        return steps, {"cost": cost, "raw": len(acts), "steps": len(steps)}
+
+    def _reached(self, pw):
+        gx, gy = self.goal
+        return pw[1] <= gy + GOAL_Y_TOL and abs(pw[0] - gx) <= GOAL_X_TOL
+
+    # ---- 单帧推进 -------------------------------------------------------
+    def step_once(self, pw=None, frame=None, dt=None, force_dt=None):
+        """跑一帧。pw/frame 可由外层直接喂（离线）；真机走 observe()。"""
+        dt = self.tick if dt is None else float(dt)
+        self.frames += 1
+        if pw is None and frame is not None:
+            pw, _ = self._split_observe(self.observe(frame=frame))
+        elif pw is None and frame is None:
+            pw, frame = self._split_observe(self.observe())
+
+        # 人物中心 → 脚底（只在离线/真机统一做一次；pw 已是 (x,y) 元组/列表）
+        if pw is not None and self.anchor_dy:
+            pw = (float(pw[0]), float(pw[1]) + self.anchor_dy)
+
+        if self.start is None and pw is not None:
+            self.start = (pw[0], pw[1])
+        if pw is not None:
+            self.min_y = pw[1] if self.min_y is None else min(self.min_y, pw[1])
+
+        # 1) 失焦：立刻松键，不发任何按键
+        if not self.fg():
+            self.pilot.release_all()
+            self._lost = 0
+            return {"state": "no_focus", "pos": pw}
+
+        # 2) 定位丢失：松键等待
+        if pw is None:
+            self.pilot.release_all()
+            self._lost += 1
+            return {"state": "lost", "lost": self._lost}
+        self._lost = 0
+
+        # 3) 到达顶端
+        if self._reached(pw):
+            self.pilot.release_all()
+            return {"state": "reached", "pos": list(pw), "frames": self.frames}
+
+        # 4) 首次规划
+        if not self.pilot.plan or self.pilot.step is None:
+            steps, info = self._plan_from(pw)
+            if not steps:
+                self.pilot.release_all()
+                return {"state": "unreachable", "pos": list(pw)}
+            self.pilot.set_plan(steps)
+            self.on_event("plan", dict(info, pos=list(pw), replan=self.replans))
+
+        # 5) 执行一帧
+        st = self.pilot.tick(pw, dt)
+        self.history.append(st)
+        state = st["state"]
+
+        # 6) 卡住 / 计划走完 → 从当前实际位置重新 A*
+        need_replan = False
+        if state == "stuck":
+            need_replan = True
+            self.on_event("stuck", dict(st))
+        elif state == "plan_done" and not self._reached(pw):
+            need_replan = True
+        elif state == "step_done":
+            # 滚动时域：跳/爬/落这类动作，实际落点由物理决定，大概率和规划器给的
+            # 节点不同 —— 完成后立刻从当前实际位置重新 A*，才不会沿着一张已经
+            # 对不上的旧计划硬走。walk 是确定性的，沿用剩余计划省算力。
+            if st.get("action") in REPLAN_ACTS:
+                need_replan = True
+            elif self.replan_every:
+                self._steps_since_replan += 1
+                if self._steps_since_replan >= self.replan_every:
+                    need_replan = True
+                    self._steps_since_replan = 0
+
+        if need_replan:
+            if self.replans >= MAX_REPLAN:
+                self.pilot.release_all()
+                return {"state": "gave_up", "pos": list(pw), "replans": self.replans}
+            steps, info = self._plan_from(pw)
+            if not steps:
+                self.pilot.release_all()
+                return {"state": "unreachable", "pos": list(pw)}
+            self.pilot.release_all()
+            self.pilot.set_plan(steps)
+            self.replans += 1
+            self.on_event("replan", dict(info, pos=list(pw), replan=self.replans))
+
+        return st
+
+    # ---- 完整运行 -------------------------------------------------------
+    def run(self, clock=None, max_frames=None):
+        """跑到到达/放弃/超时。clock: 返回 (pw, frame) 或 pw 的可调用（离线注入）。
+
+        真机留空：内部用 wall-clock 调 observe()；离线传 SimWorld 包装。
+        """
+        t0 = time.perf_counter()
+        self.focus()
+        last = None
+        prev = None
+        while True:
+            if clock is not None:
+                pw, _ = self._split_observe(clock())
+                st = self.step_once(pw=pw, frame=None, dt=self.tick)
+                # 离线：让物理世界按 dt 前进（由 clock 自己负责，或 world.advance）
+            else:
+                # 真机：用真实帧间隔驱动逻辑时钟（含抓屏+定位耗时），Pilot 的
+                # 超时/落地稳定窗口/Alt 脉冲才与墙钟同步。钳位防抖：至少 tick
+                # （sleep 已保证帧间隔），最多 0.15s（卡顿/失焦回来别一步跨太多）。
+                now = time.perf_counter()
+                dt = self.tick if prev is None else min(0.15, max(self.tick, now - prev))
+                prev = now
+                st = self.step_once(dt=dt)
+            last = st
+            if st["state"] in ("reached", "gave_up", "unreachable"):
+                break
+            if self.max_seconds and (time.perf_counter() - t0) > self.max_seconds:
+                self.pilot.release_all()
+                last = {"state": "timeout", "pos": st.get("pos")}
+                break
+            if max_frames and self.frames >= max_frames:
+                self.pilot.release_all()
+                last = {"state": "max_frames", "pos": st.get("pos")}
+                break
+            if clock is None:
+                time.sleep(self.tick)
+        self.pilot.release_all()
+        self.result = dict(last, frames=self.frames, replans=self.replans,
+                           min_y=self.min_y, start=self.start,
+                           elapsed=round(time.perf_counter() - t0, 2))
+        return self.result

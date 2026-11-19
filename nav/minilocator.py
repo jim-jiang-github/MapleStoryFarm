@@ -51,8 +51,76 @@ class MinimapLocator:
         self.last = {}
         self._hud_cache = None        # HUD 面板位置固定，探测一次后复用
         self._hud_miss = 0
+        self._auto_fail_until = 0.0  # 自适应滑窗失败后的冷却时间戳
         if not quiet:
             print(f"[nav] 小地图 canvas {self.cw}x{self.ch}，scale={self.scale:g}")
+
+    # 自适应滑窗命中的最低置信：明显高于主逻辑的 0.55，避免采纳错位框
+    AUTO_HUD_CONF = 0.60
+    # 面板相对参考框的漂移搜索范围（窗口高度/UI 换肤会让 HUD 上下移动几十像素）
+    AUTO_DY_UP, AUTO_DY_DOWN, AUTO_DX = 40, 12, 6
+
+    def _match_conf(self, crop):
+        """给定 HUD 内容区裁剪，返回它与 canvas 的 1:1 匹配置信（归一化到参考尺寸）。"""
+        c = crop
+        if c.shape[1] != self.ref_cw or c.shape[0] != self.ref_ch:
+            c = cv2.resize(c, (self.ref_cw, self.ref_ch),
+                           interpolation=cv2.INTER_AREA)
+        hg = cv2.cvtColor(c, cv2.COLOR_BGR2GRAY)
+        if hg.shape[1] > self.cw or hg.shape[0] > self.ch:
+            return -1.0
+        res = cv2.matchTemplate(self.canvas, hg, cv2.TM_CCOEFF_NORMED)
+        return float(cv2.minMaxLoc(res)[1])
+
+    def _box_conf(self, frame, box):
+        """复核一个已缓存的内容区框在当前帧里是否仍然对（一次 matchTemplate）。"""
+        h, w = frame.shape[:2]
+        x0, y0, x1, y1 = [max(0, v) for v in box]
+        x1, y1 = min(x1, w), min(y1, h)
+        if x1 - x0 < 40 or y1 - y0 < 30:
+            return -1.0
+        return self._match_conf(frame[y0:y1, x0:x1])
+
+    def _auto_hud(self, frame, approx):
+        """粉红边框探测失败时的第二级：在参考框附近滑窗，用「小地图内容 1:1
+        matchTemplate 置信」反推真正的内容区位置。
+
+        为什么需要：窗口客户区高度变化、或 UI 换肤（粉红边框→蓝白边框）时，
+        HUD 面板会在窗口里整体上移/下移几十像素。写死参考框会框到游戏主画面，
+        matchTemplate 置信从 0.95 掉到 0.16，`mini_ok` 直接变 False，流水线只能
+        退化到 ORB 全局重定位。这里以固定内容区尺寸 (ref_cw×ref_ch) 在
+        ±40px 内扫一遍、再局部细化到 1px，取置信最高的位置；只有拿到高置信
+        才采纳并缓存，失败则进入短冷却，避免每帧全扫。
+        """
+        h, w = frame.shape[:2]
+        cw, ch = self.ref_cw, self.ref_ch
+        bx, by = approx[0], approx[1]
+
+        def score(x0, y0):
+            if x0 < 0 or y0 < 0 or x0 + cw > w or y0 + ch > h:
+                return -1.0
+            return self._match_conf(frame[y0:y0 + ch, x0:x0 + cw])
+
+        # 阶段 1：粗扫（步长 3），覆盖面板上下漂移
+        best_conf, best = -1.0, (bx, by)
+        for y0 in range(max(0, by - self.AUTO_DY_UP),
+                        min(h - ch, by + self.AUTO_DY_DOWN) + 1, 3):
+            for x0 in range(max(0, bx - self.AUTO_DX),
+                            min(w - cw, bx + self.AUTO_DX + 2) + 1, 3):
+                c = score(x0, y0)
+                if c > best_conf:
+                    best_conf, best = c, (x0, y0)
+        # 阶段 2：最优点周围 ±3 细化到 1px
+        cx0, cy0 = best
+        for y0 in range(max(0, cy0 - 3), min(h - ch, cy0 + 3) + 1):
+            for x0 in range(max(0, cx0 - 3), min(w - cw, cx0 + 3) + 1):
+                c = score(x0, y0)
+                if c > best_conf:
+                    best_conf, best = c, (x0, y0)
+        if best_conf >= self.AUTO_HUD_CONF:
+            x0, y0 = best
+            return [x0, y0, x0 + cw, y0 + ch]
+        return None
 
     # ---- HUD 面板定位 ---------------------------------------------------
     def _find_hud(self, frame):
@@ -111,13 +179,29 @@ class MinimapLocator:
         if self._hud_cache is not None and not reprobe:
             box = self._hud_cache
             sx = sy = 1.0
+        elif (self._hud_cache is not None and reprobe
+              and self._box_conf(frame, self._hud_cache) >= self.AUTO_HUD_CONF):
+            # reprobe 常由「黄点被短暂遮挡」触发，并不代表 HUD 面板移动了。
+            # 先花一次 matchTemplate 复核缓存框：仍高置信就沿用，别每帧全量滑窗。
+            box = self._hud_cache
+            sx = sy = 1.0
         else:
             box = self._find_hud(frame)
             if box is None:
-                # 回退：参考坐标按分辨率比例缩放
+                # 回退 1：参考坐标按分辨率比例缩放（HUD 未漂移时的快路径）
                 sx, sy = w / self.ref_w, h / self.ref_h
-                box = [int(self.hud_box[0] * sx), int(self.hud_box[1] * sy),
-                       int(self.hud_box[2] * sx), int(self.hud_box[3] * sy)]
+                approx = [int(self.hud_box[0] * sx), int(self.hud_box[1] * sy),
+                          int(self.hud_box[2] * sx), int(self.hud_box[3] * sy)]
+                box = approx
+                # 回退 2：粉红边框没探到 → 用「小地图像素 1:1 匹配」滑窗自适应。
+                # 命中就缓存复用；失败设 1s 冷却，避免窗口最小化时每帧全扫。
+                if time.time() >= self._auto_fail_until:
+                    hit = self._auto_hud(frame, approx)
+                    if hit is not None:
+                        box = hit
+                        self._hud_cache = box
+                    else:
+                        self._auto_fail_until = time.time() + 1.0
             else:
                 sx = sy = 1.0
                 self._hud_cache = box

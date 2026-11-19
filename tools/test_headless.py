@@ -1092,7 +1092,8 @@ finally:
 # ---------------- S8 既有单测套件 ----------------
 print("[S8] 既有单测套件")
 for t in ("test_bot.py", "test_charbox.py", "test_sender.py",
-          "test_detprog.py", "test_hidinput.py"):
+          "test_detprog.py", "test_hidinput.py",
+          "test_nav_autopilot.py"):   # 自动寻路离线闭环/鲁棒性/安全闸门/入口冒烟
     env = dict(os.environ, PYTHONIOENCODING="utf-8")
     r = subprocess.run([sys.executable, str(ROOT / "tools" / t)],
                        cwd=str(ROOT), capture_output=True, text=True,
