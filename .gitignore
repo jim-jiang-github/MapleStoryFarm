@@ -240,3 +240,8 @@ webui/explog.jsonl
 webui/explog.tmp
 # 面板 UI 状态（选中哪张技能卡之类，纯本机偏好，换台机器无意义）
 webui/ui.json
+
+# 测谎仪分析临时产物
+data_sim/
+.tmp_sim/
+.tmp_frames/

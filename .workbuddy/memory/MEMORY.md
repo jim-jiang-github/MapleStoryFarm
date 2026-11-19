@@ -28,3 +28,16 @@
   后台 `hid-retry` 线程（**绝不能放按键路径**，`find_port` 每个口要 0.25s）。
   软件注入必须与游戏同级权限，否则 `SendInput` 被 UIPI 丢弃 —— 没小板时用
   根目录 `以管理员启动.bat` 起服务。
+- `ScreenTrackerApp/`（用户自加，用来过测谎仪小游戏）：框选区域→YOLO( best_ft3.pt,
+  white_shape/vortex/bg_shape 三类)→150Hz 弹簧鼠标平滑跟随；配套 tools/lie_sim.py
+  （合成素材）与 tools/lie_survey.py（真实录像巡检）。截至 2026-11-17 这些文件
+  尚未 git 提交，用户说"只是告知"，不要主动动它。
+- `lie_detector_assets/`：从本机客户端（Unity 版，`mxdclassic/Maplestory_Classic_Data/
+  StreamingAssets/aa/w/`）解包的谎言探测仪 UI 图集 figureTrackingLieDetector_0.png
+  （2048²，数字/开始/成功/失败动画帧，56 帧矩形数据在 .tmp_sim/lie_asset_rects.json）
+  + 背景 tile + wzjson 结构 dump + 绿色瞄准镜光标 green_cursor_icon.png（38x38，
+  GameObject 名字叫 "17"，同 bundle 有 normal/mouseOver/pressed 37x37 光标三状态；
+  测谎小游戏会把鼠标换成这个光标）。客户端 UI 是 SpriteSheet/CN/UI 组，
+  音效在 Sound/MiniGame/figureTrackingLieDetector/（FSB，未导出）。
+  对话框说明文字不在资源里（运行时下发），窗口九宫格皮肤在 atlas bundle 的
+  无分组 Sprite（nw/ne/sw/se 9x9 + n/s/e/w + c）。
