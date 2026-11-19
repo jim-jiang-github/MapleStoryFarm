@@ -55,13 +55,15 @@ VK = {
     "jump": 0x12,     # Alt
     "left": 0x25,
     "right": 0x27,
+    "up": 0x26,       # ← 自动寻路爬绳/梯子要用（挂机打怪用不到）
+    "down": 0x28,     # ← 自动寻路下绳/下跳要用
     "pick": 0x5A,     # Z
     "pot8": 0x38,
     "pot9": 0x39,
     "pot0": 0x30,
 }
 # 方向键是「扩展键」，不加 KEYEVENTF_EXTENDEDKEY 的话游戏收到的是小键盘那一套
-EXTENDED = {"left", "right"}
+EXTENDED = {"left", "right", "up", "down"}
 POT_KEYS = ("pot8", "pot9", "pot0")
 POT_LABEL = {"pot8": "8", "pot9": "9", "pot0": "0"}
 

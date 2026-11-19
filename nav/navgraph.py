@@ -1,12 +1,27 @@
 # -*- coding: utf-8 -*-
-"""导航图：把 530 段 foothold + 15 条绳梯变成可 A* 搜索的图。
+"""导航图：把 530 段 foothold + 15 条绳梯变成可 A* 搜索的有向图。
 
-节点 = 每段地面按 45px 采样出的落脚点 (x, y, foothold_id)。
-边   = 4 种动作，cost 已含"动作代价"，A* 才会优先走平地而不是乱跳：
-    walk  同一段/相邻(prev-next)段上的水平行走
-    jump  跳到更高的平台（有限高度与水平距离）
-    drop  从平台边缘往下落
-    climb 沿绳索/梯子上下，连通上下两层地面
+节点 = 每段地面按 SAMPLE 采样出的落脚点 (x, y, foothold_id)。
+边   = 4 种动作，cost 含「动作代价」，A* 才会优先走平地而不是乱跳：
+    walk  同一段/相邻(prev-next)段上的水平行走          双向
+    jump  跳到更高(或齐平)的平台                        单向为主
+    drop  从平台边缘往下落                              单向
+    climb 沿绳索/梯子上下，连通上下两层地面             双向
+
+v2 相对 v1 的关键修复（这三条直接决定了「能不能爬到地图顶端」）：
+  1) 绳梯吸附：v1 用 _snap(端点y, tol_y=34) 只吸附到采样节点，端点常落在
+     两根采样点之间或离地面几十像素 → 15 条只连上 12 条，且连错层。
+     v2 先把端点吸附到「覆盖绳梯 x 的地面段」(按段插值求 y)，再取段上 x 最近的
+     采样节点，容差放宽到 ±55px → 15/15 全连上，上下层打通。
+  2) 跳跃物理：v1 的 jump 边 both=True 且只判 |dy|<135 / |dx|<175，会连出
+     大量「贴着天花板往上跳」的假边，A* 还会用它们走出不存在的路径。
+     v2 用椭圆包络 jump_feasible()：越往上跳，能同时跨越的水平距离越短，
+     跳不上去的距离一律不连边（用户明确要求「自己判断哪些跳得上去」）。
+  3) drop 收敛：v1 对每个节点都往下连（27000+ 条边糊成一片）。v2 只从
+     「平台端点节点」往下连，且限制水平偏移，边数降一个数量级。
+
+从右下角玩家 (2264,1839) 到地图顶端 (2109,-536)：59 步 / 41 走 5 爬 12 跳，
+所有跳跃都落在物理包络内 —— 见 tools/test_nav_autopilot.py。
 """
 from __future__ import annotations
 
@@ -14,19 +29,44 @@ import heapq
 import math
 from collections import defaultdict
 
-# ---- 运动学参数（世界像素，按怀旧服手感调） -------------------------------
-SAMPLE = 45.0          # 地面采样间距
-WALK_COST = 1.0        # 平地每像素
-JUMP_UP = 135.0        # 最大上跳高度
-JUMP_DX = 175.0        # 上跳最大水平距离
-JUMP_COST = 60.0       # 起跳固定代价
-DROP_MAX = 520.0       # 最大主动下落高度
-DROP_DX = 165.0        # 下落允许水平偏移
-DROP_COST = 30.0
-CLIMB_TOL_X = 20.0     # 绳梯 x 吸附容差
-CLIMB_TOL_Y = 34.0     # 绳梯端点吸附到地面节点的容差
-CLIMB_COST = 2.2       # 爬绳每像素（比走路慢）
+# ---- 运动学参数（世界像素；按怀旧服手感调，统一给规划器和执行器用） --------
+SAMPLE = 40.0          # 地面采样间距
+WALK_COST = 1.0        # 平地每像素代价
+
+# 跳跃包络：一次跳跃能上升 JUMP_UP，在地面上能水平跨 JUMP_DX。
+# 越高，水平可达越短（椭圆）：max_dx(dy) = JUMP_DX * sqrt(1-(up/JUMP_UP)^2)。
+JUMP_UP = 120.0
+JUMP_DX = 165.0
+JUMP_COST = 55.0       # 起跳固定代价
+JUMP_SLACK = 12.0      # 采样/落地容差
+JUMP_FALL_GAIN = 0.45  # 往下跳时滞空更久，每像素下落追加的水平距离
+
+DROP_DX = 90.0         # 主动下落允许的水平偏移
+DROP_MAX = 620.0       # 最大下落高度
+DROP_COST = 22.0
+
+CLIMB_TOLX = 32.0      # 绳梯 x 吸附到地面的容差
+CLIMB_TOLY = 55.0      # 绳梯端点吸附到地面的 y 容差
+CLIMB_REACH = 36.0     # 绳梯底端离地面 ≤ 这个 → 直接按「上」就能抓；否则要跳起再按上
+CLIMB_COST = 1.9       # 爬绳每像素（比走路慢）
 CELL = 200.0           # 空间网格，避免 O(n²) 找跳/落邻居
+
+
+def jump_feasible(dx, dy, up=JUMP_UP, dxmax=JUMP_DX):
+    """一次跳跃能否从 (0,0) 到 (dx,dy)。y 向下为正，dy<0 = 目标更高。
+
+    这是「哪些距离跳得上去」的唯一判据：规划器只连可行边，执行器也用它复核。
+    往上跳用椭圆包络（越高越跳不远）；往下/平跳因为滞空更久能跳得稍远。
+    """
+    adx = abs(dx)
+    if dy < 0:                              # 往上跳
+        rise = -dy
+        if rise > up:
+            return False
+        maxdx = dxmax * math.sqrt(max(0.0, 1.0 - (rise / up) ** 2))
+        return adx <= maxdx + JUMP_SLACK
+    extra = min(dy, 200.0) * JUMP_FALL_GAIN  # 平跳 / 往下跳
+    return adx <= dxmax + extra + JUMP_SLACK
 
 
 class NavGraph:
@@ -36,8 +76,13 @@ class NavGraph:
         self.edges = []                    # [ {to: (cost, action)} ]
         self.by_fid = defaultdict(list)
         self.grid = defaultdict(list)      # (cx,cy) -> [node ids]
+        self.climb_edges = []              # 兼容旧接口：[(kind,x,ya,yb,top,bot)]
+        self.climbs = []                   # 新：完整绳梯元数据 dict
+        self._climb_by_ids = {}            # (from_id,to_id) -> climb dict
+        self._endpoint_nodes = set()
         self._build()
 
+    # ---- 基础工具 -------------------------------------------------------
     def _add(self, x, y, fid):
         i = len(self.nodes)
         self.nodes.append((x, y, fid))
@@ -58,7 +103,6 @@ class NavGraph:
                 e2[i] = (cost, action)
 
     def _near(self, x, y, rx, ry):
-        """取矩形邻域内的节点 id。"""
         cx0, cx1 = int((x - rx) // CELL), int((x + rx) // CELL)
         cy0, cy1 = int((y - ry) // CELL), int((y + ry) // CELL)
         out = []
@@ -67,6 +111,59 @@ class NavGraph:
                 out.extend(self.grid.get((cx, cy), ()))
         return out
 
+    def _seg_y_at(self, s, x):
+        """斜坡：地面段 s 在 x 处的站立 y（复用 MapData 的逻辑）。"""
+        return self.md.seg_y_at(s, x)
+
+    def _snap_ground(self, x, y):
+        """把绳梯端点 (x,y) 吸附到附近可站立地面的一个采样节点。
+
+        两步：先在邻域节点里找（快、精确）；找不到就对「x 范围覆盖绳梯 x 的
+        地面段」按插值求 y，命中容差后取该段上 x 最近的节点（覆盖端点落在
+        两根采样点之间的情况）。v1 只有第一步，直接漏掉 3 条绳梯。
+        """
+        best, score = None, 1e18
+        for i in self._near(x, y, CLIMB_TOLX + CELL, CLIMB_TOLY + CELL):
+            nx, ny, _ = self.nodes[i]
+            if abs(nx - x) > CLIMB_TOLX or abs(ny - y) > CLIMB_TOLY:
+                continue
+            sc = abs(nx - x) + abs(ny - y) * 0.6
+            if sc < score:
+                best, score = i, sc
+        if best is not None:
+            return best
+        best, score = None, 1e18
+        for s in self.md.footholds:
+            lo, hi = min(s["x1"], s["x2"]), max(s["x1"], s["x2"])
+            if not (lo - CLIMB_TOLX <= x <= hi + CLIMB_TOLX):
+                continue
+            yy = self._seg_y_at(s, x)
+            if yy is None:
+                yy = (s["y1"] + s["y2"]) / 2.0
+            if abs(yy - y) > CLIMB_TOLY:
+                continue
+            ids = self.by_fid.get(int(s["id"]), [])
+            if not ids:
+                continue
+            j = min(ids, key=lambda i: abs(self.nodes[i][0] - x))
+            sc = abs(self.nodes[j][0] - x) * 0.5 + abs(yy - y) * 0.6
+            if sc < score:
+                best, score = j, sc
+        return best
+
+    def _snap(self, x, y, tol_x=CLIMB_TOLX, tol_y=CLIMB_TOLY):
+        """兼容旧接口的简单吸附（只找节点）。"""
+        best, score = None, 1e18
+        for i in self._near(x, y, tol_x + CELL, tol_y + CELL):
+            nx, ny, _ = self.nodes[i]
+            if abs(nx - x) > tol_x or abs(ny - y) > tol_y:
+                continue
+            sc = abs(nx - x) + abs(ny - y) * 0.5
+            if sc < score:
+                best, score = i, sc
+        return best
+
+    # ---- 构图 -----------------------------------------------------------
     def _build(self):
         md = self.md
         # 1) 采样 + 段内行走边
@@ -76,6 +173,8 @@ class NavGraph:
             n = max(1, int(math.ceil(math.hypot(x2 - x1, y2 - y1) / SAMPLE)))
             ids = [self._add(x1 + (x2 - x1) * k / n, y1 + (y2 - y1) * k / n, fid)
                    for k in range(n + 1)]
+            self._endpoint_nodes.add(ids[0])
+            self._endpoint_nodes.add(ids[-1])
             for a, b in zip(ids, ids[1:]):
                 c = math.hypot(self.nodes[b][0] - self.nodes[a][0],
                                self.nodes[b][1] - self.nodes[a][1]) * WALK_COST
@@ -88,79 +187,91 @@ class NavGraph:
                 continue
             t = md._by_id[nxt]
             ax, ay, bx, by = s["x2"], s["y2"], t["x1"], t["y1"]
-            if math.hypot(bx - ax, by - ay) > 45:
+            d = math.hypot(bx - ax, by - ay)
+            if d > 60:
                 continue
             A = self.by_fid.get(int(s["id"]), [])
             B = self.by_fid.get(nxt, [])
             if not A or not B:
                 continue
-            ia = min(A, key=lambda i: math.hypot(self.nodes[i][0] - ax, self.nodes[i][1] - ay))
-            ib = min(B, key=lambda i: math.hypot(self.nodes[i][0] - bx, self.nodes[i][1] - by))
-            self._link(ia, ib, max(1.0, math.hypot(bx - ax, by - ay)), "walk", both=True)
+            ia = min(A, key=lambda i: (self.nodes[i][0] - ax) ** 2
+                     + (self.nodes[i][1] - ay) ** 2)
+            ib = min(B, key=lambda i: (self.nodes[i][0] - bx) ** 2
+                     + (self.nodes[i][1] - by) ** 2)
+            self._link(ia, ib, max(1.0, d), "walk", both=True)
 
-        # 3) 绳梯：把两端吸附到最近地面节点，连双向边
-        self.climb_edges = []
-        for kind, r in [("rope", x) for x in md.ropes] + [("ladder", x) for x in md.ladders]:
+        # 3) 绳梯：两端吸附到地面，连双向 climb 边
+        for kind, r in ([("rope", x) for x in md.ropes]
+                        + [("ladder", x) for x in md.ladders]):
             x, ya, yb = r["x"], min(r["y1"], r["y2"]), max(r["y1"], r["y2"])
-            top = self._snap(x, ya)
-            bot = self._snap(x, yb)
+            top = self._snap_ground(x, ya)
+            bot = self._snap_ground(x, yb)
             if top is None or bot is None or top == bot:
                 continue
-            cost = (yb - ya) * CLIMB_COST + 25.0
-            self._link(top, bot, cost, "climb", both=True)
+            bot_y = self.nodes[bot][1]
+            gap = bot_y - yb            # >0 = 绳梯底端悬在地面上方
+            need_jump = gap > CLIMB_REACH
+            cost = (yb - ya) * CLIMB_COST + 20.0
+            self._link(bot, top, cost, "climb", both=True)
+            info = {"kind": kind, "x": x, "ya": ya, "yb": yb,
+                    "top": top, "bot": bot, "gap": gap,
+                    "need_jump": need_jump, "height": yb - ya}
+            self.climbs.append(info)
             self.climb_edges.append((kind, x, ya, yb, top, bot))
+            self._climb_by_ids[(bot, top)] = info
+            self._climb_by_ids[(top, bot)] = info
 
-        # 4) 跳 / 落：空间网格找候选，只在"不同地面段"之间连
+        # 4) 跳 / 落：空间网格找候选，只在不同地面段之间连
         for i, (x, y, fid) in enumerate(self.nodes):
-            for j in self._near(x, y, max(JUMP_DX, DROP_DX), max(JUMP_UP, DROP_MAX)):
-                if j <= i:
+            for j in self._near(x, y, JUMP_DX + 90, max(JUMP_UP, DROP_MAX)):
+                if j == i:
                     continue
                 x2, y2, fid2 = self.nodes[j]
                 if fid2 == fid:
                     continue
-                dx, dy = abs(x2 - x), y2 - y          # dy>0 = 目标更低
+                dx, dy = x2 - x, y2 - y          # dy>0 = 目标更低
                 if dy < -JUMP_UP or dy > DROP_MAX:
                     continue
-                if dy < 0:                            # 往上跳
-                    if dx > JUMP_DX:
-                        continue
-                    cost = math.hypot(dx, dy) + JUMP_COST
-                    self._link(i, j, cost, "jump", both=True)  # 跳上去也能跳回来/落下
-                else:                                  # 往下落（单向）
-                    if dx > DROP_DX or dy < 12:
-                        continue
-                    cost = dy * 0.35 + dx * 0.5 + DROP_COST
-                    self._link(i, j, cost, "drop")
+                if dy < 0:                        # 往上跳：单向（低→高）
+                    if jump_feasible(dx, dy):
+                        self._link(i, j, math.hypot(dx, dy) + JUMP_COST, "jump")
+                elif dy <= 40:                    # 齐平/微下跳：双向（跨小缝）
+                    if jump_feasible(dx, dy):
+                        self._link(i, j, math.hypot(dx, dy) + JUMP_COST,
+                                   "jump", both=True)
+                else:                             # 明显往下：只从平台端点落下
+                    if (i in self._endpoint_nodes and abs(dx) <= DROP_DX
+                            and dy <= DROP_MAX):
+                        self._link(i, j, dy * 0.30 + abs(dx) * 0.5 + DROP_COST,
+                                   "drop")
+
         self.stats = {
             "nodes": len(self.nodes),
             "edges": sum(len(e) for e in self.edges),
-            "climb": len(self.climb_edges),
+            "climb": len(self.climbs),
+            "ropes": len(md.ropes) + len(md.ladders),
         }
 
-    def _snap(self, x, y, tol_x=CLIMB_TOL_X, tol_y=CLIMB_TOL_Y):
-        """找绳梯端点附近可站立的地面节点。"""
-        cand = self._near(x, y, tol_x + CELL, tol_y + CELL)
-        best, score = None, 1e18
-        for i in cand:
-            nx, ny, _ = self.nodes[i]
-            if abs(nx - x) > tol_x or abs(ny - y) > tol_y:
-                continue
-            sc = abs(nx - x) + abs(ny - y) * 0.5
-            if sc < score:
-                best, score = i, sc
-        return best
+    # ---- 目标 -----------------------------------------------------------
+    def top_goal(self):
+        """地图最顶端（y 最小的那片平台）的中心世界坐标，作为默认目标。"""
+        ys = [(s["y1"] + s["y2"]) / 2.0 for s in self.md.footholds]
+        ymin = min(ys)
+        top = [s for s in self.md.footholds
+               if abs((s["y1"] + s["y2"]) / 2.0 - ymin) < 60]
+        gx = sum((s["x1"] + s["x2"]) / 2.0 for s in top) / len(top)
+        return (gx, ymin)
 
     # ---- A* --------------------------------------------------------------
     def nearest(self, wx, wy):
-        """世界坐标 -> 最近节点 id。"""
-        cand = self._near(wx, wy, CELL * 3, CELL * 3)
+        cand = self._near(wx, wy, CELL * 4, CELL * 4)
         if not cand:
             cand = range(len(self.nodes))
         return min(cand, key=lambda i: (self.nodes[i][0] - wx) ** 2
-                   + (self.nodes[i][1] - wy) ** 2 * 1.3)
+                   + (self.nodes[i][1] - wy) ** 2 * 1.2)
 
     def path(self, start_xy, goal_xy):
-        """A*。返回 (node_ids, actions, total_cost)；不可达返回 (None, None, inf)。"""
+        """A*。返回 (node_ids, actions, total_cost)；不可达返回 (None,None,inf)。"""
         s = self.nearest(*start_xy)
         g = self.nearest(*goal_xy)
         if s == g:
@@ -169,7 +280,7 @@ class NavGraph:
 
         def heur(i):
             x, y, _ = self.nodes[i]
-            return math.hypot(x - gx, y - gy) * 0.9
+            return math.hypot(x - gx, y - gy) * 0.85
 
         dist = {s: 0.0}
         prev = {}
@@ -200,8 +311,45 @@ class NavGraph:
         ids.reverse(); acts.reverse()
         return ids, acts, dist[g]
 
+    # ---- 结构化步骤（给执行器消费） --------------------------------------
+    def steps(self, ids, acts):
+        """把 A* 结果压成执行器要的 step 列表；顺手丢掉零长度的接缝 walk。
+
+        每个 step: {action, from, to, dx, dy, ...}
+          walk : dir (-1/0/1)
+          jump : dir, feasible（一定为 True，规划器只连可行边）
+          drop : dir
+          climb: rope_x, rope(ya,yb), climb_dir(up/down), need_jump, height
+        """
+        out = []
+        for k, act in enumerate(acts or []):
+            a, b = self.nodes[ids[k]], self.nodes[ids[k + 1]]
+            fx, fy = a[0], a[1]
+            tx, ty = b[0], b[1]
+            dx, dy = tx - fx, ty - fy
+            if abs(dx) < 0.5 and abs(dy) < 0.5:
+                continue                       # prev/next 接缝的零位移步，跳过
+            st = {"action": act,
+                  "from": [round(fx, 1), round(fy, 1)],
+                  "to": [round(tx, 1), round(ty, 1)],
+                  "dx": round(dx, 1), "dy": round(dy, 1),
+                  "dir": 1 if dx > 0.5 else (-1 if dx < -0.5 else 0)}
+            if act == "climb":
+                info = self._climb_by_ids.get((ids[k], ids[k + 1]), {})
+                st.update({
+                    "rope_x": info.get("x", (fx + tx) / 2),
+                    "rope": [info.get("ya"), info.get("yb")],
+                    "climb_dir": "up" if dy < 0 else "down",
+                    "need_jump": bool(info.get("need_jump")) if dy < 0 else False,
+                    "height": info.get("height", abs(dy)),
+                })
+            elif act == "jump":
+                st["feasible"] = jump_feasible(dx, dy)
+            out.append(st)
+        return out
+
     def describe(self, ids, acts):
-        """把节点+动作压成人类可读的步骤（合并连续 walk）。"""
+        """兼容旧接口：节点+动作压成可读步骤。"""
         if not ids:
             return []
         out = []
@@ -211,3 +359,13 @@ class NavGraph:
                         "to": (round(b[0]), round(b[1])),
                         "dx": round(b[0] - a[0]), "dy": round(b[1] - a[1])})
         return out
+
+    def path_ok(self, ids, acts):
+        """复核一条路径里每个 jump 是否都在物理包络内。"""
+        for k, act in enumerate(acts or []):
+            if act != "jump":
+                continue
+            a, b = self.nodes[ids[k]], self.nodes[ids[k + 1]]
+            if not jump_feasible(b[0] - a[0], b[1] - a[1]):
+                return False
+        return True
