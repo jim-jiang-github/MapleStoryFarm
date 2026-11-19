@@ -8,6 +8,8 @@
 - **每次改完 webui/ 都跑 `python tools/test_headless.py`，提交前必须全绿**
   （无头全链路自测：合成画面+假YOLO+录音按键，~30s，不依赖游戏/模型/硬件，
   不碰仓库真实配置——数据被 MAPLE_DATA_DIR 指到临时目录）。
+  改 nav/ 另跑 `tools/test_nav_autopilot.py`（已挂进 test_headless 的 S8）。
+  一律用 `C:\Python312\python.exe`（内置 3.13 缺 uvicorn/fastapi/mss/win32）。
 - 运行时数据文件 `webui/bars.json`、`webui/masks.json` 是被跟踪的，改动一起提交。
 - 改完 `webui/index.html` 后，页面有热更新；提醒用户 **Ctrl+F5** 强刷。
 
@@ -41,3 +43,31 @@
   音效在 Sound/MiniGame/figureTrackingLieDetector/（FSB，未导出）。
   对话框说明文字不在资源里（运行时下发），窗口九宫格皮肤在 atlas bundle 的
   无分组 Sprite（nw/ne/sw/se 9x9 + n/s/e/w + c）。
+
+### 自动寻路 `nav/`（2026-11-20 落地，提交 4f22314 / d9e0bdc）
+- 数据 `nav/data/102000000/`（全景/小地图 canvas/map.json/minimap.json），
+  世界坐标与全景像素 1:1。两级定位：`MinimapLocator`（HUD 小地图 1:1 模板匹配
+  黄点→粗世界坐标）→ `Locator`（全景局部跟踪，冷启动 ORB）→ `CharPlate`
+  （蓝色称号牌精定位人物）→ `NavPipeline.update(frame)` 给 `player_world`。
+- **`player_world` 是人物中心/黄点，比脚底高约 96px**；NavGraph 节点是脚底坐标，
+  规划前用 `anchor_dy=96` 还原。这个值是标定值，真机上线前用 `--once` 的
+  `feet_ground_gap` 校准（站稳时应≈0）。
+- `NavGraph`：foothold 采样节点 + walk/jump/drop/climb 边；15/15 绳梯连通，
+  `jump_feasible` 椭圆物理包络只连跳得上的边；`steps()` 出结构化步骤。
+  `graph.path()` 从右下角到 `top_goal()` 可达。
+- `Pilot`（steps→按键状态机，`_apply` 集合差只发变化、Alt 短脉冲、落稳即完成）
+  + `AutoRunner`（依赖注入 observe/send/fg/focus，失焦/丢失即 `release_all`，
+  jump/climb/drop 后从实际位置滚动重规划）+ `SimWorld`（离线抛物线假游戏，
+  与规划器椭圆模型互为独立校验）。离线 7 组鲁棒性全部 `reached`。
+- **`nav/wincap.py` 故意不 import `webui/server.py`**（那模块一 import 就开抓屏
+  线程/FastAPI app/写真实配置）。真机入口 `tools/nav_autorun.py` 三模式：
+  `--once` 单帧校准（NavPipeline 必须 `quiet=True` 否则 stdout 被 `[nav]` 打印
+  污染成非 JSON）、`--dry-run` 纯离线、真机（管理员 + `fg()` 前台闸门 +
+  退出补 HID 全零帧）。一键启动 `nav_autorun_admin.bat`（全 ASCII + CRLF，UAC 提权）。
+- **`nav/minilocator.py` HUD 自适应**：标定基于 1368×800，真机窗口 1366×768 时
+  HUD 面板会整体上移约 30px 且边框从粉红变蓝白 → `_find_hud` 失败 → 写死参考框
+  框到主画面 → conf 0.95→0.17 → 只能退化 ORB。修法：`_auto_hud` 用「1:1 匹配置信」
+  滑窗找回内容区（±40px）+缓存，`_box_conf` 在 reprobe 时复核缓存框避免每帧全扫。
+  真机帧 conf 回到 0.964、稳态 ~1ms/帧。改这段务必跑 test_nav_autopilot 的 N8。
+- 诚实边界：离线仿真证明控制软件自洽，**不是像素级游戏物理**。跳跃精确落点、
+  绳梯抓取判定、按键时长、管理员 SendInput 实际生效都还需真机校准。
