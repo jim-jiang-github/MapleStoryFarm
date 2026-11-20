@@ -34,6 +34,13 @@
   普通权限服务的 `SendInput` 被 UIPI 静默丢弃 → **服务本身必须管理员**。
   一键脚本都 UAC 自提权：`go_top.bat`（真机自动跑，默认 `--input soft`）、
   `navdbg_admin.bat`（以管理员起 WebUI 服务，供 `/navdbg` 单步页用）。
+  **2026-11-20 起 `webui/server.py` 自己也提权**：`__main__` 在确认要起服务后
+  调 `ensure_admin()`，非管理员自动 `ShellExecuteW(runas)` 重启自己并带
+  `--elevated` 防死循环；`MAPLE_HEADLESS=1` 跳过（自测不弹 UAC）、frozen exe
+  兼容、已是管理员不重复弹。所以**任何一种启动方式**（`启动预览.bat`、
+  `python webui/server.py`、双击 exe、`navdbg_admin.bat`）都会得到管理员服务，
+  不再必须记专门的 bat。启动横幅打印 `admin -> YES/NO` 与带 `?k=token` 的地址。
+  `need_elevation()` 是纯判定函数，自测可直接调。
   `webui/navdebug.py` 的 `step()`/`_make_sender` 双重预检，非管理员直接拦住并提示；
   `state()` 暴露 `admin`/`sender_err`，页面顶部显示权限。
   旧 `以管理员启动.bat` 是 GBK/ANSI 编码，**别用 Edit 改它**（会破坏中文文件名）。
@@ -113,9 +120,12 @@
 - 安全：默认 `input=none` 只读（要真动就在页面切 **软件注入 soft**）、只在游戏前台
   发键、失焦/定位丢失/**页面 2.5s 没轮询**都 `release_all`；`MAPLE_HEADLESS=1`
   不启后台线程。cv2 画中文会方框 → 图上文字全英文。
-  **软件注入必须用 `navdbg_admin.bat` 以管理员起服务**：普通权限下 `step()` 直接
-  拦住并提示，顶部「权限」显示红色「普通（注入会被拦）」；`state()` 有 `admin`/`sender_err`。
+  **软件注入要求服务是管理员**：普通权限下 `step()` 直接拦住并提示，顶部「权限」
+  显示红色「普通（注入会被拦）」；`state()` 有 `admin`/`sender_err`。现在
+  `server.py` 启动自动 UAC 提权，`navdbg_admin.bat` 只是兜底之一，不是唯一入口。
 - 默认 `jump_up=78`（与 go_top.bat 校准一致），参数可在页面改并写进 cfg。
   真机验证：conf≈0.968、38 步、标注 JPEG ~173KB、心跳自动停机。
-  `tools/test_headless.py`：164 ok / 0 fail（S9 放全文件末尾，避免 monkeypatch
+  `tools/test_headless.py`：171 ok / 0 fail（S9/S10 放全文件末尾，避免 monkeypatch
   `nav.wincap` 扰动 S3/S4 后台线程按帧推进的时序 —— 放 S1 会偶发挂不同断言）。
+  S4「朝左框」断言因后台线程覆写 `game_bot._status["face"]` 仍偶发，已加重采样
+  加固（连跑 3 次全绿）。
