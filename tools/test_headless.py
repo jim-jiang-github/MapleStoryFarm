@@ -1548,6 +1548,37 @@ check("jump_lead 全链路接线：默认 22 / 夹紧 / Pilot tol / 页面输入
       and b'id="jumplead"' in _dh2
       and "跳跃空中提前松方向量".encode("utf-8") in _dh2)
 
+# ---- 点图选目标 / 自动寻路到目标 ----------------------------------------
+check("点图选目标 / 自动寻路端点与前端接线全齐",
+      "/api/navdbg/goal" in _nd and "/api/navdbg/auto" in _nd
+      and "/api/navdbg/goal_top" in _nd
+      and "_continue_auto" in _nd and "_replan_locked" in _nd
+      and "to_world(x * k, y * k)" in _nd
+      and "GOAL" in _nd and "_frame_w" in _nd
+      and b'id="btnAuto"' in _dh2 and b'id="btnTop"' in _dh2
+      and b'id="goallbl"' in _dh2
+      and b"$('shot').onclick" in _dh2
+      and "点图选目标".encode("utf-8") in _dh2)
+check("手动单步/急停会取消自动寻路（卡住也不续跑）",
+      "dbg.auto_run = False     # 手动单步：取消自动模式" in _nd
+      and "dbg.auto_run = False\n        dbg._auto_next = False" in _nd
+      and 'self._auto_next = (self.auto_run\n                                           and res["state"] != "stuck")' in _nd)
+_da = navdebug.NavDebugger()
+_da.nav = navdebug.dbg.nav
+_da.graph = navdebug.dbg.graph
+_da.ov = navdebug.dbg.ov
+_da.cfg["input"] = "none"
+_da.sender, _da.release, _da.sender_desc, _ = _da._make_sender()
+_da.steps = [{"action": "walk", "from": [100.0, 200.0], "to": [160.0, 200.0],
+              "dx": 60.0, "dy": 0.0, "dir": 1}]
+_da.step_i = 0
+_da._continue_auto((100.0, 200.0))
+check("自动续跑：直接进入 running、pilot 带计划、日志记「自动 #」",
+      _da.mode == "running" and _da.pilot is not None
+      and any("自动 #" in m for m in _da.log), list(_da.log)[-2:])
+_da._halt("")
+_da.auto_run = False
+
 print(f"\n{'=' * 46}\n无头自测：{ok} ok / {fail} fail"
       + ("" if fail == 0 else f"  ← 有 {fail} 项没过！"))
 sys.exit(1 if fail else 0)

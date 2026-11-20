@@ -184,8 +184,11 @@ class NavDebugger:
         self.release = None
         self.sender_desc = "只读（不发真键）"
         self.pilot = None
+        self.auto_run = False        # 自动寻路：步完成后自动续下一步直到目标
+        self._auto_next = False      # 本 tick 刚完成一步、待续跑的标记
         self.frame_jpg = b""
         self.frame_no = 0
+        self._frame_w = 1100.0       # 标注画布全分辨率宽（点图选目标的换算用）
         self.info = {}
         self.log = collections.deque(maxlen=120)
         self.trail = collections.deque(maxlen=TRAIL_MAX)
@@ -296,27 +299,31 @@ class NavDebugger:
     # ---- 规划 -----------------------------------------------------------
     def replan(self, pos=None):
         with self.lock:
-            self.ensure()
-            p = pos or self.info.get("feet") or self.info.get("player_world")
-            if p is None:
-                self.err = "还没定位到人物，等画面出来再点重新规划"
-                self._log(self.err)
-                return False
-            ids, acts, cost = self.graph.path((float(p[0]), float(p[1])), self.goal)
-            if ids is None:
-                self.err = self._diagnose((float(p[0]), float(p[1])))
-                self._log(self.err.split("\n")[0])
-                return False
-            self.ids = list(ids)
-            self.steps = self.graph.steps(ids, acts)
-            self.cost = round(float(cost), 1)
-            self.step_i = 0
-            self.err = ""
-            self.trail.clear()
-            self._auto_plan_done = True
-            self._log(f"重新规划：{len(self.steps)} 步，代价 {self.cost}，"
-                      f"起点 ({p[0]:.0f},{p[1]:.0f})")
-            return True
+            return self._replan_locked(pos)
+
+    def _replan_locked(self, pos=None):
+        """replan 的锁内版本：_tick / 自动连跑里已经持有锁时调用。"""
+        self.ensure()
+        p = pos or self.info.get("feet") or self.info.get("player_world")
+        if p is None:
+            self.err = "还没定位到人物，等画面出来再点重新规划"
+            self._log(self.err)
+            return False
+        ids, acts, cost = self.graph.path((float(p[0]), float(p[1])), self.goal)
+        if ids is None:
+            self.err = self._diagnose((float(p[0]), float(p[1])))
+            self._log(self.err.split("\n")[0])
+            return False
+        self.ids = list(ids)
+        self.steps = self.graph.steps(ids, acts)
+        self.cost = round(float(cost), 1)
+        self.step_i = 0
+        self.err = ""
+        self.trail.clear()
+        self._auto_plan_done = True
+        self._log(f"重新规划：{len(self.steps)} 步，代价 {self.cost}，"
+                  f"起点 ({p[0]:.0f},{p[1]:.0f})")
+        return True
 
     def _diagnose(self, p):
         """A* 返回 None 时定位原因，而不是只甩一句「不可达」。
@@ -579,6 +586,15 @@ class NavDebugger:
                         self._log(f"步骤结束：{res['state']} "
                                   f"pos=({feet[0]:.0f},{feet[1]:.0f}) → "
                                   f"下一步 #{self.step_i + 1}/{len(self.steps)}")
+                        # 自动寻路模式：完成一步立刻从实际位置滚动重规划、
+                        # 续跑下一步（stuck 停机，等用户确认再继续）
+                        self._auto_next = (self.auto_run
+                                           and res["state"] != "stuck")
+
+            # 自动寻路续跑：仍在本 tick 的锁里，直接走锁内规划+开步
+            if self._auto_next and self.mode == "idle" and feet is not None:
+                self._auto_next = False
+                self._continue_auto(feet)
 
             # 显示开关：画面+标注 / 黑底纯标注 / 都不画（省 CPU）。
             # 「不显示画面但显示标注」：定位/控制照常，只是画布换成全黑，
@@ -593,6 +609,38 @@ class NavDebugger:
         if self.cfg.get("show_annot", True):
             return self._annotate(np.zeros_like(frame), st, feet)
         return b""
+
+    def _continue_auto(self, feet):
+        """自动寻路续跑（必须在 _tick 的锁里调）：滚动重规划 + 开下一步。
+
+        每步完成都从**实际位置**重规划（和 AutoRunner 的滚动时域一样，
+        跳偏了也能接着走），计划走完即到达目标并停机；stuck 不续跑，
+        等用户确认。
+        """
+        try:
+            if not self.steps or self.step_i >= len(self.steps):
+                if not self._replan_locked(feet):
+                    self.auto_run = False
+                    return
+            if not self.steps or self.step_i >= len(self.steps):
+                self.auto_run = False
+                self._log("自动寻路：到达目标，停机 ✅")
+                return
+            st = self.steps[self.step_i]
+            # walk_lead / jump_lead 是执行层参数：每步重建 Pilot 时都取最新值
+            self.pilot = Pilot(self.sender,
+                               tol={"walk_lead": self.cfg["walk_lead"],
+                                    "jump_lead": self.cfg["jump_lead"]})
+            self.pilot.set_plan([st])
+            self.pilot.begin(feet)
+            self.mode = "running"
+            self.err = ""
+            self.touch()
+            self._log(f"自动 #{self.step_i + 1}/{len(self.steps)} "
+                      f"{st['action'].upper()} {st['from']} -> {st['to']}")
+        except Exception as e:                               # noqa: BLE001
+            self.auto_run = False
+            self._halt(f"自动寻路异常：{e}")
 
     # ---- 跳跃标尺线 -------------------------------------------------------
     def _draw_reach(self, out, feet, w, h):
@@ -666,6 +714,7 @@ class NavDebugger:
         except Exception:                                    # noqa: BLE001
             pass
         h, w = out.shape[:2]
+        self._frame_w = float(w)     # 点图选目标时换算回全分辨率坐标用
 
         def p(wx, wy):
             q = self.ov._p(wx, wy)
@@ -720,6 +769,16 @@ class NavDebugger:
                 cv2.drawMarker(out, q, (0, 255, 255), cv2.MARKER_CROSS, 20, 2)
                 cv2.putText(out, "FEET", (q[0] + 11, q[1] - 8),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 255, 255), 1)
+
+        # 用户点图选的目标点（橙色十字）：和顶端默认目标区分开
+        if self.goal:
+            q = p(*self.goal)
+            if q:
+                cv2.drawMarker(out, q, (60, 130, 255), cv2.MARKER_TILTED_CROSS,
+                               26, 2)
+                cv2.putText(out, "GOAL", (q[0] + 12, q[1] - 10),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.5, (60, 130, 255), 2,
+                            cv2.LINE_AA)
 
         # 路线按步骤分色：先画「已完成(绿) / 后续(红)」，当前步最后画保证在最上层。
         # steps[k]["from"/"to"] 就是相邻图节点的世界坐标，连起来与原来 Overlay
@@ -839,6 +898,7 @@ class NavDebugger:
                               "tpl": (self.nav.nameplate.tpl is not None
                                       if self.nav else False)},
                 "goal": list(self.goal) if self.goal else None,
+                "auto_run": self.auto_run,
                 "cost": self.cost,
                 "steps": self.steps,
                 "step_i": self.step_i,
@@ -976,9 +1036,71 @@ async def replan():
     return JSONResponse({"ok": ok, "err": dbg.err, "state": dbg.state()})
 
 
+@router.post("/api/navdbg/goal")
+async def set_goal(request: Request):
+    """点图选目标：页面传来 1100 宽编码图上的像素坐标，换算成世界坐标。
+
+    y 会尽量吸附到脚下最近的地面上（找不到就用点击原值，A* 的 nearest
+    还会再吸附一次）。设置成功立刻重规划；返回 err 带不可达诊断。
+    """
+    dbg.touch()
+    d = await _body(request)
+    with dbg.lock:
+        if not dbg.ensure():
+            return JSONResponse({"ok": False, "err": "定位器没起来"})
+        try:
+            x = float(d.get("x"))
+            y = float(d.get("y"))
+        except (TypeError, ValueError):
+            return JSONResponse({"ok": False, "err": "坐标不是数字"})
+        # 编码图宽固定 1100，等比缩放回全分辨率帧坐标（x/y 同一系数）
+        k = dbg._frame_w / 1100.0
+        wpt = (dbg.ov.loc.to_world(x * k, y * k)
+               if dbg.ov is not None else None)
+        if wpt is None:
+            return JSONResponse({"ok": False,
+                                 "err": "相机还没就绪（定位丢失），先等画面出现再点"})
+        wx, wy = float(wpt[0]), float(wpt[1])
+        hit = dbg.nav.md.ground_at(wx, wy, tol=60.0)
+        dbg.goal = (wx, float(hit[1]) if hit else wy)
+        dbg.auto_run = False     # 换目标：自动寻路停掉，重新规划后再按
+        dbg._log(f"目标设为 ({dbg.goal[0]:.0f},{dbg.goal[1]:.0f})"
+                 + ("（已吸附地面）" if hit else "（未吸附地面，A* 会就近吸附）"))
+    ok = dbg.replan()
+    return JSONResponse({"ok": ok, "err": dbg.err, "goal": list(dbg.goal),
+                         "state": dbg.state()})
+
+
+@router.post("/api/navdbg/goal_top")
+async def goal_top():
+    """目标恢复为默认的地图顶端。"""
+    dbg.touch()
+    with dbg.lock:
+        if not dbg.ensure():
+            return JSONResponse({"ok": False, "err": "定位器没起来"})
+        dbg.goal = dbg.graph.top_goal()
+        dbg.auto_run = False
+        dbg._log(f"目标恢复顶端 ({dbg.goal[0]:.0f},{dbg.goal[1]:.0f})")
+    ok = dbg.replan()
+    return JSONResponse({"ok": ok, "err": dbg.err, "goal": list(dbg.goal),
+                         "state": dbg.state()})
+
+
 @router.post("/api/navdbg/step")
 async def step():
+    dbg.auto_run = False     # 手动单步：取消自动模式
     ok, msg = dbg.step()
+    return JSONResponse({"ok": ok, "msg": msg, "state": dbg.state()})
+
+
+@router.post("/api/navdbg/auto")
+async def auto():
+    """自动寻路到目标：从当前步开始连续执行（失焦/卡住/换目标即停）。"""
+    dbg.touch()
+    dbg.auto_run = True
+    ok, msg = dbg.step()
+    if not ok:
+        dbg.auto_run = False
     return JSONResponse({"ok": ok, "msg": msg, "state": dbg.state()})
 
 
@@ -994,6 +1116,8 @@ async def stop():
     dbg.touch()
     with dbg.lock:
         dbg._halt("页面上点了急停")
+        dbg.auto_run = False
+        dbg._auto_next = False
     return JSONResponse({"ok": True, "state": dbg.state()})
 
 
