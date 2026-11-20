@@ -48,6 +48,7 @@ from nav import (NavPipeline, NavGraph, Overlay, Pilot, wincap,    # noqa: E402
                  NAME_DX, NAME_DY)
 from nav.navgraph import (jump_dx_limit, JUMP_MIN_UP, LAND_INSET,   # noqa: E402
                           SAMPLE)
+from nav.pilot import VERTICAL_JUMP_DX                             # noqa: E402
 from nav.stabilizer import ViewStabilizer, StableLocator           # noqa: E402
 
 MAP_ID = 102000000
@@ -72,7 +73,7 @@ HEADLESS = os.environ.get("MAPLE_HEADLESS") == "1"
 CFG_FILE = apppaths.DATA_DIR / "navdbg.json"
 CFG_FLOATS = ("anchor_dy", "jump_up", "jump_dx", "jump_min_up",
               "land_inset", "step_len", "walk_lead", "name_dx", "name_dy")
-CFG_BOOLS = ("stab_on", "name_on")
+CFG_BOOLS = ("stab_on", "name_on", "show_frame")
 CFG_STRS = ("input", "port")
 
 
@@ -159,7 +160,8 @@ class NavDebugger:
                     "land_inset": LAND_INSET if LAND_INSET > 0 else 20.0,
                     "step_len": SAMPLE, "walk_lead": 0.0,
                     "name_dx": NAME_DX, "name_dy": NAME_DY, "name_on": True,
-                    "input": "none", "port": "", "stab_on": True}
+                    "input": "none", "port": "", "stab_on": True,
+                    "show_frame": True}
         # 页面调好的参数重启不再丢：从数据目录的 navdbg.json 恢复（出口也记住，
         # 想回只读就在页面切「只读」；删掉这个文件 = 全部回默认）。
         self.cfg = _merge_saved(self.cfg, _load_saved(CFG_FILE))
@@ -501,21 +503,29 @@ class NavDebugger:
                                   f"pos=({feet[0]:.0f},{feet[1]:.0f}) → "
                                   f"下一步 #{self.step_i + 1}/{len(self.steps)}")
 
-            self.frame_jpg = self._annotate(frame, st, feet)
+            # 「显示游戏画面」关闭：定位/控制/闸门照常跑（功能不受影响），
+            # 只是省掉标注绘制 + JPEG 编码这两块大头 CPU。页面 img 同步停刷。
+            if self.cfg.get("show_frame", True):
+                self.frame_jpg = self._annotate(frame, st, feet)
+            else:
+                self.frame_jpg = b""
             self.frame_no += 1
 
-    # ---- 跳跃可及范围判断框 ---------------------------------------------
+    # ---- 跳跃标尺线 -------------------------------------------------------
     def _draw_reach(self, out, feet, w, h):
-        """以当前脚底为原点，把 jump_dx_limit() 的包络投影成青蓝色判断框。
+        """跳跃能力的两根标尺线（替代旧的大包络框：挤在画面里根本看不清参数）。
 
-        规划器连边、steps 的 dx_max、这个框共用同一份判据，绝不会出现
-        「框里看着能跳、规划器却连了跳不到的边」的错位。框随相机一起动，
-        目的点落在框外 = 这一跳从当前位置根本够不着。
+        竖线 = jump_up：原地**垂直跳**（不按方向键）能升到的最高线；
+        横线 = jump_dx：**按住方向键的斜跳**最远能跨的水平距离（左右对称）。
+        两种跳共用同一物理判据 jump_dx_limit()（dx=0 时正好升到 jump_up，
+        水平越远升得越矮），规划器连边 / steps 的 dx_max / 这两根线同一份，
+        绝不会「线里看着能跳、规划器却连了跳不到的边」。目的点比竖线高或
+        水平超出横线 → 当前步标红 OUT OF REACH。
         """
         up = float(self.cfg["jump_up"])
         dxmax = float(self.cfg["jump_dx"])
         min_up = float(self.cfg.get("jump_min_up", 0.0))
-        reach_col = (255, 190, 60)          # BGR 青蓝
+        col = (255, 190, 60)                # BGR 青蓝
         fx, fy = float(feet[0]), float(feet[1])
 
         def pr(wx, wy):
@@ -526,44 +536,43 @@ class NavDebugger:
             # cv2 自己会裁剪出屏点；异常相机矩阵可能给出天文数字，先夹住
             return (x, y) if abs(x) < 20 * w and abs(y) < 20 * h else None
 
-        # 右半包络：最高点(-up) → 地面 → 下落 200px（滞空更久能跳更远）
-        dys = ([-up * k / 16.0 for k in range(16, -1, -1)]
-               + [200.0 * k / 12.0 for k in range(1, 13)])
-        # 框画完整「物理包络」；最小起跳高度属于游戏规则禁区，用下面的
-        # MIN UP 横线单独标，不在这里剔除点（否则轮廓中间断开、闭合后成怪形状）。
-        right = []
-        for dy in dys:
-            lim = jump_dx_limit(dy, up, dxmax)
-            if lim >= 0:
-                right.append((fx + lim, fy + dy))
-        world = right + [(2.0 * fx - x, y) for (x, y) in reversed(right)]
-        poly = [q for q in (pr(wx, wy) for wx, wy in world) if q]
-        if len(poly) < len(world) - 2 or len(poly) < 6:
-            return                       # 相机异常，宁可不画也别画成乱线
-        arr = np.array(poly, dtype=np.int32)
-        layer = out.copy()
-        cv2.fillPoly(layer, [arr], reach_col)
-        cv2.addWeighted(layer, 0.14, out, 0.86, 0, out)
-        cv2.polylines(out, [arr], True, reach_col, 2, cv2.LINE_AA)
-        top = pr(fx, fy - up)
-        if top:
-            txt = f"JUMP REACH up<={up:.0f} dx<={dxmax:.0f}"
-            if min_up > 0:
-                txt += f" MINUP>={min_up:.0f}"
-            cv2.putText(out, txt, (top[0] + 8, max(32, top[1] - 8)),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.55, reach_col, 2,
-                        cv2.LINE_AA)
-        # 最小起跳高度带：脚底正上方 min_up 内是「跳不上去」的死区，
-        # 画一条醒目横线，免得用户以为那一小格台阶能跳。
-        if min_up > 0:
-            a, b = pr(fx - dxmax, fy - min_up), pr(fx + dxmax, fy - min_up)
+        # 竖直标尺：脚底 -> 跳跃上限，顶端小横杠 + 数值（垂直跳的天花板）
+        base, top = pr(fx, fy), pr(fx, fy - up)
+        if base and top:
+            cv2.line(out, base, top, col, 3, cv2.LINE_AA)
+            a, b = pr(fx - 12, fy - up), pr(fx + 12, fy - up)
             if a and b:
-                cv2.line(out, a, b, (0, 0, 220), 2, cv2.LINE_AA)
-                cv2.putText(out, f"MIN UP {min_up:.0f}",
-                            (b[0] + 6, b[1] - 4), cv2.FONT_HERSHEY_SIMPLEX,
-                            0.45, (0, 0, 220), 1, cv2.LINE_AA)
+                cv2.line(out, a, b, col, 3, cv2.LINE_AA)
+            cv2.putText(out, f"UP<={up:.0f}", (top[0] + 8, max(30, top[1] + 4)),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.55, col, 2, cv2.LINE_AA)
+            # min_up 死区刻度：竖线上这一小段以内跳不到（红色短横杠）
+            if 0 < min_up < up:
+                m, a, b = pr(fx, fy - min_up), pr(fx - 14, fy - min_up), \
+                    pr(fx + 14, fy - min_up)
+                if m and a and b:
+                    cv2.line(out, a, b, (0, 0, 230), 2, cv2.LINE_AA)
+                    cv2.putText(out, f"MIN {min_up:.0f}", (b[0] + 5, m[1] + 4),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 0, 230),
+                                1, cv2.LINE_AA)
+        # 水平标尺：脚底向左/右各 jump_dx（斜跳最远能跨的距离）
+        lft, rgt = pr(fx - dxmax, fy), pr(fx + dxmax, fy)
+        if lft and rgt:
+            cv2.line(out, lft, rgt, col, 2, cv2.LINE_AA)
+            for q in (lft, rgt):
+                cv2.line(out, (q[0], q[1] - 6), (q[0], q[1] + 6), col, 2,
+                         cv2.LINE_AA)
+            cv2.putText(out, f"DX<={dxmax:.0f}", (rgt[0] + 6, rgt[1] - 6),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.55, col, 2, cv2.LINE_AA)
 
     # ---- 标注 -----------------------------------------------------------
+    @staticmethod
+    def _act_txt(s):
+        """步骤的动作缩写；垂直跳标 JUMP^（原地上跳，不按方向键）。"""
+        t = s["action"].upper()
+        if s["action"] == "jump" and abs(s.get("dx", 0.0)) < VERTICAL_JUMP_DX:
+            t += "^"
+        return t
+
     def _annotate(self, frame, st, feet):
         out = frame.copy()
         try:
@@ -677,7 +686,7 @@ class NavDebugger:
                 cv2.circle(out, b, 15, col, 3)
                 cv2.circle(out, b, 3, col, -1)
                 label = ("OUT OF REACH " if out_reach else "NEXT ") \
-                        + f"#{self.step_i + 1} {s['action'].upper()}"
+                        + f"#{self.step_i + 1} {self._act_txt(s)}"
                 cv2.putText(out, label, (b[0] + 18, b[1] - 14),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.55, col, 2, cv2.LINE_AA)
                 cv2.putText(out, f"({s['to'][0]:.0f},{s['to'][1]:.0f})",
@@ -792,6 +801,11 @@ async def frame():
     with dbg.lock:
         jpg = dbg.frame_jpg
     if not jpg:
+        if not dbg.cfg.get("show_frame", True):
+            # 用户关掉了「显示游戏画面」：不给帧（前端此时也不该再拉），
+            # 204 直接结束请求，绝不在这里偷偷画（那会把省下的 CPU 又吃回去）
+            return Response(status_code=204,
+                            headers={"Cache-Control": "no-store"})
         # 后台线程还没画第一帧（或 headless）：同步画一张，别让页面一直空着。
         # 与后台线程共用 nav/ov，必须在同一把锁里跑。
         with dbg.lock:
@@ -820,11 +834,11 @@ async def config(request: Request):
         old = {k: dbg.cfg[k] for k in keys}
         floats = ("anchor_dy", "jump_up", "jump_dx", "jump_min_up",
                   "land_inset", "step_len", "walk_lead", "name_dx", "name_dy")
-        for k in floats + ("input", "port", "stab_on", "name_on"):
+        for k in floats + CFG_STRS + CFG_BOOLS:
             if k in d:
                 if k in floats:
                     dbg.cfg[k] = float(d[k])
-                elif k in ("stab_on", "name_on"):
+                elif k in CFG_BOOLS:
                     new = bool(d[k])
                     if k == "stab_on" and new != dbg.cfg.get(k, True) \
                             and dbg.stab is not None:

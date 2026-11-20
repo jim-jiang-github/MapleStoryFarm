@@ -110,10 +110,10 @@
           <span><i style="background:#3ceb5f"></i>已走完的步</span>
           <span><i style="background:#ff3c00"></i>后续线路</span>
           <span><i style="background:#ffea00"></i><b>下一步线路 / 目的点</b></span>
-          <span><i style="background:#3cbeff"></i><b>跳跃可及范围判断框</b></span>
-          <span><i style="background:#ff3c3c"></i>目的点跳不到（超出框）</span>
+          <span><i style="background:#3cbeff"></i><b>跳跃标尺：竖=跳跃上限 / 横=水平跳距</b></span>
+          <span><i style="background:#ff3c3c"></i>目的点跳不到（超出标尺）</span>
           <span><i style="background:#78ff3c"></i><b>名字牌识别框 / 人物推算点</b></span>
-          <span><i style="background:#0000dc"></i>MIN UP 最小起跳高度线</span>
+          <span><i style="background:#e60000"></i>MIN UP 死区刻度（这段高度跳不到）</span>
         </div>
       </div>
       <div class="card" style="margin-top:10px">
@@ -134,27 +134,37 @@
           会挡下跳变帧（保持上一帧）、对正常帧做帧间平滑、只有连续多帧指向
           同一新位置才当作真传送并清空轨迹；画面顶部 <b>STAB:OK / HOLDn / REJ:n</b>
           能看到它挡下了多少坏帧。          关掉它可对比原始逐帧效果。
-          画面里的 <b>青蓝框</b> 是<b>跳跃可及范围</b>：以人物当前脚底为原点，
-          按参数区的 <b>jump_up / jump_dx</b> 实时画出这一跳够得着的边界；
-          黄圈目的点落在框外会变成 <b style="color:#ff6b6b">红色 OUT OF REACH</b>，
-          并标出实际需要的 dx/dy 与上限 LIM，一眼看出「规划器有没有连假边」。
+          只调参数、不看画面时，可以关掉 <b>「显示游戏画面」</b>：定位与控制
+          照常运行，只是省下<b>标注绘制 + JPEG 编码</b>这两块大头 CPU（页面也
+          停止拉帧）；重新勾上立即恢复。
+          画面里的 <b>青蓝标尺</b> 就是两个跳跃参数本身：<b>竖线</b> = jump_up
+          （原地<b>垂直跳</b>能升到的最高线），<b>横线</b> = jump_dx（按住方向键的
+          <b>斜跳</b>最远能跨的水平距离，左右对称），线端直接写着数值，不用再猜。
+          跳跃分两种、分开计算：<b>垂直跳</b>（不按方向键原地往上，比如上楼梯，
+          目的点标 <b>JUMP^</b>、预测线竖直向上）和<b>斜跳</b>（按住方向键往前/
+          往后跳）；按 |dx| 是否小于 12px 区分，垂直跳执行时<b>不会按方向键</b>，
+          不会再斜着飞出去。黄圈目的点比竖线高或水平超出横线会变成
+          <b style="color:#ff6b6b">红色 OUT OF REACH</b>，并标出实际需要的 dx/dy
+          与上限 LIM，一眼看出「规划器有没有连假边」。
           跳跃参数改完<b>立即生效并自动重新规划</b>（真机单跳峰值约 78px、
-          水平从未超过 105px，故默认 <b>78 / 105</b>；调大框会同步变大）。
+          水平从未超过 105px，故默认 <b>78 / 105</b>；标尺会同步变长）。
           <b>min_up = 最小起跳高度</b>：游戏按跳键是固定腾空高度，只差一点点高的
           相邻台阶跳起来会越过、落不稳，所以规划器不再连 rise &lt; min_up 的边，
-          只能隔着跳（框里蓝色横线就是这条禁区线）。
+          只能隔着跳（竖线上那段红色 <b>MIN</b> 刻度就是这条禁区）。
           <b>land_inset = 落点内缩</b>：跳/落的落脚点必须离平台端点至少这么多像素，
           避免正好落在最边缘、没站稳就掉下去；当前步旁边会写 <b>LAND INSET xxpx OK/EDGE!</b>。
           <b>人物定位改用「煎饼1987」名字牌模板</b>：绿色框是名字牌，绿线端点是从它
           推算的人物中心；蓝色称号牌容易认错人（组队时一堆蓝条），名字文字全画面唯一、
           像素级精确。顶部「名字牌」显示匹配置信度；若绿框端点和人物中心没对齐，
           调 <b>name_dx / name_dy</b> 两个偏移即可（改完立即生效）。
-          <b>step_len = 一格标定长度</b>（默认 40）：真机点一次「下一步」实际走的
-          距离比画面上标的一格长那么一点点，就把这个改成实测值，图节点密度、
-          每步 Δx 和黄圈目的点间距会一起对齐，<b>改完自动重建导航图并重新规划</b>。
-          <b>walk_lead = 提前松键量</b>（默认 0）：如果多出来的那一点点其实是
-          松开方向键后角色的惯性前冲，就填这个过冲量（比如实测每格多冲 4px 就填 4），
-          执行器会提前这么多松键抵消它，<b>下一步立即生效、不用重建图</b>。
+          <b>step_len = 一格标定长度</b>（默认 40）：<b>黄色预测线的长度就是按它画的</b>
+          （= 规划器认为走一步跨多少 px）。如果你发现黄线/黄圈间距和人物实际
+          走出来的距离对不上，就把它改成实测的一格距离（点一次「下一步」量一下
+          实际位移），图节点密度、每步 Δx 和黄圈目的点间距会一起对齐，
+          <b>改完自动重建导航图并重新规划</b>。
+          若实测只比规划<b>多一点点</b>（松键惯性过冲），改用
+          <b>walk_lead = 提前松键量</b>（默认 0）更准：填实测过冲量（比如 4），
+          执行器提前这么多松键抵消它，<b>下一步立即生效、不用重建图</b>。
           顶部「一格」显示 <b>step_len / +walk_lead</b>；两个旋钮分别管
           「规划认为一格多长」和「执行时提前多少松键」，按你看到的现象调对应的那个。
           <b>这里所有参数（含按键出口、串口）都会自动保存到 navdbg.json，
@@ -234,6 +244,10 @@
           <label class="full" style="flex-direction:row;align-items:center;gap:8px">
             <input type="checkbox" id="nameon" checked style="width:auto">
             用「煎饼1987」名字牌精定位人物（关掉则回退蓝色称号牌）
+          </label>
+          <label class="full" style="flex-direction:row;align-items:center;gap:8px">
+            <input type="checkbox" id="showframe" checked style="width:auto">
+            显示游戏画面（关掉 = 只做定位/控制，省下标注绘制和 JPEG 编码的 CPU）
           </label>
           <button class="full" id="btnCfg">应用参数</button>
         </div>
@@ -355,6 +369,8 @@ function render(d) {
     $('port').value = d.cfg.port || '';
     $('stabon').checked = d.cfg.stab_on !== false;
     $('nameon').checked = d.cfg.name_on !== false;
+    $('showframe').checked = d.cfg.show_frame !== false;
+    showFrame = $('showframe').checked;
     cfgLoaded = true;
   }
 }
@@ -370,10 +386,13 @@ async function poll() {
   setTimeout(poll, 300);
 }
 
+let showFrame = true;          // 「显示游戏画面」开关：关掉就停止拉帧省 CPU
 function nextFrame() {
+  if (!showFrame) return;      // 关画面：不再请求 /api/navdbg/frame
   const img = $('shot');
   img.onload = () => { img.classList.remove('loading'); setTimeout(nextFrame, 200); };
-  img.onerror = () => { img.classList.remove('loading'); setTimeout(nextFrame, 800); };
+  img.onerror = () => { img.classList.remove('loading');
+                        if (showFrame) setTimeout(nextFrame, 800); };
   img.src = '/api/navdbg/frame?t=' + Date.now();
 }
 
@@ -414,7 +433,8 @@ function cfgPayload() {
     input: $('input').value,
     port: $('port').value.trim(),
     stab_on: $('stabon').checked,
-    name_on: $('nameon').checked
+    name_on: $('nameon').checked,
+    show_frame: $('showframe').checked
   };
 }
 function applyCfg() { return post('/api/navdbg/config', cfgPayload()); }
@@ -435,6 +455,11 @@ $('btnInit').onclick = () => { lastStep = -1; post('/api/navdbg/init'); };
 $('input').onchange = () => applyCfg();
 $('stabon').onchange = () => applyCfg();
 $('nameon').onchange = () => applyCfg();
+$('showframe').onchange = () => {
+  showFrame = $('showframe').checked;
+  applyCfg();
+  if (showFrame) nextFrame();      // 重新打开画面：立即恢复拉帧
+};
 ['jumpup', 'jumpdx', 'anchor', 'minup', 'inset', 'steplen', 'walklead',
  'namedx', 'namedy']
   .forEach(id => { $(id).onchange = () => applyCfg(); });

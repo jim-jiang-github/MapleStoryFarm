@@ -577,6 +577,29 @@ _r10 = drv.AutoRunner(_g40, observe=lambda: None,
 check("AutoRunner 把 walk_lead 透传进 Pilot",
       abs(_r10.pilot.arrive_x - (ARRIVE_X + 4.0)) < 1e-6)
 
+# ---------------------------------------------------------------- [N11] 垂直跳
+print("[N11] 垂直跳与斜跳分开执行（|dx| 小的原地上跳、不按方向键）")
+from nav.pilot import VERTICAL_JUMP_DX                          # noqa: E402
+
+check("垂直跳阈值常量在合理范围", 0 < VERTICAL_JUMP_DX <= 20)
+
+
+def _jump_rec(dx):
+    rec = []
+    p = Pilot(lambda n, d: rec.append((n, bool(d))), tol={})
+    p.set_plan([{"action": "jump", "from": [0.0, 0.0], "to": [dx, -60.0],
+                 "dx": dx, "dy": -60.0,
+                 "dir": 1 if dx > 0.5 else (-1 if dx < -0.5 else 0)}])
+    p.begin((0.0, 0.0))
+    p.tick((0.0, 0.0), 0.05)              # 起跳帧：Alt 脉冲 + 可能的方向键
+    return rec
+
+
+_v, _s = _jump_rec(4.0), _jump_rec(100.0)   # |dx|<12 垂直跳 / 大位移斜跳
+check("垂直跳起跳不按方向键（按了会斜着飞出去）",
+      not any(n in ("right", "left") and d for n, d in _v), _v)
+check("斜跳仍按住方向键做空中修正", ("right", True) in _s, _s)
+
 # ---------------------------------------------------------------- 汇总
 print(f"\n{'=' * 52}\n自动寻路自测：{ok} ok / {fail} fail"
       + ("" if fail == 0 else f"  ← 有 {fail} 项没过！"))

@@ -31,6 +31,7 @@ LEFT, RIGHT, UP, DOWN, JUMP = "left", "right", "up", "down", "jump"
 
 ARRIVE_X = 14.0          # walk 到达 x 的容差
 JUMP_ARRIVE_X = 22.0     # jump 空中接近目标 x 就松方向（避免冲过平台）
+VERTICAL_JUMP_DX = 12.0  # |dx| 小于此值的 jump 是「垂直跳」：原地上跳不按方向键
 LAND_Y = 26.0            # jump/drop 落地 y 容差
 LAND_STABLE = 4.0        # y 连续变化小于这个才算站稳（排除空中掠过目标高度）
 CLIMB_DONE_Y = 10.0      # 爬绳到达 rope 顶端/底端的容差（精确端点，仅作快速路径）
@@ -251,7 +252,10 @@ class Pilot:
             if self._y0 is None:
                 self._y0 = y
             self.rise = max(self.rise, self._y0 - y)   # 离地高度
-            dirk = _dir_key(dx)
+            # 两种跳分开执行：目标几乎在正上方（|dx| 很小，上楼梯那种）是
+            # 垂直跳，按住方向键会斜着飞出去；只有水平分量够大才是按方向键
+            # 的斜跳。垂直跳空中也不打方向，落点就是起跳点正上方。
+            dirk = (_dir_key(dx) if abs(dx) >= VERTICAL_JUMP_DX else None)
             want = set()
             # 空中闭环打方向：还没接近目标 x 才按，接近就松（防冲过窄平台）
             if dirk and (tx - x) * (1 if dirk == RIGHT else -1) > JUMP_ARRIVE_X:

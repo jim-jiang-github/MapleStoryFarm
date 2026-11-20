@@ -1328,12 +1328,13 @@ check("改跳跃/落点参数会重建导航图并重规划",
       and 'jump_min_up=dbg.cfg["jump_min_up"]' in _nd
       and 'land_inset=dbg.cfg["land_inset"]' in _nd
       and "dbg.replan()" in _nd.split("async def config")[-1])
-check("画面画出跳跃可及范围判断框且超出标红",
-      "_draw_reach" in _nd and "JUMP REACH" in _nd
-      and "OUT OF REACH" in _nd and "jump_dx_limit" in _nd)
+check("画面画出跳跃标尺线且超出标红（竖=UP / 横=DX，替代旧的大包络框）",
+      "_draw_reach" in _nd and "UP<=" in _nd and "DX<=" in _nd
+      and "OUT OF REACH" in _nd and "jump_dx_limit" in _nd
+      and "fillPoly" not in _nd)          # 大半透明框已删（用户嫌乱）
 check("页面有 jump_dx 输入框 / 图例 / 步骤上限显示",
       b'id="jumpdx"' in _dh2
-      and "跳跃可及范围".encode("utf-8") in _dh2
+      and "跳跃标尺".encode("utf-8") in _dh2
       and b"dx_max" in _dh2)
 check("真机脚本 --jump-dx 与 go_top.bat 默认值已接通",
       "--jump-dx" in (ROOT / "tools" / "nav_autorun.py").read_text(encoding="utf-8")
@@ -1352,13 +1353,11 @@ def _reach_pixels(up, dx):
     img = np.zeros((420, 900, 3), np.uint8)
     _d._draw_reach(img, (450.0, 260.0), 900, 420)
     b, g, r = img[:, :, 0], img[:, :, 1], img[:, :, 2]
-    return (int(((b == 255) & (g == 190) & (r == 60)).sum()),
-            int(((b > 15) & (b < 200) & (g > 8) & (g < 150)).sum()))
-_o1, _f1 = _reach_pixels(78, 105)
-_o2, _f2 = _reach_pixels(120, 165)
-check("判断框真的画进画面（轮廓 + 半透明填充）", _o1 > 100 and _f1 > 1000,
-      (_o1, _f1))
-check("调大跳跃参数时判断框同步变大", _f2 > _f1 * 1.3, (_f1, _f2))
+    return int(((b == 255) & (g == 190) & (r == 60)).sum())
+_o1 = _reach_pixels(78, 105)
+_o2 = _reach_pixels(120, 165)
+check("跳跃标尺真的画进画面（竖线 + 横线 + 端点刻度）", _o1 > 300, (_o1,))
+check("调大跳跃参数时标尺同步变长", _o2 > _o1 * 1.2, (_o1, _o2))
 
 # ---- 最小起跳高度 / 落点内缩 / 名字牌精定位 -----------------------------
 from nav.mapdata import MapData                              # noqa: E402
@@ -1422,8 +1421,9 @@ check("页面有 min_up / land_inset / 名字牌偏移 输入框与开关",
       all(x.encode() in _dh2 for x in
           ('id="minup"', 'id="inset"', 'id="namedx"', 'id="namedy"',
            'id="nameon"', 'id="name"')))
-check("画面画名字牌框、MIN UP 线、落点内缩标注",
-      all(x in _nd for x in ("NAME ", "MIN UP", "LAND INSET", "nameplate")))
+check("画面画名字牌框、MIN UP 死区刻度、落点内缩标注",
+      all(x in _nd for x in ("NAME ", 'f"MIN {min_up:.0f}"', "LAND INSET",
+                             "nameplate")))
 check("真机脚本与 go_top.bat 已接 --jump-min-up / --land-inset",
       "--jump-min-up" in (ROOT / "tools" / "nav_autorun.py").read_text(encoding="utf-8")
       and "--land-inset 20" in (ROOT / "go_top.bat").read_text(encoding="utf-8"))
@@ -1506,6 +1506,15 @@ check("坏文件 / 未知键 / 坏类型不炸启动，非法出口强制回只�
       and navdebug._merge_saved(dict(_base), "not-a-dict")["step_len"] == 40.0)
 check("页面说明写明参数自动保存与恢复",
       "自动保存到 navdbg.json".encode("utf-8") in _dh2)
+check("「显示游戏画面」开关：cfg 默认开 / 页面有框 / 关掉跳过编码+停拉帧",
+      _d3.cfg["show_frame"] is True
+      and 'self.cfg.get("show_frame", True)' in _nd
+      and b'id="showframe"' in _dh2
+      and b"show_frame: $('showframe')" in _dh2
+      and "if (!showFrame) return;" in _dh2.decode("utf-8"))
+check("页面说明写明垂直跳/斜跳分开计算与标尺含义",
+      "垂直跳".encode("utf-8") in _dh2 and "JUMP^".encode("utf-8") in _dh2
+      and "黄色预测线的长度".encode("utf-8") in _dh2)
 
 print(f"\n{'=' * 46}\n无头自测：{ok} ok / {fail} fail"
       + ("" if fail == 0 else f"  ← 有 {fail} 项没过！"))
