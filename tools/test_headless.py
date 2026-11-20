@@ -1681,6 +1681,57 @@ check("站稳后从实际坐标重规划再续跑（延迟不累积）",
       _ds.mode == "running" and len(_ds.steps) > 1,
       (_ds.mode, len(_ds.steps)))
 
+# 走路链快续：平地 walk→walk 同向且没走偏 → 不进校对直接续下一步。
+# 没有它，52 步小碎步路线会耗近 30 秒在每步 0.45s 的校对上（用户实测）。
+_ds2 = navdebug.NavDebugger()
+_ds2.nav = _FakeNav(_md)
+_ds2.nav.pw = [1399.0, 1630.0]          # feet = pw + anchor_dy(96) = (1399,1726)
+_ds2.graph = _ds.graph
+_ds2.ov = _ds.ov
+_ds2.hwnd, _ds2.stab, _ds2.ensure = 1, None, lambda: True
+_ds2.goal = _ds.graph.top_goal()
+_ds2.grabber = _ds.grabber
+_ds2._encode = lambda out, **kw: b"JPG"
+_ds2.cfg.update(show_frame=False, show_annot=False, input="none", step_gap=0.45,
+                anchor_dy=96.0, walk_lead=0.0, jump_lead=22.0)
+_ds2.info = {"feet": [1399.0, 1726.0]}
+_ds2._auto_plan_done = True
+_ds2.sender = lambda n, down: None
+_ds2.release = lambda: None
+_ds2.auto_run = True
+_ds2.last_beat = time.monotonic()
+_ds2.pilot = type("P", (), {
+    "tick": lambda s, feet, dt: {"state": "step_done", "keys": [],
+                                 "pos": list(feet)},
+    "release_all": lambda s: None})()
+_ds2.steps = [{"action": "walk", "from": [1359, 1726], "to": [1399, 1726],
+               "dx": 40, "dy": 0, "dir": 1},
+              {"action": "walk", "from": [1399, 1726], "to": [1439, 1726],
+               "dx": 40, "dy": 0, "dir": 1}]
+_ds2.step_i, _ds2.mode, _ds2.cost = 0, "running", 1.0
+_ds2._tick(0.05)
+check("走路链（walk→walk 同向没走偏）不停顿直接续下一步",
+      _ds2.mode == "running" and _ds2.step_i == 1
+      and _ds2.mode != "settling",
+      (_ds2.mode, _ds2.step_i))
+
+# 走偏了（离下一步起点 >14px）必须仍然进校对 —— 快续只给没走偏的平地链
+_ds2.nav.pw = [1399.0 + 40.0, 1630.0]   # feet 偏 40px
+_ds2.steps = [{"action": "walk", "from": [1359, 1726], "to": [1399, 1726],
+               "dx": 40, "dy": 0, "dir": 1},
+              {"action": "walk", "from": [1399, 1726], "to": [1439, 1726],
+               "dx": 40, "dy": 0, "dir": 1}]
+_ds2.step_i, _ds2.mode = 0, "running"
+_ds2._tick(0.05)
+check("走路链走偏 >14px 仍进步间校对（快续不放走偏的行）",
+      _ds2.mode == "settling" and _ds2.step_i == 1, (_ds2.mode, _ds2.step_i))
+
+check("走路链快续 + 滑窗抖动判定都已接线（源码 + 页面文案）",
+      "WALK_CHAIN_DEV" in _nd and "走路链续跑" in _nd
+      and "_settle_hist" in _nd
+      and "抖动".encode("utf-8") in _dh2
+      and "直接续跑不停顿".encode("utf-8") in _dh2)
+
 print(f"\n{'=' * 46}\n无头自测：{ok} ok / {fail} fail"
       + ("" if fail == 0 else f"  ← 有 {fail} 项没过！"))
 sys.exit(1 if fail else 0)

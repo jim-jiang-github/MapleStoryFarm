@@ -58,6 +58,7 @@ TRAIL_MAX = 240
 SETTLE_EPS = 6.0            # 步间校对：脚底坐标连续帧位移 < 这个才算站稳
 SETTLE_FRAMES = 3           # 需要连续几帧稳定
 SETTLE_MAX_WAIT = 2.5       # 步间校对最长等待（超出强制续跑，防卡死）
+WALK_CHAIN_DEV = 14.0       # 走路链快续：实际位置离下一步起点 ≤ 这个就不停顿
 TRAIL_BREAK = 55.0          # 世界 px：轨迹相邻点超过此距离就断开，别画成放射状长线
 # BGR（cv2 口径）：整条路线按步骤分色，当前步一眼可辨
 COLOR_DONE = (45, 150, 70)      # 暗绿：已走完的步
@@ -202,7 +203,8 @@ class NavDebugger:
         self.settle_until = 0.0
         self.settle_deadline = 0.0
         self.settle_stable = 0
-        self._settle_last = None
+        self.settle_jitter = 0.0     # 最近窗口内脚底坐标的最大抖动（显示用）
+        self._settle_hist = collections.deque(maxlen=SETTLE_FRAMES)
         self.frame_jpg = b""
         self.frame_no = 0
         self._frame_w = 1100.0       # 标注画布全分辨率宽（点图选目标的换算用）
@@ -633,20 +635,37 @@ class NavDebugger:
                                   f"pos=({feet[0]:.0f},{feet[1]:.0f}) → "
                                   f"下一步 #{self.step_i + 1}/{len(self.steps)}")
                         # 自动寻路模式：完成一步**不立刻续跑**（那一帧坐标往往
-                        # 还在惯性/空中/定位滞后里）。先松键进入步间校对，
-                        # 等坐标站稳再重规划下一步 —— 消除延迟累积误差。
+                        # 还在惯性/空中/定位滞后里）。但也不是一刀切：平地
+                        # walk→walk 同向且没走偏时直接续下一步，否则 52 步
+                        # 的路线会有近 30 秒耗在每步 0.45s 的校对上。
                         self._auto_next = (self.auto_run
                                            and res["state"] != "stuck")
                         if self._auto_next:
-                            gap = float(self.cfg.get("step_gap", 0.45))
-                            now = time.monotonic()
-                            self.settle_until = now + gap
-                            self.settle_deadline = now + gap + SETTLE_MAX_WAIT
-                            self.settle_stable = 0
-                            self._settle_last = feet
-                            self.mode = "settling"
-                            self._log(f"步间校对：松键等 {gap:.2f}s "
-                                      f"+ 坐标站稳（≤{SETTLE_EPS:.0f}px）")
+                            prev = self.steps[self.step_i - 1]
+                            nxt = (self.steps[self.step_i]
+                                   if self.step_i < len(self.steps) else None)
+                            dev = (math.hypot(feet[0] - nxt["from"][0],
+                                              feet[1] - nxt["from"][1])
+                                   if nxt else 1e9)
+                            if (prev["action"] == "walk" and nxt
+                                    and nxt["action"] == "walk"
+                                    and dev <= WALK_CHAIN_DEV):
+                                # 走路链快续：不停顿、不重规划，接着走
+                                self._auto_next = False
+                                self._log(f"走路链续跑：离下一步起点 "
+                                          f"{dev:.0f}px，不停顿")
+                                self._continue_auto(feet)
+                            else:
+                                gap = float(self.cfg.get("step_gap", 0.45))
+                                now = time.monotonic()
+                                self.settle_until = now + gap
+                                self.settle_deadline = now + gap + SETTLE_MAX_WAIT
+                                self.settle_stable = 0
+                                self.settle_jitter = 0.0
+                                self._settle_hist.clear()
+                                self.mode = "settling"
+                                self._log(f"步间校对：松键等 {gap:.2f}s "
+                                          f"+ 坐标站稳（≤{SETTLE_EPS:.0f}px）")
 
             # 步间校对：坐标持续刷新，站稳且过了停顿才用**最新** feet 重规划续跑。
             # 不再用步完成那一帧的旧坐标，这正是延迟累积的根治点。
@@ -658,18 +677,33 @@ class NavDebugger:
                     self._halt("步间校对期间闸门不满足")
                 else:
                     now = time.monotonic()
-                    if self._settle_last is not None:
-                        d = math.hypot(feet[0] - self._settle_last[0],
-                                       feet[1] - self._settle_last[1])
-                        self.settle_stable = (self.settle_stable + 1
-                                              if d < SETTLE_EPS else 0)
-                    self._settle_last = feet
+                    # 滑动窗口稳定判定：最近 SETTLE_FRAMES 帧互相都在
+                    # SETTLE_EPS 内才算站稳。单帧毛刺会被窗口自然挤出，
+                    # 不再像「上一帧差值」那样一帧抖动就把计数清零。
+                    self._settle_hist.append(feet)
+                    xs = [q[0] for q in self._settle_hist]
+                    ys = [q[1] for q in self._settle_hist]
+                    self.settle_jitter = (max(max(xs) - min(xs),
+                                              max(ys) - min(ys))
+                                          if len(self._settle_hist) >= 2
+                                          else 0.0)
+                    self.settle_stable = (len(self._settle_hist)
+                                          if self.settle_jitter < SETTLE_EPS
+                                          else 0)
+                    if self.settle_stable == 0:
+                        self._settle_hist.clear()
                     ready = (now >= self.settle_until
                              and self.settle_stable >= SETTLE_FRAMES)
                     if ready or now >= self.settle_deadline:
                         self.mode = "idle"       # 先退出 settling，续跑/停机都干净
                         self._auto_next = False
-                        self._log(f"校对完成：稳定 {self.settle_stable} 帧 "
+                        if not ready:
+                            self._log(f"坐标 {SETTLE_MAX_WAIT:.1f}s 一直没稳"
+                                      f"（抖动 ~{self.settle_jitter:.0f}px），"
+                                      f"强制续跑")
+                        self._log(f"校对完成：稳定 {self.settle_stable}/"
+                                  f"{SETTLE_FRAMES} 帧 "
+                                  f"抖动 {self.settle_jitter:.0f}px "
                                   f"pos=({feet[0]:.0f},{feet[1]:.0f})，"
                                   f"从实际位置重规划")
                         # 每步之后都从校对过的实际坐标重建整条路线：
@@ -987,6 +1021,8 @@ class NavDebugger:
                 "settle": {"on": self.mode == "settling",
                            "remain": max(0.0, self.settle_until - time.monotonic()),
                            "stable": self.settle_stable,
+                           "need": SETTLE_FRAMES,
+                           "jitter": round(self.settle_jitter, 1),
                            "gap": self.cfg.get("step_gap", 0.45)},
                 "steps": self.steps,
                 "step_i": self.step_i,
