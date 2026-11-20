@@ -105,6 +105,15 @@
   **改控制逻辑前务必先用录下的 `.image/nav/go_top/*/track.jsonl` 重放验证假设**
   —— 曾凭摘要猜「跳跃顶点误判落地」，加了 strict_landing 后离线回归 13 项，
   重放证伪后已全部回退。
+- **水平跳距也必须独立校准**（提交 2f03ca5）：`JUMP_DX=165` 曾写死且与
+  `jump_up` 解耦 → 只把 `jump_up` 调到 42 时 dy≈0 平跳仍放行 177px，连出
+  `dx=-149,dy=-1` 这种真机跳不到的边（用户截图）。真机轨迹统计：**水平从未
+  成功跨过 >105px**。现 `NavGraph(md, jump_up=, jump_dx=)` 双参数、
+  `jump_dx_limit()` 是连边 / steps 的 `dx_max` / 画面判断框共用的唯一判据；
+  离线默认仍 120/165（零回归），**单步页与 go_top.bat 用真机值 78/105**。
+  可达性实测 up=42/dx=105 仍有 93~125 步到顶端，不会规划成不可达。
+  单步页青蓝框 = 以当前脚底为原点的跳跃可及范围，目的点超框变红
+  `OUT OF REACH` + `NEED dx/dy LIM=`；改跳跃参数立即重建图并自动重规划。
 
 ### WebUI 单步调试页 `/navdbg`（2026-11-20，提交 2cfc5f2）
 - `webui/navdebug.py` + `webui/navdbg.html`；`server.py` 只 `bind(grabber, encode,
