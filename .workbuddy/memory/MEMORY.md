@@ -28,12 +28,20 @@
   窗口最小化时 `IsIconic=1`、rect(-32000,-32000)、client 0×0，一切叠加层都不画（没帧）。
 - 按键出口 `bot.Sender`：auto/hid 扫不到 CH9329 就自动回落 `SendInput`，重连在
   后台 `hid-retry` 线程（**绝不能放按键路径**，`find_port` 每个口要 0.25s）。
-  软件注入必须与游戏同级权限，否则 `SendInput` 被 UIPI 丢弃 —— 没小板时用
-  根目录 `以管理员启动.bat` 起服务。
-- **CH9329 已插上并验证**（2026-11-20）：串口端 `COM5` CH343 `1A86:55D3`，
+  `Sender("soft")` 在 soft 模式下不扫串口/不起重连，还会检查 SendInput 返回值。
+- **默认出口已改成管理员软件注入**（2026-11-20，提交 `7a35a80`）：CH9329 小板
+  后来不应答（COM5 在但 `find_port()=None`），用户拍板换方案。游戏是管理员进程，
+  普通权限服务的 `SendInput` 被 UIPI 静默丢弃 → **服务本身必须管理员**。
+  一键脚本都 UAC 自提权：`go_top.bat`（真机自动跑，默认 `--input soft`）、
+  `navdbg_admin.bat`（以管理员起 WebUI 服务，供 `/navdbg` 单步页用）。
+  `webui/navdebug.py` 的 `step()`/`_make_sender` 双重预检，非管理员直接拦住并提示；
+  `state()` 暴露 `admin`/`sender_err`，页面顶部显示权限。
+  旧 `以管理员启动.bat` 是 GBK/ANSI 编码，**别用 Edit 改它**（会破坏中文文件名）。
+- CH9329 历史记录（现在不默认用）：串口端 `COM5` CH343 `1A86:55D3`，
   HID 端 `VID_1A86&PID_E12A` 被系统当成真 USB 键盘 → 普通权限即可发键，不用 UAC。
   坑：`find_port()` 返回 None 不一定是芯片不应答 —— 旧预览服务的 hid-retry 线程
-  会独占 COM5（`PermissionError 13`），`probe()` 又吞异常。先关掉占串口的服务。
+  会独占 COM5（`PermissionError 13`），`probe()` 又吞异常。这次两条都排除了
+  （串口能开、服务没占），就是芯片没应答。
 - `ScreenTrackerApp/`（用户自加，用来过测谎仪小游戏）：框选区域→YOLO( best_ft3.pt,
   white_shape/vortex/bg_shape 三类)→150Hz 弹簧鼠标平滑跟随；配套 tools/lie_sim.py
   （合成素材）与 tools/lie_survey.py（真实录像巡检）。截至 2026-11-17 这些文件
@@ -67,9 +75,9 @@
   线程/FastAPI app/写真实配置）。真机入口 `tools/nav_autorun.py` 三模式：
   `--once` 单帧校准（NavPipeline 必须 `quiet=True` 否则 stdout 被 `[nav]` 打印
   污染成非 JSON）、`--dry-run` 纯离线、真机（管理员 + `fg()` 前台闸门 +
-  退出补 HID 全零帧）。一键启动：有 CH9329 用 `go_top.bat`（`--input hid`，
-  无需管理员、默认录 `track.jsonl`+叠图+`report.json` 到 `.image/nav/go_top/`）；
-  没有小板用 `nav_autorun_admin.bat`（全 ASCII + CRLF，UAC 提权）。
+  退出补 HID 全零帧）。一键启动：`go_top.bat`（UAC 自提权，默认 `--input soft`
+  管理员软件注入，写 `track.jsonl`+叠图+`report.json` 到 `.image/nav/go_top/`）；
+  `nav_autorun_admin.bat` 同样 UAC 提权但可自己传参（`--input` 默认也已改成 soft）。
 - **`nav/minilocator.py` HUD 自适应**：标定基于 1368×800，真机窗口 1366×768 时
   HUD 面板会整体上移约 30px 且边框从粉红变蓝白 → `_find_hud` 失败 → 写死参考框
   框到主画面 → conf 0.95→0.17 → 只能退化 ORB。修法：`_auto_hud` 用「1:1 匹配置信」
@@ -102,9 +110,12 @@
   点「下一步」**先自动 `bring_to_front()` 并等 `is_foreground` 变 True 再执行**
   （前台切换是异步的，不等会让 `_tick` 第一帧就判失焦松键）；前置失败给提示让人
   手动点任务栏。只执行一个 step，跑完/stuck 立刻松键回 idle，不会自动连跑。
-- 安全：默认 `input=none` 只读（要真动得在页面切 hid/auto/soft）、只在游戏前台
+- 安全：默认 `input=none` 只读（要真动就在页面切 **软件注入 soft**）、只在游戏前台
   发键、失焦/定位丢失/**页面 2.5s 没轮询**都 `release_all`；`MAPLE_HEADLESS=1`
   不启后台线程。cv2 画中文会方框 → 图上文字全英文。
+  **软件注入必须用 `navdbg_admin.bat` 以管理员起服务**：普通权限下 `step()` 直接
+  拦住并提示，顶部「权限」显示红色「普通（注入会被拦）」；`state()` 有 `admin`/`sender_err`。
 - 默认 `jump_up=78`（与 go_top.bat 校准一致），参数可在页面改并写进 cfg。
   真机验证：conf≈0.968、38 步、标注 JPEG ~173KB、心跳自动停机。
-  `tools/test_headless.py` 已加 13 条断言（159 ok / 0 fail）。
+  `tools/test_headless.py`：164 ok / 0 fail（S9 放全文件末尾，避免 monkeypatch
+  `nav.wincap` 扰动 S3/S4 后台线程按帧推进的时序 —— 放 S1 会偶发挂不同断言）。
