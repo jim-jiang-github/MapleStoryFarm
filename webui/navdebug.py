@@ -199,13 +199,24 @@ class NavDebugger:
             return k, k.release_all, f"硬件 HID {p}", None
         if kind == "soft":
             import bot
-            return bot.send_key, lambda: None, "软件注入 SendInput（需管理员）", None
+            if wincap.is_admin() is not True:
+                raise RuntimeError(
+                    "服务不是管理员：SendInput 会被 UIPI 丢弃，按键等于没按。"
+                    "请双击 navdbg_admin.bat（UAC 点「是」）以管理员身份重启服务")
+            # Sender("soft") 不会扫串口/起 hid-retry，且会检查 SendInput 返回值
+            # （被系统拒时把原因写进 .err），比裸 send_key 好。
+            s = bot.Sender("soft")
+            return s, s.release_all, "软件注入 SendInput（管理员）", None
         # auto：优先硬件 HID，扫不到才回落软件注入
         import bot
         s = bot.Sender("auto", self.cfg["port"] or None)
         got = getattr(s, "hid", None) is not None
         desc = (f"auto → 硬件 HID {s.hid.port}" if got
                 else "auto → 软件注入回落（需管理员）")
+        if not got and wincap.is_admin() is not True:
+            raise RuntimeError(
+                "没连上 CH9329，auto 回落到软件注入，但服务不是管理员："
+                "SendInput 会被 UIPI 丢弃。请双击 navdbg_admin.bat 以管理员重启服务")
         return s, s.release_all, desc, None
 
     # ---- 单步 -----------------------------------------------------------
@@ -214,6 +225,11 @@ class NavDebugger:
             if self.mode == "running":
                 return False, "上一步还在执行，等它跑完"
             self.ensure()
+            # 软件注入必须服务本身也是管理员（UIPI 会丢掉低完整性进程的按键）。
+            # 提前拦，别让人白点一次还以为角色没动是规划器的问题。
+            if self.cfg["input"] == "soft" and wincap.is_admin() is not True:
+                return False, ("服务不是管理员：软件注入会被 UIPI 丢弃，按键等于没按。"
+                               "请双击 navdbg_admin.bat（UAC 点「是」）以管理员身份重启服务")
             if not self.steps or self.step_i >= len(self.steps):
                 if not self.replan():
                     return False, self.err
@@ -444,6 +460,9 @@ class NavDebugger:
                 "headless": HEADLESS,
                 "mode": self.mode, "err": self.err,
                 "sender": self.sender_desc,
+                "admin": wincap.is_admin(),
+                "sender_err": (getattr(self.sender, "err", "")
+                               if self.sender is not None else ""),
                 "cfg": dict(self.cfg),
                 "goal": list(self.goal) if self.goal else None,
                 "cost": self.cost,

@@ -8,10 +8,10 @@
                「窗口能抓到 / 定位准不准 / anchor_dy 该取多少 / 路径通不通」。
 2) --dry-run   纯离线：SimWorld 当假游戏，跑完整条 定位(伪)->规划->执行->反馈 链路。
                不碰窗口、不发系统按键，任何时候都能跑，用来做提交前自测。
-3) (默认) 真机 连游戏窗口，用 bot/hidinput 发真键。软件注入(SendInput)必须
-               **以管理员身份启动**（游戏是管理员进程，UIPI 会丢弃低权限注入），
-               用根目录「以管理员启动.bat」那种方式提权；插了 CH9329F 小板走
-               --input hid 则不需要管理员（硬件 HID 是独立 USB 键盘）。
+3) (默认) 真机 连游戏窗口，用 bot/hidinput 发真键。默认走**软件注入 SendInput**，
+                **必须以管理员身份启动**（游戏是管理员进程，UIPI 会丢弃低权限注入），
+                双击根目录 go_top.bat / nav_autorun_admin.bat 会先 UAC 提权。
+                CH9329F 小板当前没应答；若插好小板可 --input hid（硬件 HID 不需管理员）。
 
 安全（和 bot.Bot / AutoRunner 同一套前提）：
   - 只在游戏窗口**前台**时发键；失焦立刻 release_all，绝不往别的窗口打字。
@@ -29,7 +29,8 @@
     python tools/nav_autorun.py --once                      # 上线前校准
     python tools/nav_autorun.py --once --overlay-out .image/nav/autorun_once.png
     python tools/nav_autorun.py --dry-run                   # 离线自测
-    python tools/nav_autorun.py --input soft                # 真机(管理员, 软件注入)
+    python tools/nav_autorun.py                             # 真机(默认=管理员软件注入)
+    python tools/nav_autorun.py --input soft                # 同上，显式写法
     python tools/nav_autorun.py --input hid --port COM5     # 真机(硬件小板, 不需管理员)
     python tools/nav_autorun.py --anchor-dy 96 --max-seconds 240
     python tools/nav_autorun.py --input hid --anchor-dy 153 --jump-up 78
@@ -69,8 +70,9 @@ def make_sender(kind, port):
         sys.path.insert(0, str(ROOT / "webui"))
     if kind == "soft":
         import bot
-        # send_key 是纯函数；release_all 由 Pilot 逐键发 down=False 自己完成
-        return bot.send_key, lambda: None, "软件注入 SendInput（要求管理员）", True
+        # Sender("soft") 不扫串口，且会检查 SendInput 返回值（被 UIPI 拒时写 .err）
+        s = bot.Sender("soft")
+        return s, s.release_all, "软件注入 SendInput（要求管理员）", True
     if kind == "hid":
         import hidinput
         p = port or hidinput.find_port()
@@ -472,8 +474,8 @@ def main(argv=None):
     ap.add_argument("--jump-up", type=float, default=JUMP_UP,
                     help="一次跳跃最大上升像素（默认 120 是离线标定；真机实测峰值 "
                          "只有 ~78px，可试 --jump-up 78 让规划器别连跳不上去的边）")
-    ap.add_argument("--input", choices=("soft", "hid", "auto"), default="auto",
-                    help="真机按键出口；soft=SendInput(要管理员) hid=CH9329 auto=优先硬件")
+    ap.add_argument("--input", choices=("soft", "hid", "auto"), default="soft",
+                    help="真机按键出口；默认 soft=SendInput(要管理员) hid=CH9329 auto=优先硬件")
     ap.add_argument("--port", default="", help="CH9329 串口，如 COM3（留空自动扫）")
     ap.add_argument("--force", action="store_true",
                     help="非管理员也继续跑（仅为调试；按键大概率被 UIPI 丢弃）")

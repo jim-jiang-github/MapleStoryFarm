@@ -88,6 +88,7 @@
     <span class="kv">定位 <b id="src">—</b></span>
     <span class="kv">小地图 <b id="mini">—</b></span>
     <span class="kv">脚底 <b id="feet">—</b></span>
+    <span class="kv">权限 <b id="admin">—</b></span>
     <div class="right">
       <span class="kv">出口 <b id="sender">—</b></span>
       <span class="kv">步 <b id="stepno">—</b></span>
@@ -114,11 +115,13 @@
           <b>红线</b> 是后续还没走的线路，绿点是已走完的步；右侧列表是 A* 拆出来的全部步骤。
           点 <b>「下一步」</b> 会 <b>自动先把游戏窗口抬到前台</b>，然后只执行高亮的那一步，
           跑完立刻松键停下等你确认，<b>不会自动连跑</b>。
-          <b>默认是「只读」出口</b>（按钮会写明），要真的让角色动，把下面「按键出口」切到
-          <b>CH9329 硬件 HID</b> 或 <b>自动</b> 再点下一步。执行会往游戏发真键盘事件；
+          <b>默认是「只读」出口</b>（按钮会写明），要真的让角色动，把「按键出口」切到
+          <b>软件注入 SendInput</b> 再点下一步。
+          <b>软件注入必须服务也是管理员</b>：请用 <b>navdbg_admin.bat</b> 启动服务（UAC 点「是」），
+          顶部「权限」显示 <b>管理员</b> 才生效；普通权限下 SendInput 会被 UIPI 丢弃，按钮会直接拦住并提示。
           <b>关掉页面 2.5 秒后会自动松键</b>。
-          若自动前置被系统拒绝（游戏以管理员运行、服务是普通权限），按钮会提示，
-          <b>手动点一下任务栏里的游戏窗口</b>再点「下一步」，或先点「窗口前置」。
+          若自动前置被系统拒绝，按钮会提示，<b>手动点一下任务栏里的游戏窗口</b>再点「下一步」，或先点「窗口前置」。
+          （CH9329 小板当前没应答，硬件 HID 选项保留但会提示找不到串口。）
         </div>
       </div>
     </div>
@@ -154,9 +157,9 @@
           <label>按键出口
             <select id="input">
               <option value="none">只读（不发真键）</option>
+              <option value="soft">软件注入 SendInput（推荐·需管理员）</option>
+              <option value="auto">自动（优先硬件 HID）</option>
               <option value="hid">CH9329 硬件 HID</option>
-              <option value="auto">自动（优先硬件）</option>
-              <option value="soft">软件注入（需管理员）</option>
             </select>
           </label>
           <label>串口（留空自动扫）
@@ -193,10 +196,13 @@ function render(d) {
   $('src').textContent = info.source || '—';
   $('mini').textContent = (info.mini_ok ? 'OK ' : 'FAIL ') + (info.mini_conf ?? '—');
   $('feet').textContent = info.feet ? info.feet.map(v => Math.round(v)).join(', ') : '—';
+  const adm = d.admin === true;
+  $('admin').textContent = adm ? '管理员' : (d.admin === false ? '普通（注入会被拦）' : '未知');
+  $('admin').style.color = adm ? '#35d07f' : '#ff9aa5';
   $('sender').textContent = d.sender || '—';
   $('stepno').textContent = (d.step_i + 1) + ' / ' + d.steps.length;
   $('stepsum').textContent = d.steps.length + ' 步 · 代价 ' + (d.cost ?? '—');
-  $('err').textContent = d.err || '';
+  $('err').textContent = d.err || d.sender_err || '';
 
   const res = info.last_res;
   $('lastres').textContent = res ? (res.state + (res.pos ? ' @' + res.pos.map(Math.round).join(',') : '')) : '';

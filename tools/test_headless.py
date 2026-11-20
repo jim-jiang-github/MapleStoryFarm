@@ -1175,6 +1175,37 @@ for t in ("test_bot.py", "test_charbox.py", "test_sender.py",
     tail = (r.stdout or "").strip().splitlines()[-1:] + (r.stderr or "").strip().splitlines()[-1:]
     check(f"{t} 通过", r.returncode == 0, " | ".join(tail))
 
+# ---------------- S9 切方案：CH9329 没应答 → 管理员软件注入 ----------------
+# 放在全文件最后：这段要 monkeypatch nav.wincap，放 S1 会扰动 S3/S4 里
+# 后台线程按帧推进的时序（实测会让前面的合成画面断言偶发挂不同项）。
+print("[S9] 按键出口切换：管理员软件注入")
+check("state 暴露 admin 供页面判断能否软件注入", "admin" in ds)
+check("页面显示服务权限并推荐软件注入",
+      "权限".encode("utf-8") in dh
+      and "软件注入 SendInput".encode("utf-8") in dh
+      and "navdbg_admin.bat".encode("utf-8") in dh)
+_bats = {n: (ROOT / n).read_bytes() for n in ("go_top.bat", "navdbg_admin.bat")}
+check("go_top.bat 默认走管理员软件注入并 UAC 提权",
+      b"--input soft" in _bats["go_top.bat"]
+      and b"net session" in _bats["go_top.bat"]
+      and b"Verb RunAs" in _bats["go_top.bat"])
+check("navdbg_admin.bat 以管理员起服务且是 CRLF/纯 ASCII",
+      b"webui\\server.py" in _bats["navdbg_admin.bat"]
+      and b"Verb RunAs" in _bats["navdbg_admin.bat"]
+      and all(all(c < 128 for c in b)
+              and b.count(b"\n") == b.count(b"\r\n")
+              for b in _bats.values()))
+_orig_admin = _nd.wincap.is_admin
+_nd.wincap.is_admin = lambda: False        # 与测试进程自身权限解耦
+try:
+    _d.cfg["input"] = "soft"
+    _ok2, _msg2 = _d.step()
+    check("非管理员服务下软件注入被明确拦住（UIPI 会丢键）",
+          (not _ok2) and "管理员" in _msg2, (_ok2, _msg2))
+finally:
+    _nd.wincap.is_admin = _orig_admin
+    _d.cfg["input"] = "none"
+
 print(f"\n{'=' * 46}\n无头自测：{ok} ok / {fail} fail"
       + ("" if fail == 0 else f"  ← 有 {fail} 项没过！"))
 sys.exit(1 if fail else 0)
