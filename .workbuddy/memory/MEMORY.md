@@ -128,6 +128,17 @@
   `NAME_DX=26/NAME_DY=-75` 按匹配尺度归一化，页面 `name_dx/name_dy/name_on` 可调。
   **调人物纵向对齐优先改 name_dy，不是 anchor_dy**（两者解耦：name_* 给人物中心，
   anchor_dy 把中心还原成脚底）。蓝色称号牌在组队时会认错人，别再当首选基准。
+- **一格标定长度 / 提前松键量**（提交 f8e8adf）：真机「点一次下一步实际比标定的
+  一格长一点点」。`NavGraph(md, step_len=)`（默认 `SAMPLE=40`）改节点密度/每步 dx/
+  目的点间距，config 改它会重建图 + `replan()`；`Pilot(send, tol={"walk_lead": x})`
+  把提前量加到 `arrive_x`（提前松键抵消惯性过冲），下一步即生效、不重建图；
+  `AutoRunner(..., walk_lead=)` 透传，`--step-len/--walk-lead` 进 `report.json`；
+  页面顶部「一格」显示 `step_len / +walk_lead`。离线默认 40/0 零回归，
+  `go_top.bat` 与单步页默认也是 `40/0`。
+- `navdbg_admin.bat` 现在透传参数（`%*`，空参 `--default` 占位）、查 Python 依赖
+  （numpy/cv2/win32gui/fastapi/uvicorn/mss）、横幅提示带 `?k=` 的地址与端口顺延；
+  改它必须保持**全 ASCII + CRLF**（S9 有断言）。server.py 只有 `--open` 与
+  `PREVIEW_PORT` 环境变量，**没有 `--port` 开关**。
 
 ### WebUI 单步调试页 `/navdbg`（2026-11-20，提交 2cfc5f2）
 - `webui/navdebug.py` + `webui/navdbg.html`；`server.py` 只 `bind(grabber, encode,
