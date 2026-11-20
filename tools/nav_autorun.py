@@ -32,6 +32,8 @@
     python tools/nav_autorun.py --input soft                # 真机(管理员, 软件注入)
     python tools/nav_autorun.py --input hid --port COM5     # 真机(硬件小板, 不需管理员)
     python tools/nav_autorun.py --anchor-dy 96 --max-seconds 240
+    python tools/nav_autorun.py --input hid --anchor-dy 153 --jump-up 78
+                                            # 真机校准：补定位偏差 + 按实测跳跃高度规划
 
 键位（用户拍板）：方向键 上/下/左/右 = 人物上下左右，Alt = 跳；遇绳按上爬，
 够不到就跳起再按上。规划器只连 jump_feasible 判为可行的跳，不会去够跳不上的距离。
@@ -50,6 +52,7 @@ if str(ROOT) not in sys.path:
 
 from nav import (MapData, NavGraph, NavPipeline, Overlay,          # noqa: E402
                  SimWorld, AutoRunner, wincap)
+from nav.navgraph import JUMP_UP                                   # noqa: E402
 
 MAP_ID = 102000000
 DEFAULT_ANCHOR_DY = 96.0        # NavPipeline 给人物中心，图节点是脚底，中心比脚底高约 96px
@@ -118,7 +121,7 @@ def run_once(args):
     nav = NavPipeline(args.map, quiet=True)   # --once 的 stdout 必须只有 JSON
     st = nav.update(frame)
     md = nav.md
-    graph = NavGraph(md)
+    graph = NavGraph(md, jump_up=args.jump_up)
     goal = tuple(args.goal) if args.goal else graph.top_goal()
 
     pw = st.get("player_world")            # 人物中心（小地图黄点/名牌）
@@ -184,7 +187,7 @@ def run_once(args):
 def run_dry(args):
     """纯离线闭环：SimWorld 当假游戏，不发真键、不碰窗口。"""
     md = MapData(args.map)
-    graph = NavGraph(md)
+    graph = NavGraph(md, jump_up=args.jump_up)
     goal = tuple(args.goal) if args.goal else graph.top_goal()
     world = SimWorld(md, start=tuple(args.start), noise=args.noise,
                      anchor_dy=args.anchor_dy)
@@ -340,6 +343,9 @@ def _write_report(rec, res, args, graph, admin, desc):
         "start_y": start[1] if start else None,
         "min_y": min_y,
         "input": args.input, "admin": admin, "sender": desc,
+        # 校准参数写进报告，几次真机试跑才能对照（trial4 卡住就是靠这些字段复盘的）
+        "anchor_dy": getattr(args, "anchor_dy", None),
+        "jump_up": getattr(args, "jump_up", None),
     }
     if rec:
         try:
@@ -388,7 +394,7 @@ def run_live(args):
 
     # 3) 定位 + 规划
     nav = NavPipeline(args.map, quiet=True)
-    graph = NavGraph(nav.md)
+    graph = NavGraph(nav.md, jump_up=args.jump_up)
     goal = tuple(args.goal) if args.goal else graph.top_goal()
     print(f"[地图] {graph.stats} | 目标 {tuple(round(v,1) for v in goal)}", flush=True)
 
@@ -461,7 +467,11 @@ def main(argv=None):
     ap.add_argument("--goal", nargs=2, type=float, metavar=("X", "Y"),
                     help="目标世界坐标，默认地图最顶端 top_goal()")
     ap.add_argument("--anchor-dy", type=float, default=DEFAULT_ANCHOR_DY,
-                    help="人物中心->脚底的 y 偏移（真机 NavPipeline 约 96）")
+                    help="人物中心->脚底的 y 偏移（真机 NavPipeline 约 96；若 --once "
+                         "报 feet_ground_gap≈57，可试 153 把定位偏差补回来）")
+    ap.add_argument("--jump-up", type=float, default=JUMP_UP,
+                    help="一次跳跃最大上升像素（默认 120 是离线标定；真机实测峰值 "
+                         "只有 ~78px，可试 --jump-up 78 让规划器别连跳不上去的边）")
     ap.add_argument("--input", choices=("soft", "hid", "auto"), default="auto",
                     help="真机按键出口；soft=SendInput(要管理员) hid=CH9329 auto=优先硬件")
     ap.add_argument("--port", default="", help="CH9329 串口，如 COM3（留空自动扫）")

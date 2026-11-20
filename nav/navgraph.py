@@ -70,8 +70,12 @@ def jump_feasible(dx, dy, up=JUMP_UP, dxmax=JUMP_DX):
 
 
 class NavGraph:
-    def __init__(self, md):
+    def __init__(self, md, jump_up=None):
         self.md = md
+        # 一次跳跃能上升多少。默认 120 是**离线标定值**；真机实测固定峰值只有
+        # ~78px（trial4: 脚底 1932→1854→1932），可用 NavGraph(md, jump_up=78)
+        # 或 tools/nav_autorun.py --jump-up 78 校准，规划器就不会再连跳不上去的边。
+        self.jump_up = JUMP_UP if jump_up is None else float(jump_up)
         self.nodes = []                    # [(x, y, fid)]
         self.edges = []                    # [ {to: (cost, action)} ]
         self.by_fid = defaultdict(list)
@@ -223,20 +227,24 @@ class NavGraph:
 
         # 4) 跳 / 落：空间网格找候选，只在不同地面段之间连
         for i, (x, y, fid) in enumerate(self.nodes):
-            for j in self._near(x, y, JUMP_DX + 90, max(JUMP_UP, DROP_MAX)):
+            for j in self._near(x, y, JUMP_DX + 90, max(self.jump_up, DROP_MAX)):
                 if j == i:
                     continue
                 x2, y2, fid2 = self.nodes[j]
                 if fid2 == fid:
                     continue
                 dx, dy = x2 - x, y2 - y          # dy>0 = 目标更低
-                if dy < -JUMP_UP or dy > DROP_MAX:
+                if dy < -self.jump_up or dy > DROP_MAX:
                     continue
                 if dy < 0:                        # 往上跳：单向（低→高）
-                    if jump_feasible(dx, dy):
+                    if jump_feasible(dx, dy, up=self.jump_up):
                         self._link(i, j, math.hypot(dx, dy) + JUMP_COST, "jump")
                 elif dy <= 40:                    # 齐平/微下跳：双向（跨小缝）
-                    if jump_feasible(dx, dy):
+                    # 反向是「往上跳」，包络不对称（往下滞空更久、能跨更远），
+                    # 必须两个方向都复核；否则降低 jump_up 校准时，A* 会选到
+                    # 一条正向能跳、反向根本跳不回去的边（实测 dx=187,dy=32）。
+                    if (jump_feasible(dx, dy, up=self.jump_up)
+                            and jump_feasible(-dx, -dy, up=self.jump_up)):
                         self._link(i, j, math.hypot(dx, dy) + JUMP_COST,
                                    "jump", both=True)
                 else:                             # 明显往下：只从平台端点落下
@@ -344,7 +352,7 @@ class NavGraph:
                     "height": info.get("height", abs(dy)),
                 })
             elif act == "jump":
-                st["feasible"] = jump_feasible(dx, dy)
+                st["feasible"] = jump_feasible(dx, dy, up=self.jump_up)
             out.append(st)
         return out
 
@@ -366,6 +374,6 @@ class NavGraph:
             if act != "jump":
                 continue
             a, b = self.nodes[ids[k]], self.nodes[ids[k + 1]]
-            if not jump_feasible(b[0] - a[0], b[1] - a[1]):
+            if not jump_feasible(b[0] - a[0], b[1] - a[1], up=self.jump_up):
                 return False
         return True

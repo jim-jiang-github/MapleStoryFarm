@@ -104,6 +104,19 @@ check("climb step 带 rope_x/rope/climb_dir",
 check("结构化 steps 数 < raw（接缝 walk 被合并）", len(steps) < len(acts),
       (len(steps), len(acts)))
 
+# 真机校准：跳跃上限可覆盖（默认 120 是离线标定，真机实测峰值 ~78px）
+g78 = NavGraph(md, jump_up=78.0)
+check("跳跃上限可校准：78 连的边比 120 少",
+      g78.stats["edges"] < g.stats["edges"], (g78.stats["edges"], g.stats["edges"]))
+ids78, acts78, cost78 = g78.path((2264, 1839), goal)
+check("按 78px 校准后仍能从右下角到最顶端", ids78 is not None)
+check("78 校准图的路径仍全部物理可行",
+      ids78 is not None and g78.path_ok(ids78, acts78))
+check("78 校准图的 steps 里没有不可行跳",
+      all(s.get("feasible", True) for s in g78.steps(ids78, acts78)
+          if s["action"] == "jump"))
+check("默认建图仍是 120（离线闭环零回归）", g.jump_up == 120.0, g.jump_up)
+
 # ---------------------------------------------------------------- [N2]
 print("[N2] 物理模型独立性")
 check("抛物线拒绝超过最大高度的跳", not sim_reachable(0, -400))
