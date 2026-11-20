@@ -344,6 +344,12 @@ code, dcfg = post("/api/navdbg/config",
                   {"anchor_dy": 96, "jump_up": 78, "input": "none", "port": ""})
 check("POST /api/navdbg/config 参数可下发",
       code == 200 and isinstance(dcfg, dict) and dcfg.get("ok"))
+check("改按键出口下拉会立即下发（不必再点应用参数）",
+      b"onchange = () => applyCfg()" in dh and b"lastCfg" in dh)
+check("下一步执行前自动同步未应用的出口配置 / 只读给出显性提示",
+      b"value !== lastCfg.input" in dh
+      and "只读预览".encode("utf-8") in dh
+      and "只读（不发真键）".encode("utf-8") in dh)
 
 # 下一步：自动把游戏窗口抬到前台再执行；路线按步骤分色（当前步黄/后续红）
 check("调试页写明下一步会先激活游戏窗口",

@@ -114,9 +114,11 @@
           画面上 <b>黄线 + 黄圈箭头</b> 是<b>当前这一步</b>要走的线路和目的点，
           <b>红线</b> 是后续还没走的线路，绿点是已走完的步；右侧列表是 A* 拆出来的全部步骤。
           点 <b>「下一步」</b> 会 <b>自动先把游戏窗口抬到前台</b>，然后只执行高亮的那一步，
-          跑完立刻松键停下等你确认，<b>不会自动连跑</b>。
-          <b>默认是「只读」出口</b>（按钮会写明），要真的让角色动，把「按键出口」切到
-          <b>软件注入 SendInput</b> 再点下一步。
+          跑完立刻松键停下等你确认，<b>不会自动连跑</b>；执行期间别切回浏览器，失焦会立刻松键。
+          <b>默认出口是「只读」</b>：顶部「出口」显示红色 <b>只读（不发真键）</b> 时，
+          点下一步只是预览，<b>角色不会动、步骤会判 stuck 卡在原地</b>，这是正常的。
+          要真的让角色动，把「按键出口」切到 <b>软件注入 SendInput</b> —— 改完下拉立即生效，
+          也可点「应用参数」，直接点「下一步」时页面还会自动帮你应用一次。
           <b>软件注入必须服务也是管理员</b>：请用 <b>navdbg_admin.bat</b> 启动服务（UAC 点「是」），
           顶部「权限」显示 <b>管理员</b> 才生效；普通权限下 SendInput 会被 UIPI 丢弃，按钮会直接拦住并提示。
           <b>关掉页面 2.5 秒后会自动松键</b>。
@@ -179,7 +181,9 @@
 
 <script>
 const $ = id => document.getElementById(id);
-let lastStep = -1, cfgLoaded = false, busy = false;
+let lastStep = -1, cfgLoaded = false, busy = false, lastCfg = null;
+const INPUT_LABEL = {none: '只读（不发真键）', soft: '软件注入 SendInput',
+                     auto: '自动（优先硬件 HID）', hid: 'CH9329 硬件 HID'};
 
 function esc(s) {
   return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -187,6 +191,7 @@ function esc(s) {
 
 function render(d) {
   if (!d.ok) { $('err').textContent = d.err || '定位器还没起来'; return; }
+  if (d.cfg) lastCfg = d.cfg;
   const info = d.info || {};
   const run = d.mode === 'running';
   $('dot').className = 'dot ' + (d.mode === 'error' ? 'bad' : run ? 'run' : 'on');
@@ -199,10 +204,22 @@ function render(d) {
   const adm = d.admin === true;
   $('admin').textContent = adm ? '管理员' : (d.admin === false ? '普通（注入会被拦）' : '未知');
   $('admin').style.color = adm ? '#35d07f' : '#ff9aa5';
-  $('sender').textContent = d.sender || '—';
+  const ro = !d.cfg || d.cfg.input === 'none';
+  $('sender').textContent = d.cfg ? (INPUT_LABEL[d.cfg.input] || d.cfg.input)
+                                  : (d.sender || '—');
+  $('sender').style.color = ro ? '#ff9aa5' : '#35d07f';
+  $('sender').title = ro ? '只读：点下一步不会发真键，角色不会动'
+                         : '当前生效的按键出口';
   $('stepno').textContent = (d.step_i + 1) + ' / ' + d.steps.length;
   $('stepsum').textContent = d.steps.length + ' 步 · 代价 ' + (d.cost ?? '—');
-  $('err').textContent = d.err || d.sender_err || '';
+  let emsg = d.err || d.sender_err || '';
+  // 只读出口下「点了没动」最常见的误解：键根本没发出去，Pilot 等不到位移
+  // 判 stuck 是必然结果，不是规划器坏了。把这句话直接摆在错误区。
+  if (!emsg && ro && (info.last_res || {}).state === 'stuck') {
+    emsg = '当前是「只读」出口：刚才那一步没发真键，角色当然不会动、才会判 stuck。'
+         + '把「按键出口」切到「软件注入 SendInput」再点下一步。';
+  }
+  $('err').textContent = emsg;
 
   const res = info.last_res;
   $('lastres').textContent = res ? (res.state + (res.pos ? ' @' + res.pos.map(Math.round).join(',') : '')) : '';
@@ -231,9 +248,8 @@ function render(d) {
   $('log').scrollTop = $('log').scrollHeight;
 
   $('btnStep').disabled = run || busy;
-  const ro = d.cfg && d.cfg.input === 'none';
   $('btnStep').textContent = run ? '⏳ 正在执行这一步…'
-    : (ro ? '▶ 下一步（先激活窗口 · 只读预览）'
+    : (ro ? '▶ 下一步（只读预览 · 角色不会动）'
           : '▶ 下一步（先激活窗口 · 执行当前步）');
 
   if (!cfgLoaded) {
@@ -266,32 +282,47 @@ function nextFrame() {
 async function post(path, body) {
   busy = true;
   $('err').textContent = '';
+  let d = null;
   try {
     const r = await fetch(path, {
       method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify(body || {})
     });
-    const d = await r.json();
+    d = await r.json();
     if (!d.ok) $('err').textContent = d.msg || d.err || '操作失败';
     if (d.state) render(d.state);
     else await poll();
   } catch (e) {
     $('err').textContent = '请求失败：' + e;
   } finally { busy = false; }
+  return d;
 }
 
-$('btnStep').onclick = () => post('/api/navdbg/step');
+function cfgPayload() {
+  const a = parseFloat($('anchor').value), j = parseFloat($('jumpup').value);
+  return {
+    anchor_dy: Number.isFinite(a) ? a : (lastCfg ? lastCfg.anchor_dy : 96),
+    jump_up: Number.isFinite(j) ? j : (lastCfg ? lastCfg.jump_up : 78),
+    input: $('input').value,
+    port: $('port').value.trim()
+  };
+}
+function applyCfg() { return post('/api/navdbg/config', cfgPayload()); }
+
+$('btnStep').onclick = async () => {
+  // 双保险：只改了下拉没点「应用参数」时，执行前先把表单同步到后端，
+  // 免得按钮看着点了、后端其实还停在「只读」，人物当然一动不动。
+  if (!lastCfg || $('input').value !== lastCfg.input) await applyCfg();
+  await post('/api/navdbg/step');
+};
 $('btnReplan').onclick = () => post('/api/navdbg/replan');
 $('btnSkip').onclick = () => post('/api/navdbg/skip');
 $('btnStop').onclick = () => post('/api/navdbg/stop');
 $('btnFocus').onclick = () => post('/api/navdbg/focus');
 $('btnInit').onclick = () => { lastStep = -1; post('/api/navdbg/init'); };
-$('btnCfg').onclick = () => post('/api/navdbg/config', {
-  anchor_dy: parseFloat($('anchor').value) || 0,
-  jump_up: parseFloat($('jumpup').value) || 120,
-  input: $('input').value,
-  port: $('port').value.trim()
-});
+// 改「按键出口」立即生效，不必再多点一次「应用参数」
+$('input').onchange = () => applyCfg();
+$('btnCfg').onclick = () => applyCfg();
 
 poll();
 nextFrame();

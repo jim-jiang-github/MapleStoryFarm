@@ -269,9 +269,11 @@ class NavDebugger:
             self.err = ""
             self.info["last_res"] = None
             self.touch()
+            hint = (" · 只读预览：没发真键，角色不会动，要真动请切到软件注入"
+                    if self.cfg["input"] == "none" else "")
             self._log(f"执行 #{self.step_i + 1}/{len(self.steps)} "
                       f"{st['action'].upper()} {st['from']} -> {st['to']} "
-                      f"[{self.sender_desc}]")
+                      f"[{self.sender_desc}]{hint}")
             return True, "开始执行"
 
     def skip(self):
@@ -544,7 +546,8 @@ async def config(request: Request):
             dbg.graph = NavGraph(dbg.nav.md, jump_up=dbg.cfg["jump_up"])
             dbg._log(f"jump_up 改成 {dbg.cfg['jump_up']}，重建导航图")
             dbg.replan()
-        dbg._log(f"参数：{dbg.cfg}")
+        dbg._log(f"参数已应用：出口={dbg.cfg['input']} "
+                 f"anchor_dy={dbg.cfg['anchor_dy']} jump_up={dbg.cfg['jump_up']}")
     return JSONResponse({"ok": True, "cfg": dict(dbg.cfg)})
 
 
