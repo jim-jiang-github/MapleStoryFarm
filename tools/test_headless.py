@@ -320,6 +320,30 @@ code, mhtml = get("/m")
 check("GET /m 200", code == 200 and len(mhtml) > 500)
 code, ver = get("/api/ver")
 check("GET /api/ver 200", code == 200 and isinstance(ver, dict))
+check("首页有寻路单步调试入口", b"/navdbg" in html)
+
+# 自动寻路单步调试器：页面 / 只读 API / 默认绝不发真键
+code, dh = get("/navdbg")
+check("GET /navdbg 200 且含单步控制",
+      code == 200 and b"btnStep" in dh and b"btnReplan" in dh)
+code, ds = get("/api/navdbg/state")
+check("GET /api/navdbg/state 200 且字段齐全",
+      code == 200 and isinstance(ds, dict)
+      and all(k in ds for k in ("mode", "steps", "step_i", "cfg", "info", "goal")))
+check("调试器默认只读出口（自测绝不发真键）",
+      isinstance(ds, dict) and ds.get("cfg", {}).get("input") == "none",
+      ds.get("cfg") if isinstance(ds, dict) else ds)
+code, di = get("/api/navdbg/frame")
+check("GET /api/navdbg/frame 返回带标注的 JPEG",
+      code == 200 and isinstance(di, (bytes, bytearray)) and di[:2] == b"\xff\xd8")
+code, dstop = post("/api/navdbg/stop")
+check("POST /api/navdbg/stop 能松键停机",
+      code == 200 and isinstance(dstop, dict) and dstop.get("ok")
+      and dstop["state"]["mode"] == "idle")
+code, dcfg = post("/api/navdbg/config",
+                  {"anchor_dy": 96, "jump_up": 78, "input": "none", "port": ""})
+check("POST /api/navdbg/config 参数可下发",
+      code == 200 and isinstance(dcfg, dict) and dcfg.get("ok"))
 code, motion = get("/api/motion")
 check("GET /api/motion 200", code == 200 and isinstance(motion, dict))
 code, stats = get("/api/stats")

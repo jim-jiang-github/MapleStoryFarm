@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- 不写死 base：页面可能被内网穿透/反代到别的域名 -->
+<title>自动寻路 · 单步调试</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: #0f1216; color: #e8edf3;
+    font: 14px/1.55 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; }
+  body { padding: 12px; }
+  .wrap { max-width: 1580px; margin: 0 auto; }
+
+  .top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    padding: 9px 14px; border-radius: 12px; background: #171c23; margin-bottom: 10px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: #5b6672; flex: none; }
+  .dot.on { background: #35d07f; box-shadow: 0 0 0 4px rgba(53,208,127,.16); }
+  .dot.run { background: #f0b429; box-shadow: 0 0 0 4px rgba(240,180,41,.16); }
+  .dot.bad { background: #ef4b5c; box-shadow: 0 0 0 4px rgba(239,75,92,.16); }
+  .top h1 { font-size: 15px; margin: 0 6px 0 0; font-weight: 700; }
+  .kv { font-size: 12px; color: #9aa7b6; font-variant-numeric: tabular-nums; }
+  .kv b { color: #dfe7f0; font-weight: 600; }
+  .top .right { margin-left: auto; display: flex; gap: 12px; flex-wrap: wrap; }
+
+  .main { display: grid; grid-template-columns: minmax(0,1fr) 370px; gap: 10px; align-items: start; }
+  @media (max-width: 1080px) { .main { grid-template-columns: 1fr; } }
+
+  .card { background: #171c23; border-radius: 12px; padding: 10px; }
+  .shot { position: relative; border-radius: 8px; overflow: hidden; background: #000; line-height: 0; }
+  .shot img { width: 100%; display: block; }
+  .shot img.loading { opacity: .5; }
+  .legend { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 9px; font-size: 12px; color: #9aa7b6; }
+  .legend i { display: inline-block; width: 14px; height: 3px; border-radius: 2px;
+    vertical-align: middle; margin-right: 5px; }
+
+  .panel { display: flex; flex-direction: column; gap: 10px; }
+  .panel h2 { font-size: 13px; margin: 0; color: #9aa7b6; font-weight: 600;
+    display: flex; align-items: center; gap: 8px; }
+  .panel h2 span { margin-left: auto; font-weight: 400; font-variant-numeric: tabular-nums; }
+
+  .steps { max-height: 430px; overflow-y: auto; display: grid; gap: 5px; padding-right: 3px; }
+  .steps::-webkit-scrollbar { width: 7px; }
+  .steps::-webkit-scrollbar-thumb { background: #333e4a; border-radius: 4px; }
+  .step { border-radius: 8px; padding: 6px 9px; background: #1e252e; font-size: 12px;
+    border-left: 3px solid transparent; font-variant-numeric: tabular-nums; }
+  .step.done { opacity: .42; }
+  .step.cur { background: #2a2230; border-left-color: #ef4b5c; }
+  .step .hd { display: flex; gap: 7px; align-items: center; }
+  .step .no { color: #7d8a99; min-width: 26px; }
+  .step .act { font-weight: 700; letter-spacing: .4px; }
+  .act.walk { color: #59a6ff; } .act.jump { color: #ffb454; }
+  .act.climb { color: #c792ea; } .act.drop { color: #9aa7b6; }
+  .step .xy { color: #9aa7b6; margin-top: 2px; }
+  .step .tag { margin-left: auto; font-size: 11px; color: #f0b429; }
+
+  .ctrl { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+  button { font: inherit; cursor: pointer; border: 0; border-radius: 9px;
+    padding: 10px 8px; background: #232c36; color: #dfe7f0; font-weight: 600; }
+  button:hover { background: #2d3946; }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { grid-column: 1 / -1; background: #b4324a; color: #fff; font-size: 15px; padding: 13px; }
+  button.primary:hover { background: #cf3b57; }
+  button.warn { background: #4a3520; color: #ffd08a; }
+  button:disabled:hover { background: #232c36; }
+
+  .cfg { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; font-size: 12px; }
+  .cfg label { display: flex; flex-direction: column; gap: 3px; color: #9aa7b6; }
+  .cfg input, .cfg select { background: #10151b; color: #e8edf3; border: 1px solid #333e4a;
+    border-radius: 7px; padding: 7px 8px; font: inherit; width: 100%; }
+  .cfg .full { grid-column: 1 / -1; }
+
+  .log { max-height: 150px; overflow-y: auto; font: 11px/1.6 ui-monospace, Consolas, monospace;
+    background: #10151b; border-radius: 8px; padding: 8px 10px; color: #9fb0c2; white-space: pre-wrap; }
+  .note { font-size: 12px; color: #8693a3; line-height: 1.6; }
+  .note b { color: #ffd08a; }
+  .err { color: #ff9aa5; font-size: 12px; min-height: 16px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="top">
+    <span class="dot" id="dot"></span>
+    <h1>自动寻路 · 单步调试</h1>
+    <span class="kv">模式 <b id="mode">—</b></span>
+    <span class="kv">前台 <b id="fg">—</b></span>
+    <span class="kv">定位 <b id="src">—</b></span>
+    <span class="kv">小地图 <b id="mini">—</b></span>
+    <span class="kv">脚底 <b id="feet">—</b></span>
+    <div class="right">
+      <span class="kv">出口 <b id="sender">—</b></span>
+      <span class="kv">步 <b id="stepno">—</b></span>
+    </div>
+  </div>
+
+  <div class="main">
+    <div>
+      <div class="card">
+        <div class="shot"><img id="shot" alt="实时画面" class="loading"></div>
+        <div class="legend">
+          <span><i style="background:#3ceb5f"></i>可站立地面</span>
+          <span><i style="background:#ffd200"></i>绳索</span>
+          <span><i style="background:#0096ff"></i>梯子</span>
+          <span><i style="background:#ff3c00"></i>规划路径</span>
+          <span><i style="background:#00ffff"></i>人物脚底</span>
+          <span><i style="background:#ff0000"></i><b>下一步目的点</b></span>
+        </div>
+      </div>
+      <div class="card" style="margin-top:10px">
+        <div class="note">
+          画面上 <b>红圈 + 箭头</b> 就是当前这一步的目的点；右侧列表是 A* 拆出来的全部步骤。
+          点 <b>「下一步」</b> 只执行高亮的那一步，跑完立刻松键停下等你确认，<b>不会自动连跑</b>。
+          <b>默认是「只读」出口</b>（按钮会写明），要真的让角色动，把下面「按键出口」切到
+          <b>CH9329 硬件 HID</b> 或 <b>自动</b> 再点下一步。执行会往游戏发真键盘事件，
+          请保持游戏窗口在前台；<b>关掉页面 2.5 秒后会自动松键</b>。
+          若「窗口前置」按钮提示被系统拒绝（游戏以管理员运行），<b>手动点一下任务栏里的游戏窗口</b>再执行。
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="card">
+        <h2>步骤分解 <span id="stepsum">—</span></h2>
+        <div class="steps" id="steps" style="margin-top:8px"></div>
+      </div>
+
+      <div class="card">
+        <h2>单步控制</h2>
+        <div class="ctrl" style="margin-top:8px">
+          <button class="primary" id="btnStep">▶ 下一步（执行当前步）</button>
+          <button id="btnReplan">按当前位置重新规划</button>
+          <button id="btnSkip">跳过此步</button>
+          <button id="btnFocus">窗口前置</button>
+          <button class="warn" id="btnStop">急停 / 松开所有键</button>
+          <button id="btnInit">重新初始化</button>
+        </div>
+        <div class="err" id="err" style="margin-top:7px"></div>
+      </div>
+
+      <div class="card">
+        <h2>参数</h2>
+        <div class="cfg" style="margin-top:8px">
+          <label>中心→脚底 anchor_dy
+            <input id="anchor" type="number" step="1" value="96">
+          </label>
+          <label>跳跃上限 jump_up
+            <input id="jumpup" type="number" step="1" value="78">
+          </label>
+          <label>按键出口
+            <select id="input">
+              <option value="none">只读（不发真键）</option>
+              <option value="hid">CH9329 硬件 HID</option>
+              <option value="auto">自动（优先硬件）</option>
+              <option value="soft">软件注入（需管理员）</option>
+            </select>
+          </label>
+          <label>串口（留空自动扫）
+            <input id="port" type="text" placeholder="COM5">
+          </label>
+          <button class="full" id="btnCfg">应用参数</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>运行日志 <span id="lastres"></span></h2>
+        <div class="log" id="log" style="margin-top:8px"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+let lastStep = -1, cfgLoaded = false, busy = false;
+
+function esc(s) {
+  return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+}
+
+function render(d) {
+  if (!d.ok) { $('err').textContent = d.err || '定位器还没起来'; return; }
+  const info = d.info || {};
+  const run = d.mode === 'running';
+  $('dot').className = 'dot ' + (d.mode === 'error' ? 'bad' : run ? 'run' : 'on');
+  $('mode').textContent = d.mode;
+  $('fg').textContent = info.fg ? 'OK' : '不在前台';
+  $('fg').style.color = info.fg ? '#35d07f' : '#ff9aa5';
+  $('src').textContent = info.source || '—';
+  $('mini').textContent = (info.mini_ok ? 'OK ' : 'FAIL ') + (info.mini_conf ?? '—');
+  $('feet').textContent = info.feet ? info.feet.map(v => Math.round(v)).join(', ') : '—';
+  $('sender').textContent = d.sender || '—';
+  $('stepno').textContent = (d.step_i + 1) + ' / ' + d.steps.length;
+  $('stepsum').textContent = d.steps.length + ' 步 · 代价 ' + (d.cost ?? '—');
+  $('err').textContent = d.err || '';
+
+  const res = info.last_res;
+  $('lastres').textContent = res ? (res.state + (res.pos ? ' @' + res.pos.map(Math.round).join(',') : '')) : '';
+
+  const box = $('steps');
+  box.innerHTML = d.steps.map((s, i) => {
+    const cls = i < d.step_i ? 'done' : (i === d.step_i ? 'cur' : '');
+    const tag = i < d.step_i ? '✓' : (i === d.step_i ? '◀ 当前' : '');
+    return `<div class="step ${cls}" data-i="${i}">
+      <div class="hd"><span class="no">#${i + 1}</span>
+        <span class="act ${esc(s.action)}">${esc(s.action.toUpperCase())}</span>
+        <span class="tag">${tag}</span></div>
+      <div class="xy">(${s.from[0].toFixed(0)},${s.from[1].toFixed(0)}) →
+        (${s.to[0].toFixed(0)},${s.to[1].toFixed(0)}) &nbsp; Δ${s.dx.toFixed(0)},${s.dy.toFixed(0)}
+        ${s.action === 'jump' ? (s.feasible ? '' : ' ⚠不可行') : ''}</div>
+    </div>`;
+  }).join('') || '<div class="note">还没有计划，点「按当前位置重新规划」。</div>';
+
+  if (d.step_i !== lastStep) {
+    const cur = box.querySelector('.step.cur');
+    if (cur) cur.scrollIntoView({block: 'nearest'});
+    lastStep = d.step_i;
+  }
+
+  $('log').textContent = (d.log || []).slice(-14).join('\n');
+  $('log').scrollTop = $('log').scrollHeight;
+
+  $('btnStep').disabled = run || busy;
+  const ro = d.cfg && d.cfg.input === 'none';
+  $('btnStep').textContent = run ? '⏳ 正在执行这一步…'
+    : (ro ? '▶ 下一步（只读预览 · 不发真键）' : '▶ 下一步（执行当前步）');
+
+  if (!cfgLoaded) {
+    $('anchor').value = d.cfg.anchor_dy;
+    $('jumpup').value = d.cfg.jump_up;
+    $('input').value = d.cfg.input;
+    $('port').value = d.cfg.port || '';
+    cfgLoaded = true;
+  }
+}
+
+async function poll() {
+  try {
+    const r = await fetch('/api/navdbg/state?t=' + Date.now(), {cache: 'no-store'});
+    render(await r.json());
+  } catch (e) {
+    $('dot').className = 'dot bad';
+    $('mode').textContent = '服务断开';
+  }
+  setTimeout(poll, 300);
+}
+
+function nextFrame() {
+  const img = $('shot');
+  img.onload = () => { img.classList.remove('loading'); setTimeout(nextFrame, 200); };
+  img.onerror = () => { img.classList.remove('loading'); setTimeout(nextFrame, 800); };
+  img.src = '/api/navdbg/frame?t=' + Date.now();
+}
+
+async function post(path, body) {
+  busy = true;
+  $('err').textContent = '';
+  try {
+    const r = await fetch(path, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(body || {})
+    });
+    const d = await r.json();
+    if (!d.ok) $('err').textContent = d.msg || d.err || '操作失败';
+    if (d.state) render(d.state);
+    else await poll();
+  } catch (e) {
+    $('err').textContent = '请求失败：' + e;
+  } finally { busy = false; }
+}
+
+$('btnStep').onclick = () => post('/api/navdbg/step');
+$('btnReplan').onclick = () => post('/api/navdbg/replan');
+$('btnSkip').onclick = () => post('/api/navdbg/skip');
+$('btnStop').onclick = () => post('/api/navdbg/stop');
+$('btnFocus').onclick = () => post('/api/navdbg/focus');
+$('btnInit').onclick = () => { lastStep = -1; post('/api/navdbg/init'); };
+$('btnCfg').onclick = () => post('/api/navdbg/config', {
+  anchor_dy: parseFloat($('anchor').value) || 0,
+  jump_up: parseFloat($('jumpup').value) || 120,
+  input: $('input').value,
+  port: $('port').value.trim()
+});
+
+poll();
+nextFrame();
+</script>
+</body>
+</html>

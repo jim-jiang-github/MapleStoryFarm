@@ -3228,6 +3228,19 @@ def encode(frame, width=None, quality=JPEG_QUALITY):
     return buf.tobytes() if ok else b""
 
 
+# ---------- 自动寻路单步调试器 /navdbg ----------
+# 逻辑全在 navdebug.py：这里只注入现成的 grabber / encode / 窗口前置，
+# 不反向 import server、不额外开抓屏线程，也不往 4000 行主文件里塞调试代码。
+# 两种导入方式都兼容：uvicorn webui.server:app（包）与 python webui/server.py /
+# test_headless 的 import server（顶层模块，没有父包）。
+try:
+    from . import navdebug as _navdbg
+except ImportError:
+    import navdebug as _navdbg
+_navdbg.dbg.bind(grabber, encode, bring_to_front)
+app.include_router(_navdbg.router)
+
+
 @app.get("/", response_class=HTMLResponse)
 async def index():
     return HTMLResponse(
