@@ -70,6 +70,12 @@ class Pilot:
     def __init__(self, sender, tol=None):
         self.sender = sender
         self.tol = tol or {}
+        # tol 以前只是预留口子没接线。walk_lead = 提前松键量：真机松开方向键后
+        # 角色还会惯性前冲几像素，每格实际位移比规划目标多一点点、逐步累积
+        # 就越走越偏。到达判定提前 walk_lead 触发，正好抵消这段过冲。
+        # 默认 0 = 完全保持原行为（离线/自测零回归）。
+        self.walk_lead = max(0.0, float(self.tol.get("walk_lead", 0.0)))
+        self.arrive_x = ARRIVE_X + self.walk_lead
         self._held = set()
         self._pulses = {}          # name -> 剩余按住秒数（Alt 点按用）
         self.plan = []
@@ -231,7 +237,7 @@ class Pilot:
             delta = tx - x
             planned = 1 if dx > 0 else -1 if dx < 0 else 0
             # 到达，或小幅越过（避免斜坡/惯性导致永远差一点）
-            done = (abs(delta) <= ARRIVE_X
+            done = (abs(delta) <= self.arrive_x
                     or (planned and delta * planned < 0 and abs(delta) < 45))
             want = set() if done else {RIGHT if delta > 0 else LEFT}
             return done, want

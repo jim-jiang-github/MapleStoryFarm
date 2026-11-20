@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """导航图：把 530 段 foothold + 15 条绳梯变成可 A* 搜索的有向图。
 
-节点 = 每段地面按 SAMPLE 采样出的落脚点 (x, y, foothold_id)。
+节点 = 每段地面按 step_len（默认 SAMPLE=40，可标定）采样出的落脚点 (x, y, foothold_id)。
 边   = 4 种动作，cost 含「动作代价」，A* 才会优先走平地而不是乱跳：
     walk  同一段/相邻(prev-next)段上的水平行走          双向
     jump  跳到更高(或齐平)的平台                        单向为主
@@ -89,8 +89,13 @@ def jump_feasible(dx, dy, up=JUMP_UP, dxmax=JUMP_DX, min_up=JUMP_MIN_UP):
 
 class NavGraph:
     def __init__(self, md, jump_up=None, jump_dx=None,
-                 jump_min_up=None, land_inset=None):
+                 jump_min_up=None, land_inset=None, step_len=None):
         self.md = md
+        # 一格标定长度（地面采样间距）。真机点一次「下一步」走一格，实际位移
+        # 常比标定值长一点点（松键惯性 + 定位平滑滞后）；step_len 可在单步页 /
+        # --step-len 改成真机实测值，让图节点密度、每步 dx、画面目的点间距一起
+        # 跟真机对齐。默认 SAMPLE=40 是离线标定值，保证离线自测零回归。
+        self.step_len = SAMPLE if step_len is None else max(5.0, float(step_len))
         # 一次跳跃能上升多少。默认 120 是**离线标定值**；真机实测固定峰值只有
         # ~78px（trial4: 脚底 1932→1854→1932），可用 NavGraph(md, jump_up=78)
         # 或 tools/nav_autorun.py --jump-up 78 校准，规划器就不会再连跳不上去的边。
@@ -224,7 +229,7 @@ class NavGraph:
         for s in md.footholds:
             fid = int(s["id"])
             x1, y1, x2, y2 = s["x1"], s["y1"], s["x2"], s["y2"]
-            n = max(1, int(math.ceil(math.hypot(x2 - x1, y2 - y1) / SAMPLE)))
+            n = max(1, int(math.ceil(math.hypot(x2 - x1, y2 - y1) / self.step_len)))
             L = math.hypot(x2 - x1, y2 - y1)
             ids = [self._add(x1 + (x2 - x1) * k / n, y1 + (y2 - y1) * k / n, fid)
                    for k in range(n + 1)]
@@ -325,6 +330,7 @@ class NavGraph:
             "edges": sum(len(e) for e in self.edges),
             "climb": len(self.climbs),
             "ropes": len(md.ropes) + len(md.ladders),
+            "step_len": self.step_len,
         }
 
     # ---- 目标 -----------------------------------------------------------

@@ -35,6 +35,8 @@
     python tools/nav_autorun.py --anchor-dy 96 --max-seconds 240
     python tools/nav_autorun.py --input soft --jump-up 78 --jump-dx 105
                                             # 真机校准：补定位偏差 + 按实测跳跃高度规划
+    python tools/nav_autorun.py --dry-run --step-len 44 --walk-lead 4
+                                            # 一格实测比 40 长 4px、松键过冲 4px
 
 键位（用户拍板）：方向键 上/下/左/右 = 人物上下左右，Alt = 跳；遇绳按上爬，
 够不到就跳起再按上。规划器只连 jump_feasible 判为可行的跳，不会去够跳不上的距离。
@@ -53,7 +55,8 @@ if str(ROOT) not in sys.path:
 
 from nav import (MapData, NavGraph, NavPipeline, Overlay,          # noqa: E402
                  SimWorld, AutoRunner, wincap)
-from nav.navgraph import JUMP_UP, JUMP_DX, JUMP_MIN_UP, LAND_INSET  # noqa: E402
+from nav.navgraph import (JUMP_UP, JUMP_DX, JUMP_MIN_UP, LAND_INSET,  # noqa: E402
+                          SAMPLE)
 
 MAP_ID = 102000000
 DEFAULT_ANCHOR_DY = 96.0        # NavPipeline 给人物中心，图节点是脚底，中心比脚底高约 96px
@@ -124,7 +127,8 @@ def run_once(args):
     st = nav.update(frame)
     md = nav.md
     graph = NavGraph(md, jump_up=args.jump_up, jump_dx=args.jump_dx,
-                     jump_min_up=args.jump_min_up, land_inset=args.land_inset)
+                     jump_min_up=args.jump_min_up, land_inset=args.land_inset,
+                     step_len=args.step_len)
     goal = tuple(args.goal) if args.goal else graph.top_goal()
 
     pw = st.get("player_world")            # 人物中心（小地图黄点/名牌）
@@ -191,7 +195,8 @@ def run_dry(args):
     """纯离线闭环：SimWorld 当假游戏，不发真键、不碰窗口。"""
     md = MapData(args.map)
     graph = NavGraph(md, jump_up=args.jump_up, jump_dx=args.jump_dx,
-                     jump_min_up=args.jump_min_up, land_inset=args.land_inset)
+                     jump_min_up=args.jump_min_up, land_inset=args.land_inset,
+                     step_len=args.step_len)
     goal = tuple(args.goal) if args.goal else graph.top_goal()
     world = SimWorld(md, start=tuple(args.start), noise=args.noise,
                      anchor_dy=args.anchor_dy)
@@ -210,7 +215,8 @@ def run_dry(args):
                         on_event=lambda k, d: events.append(k),
                         tick=DEFAULT_TICK,
                         max_seconds=0,                   # 离线用帧数兜底，不看墙钟
-                        anchor_dy=args.anchor_dy)
+                        anchor_dy=args.anchor_dy,
+                        walk_lead=args.walk_lead)
     res = runner.run(clock=clock, max_frames=args.frames)
     res["events"] = {k: events.count(k) for k in set(events)}
     res["final_feet"] = list(world.feet())
@@ -353,6 +359,8 @@ def _write_report(rec, res, args, graph, admin, desc):
         "jump_dx": getattr(args, "jump_dx", None),
         "jump_min_up": getattr(args, "jump_min_up", None),
         "land_inset": getattr(args, "land_inset", None),
+        "step_len": getattr(args, "step_len", None),
+        "walk_lead": getattr(args, "walk_lead", None),
     }
     if rec:
         try:
@@ -402,7 +410,8 @@ def run_live(args):
     # 3) 定位 + 规划
     nav = NavPipeline(args.map, quiet=True)
     graph = NavGraph(nav.md, jump_up=args.jump_up, jump_dx=args.jump_dx,
-                     jump_min_up=args.jump_min_up, land_inset=args.land_inset)
+                     jump_min_up=args.jump_min_up, land_inset=args.land_inset,
+                     step_len=args.step_len)
     goal = tuple(args.goal) if args.goal else graph.top_goal()
     print(f"[地图] {graph.stats} | 目标 {tuple(round(v,1) for v in goal)}", flush=True)
 
@@ -439,7 +448,8 @@ def run_live(args):
                         on_event=on_event,
                         tick=args.tick,
                         max_seconds=args.max_seconds,
-                        anchor_dy=args.anchor_dy)
+                        anchor_dy=args.anchor_dy,
+                        walk_lead=args.walk_lead)
     if rec:
         rec["runner"] = runner
     print("[开始] Ctrl-C 可随时停机（会松开所有键）", flush=True)
@@ -492,6 +502,13 @@ def main(argv=None):
                     help="跳/落落点离平台端点的最小内缩像素（默认 0 不启用）。"
                          "A* 爱挑端点当落点、容易没站稳掉下去；真机建议 20，"
                          "短平台会自动放宽到中点")
+    ap.add_argument("--step-len", type=float, default=SAMPLE,
+                    help="一格标定长度/地面采样间距（默认 40）。真机点一次「下一步」"
+                         "走一格实际比标定长一点点时，调成实测值，图节点密度、"
+                         "每步 dx、目的点间距会一起对齐；改了会重建导航图")
+    ap.add_argument("--walk-lead", type=float, default=0.0,
+                    help="提前松键量（默认 0）。真机松开方向键后角色还会惯性前冲"
+                         "几像素、每格都多走一点点，设成实测过冲量可提前松键抵消")
     ap.add_argument("--input", choices=("soft", "hid", "auto"), default="soft",
                     help="真机按键出口；默认 soft=SendInput(要管理员) hid=CH9329 auto=优先硬件")
     ap.add_argument("--port", default="", help="CH9329 串口，如 COM3（留空自动扫）")

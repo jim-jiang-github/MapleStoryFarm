@@ -91,6 +91,7 @@
     <span class="kv">权限 <b id="admin">—</b></span>
     <span class="kv">防抖 <b id="stab">—</b></span>
     <span class="kv">名字牌 <b id="name">—</b></span>
+    <span class="kv">一格 <b id="grid">—</b></span>
     <div class="right">
       <span class="kv">出口 <b id="sender">—</b></span>
       <span class="kv">步 <b id="stepno">—</b></span>
@@ -148,6 +149,14 @@
           推算的人物中心；蓝色称号牌容易认错人（组队时一堆蓝条），名字文字全画面唯一、
           像素级精确。顶部「名字牌」显示匹配置信度；若绿框端点和人物中心没对齐，
           调 <b>name_dx / name_dy</b> 两个偏移即可（改完立即生效）。
+          <b>step_len = 一格标定长度</b>（默认 40）：真机点一次「下一步」实际走的
+          距离比画面上标的一格长那么一点点，就把这个改成实测值，图节点密度、
+          每步 Δx 和黄圈目的点间距会一起对齐，<b>改完自动重建导航图并重新规划</b>。
+          <b>walk_lead = 提前松键量</b>（默认 0）：如果多出来的那一点点其实是
+          松开方向键后角色的惯性前冲，就填这个过冲量（比如实测每格多冲 4px 就填 4），
+          执行器会提前这么多松键抵消它，<b>下一步立即生效、不用重建图</b>。
+          顶部「一格」显示 <b>step_len / +walk_lead</b>；两个旋钮分别管
+          「规划认为一格多长」和「执行时提前多少松键」，按你看到的现象调对应的那个。
           <b>关掉页面 2.5 秒后会自动松键</b>。
           若自动前置被系统拒绝，按钮会提示，<b>手动点一下任务栏里的游戏窗口</b>再点「下一步」，或先点「窗口前置」。
           （CH9329 小板当前没应答，硬件 HID 选项保留但会提示找不到串口。）
@@ -191,6 +200,12 @@
           </label>
           <label>落点内缩 land_inset
             <input id="inset" type="number" step="1" value="20">
+          </label>
+          <label>一格标定长度 step_len
+            <input id="steplen" type="number" step="1" value="40">
+          </label>
+          <label>提前松键量 walk_lead
+            <input id="walklead" type="number" step="1" value="0">
           </label>
           <label>名字牌→人物 dx
             <input id="namedx" type="number" step="1" value="26">
@@ -319,6 +334,9 @@ function render(d) {
   $('name').title = nm.ok
     ? '名字牌模板精定位，耗时 ' + (nm.ms ?? '—') + ' ms；绿色框=名字牌，引线端点=推算的人物中心'
     : (nm.on ? '这一帧没匹配到名字牌，已回退蓝色称号牌/小地图' : '用蓝色称号牌定位');
+  $('grid').textContent = d.cfg
+    ? d.cfg.step_len + ' / +' + d.cfg.walk_lead : '—';
+  $('grid').title = '一格标定长度 / 提前松键量（过冲补偿）：真机走一格比标定长一点点就调这两个';
 
   if (!cfgLoaded) {
     $('anchor').value = d.cfg.anchor_dy;
@@ -326,6 +344,8 @@ function render(d) {
     $('jumpdx').value = d.cfg.jump_dx;
     $('minup').value = d.cfg.jump_min_up;
     $('inset').value = d.cfg.land_inset;
+    $('steplen').value = d.cfg.step_len;
+    $('walklead').value = d.cfg.walk_lead;
     $('namedx').value = d.cfg.name_dx;
     $('namedy').value = d.cfg.name_dy;
     $('input').value = d.cfg.input;
@@ -384,6 +404,8 @@ function cfgPayload() {
     jump_dx: num('jumpdx', 'jump_dx', 105),
     jump_min_up: num('minup', 'jump_min_up', 30),
     land_inset: num('inset', 'land_inset', 20),
+    step_len: num('steplen', 'step_len', 40),
+    walk_lead: num('walklead', 'walk_lead', 0),
     name_dx: num('namedx', 'name_dx', 26),
     name_dy: num('namedy', 'name_dy', -75),
     input: $('input').value,
@@ -410,7 +432,8 @@ $('btnInit').onclick = () => { lastStep = -1; post('/api/navdbg/init'); };
 $('input').onchange = () => applyCfg();
 $('stabon').onchange = () => applyCfg();
 $('nameon').onchange = () => applyCfg();
-['jumpup', 'jumpdx', 'anchor', 'minup', 'inset', 'namedx', 'namedy']
+['jumpup', 'jumpdx', 'anchor', 'minup', 'inset', 'steplen', 'walklead',
+ 'namedx', 'namedy']
   .forEach(id => { $(id).onchange = () => applyCfg(); });
 $('btnCfg').onclick = () => applyCfg();
 

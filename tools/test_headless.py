@@ -1252,6 +1252,15 @@ check("navdbg_admin.bat 以管理员起服务且是 CRLF/纯 ASCII",
       and all(all(c < 128 for c in b)
               and b.count(b"\n") == b.count(b"\r\n")
               for b in _bats.values()))
+_ndb = _bats["navdbg_admin.bat"]
+check("navdbg_admin.bat 透传参数 / 空参占位 / 依赖检查 / token 提示",
+      b'set "ARGS=%*"' in _ndb
+      and b'if not defined ARGS set "ARGS=--default"' in _ndb
+      and b"-ArgumentList $env:ARGS" in _ndb
+      and b'if "%EXTRA%"=="--default" set "EXTRA="' in _ndb
+      and b"import numpy,cv2,win32gui,fastapi,uvicorn,mss" in _ndb
+      and b"?k=token" in _ndb
+      and b"webui\\server.py\" %EXTRA%" in _ndb)
 _orig_admin = _nd.wincap.is_admin
 _nd.wincap.is_admin = lambda: False        # 与测试进程自身权限解耦
 try:
@@ -1418,6 +1427,53 @@ check("画面画名字牌框、MIN UP 线、落点内缩标注",
 check("真机脚本与 go_top.bat 已接 --jump-min-up / --land-inset",
       "--jump-min-up" in (ROOT / "tools" / "nav_autorun.py").read_text(encoding="utf-8")
       and "--land-inset 20" in (ROOT / "go_top.bat").read_text(encoding="utf-8"))
+
+# ---- 一格标定长度 / 提前松键量（真机「前进一格比标定长一点点」）--------
+from nav.navgraph import SAMPLE                                  # noqa: E402
+from nav.pilot import Pilot, ARRIVE_X                             # noqa: E402
+_ng = (ROOT / "nav" / "navgraph.py").read_text(encoding="utf-8")
+_na = (ROOT / "tools" / "nav_autorun.py").read_text(encoding="utf-8")
+_gb = (ROOT / "go_top.bat").read_text(encoding="utf-8")
+
+check("离线默认值零回归：SAMPLE=40 / walk_lead 默认 0",
+      SAMPLE == 40.0
+      and '"step_len": SAMPLE' in _nd
+      and '"walk_lead": 0.0' in _nd)
+check("规划器改用 self.step_len 采样（不再是写死的 SAMPLE）",
+      "/ self.step_len" in _ng and NavGraph(_md).step_len == 40.0)
+_g44 = NavGraph(_md, step_len=44.0)
+check("调大格长 → 节点变少、stats 暴露格长、仍可达顶端",
+      _g44.stats["step_len"] == 44.0
+      and _g44.stats["nodes"] < NavGraph(_md).stats["nodes"]
+      and _g44.path((2264.0, 1839.0), _g44.top_goal())[0] is not None)
+check("Pilot 接线 tol.walk_lead 到到达容差（默认零回归）",
+      Pilot(lambda n, d: None).arrive_x == ARRIVE_X
+      and abs(Pilot(lambda n, d: None, tol={"walk_lead": 4.0}).arrive_x
+              - (ARRIVE_X + 4.0)) < 1e-6)
+_d2 = navdebug.NavDebugger()
+check("单步调试器默认 cfg 带两个新参数",
+      _d2.cfg["step_len"] == 40.0 and _d2.cfg["walk_lead"] == 0.0)
+check("单步页 cfg / 构图 / config / Pilot / 状态条五处都带新参数",
+      'step_len=self.cfg["step_len"]' in _nd
+      and 'tol={"walk_lead": self.cfg["walk_lead"]}' in _nd
+      and 'step_len=dbg.cfg["step_len"]' in _nd
+      and '"step_len"' in _nd.split("async def config")[-1]
+      and '"walk_lead"' in _nd.split("async def config")[-1]
+      and "LEN:" in _nd and "LEAD:" in _nd)
+check("改格长会重建导航图并重规划（改提前量只在下一步生效）",
+      'keys = ("jump_up", "jump_dx", "jump_min_up", "land_inset", "step_len")' in _nd
+      and "dbg.replan()" in _nd.split("async def config")[-1])
+check("页面有 step_len / walk_lead 输入框、顶部「一格」显示、说明文字",
+      all(x.encode() in _dh2 for x in
+          ('id="steplen"', 'id="walklead"', 'id="grid"',
+           "step_len: num('steplen'", "walk_lead: num('walklead'",
+           "一格标定长度", "提前松键量")))
+check("真机脚本接 --step-len / --walk-lead（构图+AutoRunner+report）",
+      all(x in _na for x in
+          ("--step-len", "--walk-lead", "step_len=args.step_len",
+           "walk_lead=args.walk_lead", '"step_len": getattr')))
+check("go_top.bat 带上两个默认值",
+      "--step-len 40" in _gb and "--walk-lead 0" in _gb)
 
 print(f"\n{'=' * 46}\n无头自测：{ok} ok / {fail} fail"
       + ("" if fail == 0 else f"  ← 有 {fail} 项没过！"))

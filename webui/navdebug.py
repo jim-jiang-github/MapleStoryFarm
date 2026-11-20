@@ -40,7 +40,8 @@ if str(ROOT) not in sys.path:
 
 from nav import (NavPipeline, NavGraph, Overlay, Pilot, wincap,    # noqa: E402
                  NAME_DX, NAME_DY)
-from nav.navgraph import jump_dx_limit, JUMP_MIN_UP, LAND_INSET    # noqa: E402
+from nav.navgraph import (jump_dx_limit, JUMP_MIN_UP, LAND_INSET,   # noqa: E402
+                          SAMPLE)
 from nav.stabilizer import ViewStabilizer, StableLocator           # noqa: E402
 
 MAP_ID = 102000000
@@ -76,9 +77,13 @@ class NavDebugger:
         # jump_min_up：跳跃有最小腾空高度，rise 太小的一格矮台阶跳不上去。
         # land_inset：落点要离平台端点有内缩，不然容易没站稳就掉下去。
         # name_*：用玩家自己的名字牌模板做人物精定位，偏移可在页面校准。
+        # step_len：规划器「一格」标定长度（默认 SAMPLE=40）。真机走一格实测
+        # 比这个长一点点时，把它调大，图节点/每步 dx/画面目的点间距一起对齐。
+        # walk_lead：执行器提前松键量，抵消松键惯性导致的每格过冲（默认 0）。
         self.cfg = {"anchor_dy": 96.0, "jump_up": 78.0, "jump_dx": 105.0,
                     "jump_min_up": JUMP_MIN_UP if JUMP_MIN_UP > 0 else 30.0,
                     "land_inset": LAND_INSET if LAND_INSET > 0 else 20.0,
+                    "step_len": SAMPLE, "walk_lead": 0.0,
                     "name_dx": NAME_DX, "name_dy": NAME_DY, "name_on": True,
                     "input": "none", "port": "", "stab_on": True}
         self.stab = None
@@ -121,7 +126,8 @@ class NavDebugger:
                                       jump_up=self.cfg["jump_up"],
                                       jump_dx=self.cfg["jump_dx"],
                                       jump_min_up=self.cfg["jump_min_up"],
-                                      land_inset=self.cfg["land_inset"])
+                                      land_inset=self.cfg["land_inset"],
+                                      step_len=self.cfg["step_len"])
                 # 地形/路径/人物统一走「平滑后的相机」投影，单帧识别跳变不再
                 # 让整张标注跟着抖。稳定器只做显示/测量层滤波，不动 A*/Pilot。
                 self.stab = ViewStabilizer()
@@ -307,7 +313,9 @@ class NavDebugger:
                 self._log(self.err)
                 return False, self.err
             st = self.steps[self.step_i]
-            self.pilot = Pilot(self.sender)
+            # walk_lead 是执行层参数：下一步即时生效，不用重建导航图
+            self.pilot = Pilot(self.sender,
+                               tol={"walk_lead": self.cfg["walk_lead"]})
             self.pilot.set_plan([st])
             self.pilot.begin(feet)
             self.mode = "running"
@@ -630,6 +638,7 @@ class NavDebugger:
                f"  STAB:{stab}  REJ:{self.info.get('stab_rej', 0)}"
                f"  JMP:{self.cfg['jump_up']:.0f}/{self.cfg['jump_dx']:.0f}"
                f"+{self.cfg['jump_min_up']:.0f}  INS:{self.cfg['land_inset']:.0f}"
+               f"  LEN:{self.cfg['step_len']:.0f} LEAD:{self.cfg['walk_lead']:.0f}"
                f"  NAME:{self.info.get('name_conf') or '-'}"
                f"  FRAME:{self.frame_no}")
         cv2.putText(out, bar, (8, 18), cv2.FONT_HERSHEY_SIMPLEX,
@@ -728,10 +737,11 @@ async def config(request: Request):
     dbg.touch()
     d = await _body(request)
     with dbg.lock:
-        keys = ("jump_up", "jump_dx", "jump_min_up", "land_inset")
+        # step_len 改了要重建图（节点密度变了）；walk_lead 是执行层，下一步即生效
+        keys = ("jump_up", "jump_dx", "jump_min_up", "land_inset", "step_len")
         old = {k: dbg.cfg[k] for k in keys}
         floats = ("anchor_dy", "jump_up", "jump_dx", "jump_min_up",
-                  "land_inset", "name_dx", "name_dy")
+                  "land_inset", "step_len", "walk_lead", "name_dx", "name_dy")
         for k in floats + ("input", "port", "stab_on", "name_on"):
             if k in d:
                 if k in floats:
@@ -751,6 +761,10 @@ async def config(request: Request):
             dbg.cfg[k] = min(400.0, max(10.0, dbg.cfg[k]))
         for k in ("jump_min_up", "land_inset"):
             dbg.cfg[k] = min(200.0, max(0.0, dbg.cfg[k]))
+        # 格长太大会让绳梯吸附/落点内缩找不到节点、太小会炸出几万节点；
+        # 提前量不允许为负（负的等于延后松键，只会更过冲）。
+        dbg.cfg["step_len"] = min(200.0, max(10.0, dbg.cfg["step_len"]))
+        dbg.cfg["walk_lead"] = min(60.0, max(0.0, dbg.cfg["walk_lead"]))
         # 名字牌偏移/开关实时生效，不必重建定位器
         if dbg.nav is not None:
             dbg.nav.use_nameplate = bool(dbg.cfg["name_on"])
@@ -761,15 +775,18 @@ async def config(request: Request):
                                  jump_up=dbg.cfg["jump_up"],
                                  jump_dx=dbg.cfg["jump_dx"],
                                  jump_min_up=dbg.cfg["jump_min_up"],
-                                 land_inset=dbg.cfg["land_inset"])
-            dbg._log(f"跳跃/落点约束改为 up={dbg.cfg['jump_up']} "
+                                 land_inset=dbg.cfg["land_inset"],
+                                 step_len=dbg.cfg["step_len"])
+            dbg._log(f"跳跃/落点/格长改为 up={dbg.cfg['jump_up']} "
                      f"dx={dbg.cfg['jump_dx']} min_up={dbg.cfg['jump_min_up']} "
-                     f"inset={dbg.cfg['land_inset']}，重建导航图")
+                     f"inset={dbg.cfg['land_inset']} "
+                     f"len={dbg.cfg['step_len']}，重建导航图")
             dbg.replan()   # 立刻重规划：旧路径是按旧约束连的边，留着会骗人
         dbg._log(f"参数已应用：出口={dbg.cfg['input']} "
                  f"anchor={dbg.cfg['anchor_dy']} up={dbg.cfg['jump_up']} "
                  f"dx={dbg.cfg['jump_dx']} minup={dbg.cfg['jump_min_up']} "
-                 f"inset={dbg.cfg['land_inset']} "
+                 f"inset={dbg.cfg['land_inset']} len={dbg.cfg['step_len']} "
+                 f"lead={dbg.cfg['walk_lead']} "
                  f"名字牌={'开' if dbg.cfg['name_on'] else '关'} "
                  f"防抖={'开' if dbg.cfg.get('stab_on', True) else '关'}")
     return JSONResponse({"ok": True, "cfg": dict(dbg.cfg)})

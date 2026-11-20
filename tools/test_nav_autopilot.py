@@ -514,6 +514,69 @@ except Exception as e:                                       # noqa: BLE001
     import traceback
     check("N9 录制链路不抛异常", False, traceback.format_exc(limit=2))
 
+# ---------------------------------------------------------------- [N10] 一格标定
+print("[N10] 前进一格标定长度 / 提前松键量（真机实测比标定长一点点）")
+import math as _math                                            # noqa: E402
+from nav.navgraph import SAMPLE                                  # noqa: E402
+from nav.pilot import Pilot, ARRIVE_X                             # noqa: E402
+
+check("离线默认 step_len = SAMPLE = 40（零回归）",
+      NavGraph(md).step_len == SAMPLE == 40.0)
+_g40 = NavGraph(md, step_len=40.0)
+_g44 = NavGraph(md, step_len=44.0)
+check("stats 暴露当前格长", _g44.stats["step_len"] == 44.0)
+
+
+def _seg_gap(g):
+    """所有地面段相邻采样点间距的最大值。
+
+    短段 ceil(L/40) 与 ceil(L/44) 常常相同（比如 L=95 都是 3 段），只有长段
+    才体现得出格长变化，所以取全局最大值而不是「第一条 >=3 点的段」。
+    """
+    out = []
+    for ids in g.by_fid.values():
+        if len(ids) >= 2:
+            a, b = g.nodes[ids[0]], g.nodes[ids[1]]
+            out.append(_math.hypot(b[0] - a[0], b[1] - a[1]))
+    return max(out) if out else 0.0
+
+
+check("格长调大 → 采样节点变少、最长每格间距同步变长",
+      _g44.stats["nodes"] < _g40.stats["nodes"]
+      and _seg_gap(_g44) > _seg_gap(_g40),
+      (_g40.stats["nodes"], _g44.stats["nodes"],
+       round(_seg_gap(_g40), 1), round(_seg_gap(_g44), 1)))
+check("格长 44 仍能从右下角规划到顶端（没把图规划死）",
+      _g44.path((2264.0, 1839.0), _g44.top_goal())[0] is not None)
+
+_wstep = {"action": "walk", "from": [0.0, 0.0], "to": [100.0, 0.0],
+          "dx": 100.0, "dy": 0.0, "dir": 1}
+
+
+def _walk_at(lead, x):
+    rec = []
+    p = Pilot(lambda n, d: rec.append((n, bool(d))),
+              tol={"walk_lead": lead})
+    p.set_plan([_wstep])
+    p.begin((0.0, 0.0))
+    return p, p.tick((x, 0.0), 0.05)["state"]
+
+
+_p0, _d0 = _walk_at(0.0, 70.0)
+_p1, _d1 = _walk_at(20.0, 70.0)
+check("Pilot 默认 arrive_x 就是 ARRIVE_X（零回归）",
+      _p0.arrive_x == ARRIVE_X == 14.0)
+check("walk_lead 叠加到到达容差（提前松键抵消过冲）",
+      abs(_p1.arrive_x - (ARRIVE_X + 20.0)) < 1e-6)
+check("同一位置：默认还在按方向键，调了提前量已判到位",
+      _d0 == "running" and _d1 in ("step_done", "plan_done"), (_d0, _d1))
+check("walk_lead 不允许为负（负值只会更过冲）",
+      Pilot(lambda n, d: None, tol={"walk_lead": -9}).walk_lead == 0.0)
+_r10 = drv.AutoRunner(_g40, observe=lambda: None,
+                       send=lambda n, d: None, walk_lead=4.0)
+check("AutoRunner 把 walk_lead 透传进 Pilot",
+      abs(_r10.pilot.arrive_x - (ARRIVE_X + 4.0)) < 1e-6)
+
 # ---------------------------------------------------------------- 汇总
 print(f"\n{'=' * 52}\n自动寻路自测：{ok} ok / {fail} fail"
       + ("" if fail == 0 else f"  ← 有 {fail} 项没过！"))

@@ -8,8 +8,12 @@ rem  The single-step debugger /navdbg needs this to actually move the
 rem  character when "software injection" is selected.
 rem
 rem  Double-click this file and answer "Yes" on the UAC prompt.
-rem  Then open http://127.0.0.1:8765/navdbg (or refresh the panel).
-rem  Close this window to stop the service.
+rem  Then open the URL printed in the NEW window (it has ?k=token),
+rem  go to /navdbg and press Ctrl+F5 to force-refresh.
+rem  Extra args are forwarded to webui/server.py, e.g.
+rem     navdbg_admin.bat --open        auto-open the browser
+rem  To use another port: set PREVIEW_PORT=8766 before starting.
+rem  Close the new window to stop the service.
 rem ============================================================
 setlocal
 cd /d "%~dp0"
@@ -19,7 +23,9 @@ if not errorlevel 1 goto :elevated
 echo [!] Requesting administrator privileges (UAC)...
 echo     Please click "Yes" on the UAC prompt.
 set "SELF=%~f0"
-powershell -NoProfile -ExecutionPolicy Bypass -Command "try { Start-Process -FilePath $env:SELF -WorkingDirectory (Split-Path -Parent $env:SELF) -Verb RunAs } catch { exit 1 }"
+set "ARGS=%*"
+if not defined ARGS set "ARGS=--default"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "try { Start-Process -FilePath $env:SELF -WorkingDirectory (Split-Path -Parent $env:SELF) -Verb RunAs -ArgumentList $env:ARGS } catch { exit 1 }"
 if errorlevel 1 (
     echo [!] Elevation failed or cancelled.
     pause
@@ -28,15 +34,35 @@ if errorlevel 1 (
 exit /b 0
 
 :elevated
-set "PY=C:\Python312\python.exe"
-if not exist "%PY%" set "PY=python"
+set "EXTRA=%*"
+if "%EXTRA%"=="--default" set "EXTRA="
+
+set "PICKED="
+for %%C in ("C:\Python312\python.exe" "python") do (
+    if not defined PICKED (
+        %%~C -c "import numpy,cv2,win32gui,fastapi,uvicorn,mss" >nul 2>nul
+        if not errorlevel 1 set "PICKED=%%~C"
+    )
+)
+if not defined PICKED (
+    echo [ERROR] No Python with numpy / opencv-python / pywin32 /
+    echo         fastapi / uvicorn / mss found. Install the deps first.
+    pause
+    exit /b 1
+)
+
 echo.
 echo   Admin   : YES (SendInput software injection available)
-echo   Python  : %PY%
+echo   Python  : %PICKED%
 echo   Service : http://127.0.0.1:8765/navdbg
+echo   URL     : use the address printed in this window (has ?k=token).
+echo             If 8765 is busy the port auto-shifts (8766+).
+echo   Input   : page starts READ-ONLY - pick "software injection" to move.
+echo   Args    : %EXTRA%
+echo   Tip     : Ctrl+F5 in the browser after restarting the service.
 echo   Close this window to stop the service.
 echo.
-"%PY%" "webui\server.py"
+"%PICKED%" "webui\server.py" %EXTRA%
 echo.
 echo   Service stopped. (exit code %errorlevel%)
 pause
