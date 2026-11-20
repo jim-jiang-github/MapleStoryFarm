@@ -32,6 +32,18 @@ LOST_FRAMES = 25          # 连续多少帧定位丢失就松键等待
 MAX_REPLAN = 120          # 最多重规划次数（滚动时域每跳一次都会重规划，要留够）
 DEFAULT_TICK = 0.033      # ~30Hz
 REPLAN_ACTS = ("jump", "climb", "drop")   # 这些动作落点由物理决定，完成后从实际位置重规划
+# 连续失焦这么久就停机：真机上用户切走窗口后，安全闸门已经松键，再空转到
+# max_seconds 只会让报告伪装成 "timeout"（看起来像时间不够，其实是没人管了）。
+# 主动报 focus_lost，跑的人一眼知道要重跑、且要把游戏窗口留在前台。
+FOCUS_LOST_LIMIT = 150    # ~5s @30Hz
+# 原地打转保护：真机上若规划器认为能跳上去、实际一跳就掉回底层，会陷入
+# 「跳→stuck→重规划→再跳」的死循环（实测 90s 内 43 次重规划零进展）。
+# 连续这么多次重规划都没有刷新最高点就停机，别把时间空耗在同一级台阶。
+NO_PROGRESS_REPLANS = 8
+NO_PROGRESS_MIN_PX = 10.0
+# 只看 x 是否推进：真机「跳不上去→掉回底层」时 y 会在两级台阶间上下弹
+# 70~80px，用欧氏距离会误判成"有进展"；但 x 始终不变，才是原地打转的铁证。
+NO_PROGRESS_DX = 45.0
 
 
 class AutoRunner:
@@ -60,7 +72,11 @@ class AutoRunner:
         self.history = []
         self.min_y = None
         self._lost = 0
+        self._focus_lost = 0
         self._steps_since_replan = 0
+        self._best_at_replan = None       # 上次重规划时的 min_y
+        self._last_replan_pos = None      # 上次重规划时的位置
+        self._stale_replans = 0           # 连续"原地打转"的重规划次数
 
     @staticmethod
     def _split_observe(got):
@@ -108,11 +124,14 @@ class AutoRunner:
         if pw is not None:
             self.min_y = pw[1] if self.min_y is None else min(self.min_y, pw[1])
 
-        # 1) 失焦：立刻松键，不发任何按键
+        # 1) 失焦：立刻松键，不发任何按键；连续太久就停机（不空转到超时）
         if not self.fg():
             self.pilot.release_all()
             self._lost = 0
-            return {"state": "no_focus", "pos": pw}
+            self._focus_lost += 1
+            return {"state": "no_focus", "pos": pw,
+                    "focus_lost": self._focus_lost}
+        self._focus_lost = 0
 
         # 2) 定位丢失：松键等待
         if pw is None:
@@ -163,6 +182,28 @@ class AutoRunner:
             if self.replans >= MAX_REPLAN:
                 self.pilot.release_all()
                 return {"state": "gave_up", "pos": list(pw), "replans": self.replans}
+            # 原地打转检测：必须「位置几乎没动」**且**「最高点没刷新」。
+            # 只看 min_y 会误杀正常推进——min_y 是历史最低点，角色爬高后
+            # 在同一高度附近小幅上下都不会刷新它。
+            improved = (self._best_at_replan is None
+                        or (self.min_y is not None
+                            and self._best_at_replan - self.min_y
+                            >= NO_PROGRESS_MIN_PX))
+            moved = (self._last_replan_pos is None
+                     or abs(pw[0] - self._last_replan_pos[0]) >= NO_PROGRESS_DX)
+            if improved or moved:
+                self._stale_replans = 0
+            else:
+                self._stale_replans += 1
+            if improved:
+                self._best_at_replan = self.min_y
+            self._last_replan_pos = (float(pw[0]), float(pw[1]))
+            if self._stale_replans >= NO_PROGRESS_REPLANS:
+                self.pilot.release_all()
+                return {"state": "no_progress", "pos": list(pw),
+                        "replans": self.replans,
+                        "min_y": self.min_y,
+                        "stale_replans": self._stale_replans}
             steps, info = self._plan_from(pw)
             if not steps:
                 self.pilot.release_all()
@@ -198,7 +239,13 @@ class AutoRunner:
                 prev = now
                 st = self.step_once(dt=dt)
             last = st
-            if st["state"] in ("reached", "gave_up", "unreachable"):
+            if st["state"] in ("reached", "gave_up", "unreachable",
+                               "no_progress"):
+                break
+            if st.get("focus_lost", 0) >= FOCUS_LOST_LIMIT:
+                self.pilot.release_all()
+                last = {"state": "focus_lost", "pos": st.get("pos"),
+                        "focus_lost_frames": st["focus_lost"]}
                 break
             if self.max_seconds and (time.perf_counter() - t0) > self.max_seconds:
                 self.pilot.release_all()

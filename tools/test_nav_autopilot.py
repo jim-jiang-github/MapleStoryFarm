@@ -14,6 +14,8 @@
   [N5] 7 组闭环鲁棒性：中心偏移/噪声/不同起点都要 reached（爬到顶端带）
   [N6] 真机入口冒烟：--dry-run / --once --shot 子进程 + wincap 导入安全
   [N7] observe 返回值拆分（消除裸坐标 tuple 歧义）
+  [N8] 小地图 HUD 自适应（窗口高度/UI 换肤使面板漂移）
+  [N9] 过程录制：track.jsonl / 叠图 / report.json（合成帧，不碰真机）
 """
 from __future__ import annotations
 
@@ -183,6 +185,101 @@ check("离顶端还远不算 reached",
 check("x 偏太远不算 reached",
       not r._reached([goal[0] + 400, goal[1]]))
 
+# 连续失焦停机（真机试跑暴露：原来松键后空转到 timeout，报告伪装成"时间不够"）
+rec_f = Rec()
+r_f = AutoRunner(g, observe=lambda: [2264.0, 1839.0], send=rec_f,
+                 fg=lambda: False, focus=lambda: True, max_seconds=0)
+res_f = r_f.run(max_frames=drv.FOCUS_LOST_LIMIT + 5)
+check("连续失焦主动停机 state=focus_lost",
+      res_f["state"] == "focus_lost", res_f["state"])
+check("focus_lost 记录失焦帧数",
+      res_f.get("focus_lost_frames", 0) >= drv.FOCUS_LOST_LIMIT,
+      res_f.get("focus_lost_frames"))
+check("focus_lost 停机时无键残留", not r_f.pilot._held, r_f.pilot._held)
+
+# 原地打转停机（真机 90s 试跑：跳不上去→掉回底层→43 次重规划零进展）
+rec_np = Rec()
+pos = [2200.0, 1900.0]
+r_np = AutoRunner(g, observe=lambda: list(pos), send=rec_np,
+                  fg=lambda: True, focus=lambda: True, max_seconds=0)
+rr = r_np.run(max_frames=drv.NO_PROGRESS_REPLANS * 40 + 60)
+check("连续无进展重规划主动停机 state=no_progress",
+      rr["state"] == "no_progress", rr["state"])
+check("no_progress 记录重规划次数", rr.get("replans", 0) > 0, rr.get("replans"))
+# 反向验证：位置持续变化时不该误判原地打转
+mv = [2200.0]
+def moving():
+    mv[0] += 3.0
+    return [mv[0], 1900.0]
+r_mv = AutoRunner(g, observe=moving, send=Rec(),
+                  fg=lambda: True, focus=lambda: True, max_seconds=0)
+rr_mv = r_mv.run(max_frames=drv.NO_PROGRESS_REPLANS * 40 + 60)
+check("位置持续推进不误判 no_progress", rr_mv["state"] != "no_progress",
+      rr_mv["state"])
+
+# ---------------------------------------------------------------- [N4b]
+print("[N4b] 爬绳对齐锁存 / 抓绳补跳（真机 45s 试跑暴露）")
+# 真机现象：小地图黄点定位有 ±16~32px 噪声，x 反复穿越 ROPE_ALIGN_X=16，
+# 每次都松开 up 去按左右 -> 角色脱绳下滑，8 秒里 step 卡住、y 上下震荡。
+climb_step = {
+    "action": "climb", "from": [2185.0, 1922.0], "to": [2183.0, 1727.0],
+    "dx": 0.0, "dy": -195.0, "dir": 0, "rope_x": 2185.0,
+    "rope": [1727.0, 1922.0], "climb_dir": "up",
+    "need_jump": False, "height": 195.0,
+}
+rec_c = Rec()
+pc = Pilot(rec_c)
+pc.set_plan([climb_step])
+pc.total_t = 0.0
+pc.tick((2185.0, 1900.0), DT)              # 第一帧：对齐成功并锁存
+held_ever = set(pc._held)
+y_c = 1894.0
+for k in range(30):
+    x_c = 2185.0 + (25.0 if k % 2 else -25.0)   # 抖动远超 16px 门限
+    st_c = pc.tick((x_c, y_c), DT)
+    y_c -= 6.0                                  # 稳定上升，排除 stuck 干扰
+    held_ever |= set(pc._held)
+    if st_c["state"] in ("step_done", "stuck"):
+        break
+check("x 噪声抖动时不再退回左右键",
+      "left" not in held_ever and "right" not in held_ever, held_ever)
+check("锁存后持续按住 up", "up" in held_ever, held_ever)
+
+# 够不到绳（按住上却没净上升）-> 运行时补跳，不依赖规划器 need_jump
+rec_j = Rec()
+pj = Pilot(rec_j)
+pj.set_plan([climb_step])
+pj._begin_step((2185.0, 1900.0))
+pj._rope_aligned, pj._rope_y0, pj._rope_best_y = True, 1900.0, 1900.0
+pj.t, pj.total_t = 2.0, 2.0                 # 超过 ROPE_STALL_SEC
+rec_j.ev.clear()
+done_j, want_j = pj._control(climb_step, "climb", 2185.0, 1900.0, DT)
+pj._apply(want_j)
+check("够不到绳时跳起来再按上（补跳）",
+      any(n == "jump" and d for n, d in rec_j.ev), rec_j.ev)
+check("补跳时仍保持按上", "up" in pj._held, pj._held)
+
+# 爬到绳顶站上平台：脚底比 rope 端点低几十像素，硬等端点是死循环
+rec_s = Rec()
+ps = Pilot(rec_s)
+ps.set_plan([climb_step])
+ps.total_t = 0.0
+ps.tick((2185.0, 1900.0), DT)              # 对齐锁存
+settled = None
+y_s = 1900.0
+for k in range(40):
+    y_s -= 12.0 if k < 12 else 0.0         # 爬 144px 后停住（未到端点 1727）
+    ps.total_t += DT
+    st_s = ps.tick((2185.0, y_s), DT)
+    # 计划只有一步，climb 完成后会直接进 plan_done
+    if st_s["state"] in ("step_done", "plan_done"):
+        settled = st_s
+        break
+check("爬到绳顶站稳即完成（不硬等 rope 端点）", settled is not None,
+      f"y={y_s} state={ps.status.get('state')}")
+check("站稳完成前确实持续按着上",
+      any(n == "up" and d for n, d in rec_s.ev), rec_s.ev)
+
 # ---------------------------------------------------------------- [N5]
 print("[N5] 7 组闭环鲁棒性（每组都要爬到顶端带）")
 CASES = [
@@ -303,6 +400,68 @@ for _ in range(10):
     mini.locate(fake)
 dt_ms = (__import__("time").perf_counter() - t0) * 1000 / 10
 check("命中后缓存生效，稳态 < 5ms/帧", dt_ms < 5.0, f"{dt_ms:.2f}ms")
+
+# ---------------------------------------------------------------- [N9]
+print("[N9] 过程录制（合成帧，不碰真机/不发键）")
+try:
+    import argparse
+    import numpy as np
+    from tools import nav_autorun as na
+
+    with tempfile.TemporaryDirectory(prefix="maple-nav-rec-") as td:
+        a = argparse.Namespace(no_record=False, record_dir=td, record_every=3,
+                               input="hid")
+        rec = na._make_recorder(a, None, None, (2109.0, -536.0))
+        check("录制器建好且合成帧模式不做地形叠加",
+              rec is not None and rec["ov"] is None)
+
+        class _Pilot:
+            _held = {"right", "up"}
+            def progress(self):
+                return {"i": 2, "n": 48, "action": "climb", "state": "running"}
+        class _Runner:
+            def __init__(self):
+                self.pilot = _Pilot(); self.min_y = 1700.0
+                self.replans = 3; self.start = (2265.0, 1935.0)
+        rec["runner"] = _Runner()
+        frame = np.full((768, 1366, 3), 40, np.uint8)
+        st = {"player_source": "plate", "mode": "seed", "mini": {"ok": True}}
+        for n in range(1, 10):
+            na._record(rec, frame, (2265.0 + n * 2, 1839.0 - n * 10),
+                       st, n, True, 96.0)
+        # 定位丢失 + 失焦各一帧
+        na._record(rec, frame, None,
+                   {"player_source": None, "mode": "relocate", "mini": {"ok": False}},
+                   10, False, 96.0)
+
+        res0 = {"state": "timeout", "start": (2265.0, 1935.0),
+                "min_y": 1700.0, "frames": 10, "replans": 3,
+                "elapsed": 0.3, "goal": [2109.0, -536.0],
+                "pos": [2283.0, 1749.0]}
+        res = na._write_report(rec, res0, a, None, False, "硬件HID COM5")
+        td = Path(td)
+        track = (td / "track.jsonl").read_text(encoding="utf-8").strip().splitlines()
+        report = json.loads((td / "report.json").read_text(encoding="utf-8"))
+        jpgs = sorted(td.glob("*.jpg"))
+        check("逐帧轨迹 track.jsonl 行数正确", len(track) == 10, len(track))
+        check("每 3 帧存一张叠图", len(jpgs) == 3, len(jpgs))
+        check("叠图非空", all(p.stat().st_size > 1000 for p in jpgs))
+        check("report.json 写出爬升高度", report.get("climbed_px") == 235.0,
+              report.get("climbed_px"))
+        check("report.json 记录目标/起点/最低 y",
+              report.get("goal_y") == -536.0 and report.get("start_y") == 1935.0
+              and report.get("min_y") == 1700.0)
+        check("report.json 记录动作分布与失焦/丢定位帧数",
+              report.get("actions", {}).get("climb") == 10
+              and report.get("lost_frames") == 1
+              and report.get("no_focus_frames") == 1, report.get("actions"))
+        check("reached_top 只在 state=reached 时为真", res.get("reached_top") is False)
+        check("轨迹每行都是合法 JSON", all(json.loads(x).get("frame") for x in track))
+        check("--no-record 不建录制器", na._make_recorder(
+            argparse.Namespace(no_record=True), None, None, (0, 0)) is None)
+except Exception as e:                                       # noqa: BLE001
+    import traceback
+    check("N9 录制链路不抛异常", False, traceback.format_exc(limit=2))
 
 # ---------------------------------------------------------------- 汇总
 print(f"\n{'=' * 52}\n自动寻路自测：{ok} ok / {fail} fail"

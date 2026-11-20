@@ -18,12 +18,19 @@
   - 定位连续丢失 / 到达 / 超时 / 卡死耗尽 -> 松键停机。
   - 退出或 Ctrl-C 一定补一帧 HID 全零帧，避免方向键卡在按下状态让角色一直跑。
 
+真机模式默认**录制过程**（"自己试试看"要能看到结果，不只是最后一句 reached）：
+  - 每 N 帧存一张叠图：地形/绳梯 + 已走过的轨迹折线 + 当前脚底 + 状态文字；
+  - 逐帧写 track.jsonl（时间/坐标/动作/按键/重规划/前台/定位来源）；
+  - 每秒打印一行进度（y 与累计爬升高度），跑完写 report.json 汇总。
+  录制挂在 observe() 上——AutoRunner 每帧必调它，既拿得到原始帧也拿得到坐标，
+  不用改 driver.py 的循环、不侵入控制逻辑。--no-record 可关。
+
 用法示例：
     python tools/nav_autorun.py --once                      # 上线前校准
     python tools/nav_autorun.py --once --overlay-out .image/nav/autorun_once.png
     python tools/nav_autorun.py --dry-run                   # 离线自测
     python tools/nav_autorun.py --input soft                # 真机(管理员, 软件注入)
-    python tools/nav_autorun.py --input hid --port COM3     # 真机(硬件小板)
+    python tools/nav_autorun.py --input hid --port COM5     # 真机(硬件小板, 不需管理员)
     python tools/nav_autorun.py --anchor-dy 96 --max-seconds 240
 
 键位（用户拍板）：方向键 上/下/左/右 = 人物上下左右，Alt = 跳；遇绳按上爬，
@@ -71,8 +78,12 @@ def make_sender(kind, port):
     if kind == "auto":
         import bot
         s = bot.Sender("auto", port)
-        # 回落软件注入时同样需要管理员；这里按最严格情况提示
-        return s, s.release_all, "auto（优先硬件，回落到软件注入）", True
+        # 构造时若真连上了 CH9329，就是硬件键盘事件，不需要管理员；
+        # 只有回落到软件注入才受 UIPI 限制。别一刀切按"最严格"误拦。
+        got_hid = getattr(s, "hid", None) is not None
+        if got_hid:
+            return s, s.release_all, f"auto → 硬件 HID {s.hid.port}", False
+        return s, s.release_all, "auto → 软件注入回落（要管理员）", True
     raise ValueError(f"未知 --input: {kind}")
 
 
@@ -205,19 +216,157 @@ def run_dry(args):
     return res
 
 
+# ---------------------------------------------------------------- 过程录制
+def _make_recorder(args, nav, graph, goal):
+    """建一个录制器（或 None）。--no-record 时完全不碰磁盘。"""
+    if args.no_record:
+        return None
+    from collections import Counter
+    d = Path(args.record_dir) if args.record_dir else (
+        ROOT / ".image" / "nav" / "go_top" / time.strftime("%Y%m%d_%H%M%S"))
+    d.mkdir(parents=True, exist_ok=True)
+    return {
+        "dir": d, "every": max(1, args.record_every), "graph": graph,
+        # nav=None 时不做地形叠加（纯合成帧自测用）；真机永远传真定位器
+        "goal": list(goal), "ov": Overlay(nav.loc) if nav is not None else None,
+        "runner": None,
+        "track": [], "images": 0, "last_image": None,
+        "t0": time.perf_counter(), "last_progress": 0.0,
+        "actions": Counter(), "lost_frames": 0, "no_focus_frames": 0,
+        "log": open(d / "track.jsonl", "w", encoding="utf-8"),
+    }
+
+
+def _record(rec, frame, pw, st, n, fg_ok, anchor_dy):
+    """每帧调一次：写一条轨迹 + 每 N 帧存一张叠图 + 每秒打印进度。"""
+    import cv2
+    r = rec["runner"]
+    prog = r.pilot.progress() if r else {}
+    action = prog.get("action")
+    keys = sorted(r.pilot._held) if r else []
+    t = round(time.perf_counter() - rec["t0"], 2)
+    feet = ([round(float(pw[0]), 1), round(float(pw[1]) + anchor_dy, 1)]
+            if pw is not None else None)
+    min_y = r.min_y if r else None
+    row = {
+        "t": t, "frame": n, "feet": feet,
+        "center": [round(float(pw[0]), 1), round(float(pw[1]), 1)] if pw is not None else None,
+        "min_y": round(min_y, 1) if min_y is not None else None,
+        "action": action, "step": prog.get("i"), "steps": prog.get("n"),
+        "keys": keys, "replans": r.replans if r else 0,
+        "fg": bool(fg_ok), "locate": st.get("player_source"),
+        "cam_mode": st.get("mode"),
+        "mini_ok": bool(st.get("mini", {}).get("ok")),
+    }
+    rec["log"].write(json.dumps(row, ensure_ascii=False) + "\n")
+    if action:
+        rec["actions"][action] += 1
+    if pw is None:
+        rec["lost_frames"] += 1
+    if not fg_ok:
+        rec["no_focus_frames"] += 1
+    if feet:
+        rec["track"].append(feet)
+        if len(rec["track"]) > 1200:
+            rec["track"] = rec["track"][-1200:]
+
+    if t - rec["last_progress"] >= 1.0:
+        rec["last_progress"] = t
+        start = r.start if r else None
+        climbed = round(start[1] - min_y, 1) if (start and min_y is not None) else None
+        print(f"[进度] t={t:6.1f}s y={feet[1] if feet else '?':>9} "
+              f"爬升={climbed if climbed is not None else '?':>7} "
+              f"act={str(action):<6} step={prog.get('i')}/{prog.get('n')} "
+              f"keys={','.join(keys) or '-':<10} replan={r.replans if r else 0} "
+              f"fg={bool(fg_ok)}", flush=True)
+
+    if n % rec["every"] == 0:
+        img = _snapshot(rec, frame, feet, row)
+        p = rec["dir"] / f"f{n:06d}.jpg"
+        cv2.imwrite(str(p), img, [int(cv2.IMWRITE_JPEG_QUALITY), 82])
+        rec["images"] += 1
+        rec["last_image"] = str(p)
+        rec["log"].flush()
+
+
+def _snapshot(rec, frame, feet, row):
+    """原帧 + 地形/绳梯 + 走过的轨迹折线 + 当前脚底 + 状态条。"""
+    import cv2
+    img = frame.copy()
+    ov = rec["ov"]
+    if ov is not None:
+        # 叠图只是"给人看的"，定位器冷启动/跟丢时 M 可能为 None；
+        # 整块包起来，绝不能因为画不出来就把控制循环带崩。
+        try:
+            # 不画规划路径：那要每次 A*；轨迹折线才是"实际走到哪"
+            ov.draw(img, graph=rec["graph"], show_path=False, alpha=0.55)
+            pts = [ov._p(x, y) for x, y in rec["track"]]
+            pts = [p for p in pts if p]
+            for a, b in zip(pts, pts[1:]):
+                cv2.line(img, a, b, (0, 0, 255), 2, cv2.LINE_AA)
+            if feet:
+                ov.world_marker(img, feet[0], feet[1], label="feet",
+                                color=(0, 255, 255))
+            gp = ov._p(rec["goal"][0], rec["goal"][1])
+            if gp:
+                cv2.drawMarker(img, gp, (0, 255, 0), cv2.MARKER_STAR, 22, 2)
+        except Exception:                                    # noqa: BLE001
+            pass
+    lines = [
+        f"frame {row['frame']}  t={row['t']}s",
+        f"feet {row['feet']}  min_y={row['min_y']}",
+        f"act={row['action']} step={row['step']}/{row['steps']} "
+        f"keys={','.join(row['keys']) or '-'}",
+        f"replans={row['replans']} fg={row['fg']} "
+        f"locate={row['locate']} cam={row['cam_mode']} mini={row['mini_ok']}",
+    ]
+    cv2.rectangle(img, (6, 6), (620, 20 + 22 * len(lines)), (0, 0, 0), -1)
+    for i, s in enumerate(lines):
+        cv2.putText(img, s, (14, 30 + 22 * i), cv2.FONT_HERSHEY_SIMPLEX,
+                    0.52, (255, 255, 255), 1, cv2.LINE_AA)
+    return img
+
+
+def _write_report(rec, res, args, graph, admin, desc):
+    """跑完写 report.json，并把摘要并进返回结果。"""
+    goal = res.get("goal")
+    start = res.get("start")
+    min_y = res.get("min_y")
+    climbed = round(start[1] - min_y, 1) if (start and min_y is not None) else None
+    summary = {
+        "reached_top": res.get("state") == "reached",
+        "climbed_px": climbed,
+        "goal_y": goal[1] if goal else None,
+        "start_y": start[1] if start else None,
+        "min_y": min_y,
+        "input": args.input, "admin": admin, "sender": desc,
+    }
+    if rec:
+        try:
+            rec["log"].flush()
+            rec["log"].close()
+        except Exception:
+            pass
+        summary.update({
+            "record_dir": str(rec["dir"]), "images": rec["images"],
+            "last_image": rec["last_image"],
+            "actions": dict(rec["actions"]),
+            "lost_frames": rec["lost_frames"],
+            "no_focus_frames": rec["no_focus_frames"],
+        })
+        (rec["dir"] / "report.json").write_text(
+            json.dumps({**res, **summary}, ensure_ascii=False, indent=2),
+            encoding="utf-8")
+        print(f"[报告] {rec['dir'] / 'report.json'}  |  录了 {rec['images']} 张过程帧",
+              flush=True)
+    res.update(summary)
+    return res
+
+
 # ---------------------------------------------------------------- 真机
 def run_live(args):
     """连真机：抓屏 -> NavPipeline -> AutoRunner -> 按键出口，闭环往上爬。"""
-    # 1) 权限：软件注入到管理员游戏窗口必须同权限；硬件 HID 不需要
-    admin = wincap.is_admin()
-    if admin is False and args.input in ("soft", "auto"):
-        print("[!] 当前不是管理员。游戏以管理员运行时 UIPI 会丢弃 SendInput，"
-              "按键等于没按。请用管理员身份重跑（根目录「以管理员启动.bat」同级方式），"
-              "或改用 --input hid（CH9329 小板）。", file=sys.stderr)
-        if not args.force:
-            return {"state": "need_admin", "admin": False}
-
-    # 2) 窗口
+    # 1) 窗口（不需要管理员）
     hwnd = wincap.find_window()
     if not hwnd:
         raise RuntimeError("找不到游戏窗口（标题含「冒险岛」）")
@@ -227,15 +376,26 @@ def run_live(args):
         print("[!] 窗口没能前置，先把游戏窗口点出来再跑；"
               "最小化状态抓不到帧（IsIconic）。", file=sys.stderr)
 
-    # 3) 按键出口（只在真机模式实例化，会扫串口/起后台线程）
+    # 2) 按键出口（先建才知道实际走硬件还是软件，据此判断要不要管理员）
     send, release_all, desc, need_admin = make_sender(args.input, args.port)
+    admin = wincap.is_admin()
     print(f"[按键] {desc} | 管理员={admin} | 需要管理员={need_admin}", flush=True)
+    if need_admin and admin is False and not args.force:
+        print("[!] 实际走的是软件注入，但本进程不是管理员：游戏以管理员运行时 "
+              "UIPI 会丢弃 SendInput，按键等于没按。请用管理员身份重跑，"
+              "或插上 CH9329 小板走硬件 HID（--input hid / auto）。", file=sys.stderr)
+        return {"state": "need_admin", "admin": False, "sender": desc}
 
-    # 4) 定位 + 规划
+    # 3) 定位 + 规划
     nav = NavPipeline(args.map, quiet=True)
     graph = NavGraph(nav.md)
     goal = tuple(args.goal) if args.goal else graph.top_goal()
     print(f"[地图] {graph.stats} | 目标 {tuple(round(v,1) for v in goal)}", flush=True)
+
+    # 4) 过程录制（挂在 observe 上，每帧必过，不侵入 AutoRunner 循环）
+    rec = _make_recorder(args, nav, graph, goal)
+    if rec:
+        print(f"[录制] 每 {rec['every']} 帧存一张叠图 -> {rec['dir']}", flush=True)
 
     frames = [0]
 
@@ -243,7 +403,11 @@ def run_live(args):
         f = wincap.grab_frame(hwnd) if frame is None else frame
         st = nav.update(f)
         frames[0] += 1
-        return st.get("player_world"), f          # (中心坐标|None, BGR帧)
+        pw = st.get("player_world")
+        if rec:
+            _record(rec, f, pw, st, frames[0],
+                    wincap.is_foreground(hwnd), args.anchor_dy)
+        return pw, f                               # (中心坐标|None, BGR帧)
 
     def on_event(kind, data):
         if kind in ("plan", "replan", "stuck"):
@@ -262,6 +426,8 @@ def run_live(args):
                         tick=args.tick,
                         max_seconds=args.max_seconds,
                         anchor_dy=args.anchor_dy)
+    if rec:
+        rec["runner"] = runner
     print("[开始] Ctrl-C 可随时停机（会松开所有键）", flush=True)
     try:
         res = runner.run()
@@ -278,6 +444,7 @@ def run_live(args):
             pass
     res["frames_grabbed"] = frames[0]
     res["goal"] = list(goal)
+    res = _write_report(rec, res, args, graph, admin, desc)
     print(json.dumps(res, ensure_ascii=False, indent=2))
     return res
 
@@ -304,6 +471,12 @@ def main(argv=None):
     ap.add_argument("--tick", type=float, default=DEFAULT_TICK, help="真机控制周期")
     ap.add_argument("--shot", default="", help="--once 时改用本地截图而非抓窗口")
     ap.add_argument("--overlay-out", default="", help="--once 时叠加图输出路径")
+    ap.add_argument("--record-dir", default="",
+                    help="真机过程帧/轨迹/report.json 输出目录（默认 .image/nav/go_top/<时间戳>）")
+    ap.add_argument("--record-every", type=int, default=15,
+                    help="每多少帧存一张叠图（默认 15，约 0.5s 一张）")
+    ap.add_argument("--no-record", action="store_true",
+                    help="关掉真机过程录制，只打印最终结果")
     ap.add_argument("--start", nargs=2, type=float, default=(2265.0, 1935.0),
                     metavar=("X", "Y"), help="--dry-run 起点（脚底坐标）")
     ap.add_argument("--noise", type=float, default=0.0, help="--dry-run 定位噪声像素")

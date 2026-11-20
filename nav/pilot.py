@@ -33,8 +33,15 @@ ARRIVE_X = 14.0          # walk 到达 x 的容差
 JUMP_ARRIVE_X = 22.0     # jump 空中接近目标 x 就松方向（避免冲过平台）
 LAND_Y = 26.0            # jump/drop 落地 y 容差
 LAND_STABLE = 4.0        # y 连续变化小于这个才算站稳（排除空中掠过目标高度）
-CLIMB_DONE_Y = 10.0      # 爬绳到达 rope 顶端/底端的容差
+CLIMB_DONE_Y = 10.0      # 爬绳到达 rope 顶端/底端的容差（精确端点，仅作快速路径）
 ROPE_ALIGN_X = 16.0      # 对齐绳梯 x 的容差
+ROPE_STALL_SEC = 1.5     # 按住上却这么久没净上升 -> 判定够不到绳，跳起来再抓
+ROPE_RISE_MIN = 20.0     # 视为"真的在往上爬"的最小净上升像素
+# 真机试跑暴露：角色爬到绳顶会站上旁边平台，脚底 y 往往比 rope 端点低 40~50px，
+# 硬等 y<=端点 永远不成立 -> 顶着 up 到 stuck -> 跳回底层 -> 死循环。
+# 与 jump/drop 同一套哲学：净上升够 + 站稳即完成，外层从实际位置重新 A*。
+CLIMB_SETTLE_RISE = 60.0   # 允许"站稳即完成"的最小净上升
+CLIMB_SETTLE_SEC = 0.6     # 起步 0.6s 内不判站稳（避免爬绳中途短暂停顿误判）
 JUMP_TAP_SEC = 0.06      # Alt 点按时长
 ROPE_JUMP_RETRY = 0.55   # 抓绳够不到时，隔多久补一次跳
 
@@ -134,6 +141,10 @@ class Pilot:
         self._y0 = None                  # 本步起始 y（判「离地又落地」）
         self.rise = 0.0                 # 本步最大上升量
         self.fall = 0.0                 # 本步最大下落量
+        # 爬绳专用：对齐锁存 + 抓绳失败检测（真机 45s 试跑暴露的问题）
+        self._rope_aligned = False      # 一旦对齐就锁住，不再因 x 噪声退回左右
+        self._rope_y0 = None            # 进入爬绳时的 y，用来算净上升
+        self._rope_best_y = None        # 爬绳过程中的最小 y（最高点）
         if player_world:
             self.hist.append((self.total_t, player_world[0], player_world[1]))
 
@@ -253,25 +264,46 @@ class Pilot:
             rx = st["rope_x"]
             ya, yb = st["rope"]
             up = st["climb_dir"] == "up"
-            # 阶段 1：对齐绳梯 x
-            delta = rx - x
-            if abs(delta) > ROPE_ALIGN_X:
-                return False, {RIGHT if delta > 0 else LEFT}
-            # 阶段 2：按上/下爬。need_jump 且还没起跳 → 先点一下 Alt 跳起抓绳
+            # 阶段 1：对齐绳梯 x —— **带锁存**。真机小地图黄点定位有 ±16~32px
+            # 噪声，x 会反复穿越 ROPE_ALIGN_X；若每次都退回按左右，就会松开 up
+            # 让角色脱绳下滑，实测 8 秒里 step 卡在 10/55、y 上下震荡。
+            # 一旦对齐成功就锁住，之后无论 x 怎么抖都保持按上。
+            if not self._rope_aligned:
+                delta = rx - x
+                if abs(delta) > ROPE_ALIGN_X:
+                    return False, {RIGHT if delta > 0 else LEFT}
+                self._rope_aligned = True
+                self._rope_y0 = y
+                self._rope_best_y = y
+
+            # 阶段 2：按上/下爬
             want = {UP if up else DOWN}
-            if up and st.get("need_jump"):
-                if not self.jumped:
-                    self._pulse(JUMP)
-                    self.jumped = True
-                    self.last_jump_t = self.t
-                # 抓不到就周期性补跳（跳起→按上）
-                elif (self.t - self.last_jump_t > ROPE_JUMP_RETRY
-                      and y > yb + 20):
-                    self._pulse(JUMP)
-                    self.last_jump_t = self.t
+            if up:
+                self._rope_best_y = min(self._rope_best_y, y)
+                rised = self._rope_y0 - self._rope_best_y
+                # 够不到绳（按住上却迟迟没净上升）→ 跳起来再按上抓绳。
+                # 这是运行时兜底，不依赖规划器 need_jump：真机上绳底悬空、
+                # 角色站位偏差都可能让"规划时判定够得到"实际够不到。
+                stalled = (self.t > ROPE_STALL_SEC and rised < ROPE_RISE_MIN)
+                if stalled or st.get("need_jump"):
+                    if not self.jumped:
+                        self._pulse(JUMP)
+                        self.jumped = True
+                        self.last_jump_t = self.t
+                    elif (self.t - self.last_jump_t > ROPE_JUMP_RETRY
+                          and y > yb + 20):
+                        self._pulse(JUMP)
+                        self.last_jump_t = self.t
             edge = ya if up else yb
             done = ((y <= edge + CLIMB_DONE_Y) if up
                     else (y >= edge - CLIMB_DONE_Y))
+            # 「爬上去站稳了」也算完成：真机角色爬到绳顶会站到旁边平台，
+            # 脚底 y 比 rope 端点低几十像素，硬等精确端点会死循环。
+            # 落到实际位置后由 AutoRunner 的 REPLAN_ACTS 立刻重新 A*。
+            if not done and up and self.t > CLIMB_SETTLE_SEC:
+                rised = self._rope_y0 - self._rope_best_y
+                if rised >= CLIMB_SETTLE_RISE and self._y_stable(y, dt):
+                    done = True
             return done, want
 
         if act == "drop":
