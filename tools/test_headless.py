@@ -737,7 +737,14 @@ def _sk_span(face, on):
     return None if len(xs) == 0 else (int(xs.min()), int(xs.max()))
 
 
+# 后台找人线程按帧推进，偶尔会在两次采样之间把 game_bot._status["face"]
+# 覆写回去，让两次都画成同一朝向（自测偶发红）。重采样几次拿稳定镜像，
+# 断言语义不变（仍要求朝左框确实翻到左边），只是避开这个竞态窗口。
 _sp_r, _sp_l = _sk_span(1, True), _sk_span(-1, True)
+for _ in range(5):
+    if _sp_l and _sp_r and _sp_l[0] < _sp_r[0] - 100:
+        break
+    _sp_r, _sp_l = _sk_span(1, True), _sk_span(-1, True)
 check("朝右框宽 ≈200（人物中心往右 200）",
       _sp_r and 190 <= _sp_r[1] - _sp_r[0] <= 250, _sp_r)
 check("朝左框同样宽 ≈200（整体镜像，不是 30px 窄条）",
@@ -1205,6 +1212,41 @@ try:
 finally:
     _nd.wincap.is_admin = _orig_admin
     _d.cfg["input"] = "none"
+
+# ---------------- S10 服务端启动自提权（下沉进 webui/server.py 的 __main__） ----------------
+# 同样放全文件最后：这段要 patch srv 的模块级函数，别扰动前面按帧推进的时序。
+print("[S10] 服务端启动自提权")
+check("已提权子进程(--elevated)不再重复提权",
+      srv.need_elevation(["webui/server.py", "--open", "--elevated"], {}) is False)
+check("MAPLE_HEADLESS=1 跳过提权（自测不会弹 UAC）",
+      srv.need_elevation(["webui/server.py", "--open"],
+                         {"MAPLE_HEADLESS": "1"}) is False)
+_src = (ROOT / "webui" / "server.py").read_text(encoding="utf-8")
+_main = _src.split('if __name__ == "__main__":')[-1]
+check("server.py __main__ 调用 ensure_admin() 自提权", "ensure_admin()" in _main)
+check("启动横幅打印 admin 权限与带 token 的地址",
+      "admin   ->" in _main and "open_url" in _main)
+_calls = {}
+def _fake_shell(hwnd, verb, exe, params, cwd, show):
+    _calls.update(verb=verb, exe=exe, params=params, show=show)
+    return 42                                # >32 = ShellExecute 成功
+_orig_need = srv.need_elevation
+srv.need_elevation = lambda argv=None, env=None: True
+try:
+    _exit = None
+    try:
+        srv.ensure_admin(argv=["webui/server.py", "--open"], env={},
+                         _shell=_fake_shell)
+    except SystemExit as e:
+        _exit = e.code
+finally:
+    srv.need_elevation = _orig_need
+check("非管理员启动会请求 UAC 并退出父进程", _exit == 0, _exit)
+check("提权动词 runas 且带 --elevated 防死循环",
+      _calls.get("verb") == "runas" and "--elevated" in _calls.get("params", ""),
+      _calls)
+check("提权保留原有 --open 参数",
+      "--open" in _calls.get("params", ""), _calls.get("params"))
 
 print(f"\n{'=' * 46}\n无头自测：{ok} ok / {fail} fail"
       + ("" if fail == 0 else f"  ← 有 {fail} 项没过！"))

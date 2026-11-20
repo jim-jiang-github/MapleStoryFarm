@@ -4055,6 +4055,60 @@ async def stream(bars: int = 0, w: int = 0, q: int = 0):
     return StreamingResponse(gen(), media_type="multipart/x-mixed-replace; boundary=frame")
 
 
+def need_elevation(argv=None, env=None):
+    """启动前是否需要 UAC 提权（纯判定，方便自测直接调用）。
+
+    软件注入(SendInput) 要发给管理员权限的游戏窗口，低完整性进程会被
+    Windows UIPI 静默丢弃，所以服务本身必须是管理员。以下情况不提权：
+      * 已经是提权后的子进程（argv 带 ``--elevated``）；
+      * ``MAPLE_HEADLESS=1``（无头自测 / 被别处 import 后嵌入运行）；
+      * 非 Windows，或当前进程本来就是管理员。
+    """
+    argv = sys.argv if argv is None else argv
+    env = os.environ if env is None else env
+    if "--elevated" in argv:
+        return False
+    if env.get("MAPLE_HEADLESS") == "1":
+        return False
+    if not sys.platform.startswith("win"):
+        return False
+    try:
+        return not bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:                          # noqa: BLE001
+        return False                           # 判定不了就别拦住启动
+
+
+def ensure_admin(argv=None, env=None, _shell=None):
+    """非管理员就弹一次 UAC，把自己重启成管理员；父进程退出、子进程接管。
+
+    返回 True 表示当前进程可以继续跑服务，否则会 ``raise SystemExit``。
+    ``_shell`` 仅供自测注入假的 ShellExecuteW，避免自测里真弹 UAC。
+    """
+    argv = sys.argv if argv is None else argv
+    if not need_elevation(argv, env):
+        return True
+    rest = [a for a in argv[1:] if a != "--elevated"]
+    if getattr(sys, "frozen", False):
+        params = subprocess.list2cmdline(rest + ["--elevated"])
+    else:
+        params = subprocess.list2cmdline(
+            [os.path.abspath(__file__)] + rest + ["--elevated"])
+    print("[权限] 软件注入需要管理员，正在请求 UAC 提权…")
+    print("[权限] 请在弹窗点「是」；服务会在新窗口以管理员启动，本窗口随即关闭。")
+    try:
+        shell = _shell or ctypes.windll.shell32.ShellExecuteW
+        rc = shell(None, "runas", sys.executable, params, os.getcwd(), 1)
+        if int(rc) <= 32:                     # ShellExecute 返回 <=32 表示失败
+            print(f"[权限] 提权失败(code={rc})；请右键「以管理员身份运行」")
+            raise SystemExit(1)
+    except SystemExit:
+        raise
+    except Exception as e:                    # noqa: BLE001
+        print(f"[权限] 提权失败：{e}；请右键「以管理员身份运行」")
+        raise SystemExit(1)
+    raise SystemExit(0)                       # 父进程退出，提权后的子进程接管
+
+
 def port_busy(host, port):
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.settimeout(0.3)
@@ -4212,14 +4266,27 @@ if __name__ == "__main__":
                   f"关掉占口的程序再试，或设环境变量 PREVIEW_PORT 指定别的口")
             raise SystemExit(1)
 
+    # 走到这里才是真正要起服务。软件注入(SendInput) 要发给管理员权限的游戏
+    # 窗口，低完整性进程会被 UIPI 静默丢弃 —— 服务本身必须是管理员。把提权
+    # 下沉到主程序：不管用户双击 exe、跑 启动预览.bat 还是命令行
+    # python webui/server.py，都会自动弹一次 UAC 重启成管理员，不用再记
+    # 专门的提权 bat。已提权的子进程带 --elevated，不会再弹第二次。
+    ensure_admin()
+    try:
+        _admin = bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:                          # noqa: BLE001
+        _admin = False
+
     local = f"http://127.0.0.1:{PORT}"
+    tail = f"/?k={PREVIEW_TOKEN}" if PREVIEW_TOKEN else "/"
+    open_url = local + tail if PREVIEW_TOKEN else local
 
     _diag_bootstrap()
-    _log(f"服务启动 port={PORT} pid={os.getpid()}")
+    _log(f"服务启动 port={PORT} pid={os.getpid()} admin={_admin}")
 
-    print(f"preview -> {local}   (Ctrl+C to stop)")
+    print(f"preview -> {open_url}   (Ctrl+C to stop)")
+    print(f"admin   -> {'YES  软件注入(SendInput)可用' if _admin else 'NO   软件注入会被 UIPI 拦截，需以管理员启动'}")
     if HOST in ("0.0.0.0", "::"):
-        tail = f"/?k={PREVIEW_TOKEN}" if PREVIEW_TOKEN else "/"
         ips = lan_ipv4()          # 虚拟网卡（Hyper-V/WSL/VMware/VPN）的地址已被滤掉
         if ips:
             for ip in ips:
@@ -4227,7 +4294,7 @@ if __name__ == "__main__":
         else:
             print("手机(同 WiFi) -> 没找到可用地址（电脑没连 WiFi / 网线？）")
     if want_open:
-        threading.Timer(1.2, lambda: webbrowser.open(local)).start()
+        threading.Timer(1.2, lambda: webbrowser.open(open_url)).start()
     try:
         uvicorn.run(app, host=HOST, port=PORT, log_level="warning")
     except KeyboardInterrupt:
