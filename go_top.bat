@@ -35,7 +35,7 @@ echo            Switching away releases all keys and pauses. Ctrl-C stops.
 echo   Args   : %*
 echo.
 
-"%PICKED%" "tools\nav_autorun.py" --input hid --max-seconds 180 %*
+"%PICKED%" "tools\nav_autorun.py" --input hid --jump-up 78 --max-seconds 180 %*
 
 echo.
 echo   Auto-run stopped. Results are under .image\nav\go_top\
