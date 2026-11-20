@@ -33,7 +33,7 @@
     python tools/nav_autorun.py --input soft                # 同上，显式写法
     python tools/nav_autorun.py --input hid --port COM5     # 真机(硬件小板, 不需管理员)
     python tools/nav_autorun.py --anchor-dy 96 --max-seconds 240
-    python tools/nav_autorun.py --input hid --anchor-dy 153 --jump-up 78
+    python tools/nav_autorun.py --input soft --jump-up 78 --jump-dx 105
                                             # 真机校准：补定位偏差 + 按实测跳跃高度规划
 
 键位（用户拍板）：方向键 上/下/左/右 = 人物上下左右，Alt = 跳；遇绳按上爬，
@@ -53,7 +53,7 @@ if str(ROOT) not in sys.path:
 
 from nav import (MapData, NavGraph, NavPipeline, Overlay,          # noqa: E402
                  SimWorld, AutoRunner, wincap)
-from nav.navgraph import JUMP_UP                                   # noqa: E402
+from nav.navgraph import JUMP_UP, JUMP_DX                           # noqa: E402
 
 MAP_ID = 102000000
 DEFAULT_ANCHOR_DY = 96.0        # NavPipeline 给人物中心，图节点是脚底，中心比脚底高约 96px
@@ -123,7 +123,7 @@ def run_once(args):
     nav = NavPipeline(args.map, quiet=True)   # --once 的 stdout 必须只有 JSON
     st = nav.update(frame)
     md = nav.md
-    graph = NavGraph(md, jump_up=args.jump_up)
+    graph = NavGraph(md, jump_up=args.jump_up, jump_dx=args.jump_dx)
     goal = tuple(args.goal) if args.goal else graph.top_goal()
 
     pw = st.get("player_world")            # 人物中心（小地图黄点/名牌）
@@ -189,7 +189,7 @@ def run_once(args):
 def run_dry(args):
     """纯离线闭环：SimWorld 当假游戏，不发真键、不碰窗口。"""
     md = MapData(args.map)
-    graph = NavGraph(md, jump_up=args.jump_up)
+    graph = NavGraph(md, jump_up=args.jump_up, jump_dx=args.jump_dx)
     goal = tuple(args.goal) if args.goal else graph.top_goal()
     world = SimWorld(md, start=tuple(args.start), noise=args.noise,
                      anchor_dy=args.anchor_dy)
@@ -348,6 +348,7 @@ def _write_report(rec, res, args, graph, admin, desc):
         # 校准参数写进报告，几次真机试跑才能对照（trial4 卡住就是靠这些字段复盘的）
         "anchor_dy": getattr(args, "anchor_dy", None),
         "jump_up": getattr(args, "jump_up", None),
+        "jump_dx": getattr(args, "jump_dx", None),
     }
     if rec:
         try:
@@ -396,7 +397,7 @@ def run_live(args):
 
     # 3) 定位 + 规划
     nav = NavPipeline(args.map, quiet=True)
-    graph = NavGraph(nav.md, jump_up=args.jump_up)
+    graph = NavGraph(nav.md, jump_up=args.jump_up, jump_dx=args.jump_dx)
     goal = tuple(args.goal) if args.goal else graph.top_goal()
     print(f"[地图] {graph.stats} | 目标 {tuple(round(v,1) for v in goal)}", flush=True)
 
@@ -474,6 +475,10 @@ def main(argv=None):
     ap.add_argument("--jump-up", type=float, default=JUMP_UP,
                     help="一次跳跃最大上升像素（默认 120 是离线标定；真机实测峰值 "
                          "只有 ~78px，可试 --jump-up 78 让规划器别连跳不上去的边）")
+    ap.add_argument("--jump-dx", type=float, default=JUMP_DX,
+                    help="一次跳跃最大水平距离（默认 165 是离线标定；真机轨迹从未 "
+                         "成功跨过 >105px，可试 --jump-dx 105。注意与 jump-up 独立："
+                         "只收紧 jump-up 时平跳仍会放行 165px 的假边）")
     ap.add_argument("--input", choices=("soft", "hid", "auto"), default="soft",
                     help="真机按键出口；默认 soft=SendInput(要管理员) hid=CH9329 auto=优先硬件")
     ap.add_argument("--port", default="", help="CH9329 串口，如 COM3（留空自动扫）")

@@ -117,6 +117,22 @@ check("78 校准图的 steps 里没有不可行跳",
           if s["action"] == "jump"))
 check("默认建图仍是 120（离线闭环零回归）", g.jump_up == 120.0, g.jump_up)
 
+# 水平跳距也必须独立可校准：只收紧 jump_up 时 dy≈0 的平跳仍放行 165px，
+# 会连出真机根本跳不到的边（截图里 dx=-149,dy=-1 那条线就是这么来的）。
+g42 = NavGraph(md, jump_up=42.0)
+g_cal = NavGraph(md, jump_up=42.0, jump_dx=105.0)
+check("水平跳距可校准：收紧 dx 后边数更少",
+      g_cal.stats["edges"] < g42.stats["edges"],
+      (g_cal.stats["edges"], g42.stats["edges"]))
+ids_cal, acts_cal, _ = g_cal.path((2264, 1839), goal)
+check("up=42 / dx=105 校准后仍能从右下角到最顶端", ids_cal is not None)
+cal_steps = g_cal.steps(ids_cal, acts_cal) if ids_cal else []
+check("校准图不再连出超出包络的跳",
+      all(abs(s["dx"]) <= s["dx_max"] for s in cal_steps
+          if s["action"] == "jump"))
+check("steps 的 jump 带 dx_max（判断框/列表/规划器共用判据）",
+      all("dx_max" in s for s in cal_steps if s["action"] == "jump"))
+
 # ---------------------------------------------------------------- [N2]
 print("[N2] 物理模型独立性")
 check("抛物线拒绝超过最大高度的跳", not sim_reachable(0, -400))

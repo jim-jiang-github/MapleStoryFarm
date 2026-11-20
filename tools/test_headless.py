@@ -1298,6 +1298,57 @@ check("提权动词 runas 且带 --elevated 防死循环",
 check("提权保留原有 --open 参数",
       "--open" in _calls.get("params", ""), _calls.get("params"))
 
+# ---- 跳跃包络可校准 + 单步页「判断框」防回归 ---------------------------
+from nav.navgraph import jump_dx_limit, jump_feasible   # noqa: E402
+check("水平跳距独立可校准：收紧 dx 后不再放行 149px 平跳",
+      jump_feasible(149, 0, 42, 165) and not jump_feasible(149, 0, 42, 105))
+check("平跳上限随 dxmax 收紧（不是只跟 jump_up 走）",
+      jump_dx_limit(0, 42, 105) < jump_dx_limit(0, 42, 165))
+check("超出上升能力一律拒绝",
+      jump_dx_limit(-1, 42, 105) >= 0 and jump_dx_limit(-60, 42, 105) < 0)
+check("往上跳越高水平越短（椭圆包络）",
+      jump_dx_limit(-40, 120, 165) < jump_dx_limit(0, 120, 165))
+_nd = (ROOT / "webui" / "navdebug.py").read_text(encoding="utf-8")
+_dh2 = (ROOT / "webui" / "navdbg.html").read_bytes()
+check("调试器 cfg / 构图 / config 三处都带 jump_dx",
+      '"jump_dx": 105.0' in _nd
+      and 'jump_dx=self.cfg["jump_dx"]' in _nd
+      and '"jump_dx"' in _nd.split("async def config")[-1])
+check("改 jump_dx 会重建导航图并重规划",
+      "NavGraph(dbg.nav.md, jump_up=dbg.cfg[\"jump_up\"]" in _nd
+      and "dbg.replan()" in _nd.split("async def config")[-1])
+check("画面画出跳跃可及范围判断框且超出标红",
+      "_draw_reach" in _nd and "JUMP REACH" in _nd
+      and "OUT OF REACH" in _nd and "jump_dx_limit" in _nd)
+check("页面有 jump_dx 输入框 / 图例 / 步骤上限显示",
+      b'id="jumpdx"' in _dh2
+      and "跳跃可及范围".encode("utf-8") in _dh2
+      and b"dx_max" in _dh2)
+check("真机脚本 --jump-dx 与 go_top.bat 默认值已接通",
+      "--jump-dx" in (ROOT / "tools" / "nav_autorun.py").read_text(encoding="utf-8")
+      and "--jump-dx 105" in (ROOT / "go_top.bat").read_text(encoding="utf-8"))
+
+# 真跑一次绘制：源码字符串断言挡不住「多边形被保护条件跳过、框其实没画」
+import numpy as np                                        # noqa: E402
+from webui import navdebug                                # noqa: E402
+class _FakeOv:
+    def _p(self, wx, wy):
+        return (int(round(wx)), int(round(wy)))
+_d = navdebug.NavDebugger()
+_d.ov = _FakeOv()
+def _reach_pixels(up, dx):
+    _d.cfg["jump_up"], _d.cfg["jump_dx"] = up, dx
+    img = np.zeros((420, 900, 3), np.uint8)
+    _d._draw_reach(img, (450.0, 260.0), 900, 420)
+    b, g, r = img[:, :, 0], img[:, :, 1], img[:, :, 2]
+    return (int(((b == 255) & (g == 190) & (r == 60)).sum()),
+            int(((b > 15) & (b < 200) & (g > 8) & (g < 150)).sum()))
+_o1, _f1 = _reach_pixels(78, 105)
+_o2, _f2 = _reach_pixels(120, 165)
+check("判断框真的画进画面（轮廓 + 半透明填充）", _o1 > 100 and _f1 > 1000,
+      (_o1, _f1))
+check("调大跳跃参数时判断框同步变大", _f2 > _f1 * 1.3, (_f1, _f2))
+
 print(f"\n{'=' * 46}\n无头自测：{ok} ok / {fail} fail"
       + ("" if fail == 0 else f"  ← 有 {fail} 项没过！"))
 sys.exit(1 if fail else 0)

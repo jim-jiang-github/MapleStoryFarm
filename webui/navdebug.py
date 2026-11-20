@@ -39,6 +39,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from nav import NavPipeline, NavGraph, Overlay, Pilot, wincap   # noqa: E402
+from nav.navgraph import jump_dx_limit                           # noqa: E402
 from nav.stabilizer import ViewStabilizer, StableLocator          # noqa: E402
 
 MAP_ID = 102000000
@@ -68,7 +69,10 @@ class NavDebugger:
         self.ov = None
         self.goal = None
         self.hwnd = None
-        self.cfg = {"anchor_dy": 96.0, "jump_up": 78.0,
+        # jump_up / jump_dx 是**真机标定值**（离线默认 120 / 165）。真机轨迹里
+        # 单跳峰值只有 ~78px、从未成功跨过 >105px 的水平跳；两者必须独立可校准，
+        # 否则只收紧 jump_up 时 dy≈0 的平跳仍放行 165px，会连出根本跳不到的边。
+        self.cfg = {"anchor_dy": 96.0, "jump_up": 78.0, "jump_dx": 105.0,
                     "input": "none", "port": "", "stab_on": True}
         self.stab = None
         self.steps = []
@@ -103,13 +107,16 @@ class NavDebugger:
         with self.lock:
             if self.nav is None:
                 self.nav = NavPipeline(MAP_ID, quiet=True)
-                self.graph = NavGraph(self.nav.md, jump_up=self.cfg["jump_up"])
+                self.graph = NavGraph(self.nav.md,
+                                      jump_up=self.cfg["jump_up"],
+                                      jump_dx=self.cfg["jump_dx"])
                 # 地形/路径/人物统一走「平滑后的相机」投影，单帧识别跳变不再
                 # 让整张标注跟着抖。稳定器只做显示/测量层滤波，不动 A*/Pilot。
                 self.stab = ViewStabilizer()
                 self.ov = Overlay(StableLocator(self.nav.loc))
                 self.goal = self.graph.top_goal()
-                self._log(f"定位器/导航图就绪 jump_up={self.cfg['jump_up']} 画面防抖=开")
+                self._log(f"定位器/导航图就绪 jump_up={self.cfg['jump_up']} "
+                          f"jump_dx={self.cfg['jump_dx']} 画面防抖=开")
             if self.hwnd is None:
                 self.hwnd = wincap.find_window()
                 self._log(f"游戏窗口 hwnd={self.hwnd}")
@@ -392,6 +399,51 @@ class NavDebugger:
             self.frame_jpg = self._annotate(frame, st, feet)
             self.frame_no += 1
 
+    # ---- 跳跃可及范围判断框 ---------------------------------------------
+    def _draw_reach(self, out, feet, w, h):
+        """以当前脚底为原点，把 jump_dx_limit() 的包络投影成青蓝色判断框。
+
+        规划器连边、steps 的 dx_max、这个框共用同一份判据，绝不会出现
+        「框里看着能跳、规划器却连了跳不到的边」的错位。框随相机一起动，
+        目的点落在框外 = 这一跳从当前位置根本够不着。
+        """
+        up = float(self.cfg["jump_up"])
+        dxmax = float(self.cfg["jump_dx"])
+        reach_col = (255, 190, 60)          # BGR 青蓝
+        fx, fy = float(feet[0]), float(feet[1])
+
+        def pr(wx, wy):
+            q = self.ov._p(wx, wy)
+            if not q:
+                return None
+            x, y = int(q[0]), int(q[1])
+            # cv2 自己会裁剪出屏点；异常相机矩阵可能给出天文数字，先夹住
+            return (x, y) if abs(x) < 20 * w and abs(y) < 20 * h else None
+
+        # 右半包络：最高点(-up) → 地面 → 下落 200px（滞空更久能跳更远）
+        dys = ([-up * k / 16.0 for k in range(16, -1, -1)]
+               + [200.0 * k / 12.0 for k in range(1, 13)])
+        right = []
+        for dy in dys:
+            lim = jump_dx_limit(dy, up, dxmax)
+            if lim >= 0:
+                right.append((fx + lim, fy + dy))
+        world = right + [(2.0 * fx - x, y) for (x, y) in reversed(right)]
+        poly = [q for q in (pr(wx, wy) for wx, wy in world) if q]
+        if len(poly) < len(world) - 2 or len(poly) < 6:
+            return                       # 相机异常，宁可不画也别画成乱线
+        arr = np.array(poly, dtype=np.int32)
+        layer = out.copy()
+        cv2.fillPoly(layer, [arr], reach_col)
+        cv2.addWeighted(layer, 0.14, out, 0.86, 0, out)
+        cv2.polylines(out, [arr], True, reach_col, 2, cv2.LINE_AA)
+        top = pr(fx, fy - up)
+        if top:
+            cv2.putText(out, f"JUMP REACH up<={up:.0f} dx<={dxmax:.0f}",
+                        (top[0] + 8, max(32, top[1] - 8)),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.55, reach_col, 2,
+                        cv2.LINE_AA)
+
     # ---- 标注 -----------------------------------------------------------
     def _annotate(self, frame, st, feet):
         out = frame.copy()
@@ -407,6 +459,10 @@ class NavDebugger:
         def p(wx, wy):
             q = self.ov._p(wx, wy)
             return q if q and -w < q[0] < 2 * w and -h < q[1] < 2 * h else None
+
+        # 判断框先画（背景层），别盖住后面的人物/路径线条
+        if feet:
+            self._draw_reach(out, feet, w, h)
 
         # 已走过的轨迹（黄）：相邻点跨度过大就断开，绝不让识别跳变留下
         # 横跨整张画面的长斜线（截图里那些放射状黄线就是这么来的）。
@@ -459,24 +515,46 @@ class NavDebugger:
             if q:
                 cv2.circle(out, q, 4, (60, 235, 95), -1)
 
-        # 当前步：黄色粗线 + 箭头 + 醒目黄圈（深色底衬保证亮黄在岩石上也看得清）
+        # 当前步：黄色粗线 + 箭头 + 醒目黄圈。若目的点落在「跳跃可及范围」
+        # 之外，整条线/圈变红并写 OUT OF REACH —— 一眼就能判断跳不跳得到。
         if self.step_i < len(self.steps):
             s = self.steps[self.step_i]
             a, b = p(*s["from"]), p(*s["to"])
+            col = COLOR_NEXT
+            out_reach, need = False, None
+            if feet and s["action"] == "jump":
+                # 用「人物当前脚底 -> 目的点」的真实位移判断，而不是规划时的
+                # from：人物可能已经偏离规划起点上百 px，那才是最真实的距离。
+                ddx = s["to"][0] - feet[0]
+                ddy = s["to"][1] - feet[1]
+                lim = jump_dx_limit(ddy, self.cfg["jump_up"],
+                                    self.cfg["jump_dx"])
+                out_reach = lim < 0 or abs(ddx) > lim
+                need = (ddx, ddy, lim)
+                if out_reach:
+                    col = (0, 0, 255)      # BGR 红
             if a and b:
                 cv2.arrowedLine(out, a, b, (0, 0, 0), 9, cv2.LINE_AA,
                                 tipLength=0.18)
-                cv2.arrowedLine(out, a, b, COLOR_NEXT, 4, cv2.LINE_AA,
+                cv2.arrowedLine(out, a, b, col, 4, cv2.LINE_AA,
                                 tipLength=0.18)
             if b:
-                cv2.circle(out, b, 15, COLOR_NEXT, 3)
-                cv2.circle(out, b, 3, COLOR_NEXT, -1)
-                cv2.putText(out, f"NEXT #{self.step_i + 1} {s['action'].upper()}",
-                            (b[0] + 18, b[1] - 14), cv2.FONT_HERSHEY_SIMPLEX,
-                            0.55, COLOR_NEXT, 2, cv2.LINE_AA)
+                cv2.circle(out, b, 15, col, 3)
+                cv2.circle(out, b, 3, col, -1)
+                label = ("OUT OF REACH " if out_reach else "NEXT ") \
+                        + f"#{self.step_i + 1} {s['action'].upper()}"
+                cv2.putText(out, label, (b[0] + 18, b[1] - 14),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.55, col, 2, cv2.LINE_AA)
                 cv2.putText(out, f"({s['to'][0]:.0f},{s['to'][1]:.0f})",
                             (b[0] + 18, b[1] + 4), cv2.FONT_HERSHEY_SIMPLEX,
-                            0.5, COLOR_NEXT, 1, cv2.LINE_AA)
+                            0.5, col, 1, cv2.LINE_AA)
+                if need:
+                    cv2.putText(out,
+                                f"NEED dx={need[0]:.0f} dy={need[1]:.0f} "
+                                f"LIM={need[2]:.0f}",
+                                (b[0] + 18, b[1] + 21),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.45, col, 1,
+                                cv2.LINE_AA)
 
         # 顶部状态条（英文，cv2 画中文会变方框）
         cv2.rectangle(out, (0, 0), (w, 26), (0, 0, 0), -1)
@@ -488,6 +566,7 @@ class NavDebugger:
                f"  MINI:{self.info.get('mini_conf')}"
                f"  STEP:{min(self.step_i + 1, len(self.steps))}/{len(self.steps)}"
                f"  STAB:{stab}  REJ:{self.info.get('stab_rej', 0)}"
+               f"  JMP:{self.cfg['jump_up']:.0f}/{self.cfg['jump_dx']:.0f}"
                f"  FRAME:{self.frame_no}")
         cv2.putText(out, bar, (8, 18), cv2.FONT_HERSHEY_SIMPLEX,
                     0.5, (255, 255, 255), 1, cv2.LINE_AA)
@@ -580,9 +659,10 @@ async def config(request: Request):
     d = await _body(request)
     with dbg.lock:
         old_jump = dbg.cfg["jump_up"]
-        for k in ("anchor_dy", "jump_up", "input", "port", "stab_on"):
+        old_dx = dbg.cfg["jump_dx"]
+        for k in ("anchor_dy", "jump_up", "jump_dx", "input", "port", "stab_on"):
             if k in d:
-                if k in ("anchor_dy", "jump_up"):
+                if k in ("anchor_dy", "jump_up", "jump_dx"):
                     dbg.cfg[k] = float(d[k])
                 elif k == "stab_on":
                     new = bool(d[k])
@@ -593,12 +673,20 @@ async def config(request: Request):
                     dbg.cfg[k] = str(d[k])
         if dbg.cfg["input"] not in ("none", "hid", "soft", "auto"):
             dbg.cfg["input"] = "none"
-        if abs(dbg.cfg["jump_up"] - old_jump) > 1e-6 and dbg.nav is not None:
-            dbg.graph = NavGraph(dbg.nav.md, jump_up=dbg.cfg["jump_up"])
-            dbg._log(f"jump_up 改成 {dbg.cfg['jump_up']}，重建导航图")
-            dbg.replan()
+        # 误输入（0 / 负数 / 9999）会把图建成不可达，夹到合理区间再重建
+        for k in ("jump_up", "jump_dx"):
+            dbg.cfg[k] = min(400.0, max(10.0, dbg.cfg[k]))
+        rebuild = (abs(dbg.cfg["jump_up"] - old_jump) > 1e-6
+                   or abs(dbg.cfg["jump_dx"] - old_dx) > 1e-6)
+        if rebuild and dbg.nav is not None:
+            dbg.graph = NavGraph(dbg.nav.md, jump_up=dbg.cfg["jump_up"],
+                                 jump_dx=dbg.cfg["jump_dx"])
+            dbg._log(f"跳跃包络改为 up={dbg.cfg['jump_up']} "
+                     f"dx={dbg.cfg['jump_dx']}，重建导航图")
+            dbg.replan()   # 立刻重规划：旧路径是按旧包络连的边，留着会骗人
         dbg._log(f"参数已应用：出口={dbg.cfg['input']} "
-                 f"anchor_dy={dbg.cfg['anchor_dy']} jump_up={dbg.cfg['jump_up']} "
+                 f"anchor_dy={dbg.cfg['anchor_dy']} "
+                 f"jump_up={dbg.cfg['jump_up']} jump_dx={dbg.cfg['jump_dx']} "
                  f"防抖={'开' if dbg.cfg.get('stab_on', True) else '关'}")
     return JSONResponse({"ok": True, "cfg": dict(dbg.cfg)})
 

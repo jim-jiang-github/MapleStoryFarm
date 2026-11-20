@@ -108,6 +108,8 @@
           <span><i style="background:#3ceb5f"></i>已走完的步</span>
           <span><i style="background:#ff3c00"></i>后续线路</span>
           <span><i style="background:#ffea00"></i><b>下一步线路 / 目的点</b></span>
+          <span><i style="background:#3cbeff"></i><b>跳跃可及范围判断框</b></span>
+          <span><i style="background:#ff3c3c"></i>目的点跳不到（超出框）</span>
         </div>
       </div>
       <div class="card" style="margin-top:10px">
@@ -127,7 +129,13 @@
           坏点还会被轨迹永久连成放射状长线。参数区的 <b>「画面防抖」</b>（默认开）
           会挡下跳变帧（保持上一帧）、对正常帧做帧间平滑、只有连续多帧指向
           同一新位置才当作真传送并清空轨迹；画面顶部 <b>STAB:OK / HOLDn / REJ:n</b>
-          能看到它挡下了多少坏帧。关掉它可对比原始逐帧效果。
+          能看到它挡下了多少坏帧。          关掉它可对比原始逐帧效果。
+          画面里的 <b>青蓝框</b> 是<b>跳跃可及范围</b>：以人物当前脚底为原点，
+          按参数区的 <b>jump_up / jump_dx</b> 实时画出这一跳够得着的边界；
+          黄圈目的点落在框外会变成 <b style="color:#ff6b6b">红色 OUT OF REACH</b>，
+          并标出实际需要的 dx/dy 与上限 LIM，一眼看出「规划器有没有连假边」。
+          两个跳跃参数改完<b>立即生效并自动重新规划</b>（真机单跳峰值约 78px、
+          水平从未超过 105px，故默认 <b>78 / 105</b>；调大框会同步变大）。
           <b>关掉页面 2.5 秒后会自动松键</b>。
           若自动前置被系统拒绝，按钮会提示，<b>手动点一下任务栏里的游戏窗口</b>再点「下一步」，或先点「窗口前置」。
           （CH9329 小板当前没应答，硬件 HID 选项保留但会提示找不到串口。）
@@ -162,6 +170,9 @@
           </label>
           <label>跳跃上限 jump_up
             <input id="jumpup" type="number" step="1" value="78">
+          </label>
+          <label>水平跳距 jump_dx
+            <input id="jumpdx" type="number" step="1" value="105">
           </label>
           <label>按键出口
             <select id="input">
@@ -251,6 +262,7 @@ function render(d) {
         <span class="tag">${tag}</span></div>
       <div class="xy">(${s.from[0].toFixed(0)},${s.from[1].toFixed(0)}) →
         (${s.to[0].toFixed(0)},${s.to[1].toFixed(0)}) &nbsp; Δ${s.dx.toFixed(0)},${s.dy.toFixed(0)}
+        ${s.action === 'jump' ? ' · 可达上限 ' + (s.dx_max ?? '—') : ''}
         ${s.action === 'jump' ? (s.feasible ? '' : ' ⚠不可行') : ''}</div>
     </div>`;
   }).join('') || '<div class="note">还没有计划，点「按当前位置重新规划」。</div>';
@@ -272,6 +284,7 @@ function render(d) {
   if (!cfgLoaded) {
     $('anchor').value = d.cfg.anchor_dy;
     $('jumpup').value = d.cfg.jump_up;
+    $('jumpdx').value = d.cfg.jump_dx;
     $('input').value = d.cfg.input;
     $('port').value = d.cfg.port || '';
     $('stabon').checked = d.cfg.stab_on !== false;
@@ -318,9 +331,11 @@ async function post(path, body) {
 
 function cfgPayload() {
   const a = parseFloat($('anchor').value), j = parseFloat($('jumpup').value);
+  const d = parseFloat($('jumpdx').value);
   return {
     anchor_dy: Number.isFinite(a) ? a : (lastCfg ? lastCfg.anchor_dy : 96),
     jump_up: Number.isFinite(j) ? j : (lastCfg ? lastCfg.jump_up : 78),
+    jump_dx: Number.isFinite(d) ? d : (lastCfg ? lastCfg.jump_dx : 105),
     input: $('input').value,
     port: $('port').value.trim(),
     stab_on: $('stabon').checked
@@ -339,9 +354,13 @@ $('btnSkip').onclick = () => post('/api/navdbg/skip');
 $('btnStop').onclick = () => post('/api/navdbg/stop');
 $('btnFocus').onclick = () => post('/api/navdbg/focus');
 $('btnInit').onclick = () => { lastStep = -1; post('/api/navdbg/init'); };
-// 改「按键出口」/「画面防抖」立即生效，不必再多点一次「应用参数」
+// 出口 / 防抖 / 跳跃包络改完立即生效，不必再多点一次「应用参数」；
+// 否则改了 jump_dx，画面上的判断框还停在旧值，最容易误判能不能跳。
 $('input').onchange = () => applyCfg();
 $('stabon').onchange = () => applyCfg();
+$('jumpup').onchange = () => applyCfg();
+$('jumpdx').onchange = () => applyCfg();
+$('anchor').onchange = () => applyCfg();
 $('btnCfg').onclick = () => applyCfg();
 
 poll();

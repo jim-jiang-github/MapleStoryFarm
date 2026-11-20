@@ -52,30 +52,41 @@ CLIMB_COST = 1.9       # 爬绳每像素（比走路慢）
 CELL = 200.0           # 空间网格，避免 O(n²) 找跳/落邻居
 
 
+def jump_dx_limit(dy, up=JUMP_UP, dxmax=JUMP_DX):
+    """给定垂直位移 dy，这一跳允许的最大 |dx|；dy 超出上升能力时返回 -1。
+
+    判断框、步骤列表的「余量」、规划器连边全部走同一份判据，绝不出现
+    「框里看着能跳、规划器却连了跳不到的边」的错位。
+    """
+    if dy < 0:                              # 往上跳
+        rise = -dy
+        if rise > up:
+            return -1.0
+        return dxmax * math.sqrt(max(0.0, 1.0 - (rise / up) ** 2)) + JUMP_SLACK
+    return dxmax + min(dy, 200.0) * JUMP_FALL_GAIN + JUMP_SLACK  # 平跳 / 往下跳
+
+
 def jump_feasible(dx, dy, up=JUMP_UP, dxmax=JUMP_DX):
     """一次跳跃能否从 (0,0) 到 (dx,dy)。y 向下为正，dy<0 = 目标更高。
 
     这是「哪些距离跳得上去」的唯一判据：规划器只连可行边，执行器也用它复核。
     往上跳用椭圆包络（越高越跳不远）；往下/平跳因为滞空更久能跳得稍远。
     """
-    adx = abs(dx)
-    if dy < 0:                              # 往上跳
-        rise = -dy
-        if rise > up:
-            return False
-        maxdx = dxmax * math.sqrt(max(0.0, 1.0 - (rise / up) ** 2))
-        return adx <= maxdx + JUMP_SLACK
-    extra = min(dy, 200.0) * JUMP_FALL_GAIN  # 平跳 / 往下跳
-    return adx <= dxmax + extra + JUMP_SLACK
+    lim = jump_dx_limit(dy, up, dxmax)
+    return lim >= 0.0 and abs(dx) <= lim
 
 
 class NavGraph:
-    def __init__(self, md, jump_up=None):
+    def __init__(self, md, jump_up=None, jump_dx=None):
         self.md = md
         # 一次跳跃能上升多少。默认 120 是**离线标定值**；真机实测固定峰值只有
         # ~78px（trial4: 脚底 1932→1854→1932），可用 NavGraph(md, jump_up=78)
         # 或 tools/nav_autorun.py --jump-up 78 校准，规划器就不会再连跳不上去的边。
         self.jump_up = JUMP_UP if jump_up is None else float(jump_up)
+        # 一次跳跃能水平跨多远。原来写死 165，与 jump_up 完全解耦：用户把
+        # jump_up 收紧到 42 时，dy≈0 的平跳仍允许 165px -> 连出真机跳不到的边
+        # （真机轨迹里从未成功跨过 >105px）。现在独立可校准。
+        self.jump_dx = JUMP_DX if jump_dx is None else float(jump_dx)
         self.nodes = []                    # [(x, y, fid)]
         self.edges = []                    # [ {to: (cost, action)} ]
         self.by_fid = defaultdict(list)
@@ -227,7 +238,7 @@ class NavGraph:
 
         # 4) 跳 / 落：空间网格找候选，只在不同地面段之间连
         for i, (x, y, fid) in enumerate(self.nodes):
-            for j in self._near(x, y, JUMP_DX + 90, max(self.jump_up, DROP_MAX)):
+            for j in self._near(x, y, self.jump_dx + 90, max(self.jump_up, DROP_MAX)):
                 if j == i:
                     continue
                 x2, y2, fid2 = self.nodes[j]
@@ -237,14 +248,15 @@ class NavGraph:
                 if dy < -self.jump_up or dy > DROP_MAX:
                     continue
                 if dy < 0:                        # 往上跳：单向（低→高）
-                    if jump_feasible(dx, dy, up=self.jump_up):
+                    if jump_feasible(dx, dy, up=self.jump_up, dxmax=self.jump_dx):
                         self._link(i, j, math.hypot(dx, dy) + JUMP_COST, "jump")
                 elif dy <= 40:                    # 齐平/微下跳：双向（跨小缝）
                     # 反向是「往上跳」，包络不对称（往下滞空更久、能跨更远），
                     # 必须两个方向都复核；否则降低 jump_up 校准时，A* 会选到
                     # 一条正向能跳、反向根本跳不回去的边（实测 dx=187,dy=32）。
-                    if (jump_feasible(dx, dy, up=self.jump_up)
-                            and jump_feasible(-dx, -dy, up=self.jump_up)):
+                    if (jump_feasible(dx, dy, up=self.jump_up, dxmax=self.jump_dx)
+                            and jump_feasible(-dx, -dy, up=self.jump_up,
+                                              dxmax=self.jump_dx)):
                         self._link(i, j, math.hypot(dx, dy) + JUMP_COST,
                                    "jump", both=True)
                 else:                             # 明显往下：只从平台端点落下
@@ -352,7 +364,10 @@ class NavGraph:
                     "height": info.get("height", abs(dy)),
                 })
             elif act == "jump":
-                st["feasible"] = jump_feasible(dx, dy, up=self.jump_up)
+                st["feasible"] = jump_feasible(dx, dy, up=self.jump_up,
+                                               dxmax=self.jump_dx)
+                st["dx_max"] = round(jump_dx_limit(dy, self.jump_up,
+                                                   self.jump_dx), 1)
             out.append(st)
         return out
 
@@ -374,6 +389,7 @@ class NavGraph:
             if act != "jump":
                 continue
             a, b = self.nodes[ids[k]], self.nodes[ids[k + 1]]
-            if not jump_feasible(b[0] - a[0], b[1] - a[1], up=self.jump_up):
+            if not jump_feasible(b[0] - a[0], b[1] - a[1], up=self.jump_up,
+                                 dxmax=self.jump_dx):
                 return False
         return True
