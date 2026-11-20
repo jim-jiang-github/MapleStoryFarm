@@ -95,11 +95,16 @@
 - `webui/navdebug.py` + `webui/navdbg.html`；`server.py` 只 `bind(grabber, encode,
   bring_to_front)` + `include_router`，**不反向 import server、不额外开抓屏线程**。
   首页右下角有入口（改了 index.html 要提醒 Ctrl+F5）。
-- 后台 20Hz 抓帧→定位→标注 JPEG；A* 拆 steps，画面红圈+箭头标**下一步目的点**；
-  点「下一步」只执行一个 step，跑完/stuck 立刻松键回 idle，不会自动连跑。
+- 后台 20Hz 抓帧→定位→标注 JPEG；A* 拆 steps，**路线按步骤分色**（已完成暗绿、
+  当前步亮黄线+黄圈箭头、后续红+淡紫节点，不再整条画红）；`Overlay` 只画地形/
+  绳梯（`show_path=False`），路径由 `navdebug._annotate` 按 steps 逐段画。图例里
+  绳索/梯子颜色是 BGR→RGB 修正过的（原来写反成黄/蓝）。
+  点「下一步」**先自动 `bring_to_front()` 并等 `is_foreground` 变 True 再执行**
+  （前台切换是异步的，不等会让 `_tick` 第一帧就判失焦松键）；前置失败给提示让人
+  手动点任务栏。只执行一个 step，跑完/stuck 立刻松键回 idle，不会自动连跑。
 - 安全：默认 `input=none` 只读（要真动得在页面切 hid/auto/soft）、只在游戏前台
   发键、失焦/定位丢失/**页面 2.5s 没轮询**都 `release_all`；`MAPLE_HEADLESS=1`
   不启后台线程。cv2 画中文会方框 → 图上文字全英文。
 - 默认 `jump_up=78`（与 go_top.bat 校准一致），参数可在页面改并写进 cfg。
   真机验证：conf≈0.968、38 步、标注 JPEG ~173KB、心跳自动停机。
-  `tools/test_headless.py` 已加 7 条断言（153 ok / 0 fail）。
+  `tools/test_headless.py` 已加 13 条断言（159 ok / 0 fail）。
