@@ -81,6 +81,7 @@ class NavDebugger:
         self.thread = None
         self.stop_evt = threading.Event()
         self._prev_t = None
+        self._auto_plan_done = False     # 首次定位成功时自动出一次计划
 
     # ---- 由 server.py 注入，避免循环导入 ---------------------------------
     def bind(self, grabber, encode_fn, bring_fn=None):
@@ -122,6 +123,7 @@ class NavDebugger:
             self.trail.clear()
             self.err = ""
             self.mode = "idle"
+            self._auto_plan_done = False
         return self.ensure()
 
     # ---- 日志 / 停机 -----------------------------------------------------
@@ -168,6 +170,7 @@ class NavDebugger:
             self.step_i = 0
             self.err = ""
             self.trail.clear()
+            self._auto_plan_done = True
             self._log(f"重新规划：{len(self.steps)} 步，代价 {self.cost}，"
                       f"起点 ({p[0]:.0f},{p[1]:.0f})")
             return True
@@ -290,6 +293,11 @@ class NavDebugger:
             }
             if feet:
                 self.trail.append((round(feet[0], 1), round(feet[1], 1)))
+                # 页面刚打开时定位是异步出来的：一拿到脚底就自动规划一次，
+                # 用户不必先点「重新规划」就能看到步骤列表和红圈目的点。
+                if not self.steps and not self._auto_plan_done and self.mode != "running":
+                    self._auto_plan_done = True
+                    self.replan(feet)
 
             # 执行中：前台 / 心跳 / 定位 三道闸门，任一不满足立刻松键
             if self.mode == "running":
