@@ -30,6 +30,10 @@
   后台 `hid-retry` 线程（**绝不能放按键路径**，`find_port` 每个口要 0.25s）。
   软件注入必须与游戏同级权限，否则 `SendInput` 被 UIPI 丢弃 —— 没小板时用
   根目录 `以管理员启动.bat` 起服务。
+- **CH9329 已插上并验证**（2026-11-20）：串口端 `COM5` CH343 `1A86:55D3`，
+  HID 端 `VID_1A86&PID_E12A` 被系统当成真 USB 键盘 → 普通权限即可发键，不用 UAC。
+  坑：`find_port()` 返回 None 不一定是芯片不应答 —— 旧预览服务的 hid-retry 线程
+  会独占 COM5（`PermissionError 13`），`probe()` 又吞异常。先关掉占串口的服务。
 - `ScreenTrackerApp/`（用户自加，用来过测谎仪小游戏）：框选区域→YOLO( best_ft3.pt,
   white_shape/vortex/bg_shape 三类)→150Hz 弹簧鼠标平滑跟随；配套 tools/lie_sim.py
   （合成素材）与 tools/lie_survey.py（真实录像巡检）。截至 2026-11-17 这些文件
@@ -63,11 +67,18 @@
   线程/FastAPI app/写真实配置）。真机入口 `tools/nav_autorun.py` 三模式：
   `--once` 单帧校准（NavPipeline 必须 `quiet=True` 否则 stdout 被 `[nav]` 打印
   污染成非 JSON）、`--dry-run` 纯离线、真机（管理员 + `fg()` 前台闸门 +
-  退出补 HID 全零帧）。一键启动 `nav_autorun_admin.bat`（全 ASCII + CRLF，UAC 提权）。
+  退出补 HID 全零帧）。一键启动：有 CH9329 用 `go_top.bat`（`--input hid`，
+  无需管理员、默认录 `track.jsonl`+叠图+`report.json` 到 `.image/nav/go_top/`）；
+  没有小板用 `nav_autorun_admin.bat`（全 ASCII + CRLF，UAC 提权）。
 - **`nav/minilocator.py` HUD 自适应**：标定基于 1368×800，真机窗口 1366×768 时
   HUD 面板会整体上移约 30px 且边框从粉红变蓝白 → `_find_hud` 失败 → 写死参考框
   框到主画面 → conf 0.95→0.17 → 只能退化 ORB。修法：`_auto_hud` 用「1:1 匹配置信」
   滑窗找回内容区（±40px）+缓存，`_box_conf` 在 reprobe 时复核缓存框避免每帧全扫。
   真机帧 conf 回到 0.964、稳态 ~1ms/帧。改这段务必跑 test_nav_autopilot 的 N8。
-- 诚实边界：离线仿真证明控制软件自洽，**不是像素级游戏物理**。跳跃精确落点、
-  绳梯抓取判定、按键时长、管理员 SendInput 实际生效都还需真机校准。
+- 诚实边界：离线仿真证明控制软件自洽，**不是像素级游戏物理**。2026-11-20
+  四次真机试跑（`.image/nav/go_top/trial1~4`，gitignore）均未到顶：爬升
+  423/270/20/219px，分别暴露爬绳 x 抖动、绳顶硬等规划端点、卡 `x≈1343`
+  跳不上去的台阶（43 次重规划原地打转）。据此加了爬绳对齐锁存/运行时补跳/
+  站稳即完成、失焦 `focus_lost`、**只看 x 的** `no_progress` 停机（提交 64e180c）。
+  **下一步要校准真实跳跃物理**：`jump_feasible` 椭圆包络、空中方向键时序、
+  Alt 脉冲时长、平台端点与跳跃边方向。真机 `trial*` 轨迹留作重放基线，别删。
