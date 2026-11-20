@@ -89,7 +89,8 @@ def jump_feasible(dx, dy, up=JUMP_UP, dxmax=JUMP_DX, min_up=JUMP_MIN_UP):
 
 class NavGraph:
     def __init__(self, md, jump_up=None, jump_dx=None,
-                 jump_min_up=None, land_inset=None, step_len=None):
+                 jump_min_up=None, land_inset=None, step_len=None,
+                 climb_cost=None):
         self.md = md
         # 一格标定长度（地面采样间距）。真机点一次「下一步」走一格，实际位移
         # 常比标定值长一点点（松键惯性 + 定位平滑滞后）；step_len 可在单步页 /
@@ -116,6 +117,11 @@ class NavGraph:
         # 落点内缩：A* 为省代价爱挑平台端点当落点，角色容易没站稳就掉下去。
         # jump/drop 的落点必须离所在 foothold 端点 >= 该值；短平台放宽到中点。
         self.land_inset = LAND_INSET if land_inset is None else float(land_inset)
+        # 爬绳每像素代价（默认 1.9，比走路 1.0 贵）。A* 按总代价选路，
+        # climb 太贵时它会宁可「绕平路 / 跳一大圈」也不直接爬眼前的绳梯，
+        # 视觉上就是「明明能直接上去，却绕一大圈」。调小它（如 0.5）就会
+        # 优先走绳梯。默认保持原行为，离线/自测零回归。
+        self.climb_cost = CLIMB_COST if climb_cost is None else float(climb_cost)
         self.nodes = []                    # [(x, y, fid)]
         self.edges = []                    # [ {to: (cost, action)} ]
         self.inset = []                    # 每个节点距所在段最近端点的距离
@@ -275,7 +281,7 @@ class NavGraph:
             bot_y = self.nodes[bot][1]
             gap = bot_y - yb            # >0 = 绳梯底端悬在地面上方
             need_jump = gap > CLIMB_REACH
-            cost = (yb - ya) * CLIMB_COST + 20.0
+            cost = (yb - ya) * self.climb_cost + 20.0
             self._link(bot, top, cost, "climb", both=True)
             info = {"kind": kind, "x": x, "ya": ya, "yb": yb,
                     "top": top, "bot": bot, "gap": gap,
@@ -331,6 +337,7 @@ class NavGraph:
             "climb": len(self.climbs),
             "ropes": len(md.ropes) + len(md.ladders),
             "step_len": self.step_len,
+            "climb_cost": self.climb_cost,
         }
 
     # ---- 目标 -----------------------------------------------------------

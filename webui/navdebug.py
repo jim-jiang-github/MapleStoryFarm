@@ -47,7 +47,7 @@ import paths as apppaths                                          # noqa: E402
 from nav import (NavPipeline, NavGraph, Overlay, Pilot, wincap,    # noqa: E402
                  NAME_DX, NAME_DY)
 from nav.navgraph import (jump_dx_limit, JUMP_MIN_UP, LAND_INSET,   # noqa: E402
-                          SAMPLE)
+                          SAMPLE, CLIMB_COST)
 from nav.pilot import VERTICAL_JUMP_DX, JUMP_ARRIVE_X               # noqa: E402
 from nav.stabilizer import ViewStabilizer, StableLocator           # noqa: E402
 
@@ -55,6 +55,9 @@ MAP_ID = 102000000
 TICK = 0.05                 # 20Hz：抓屏/定位/控制
 HEARTBEAT_SEC = 2.5         # 页面多久没轮询就松键停机
 TRAIL_MAX = 240
+SETTLE_EPS = 6.0            # 步间校对：脚底坐标连续帧位移 < 这个才算站稳
+SETTLE_FRAMES = 3           # 需要连续几帧稳定
+SETTLE_MAX_WAIT = 2.5       # 步间校对最长等待（超出强制续跑，防卡死）
 TRAIL_BREAK = 55.0          # 世界 px：轨迹相邻点超过此距离就断开，别画成放射状长线
 # BGR（cv2 口径）：整条路线按步骤分色，当前步一眼可辨
 COLOR_DONE = (45, 150, 70)      # 暗绿：已走完的步
@@ -73,7 +76,7 @@ HEADLESS = os.environ.get("MAPLE_HEADLESS") == "1"
 CFG_FILE = apppaths.DATA_DIR / "navdbg.json"
 CFG_FLOATS = ("anchor_dy", "jump_up", "jump_dx", "jump_min_up",
               "land_inset", "step_len", "walk_lead", "jump_lead",
-              "name_dx", "name_dy")
+              "climb_cost", "step_gap", "name_dx", "name_dy")
 CFG_BOOLS = ("stab_on", "name_on", "show_frame", "show_annot")
 CFG_STRS = ("input", "port")
 
@@ -95,6 +98,11 @@ def _clamp_cfg(cfg):
     # 基本没空中修正了。默认 JUMP_ARRIVE_X。
     cfg["jump_lead"] = min(80.0, max(0.0, float(cfg.get("jump_lead",
                                                         JUMP_ARRIVE_X))))
+    # 爬绳每像素代价：调小（如 0.5）A* 就爱走绳梯直达，不会绕平路一大圈。
+    cfg["climb_cost"] = min(4.0, max(0.1, float(cfg.get("climb_cost",
+                                                        CLIMB_COST))))
+    # 步间校对：每步完成后松键、等坐标站稳这么久再重规划下一步（0 = 立即续跑）
+    cfg["step_gap"] = min(3.0, max(0.0, float(cfg.get("step_gap", 0.45))))
     return cfg
 
 
@@ -161,11 +169,14 @@ class NavDebugger:
         # 比这个长一点点时，把它调大，图节点/每步 dx/画面目的点间距一起对齐。
         # walk_lead：执行器提前松键量，抵消松键惯性导致的每格过冲（默认 0）。
         # jump_lead：跳跃空中提前松方向量，落点总冲过头就调大（默认 22）。
+        # climb_cost：爬绳每像素代价，调小（0.5）路线就优先爬绳不绕圈（默认 1.9）。
+        # step_gap：步间校对停顿，每步走完松键等坐标站稳再重规划下一步（默认 0.45s）。
         self.cfg = {"anchor_dy": 96.0, "jump_up": 78.0, "jump_dx": 105.0,
                     "jump_min_up": JUMP_MIN_UP if JUMP_MIN_UP > 0 else 30.0,
                     "land_inset": LAND_INSET if LAND_INSET > 0 else 20.0,
                     "step_len": SAMPLE, "walk_lead": 0.0,
                     "jump_lead": JUMP_ARRIVE_X,
+                    "climb_cost": CLIMB_COST, "step_gap": 0.45,
                     "name_dx": NAME_DX, "name_dy": NAME_DY, "name_on": True,
                     "input": "none", "port": "", "stab_on": True,
                     "show_frame": True, "show_annot": True}
@@ -178,14 +189,20 @@ class NavDebugger:
         self.ids = []
         self.step_i = 0
         self.cost = None
-        self.mode = "idle"           # idle / running / error
+        self.route = None            # 路线代价构成（解释为什么绕路）
+        self.mode = "idle"           # idle / running / settling / error
         self.err = ""
         self.sender = None
         self.release = None
         self.sender_desc = "只读（不发真键）"
         self.pilot = None
         self.auto_run = False        # 自动寻路：步完成后自动续下一步直到目标
-        self._auto_next = False      # 本 tick 刚完成一步、待续跑的标记
+        self._auto_next = False      # 本 tick 刚完成一步、待进入步间校对的标记
+        # 步间校对状态：松键等定位收敛，期间坐标持续刷新
+        self.settle_until = 0.0
+        self.settle_deadline = 0.0
+        self.settle_stable = 0
+        self._settle_last = None
         self.frame_jpg = b""
         self.frame_no = 0
         self._frame_w = 1100.0       # 标注画布全分辨率宽（点图选目标的换算用）
@@ -217,7 +234,8 @@ class NavDebugger:
                                       jump_dx=self.cfg["jump_dx"],
                                       jump_min_up=self.cfg["jump_min_up"],
                                       land_inset=self.cfg["land_inset"],
-                                      step_len=self.cfg["step_len"])
+                                      step_len=self.cfg["step_len"],
+                                      climb_cost=self.cfg["climb_cost"])
                 # 地形/路径/人物统一走「平滑后的相机」投影，单帧识别跳变不再
                 # 让整张标注跟着抖。稳定器只做显示/测量层滤波，不动 A*/Pilot。
                 self.stab = ViewStabilizer()
@@ -317,6 +335,7 @@ class NavDebugger:
         self.ids = list(ids)
         self.steps = self.graph.steps(ids, acts)
         self.cost = round(float(cost), 1)
+        self.route = self._route_breakdown(ids, acts)
         self.step_i = 0
         self.err = ""
         self.trail.clear()
@@ -324,6 +343,31 @@ class NavDebugger:
         self._log(f"重新规划：{len(self.steps)} 步，代价 {self.cost}，"
                   f"起点 ({p[0]:.0f},{p[1]:.0f})")
         return True
+
+    def _route_breakdown(self, ids, acts):
+        """把 A* 结果按动作拆成代价构成 —— 用户问「为什么绕一大圈」的答案。
+
+        A* 走的是**代价**最短路，不是画面上的直线：爬绳每像素 climb_cost
+        （默认 1.9）比走路（1.0）贵、往下落（0.3~0.5）又极便宜，所以它经常
+        宁可「绕一大圈走平路再落下来」也不直接爬眼前的绳梯。把各动作的
+        步数/像素/代价摆出来，就知道该调哪个旋钮。
+        """
+        counts = collections.Counter(acts)
+        px = collections.Counter()
+        spend = collections.Counter()
+        for a, b in zip(ids, ids[1:]):
+            hit = self.graph.edges[a].get(b)
+            if not hit:
+                continue
+            c, act = hit
+            spend[act] += c
+            x1, y1, _ = self.graph.nodes[a]
+            x2, y2, _ = self.graph.nodes[b]
+            px[act] += math.hypot(x2 - x1, y2 - y1)
+        return {"counts": dict(counts),
+                "px": {k: round(v) for k, v in px.items()},
+                "cost": {k: round(v) for k, v in spend.items()},
+                "climb_cost": self.graph.climb_cost}
 
     def _diagnose(self, p):
         """A* 返回 None 时定位原因，而不是只甩一句「不可达」。
@@ -377,7 +421,9 @@ class NavDebugger:
                               jump_dx=kw.get("jump_dx", dx),
                               jump_min_up=kw.get("jump_min_up", mu),
                               land_inset=kw.get("land_inset", ins),
-                              step_len=kw.get("step_len", ln))
+                              step_len=kw.get("step_len", ln),
+                              climb_cost=kw.get("climb_cost",
+                                                self.graph.climb_cost))
                 if g2.path(p, self.goal)[0] is not None:
                     fixes.append(desc)
                     if len(fixes) >= 3:
@@ -586,15 +632,52 @@ class NavDebugger:
                         self._log(f"步骤结束：{res['state']} "
                                   f"pos=({feet[0]:.0f},{feet[1]:.0f}) → "
                                   f"下一步 #{self.step_i + 1}/{len(self.steps)}")
-                        # 自动寻路模式：完成一步立刻从实际位置滚动重规划、
-                        # 续跑下一步（stuck 停机，等用户确认再继续）
+                        # 自动寻路模式：完成一步**不立刻续跑**（那一帧坐标往往
+                        # 还在惯性/空中/定位滞后里）。先松键进入步间校对，
+                        # 等坐标站稳再重规划下一步 —— 消除延迟累积误差。
                         self._auto_next = (self.auto_run
                                            and res["state"] != "stuck")
+                        if self._auto_next:
+                            gap = float(self.cfg.get("step_gap", 0.45))
+                            now = time.monotonic()
+                            self.settle_until = now + gap
+                            self.settle_deadline = now + gap + SETTLE_MAX_WAIT
+                            self.settle_stable = 0
+                            self._settle_last = feet
+                            self.mode = "settling"
+                            self._log(f"步间校对：松键等 {gap:.2f}s "
+                                      f"+ 坐标站稳（≤{SETTLE_EPS:.0f}px）")
 
-            # 自动寻路续跑：仍在本 tick 的锁里，直接走锁内规划+开步
-            if self._auto_next and self.mode == "idle" and feet is not None:
-                self._auto_next = False
-                self._continue_auto(feet)
+            # 步间校对：坐标持续刷新，站稳且过了停顿才用**最新** feet 重规划续跑。
+            # 不再用步完成那一帧的旧坐标，这正是延迟累积的根治点。
+            if self.mode == "settling":
+                if (not fg or feet is None
+                        or time.monotonic() - self.last_beat > HEARTBEAT_SEC):
+                    self.auto_run = False
+                    self._auto_next = False
+                    self._halt("步间校对期间闸门不满足")
+                else:
+                    now = time.monotonic()
+                    if self._settle_last is not None:
+                        d = math.hypot(feet[0] - self._settle_last[0],
+                                       feet[1] - self._settle_last[1])
+                        self.settle_stable = (self.settle_stable + 1
+                                              if d < SETTLE_EPS else 0)
+                    self._settle_last = feet
+                    ready = (now >= self.settle_until
+                             and self.settle_stable >= SETTLE_FRAMES)
+                    if ready or now >= self.settle_deadline:
+                        self.mode = "idle"       # 先退出 settling，续跑/停机都干净
+                        self._auto_next = False
+                        self._log(f"校对完成：稳定 {self.settle_stable} 帧 "
+                                  f"pos=({feet[0]:.0f},{feet[1]:.0f})，"
+                                  f"从实际位置重规划")
+                        # 每步之后都从校对过的实际坐标重建整条路线：
+                        # 走偏了立刻纠正，不让上一步的偏差带进下一步。
+                        if not self._replan_locked(feet):
+                            self.auto_run = False
+                        else:
+                            self._continue_auto(feet)
 
             # 显示开关：画面+标注 / 黑底纯标注 / 都不画（省 CPU）。
             # 「不显示画面但显示标注」：定位/控制照常，只是画布换成全黑，
@@ -900,6 +983,11 @@ class NavDebugger:
                 "goal": list(self.goal) if self.goal else None,
                 "auto_run": self.auto_run,
                 "cost": self.cost,
+                "route": self.route,
+                "settle": {"on": self.mode == "settling",
+                           "remain": max(0.0, self.settle_until - time.monotonic()),
+                           "stable": self.settle_stable,
+                           "gap": self.cfg.get("step_gap", 0.45)},
                 "steps": self.steps,
                 "step_i": self.step_i,
                 "frame_no": self.frame_no,
@@ -974,12 +1062,13 @@ async def config(request: Request):
     dbg.touch()
     d = await _body(request)
     with dbg.lock:
-        # step_len 改了要重建图（节点密度变了）；walk_lead 是执行层，下一步即生效
-        keys = ("jump_up", "jump_dx", "jump_min_up", "land_inset", "step_len")
+        # step_len / climb_cost 改了要重建图；walk_lead/step_gap 是执行层，下一步即生效
+        keys = ("jump_up", "jump_dx", "jump_min_up", "land_inset", "step_len",
+                "climb_cost")
         old = {k: dbg.cfg[k] for k in keys}
         floats = ("anchor_dy", "jump_up", "jump_dx", "jump_min_up",
                   "land_inset", "step_len", "walk_lead", "jump_lead",
-                  "name_dx", "name_dy")
+                  "climb_cost", "step_gap", "name_dx", "name_dy")
         for k in floats + CFG_STRS + CFG_BOOLS:
             if k in d:
                 if k in floats:
@@ -1007,11 +1096,13 @@ async def config(request: Request):
                                  jump_dx=dbg.cfg["jump_dx"],
                                  jump_min_up=dbg.cfg["jump_min_up"],
                                  land_inset=dbg.cfg["land_inset"],
-                                 step_len=dbg.cfg["step_len"])
-            dbg._log(f"跳跃/落点/格长改为 up={dbg.cfg['jump_up']} "
+                                 step_len=dbg.cfg["step_len"],
+                                 climb_cost=dbg.cfg["climb_cost"])
+            dbg._log(f"跳跃/落点/格长/绳价改为 up={dbg.cfg['jump_up']} "
                      f"dx={dbg.cfg['jump_dx']} min_up={dbg.cfg['jump_min_up']} "
                      f"inset={dbg.cfg['land_inset']} "
-                     f"len={dbg.cfg['step_len']}，重建导航图")
+                     f"len={dbg.cfg['step_len']} "
+                     f"climb={dbg.cfg['climb_cost']}，重建导航图")
             dbg.replan()   # 立刻重规划：旧路径是按旧约束连的边，留着会骗人
         dbg._log(f"参数已应用：出口={dbg.cfg['input']} "
                  f"anchor={dbg.cfg['anchor_dy']} up={dbg.cfg['jump_up']} "
@@ -1118,6 +1209,8 @@ async def stop():
         dbg._halt("页面上点了急停")
         dbg.auto_run = False
         dbg._auto_next = False
+        dbg.settle_deadline = 0.0
+        dbg.settle_until = 0.0
     return JSONResponse({"ok": True, "state": dbg.state()})
 
 

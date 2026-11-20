@@ -651,6 +651,25 @@ _ar2 = AutoRunner(g, lambda: None, lambda n, d: None, goal=(0.0, 0.0))
 check("不传 jump_lead 时保持默认（离线零回归）",
       abs(_ar2.pilot.jump_lead - JUMP_ARRIVE_X) < 1e-6)
 
+# ---------------------------------------------------------------- [N14] 爬绳代价
+print("[N14] climb_cost 爬绳代价（A* 绕路的解释与纠正旋钮）")
+import collections as _collections                               # noqa: E402
+check("默认 climb_cost=1.9、stats 暴露、离线零回归",
+      g.climb_cost == 1.9 and g.stats["climb_cost"] == 1.9)
+_gp = NavGraph(md, jump_up=70, jump_dx=100, jump_min_up=30,
+               land_inset=20, step_len=30)
+_gc = NavGraph(md, jump_up=70, jump_dx=100, jump_min_up=30,
+               land_inset=20, step_len=30, climb_cost=0.5)
+_c19 = [c for e in _gp.edges for c, a in e.values() if a == "climb"]
+_c05 = [c for e in _gc.edges for c, a in e.values() if a == "climb"]
+check("调小 climb_cost 后爬绳边代价真的下降（不是只存个字段）",
+      len(_c19) == len(_c05) and sum(_c05) < sum(_c19) * 0.5)
+_a19 = _collections.Counter(_gp.path((800.0, 1800.0), _gp.top_goal())[1])
+_a05 = _collections.Counter(_gc.path((800.0, 1800.0), _gc.top_goal())[1])
+check("真机参数下调小 climb_cost → 路线更爱爬绳、绕开的跳跃变少",
+      _a05["climb"] > _a19["climb"] and _a05["jump"] < _a19["jump"],
+      (dict(_a19), dict(_a05)))
+
 # ---------------------------------------------------------------- 汇总
 print(f"\n{'=' * 52}\n自动寻路自测：{ok} ok / {fail} fail"
       + ("" if fail == 0 else f"  ← 有 {fail} 项没过！"))

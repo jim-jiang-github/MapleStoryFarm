@@ -547,6 +547,12 @@ check("名字牌落在识别区左边外面 → 外扩后仍能认出",
       _box is not None and _sc >= 0.8, (_box, _sc))
 _pad0 = srv.CHAR_LOST_PAD_X
 srv.CHAR_LOST_PAD_X = 0.0
+# 上一次 find_char 成功后会把缓存框写回 char_state，直接再调就走局部跟踪命中了
+# （后台 char_loop 也可能覆写）。重置成「丢了人」的同一初始态，才能真正证明
+# 起作用的就是横向外扩这一条，而不是缓存/时序碰巧。
+with srv.char_lock:
+    srv.char_state["box"], srv.char_state["ts"] = None, 0.0
+    srv.char_state["misses"] = srv.CHAR_REACQ_MISS + 2
 _box0, _sc0 = srv.find_char(_scene)
 srv.CHAR_LOST_PAD_X = _pad0
 check("不外扩就真找不到（证明起作用的就是这一条）", _box0 is None, (_box0, _sc0))
@@ -1482,8 +1488,9 @@ check("单步页 cfg / 构图 / config / Pilot / 状态条五处都带新参数"
       and '"step_len"' in _nd.split("async def config")[-1]
       and '"walk_lead"' in _nd.split("async def config")[-1]
       and "LEN:" in _nd and "LEAD:" in _nd)
-check("改格长会重建导航图并重规划（改提前量只在下一步生效）",
-      'keys = ("jump_up", "jump_dx", "jump_min_up", "land_inset", "step_len")' in _nd
+check("改格长/爬绳代价会重建导航图并重规划（提前量/步间校对只在下一步生效）",
+      'keys = ("jump_up", "jump_dx", "jump_min_up", "land_inset", "step_len",' in _nd
+      and '"climb_cost")' in _nd
       and "dbg.replan()" in _nd.split("async def config")[-1])
 check("页面有 step_len / walk_lead 输入框、顶部「一格」显示、说明文字",
       all(x.encode() in _dh2 for x in
@@ -1578,6 +1585,101 @@ check("自动续跑：直接进入 running、pilot 带计划、日志记「自�
       and any("自动 #" in m for m in _da.log), list(_da.log)[-2:])
 _da._halt("")
 _da.auto_run = False
+
+# ---- 步间校对 / 爬绳代价 / 路线代价构成 ----------------------------------
+check("climb_cost 与 step_gap 默认值与夹紧范围",
+      _d3.cfg["climb_cost"] == 1.9 and _d3.cfg["step_gap"] == 0.45
+      and navdebug._clamp_cfg(dict(_base, climb_cost=99))["climb_cost"] == 4.0
+      and navdebug._clamp_cfg(dict(_base, climb_cost=-1))["climb_cost"] == 0.1
+      and navdebug._clamp_cfg(dict(_base, step_gap=99))["step_gap"] == 3.0
+      and navdebug._clamp_cfg(dict(_base, step_gap=-1))["step_gap"] == 0.0)
+check("climb_cost 全链路：ensure 建图 / config 重建图 / 页面输入框",
+      'climb_cost=self.cfg["climb_cost"]' in _nd
+      and 'climb_cost=dbg.cfg["climb_cost"]' in _nd
+      and '"climb_cost"' in _nd.split("async def config")[-1]
+      and b'id="climbcost"' in _dh2)
+check("步间校对：settling 状态、稳定帧、从实际坐标重规划、页面显示",
+      'self.mode = "settling"' in _nd
+      and "SETTLE_FRAMES" in _nd and "SETTLE_EPS" in _nd
+      and "self._replan_locked(feet)" in _nd
+      and "校对完成" in _nd and '"settle":' in _nd
+      and b'id="stepgap"' in _dh2
+      and "步间校对".encode("utf-8") in _dh2
+      and "校对中".encode("utf-8") in _dh2)
+check("路线代价构成：state 暴露 route、页面显示走/跳/爬/落",
+      '"route": self.route' in _nd
+      and "_route_breakdown" in _nd
+      and b"rt.counts.walk" in _dh2
+      and "代价构成".encode("utf-8") in _dh2
+      and "climb_cost 调小".encode("utf-8") in _dh2)
+_dr = navdebug.NavDebugger()
+_dr.graph = _g2
+_rids, _racts, _ = _g2.path((1359.0, 1726.0), _g2.top_goal())
+_rb = _dr._route_breakdown(_rids, _racts)
+check("路线代价构成真的算出来（步数/像素/代价/climb_cost）",
+      _rb["counts"]["walk"] > 0 and _rb["px"]["walk"] > 0
+      and _rb["cost"]["walk"] > 0
+      and _rb["climb_cost"] == _g2.climb_cost == 1.9
+      and sum(_rb["counts"].values()) == len(_racts), _rb["counts"])
+
+# 真跑一次步间校对状态机：绝不允许「完成即续跑」回潮
+class _FakeNav:
+    def __init__(self, md):
+        self.md = md
+        self.pw = [1359.0, 1691.0]
+
+    def update(self, frame):
+        return {"player_world": tuple(self.pw), "mini": {}, "plate": {},
+                "nameplate": {}, "cam": {}, "visible": {}, "mode": "plate",
+                "ms": 0.0, "consistent": True}
+
+
+_ds = navdebug.NavDebugger()
+_ds.nav = _FakeNav(_md)
+_ds.graph = NavGraph(_md, jump_up=78, jump_dx=105,
+                     jump_min_up=30, land_inset=20)
+navdebug.wincap.is_foreground = lambda h: True   # 覆盖前面用例的 patch
+_ds.ov = type("Ov", (), {
+    "_p": lambda s, wx, wy: (int(wx), int(wy)),
+    "loc": type("L", (), {"set_M": lambda s, M: None,
+                          "to_world": lambda s, x, y: (x, y)})(),
+    "draw": lambda s, f, **kw: f})()
+_ds.hwnd, _ds.stab, _ds.ensure = 1, None, lambda: True
+_ds.goal = _ds.graph.top_goal()
+_ds.grabber = type("G", (), {
+    "snapshot": lambda s: np.zeros((40, 80, 3), np.uint8)})()
+_ds._encode = lambda out, **kw: b"JPG"
+_ds.cfg.update(show_frame=False, show_annot=False, input="none", step_gap=0.0)
+_ds.info = {"feet": [1359.0, 1726.0]}
+_ds._auto_plan_done = True
+_ds.sender = lambda n, down: None
+_ds.release = lambda: None
+_ds.auto_run = True
+_ds.last_beat = time.monotonic()
+_ds.pilot = type("P", (), {
+    "tick": lambda s, feet, dt: {"state": "step_done", "keys": [],
+                                 "pos": list(feet)},
+    "release_all": lambda s: None})()
+_ds.steps = [{"action": "walk", "from": [1359, 1726],
+              "to": [1399, 1726], "dx": 40, "dy": 0, "dir": 1}]
+_ds.step_i, _ds.mode, _ds.cost = 0, "running", 1.0
+_ds._tick(0.05)
+check("自动寻路步完成后先进入 settling（不再完成即续跑）",
+      _ds.mode == "settling", _ds.mode)
+for _i in range(6):
+    _ds.nav.pw[0] = 1359.0 + _i * 50
+    _ds._tick(0.05)
+check("坐标还在跳时绝不停校对、稳定帧清零",
+      _ds.mode == "settling" and _ds.settle_stable == 0,
+      (_ds.mode, _ds.settle_stable))
+import time as _time                                            # noqa: E402
+_time.sleep(0.02)
+for _i in range(6):
+    _ds.nav.pw[0] = 1359.0
+    _ds._tick(0.05)
+check("站稳后从实际坐标重规划再续跑（延迟不累积）",
+      _ds.mode == "running" and len(_ds.steps) > 1,
+      (_ds.mode, len(_ds.steps)))
 
 print(f"\n{'=' * 46}\n无头自测：{ok} ok / {fail} fail"
       + ("" if fail == 0 else f"  ← 有 {fail} 项没过！"))

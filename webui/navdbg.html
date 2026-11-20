@@ -185,6 +185,18 @@
           <b style="color:#7fd4ff">「把哪个参数改成多少就能通」</b>（比如
           step_len 50→40）。注意 <b>step_len 调太大节点会变稀、链路会断</b>，
           这是「之前能规划、改了一格就不可达」的最常见原因。
+          <b>step_gap = 步间校对</b>（默认 0.45 秒）：自动寻路时每走完一步
+          <b>先松键停下来</b>，等定位坐标连续几帧站稳、过了这个停顿，
+          再用<b>校对后的实际坐标重新规划整条路线</b>才走下一步 ——
+          不再用「刚停下来那一帧」还在惯性/空中/滞后的坐标，延迟不会逐步累积。
+          顶部显示 <b>「校对中 x.x s」</b>；设 0 就退回「完成即续跑」。
+          <b>climb_cost = 爬绳每像素代价</b>（默认 1.9）：A* 走的是
+          <b>代价最短路，不是画面上的直线</b>。走路 1.0/px、爬绳 1.9/px、
+          往下落只要 0.3~0.5/px，所以它常常宁可「绕一大圈走平路再落下来」
+          也不爬眼前那根绳梯 —— <b>这就是看着该直上却绕圈的原因</b>。
+          步骤标题里 <b>走/跳/爬/落</b> 四个数是路线动作构成（悬停可看代价明细）；
+          想让路线优先爬绳直达，把 <b>climb_cost 调小</b>（比如 0.5），
+          改完自动重建图并立即重规划。
           <b>这里所有参数（含按键出口、串口）都会自动保存到 navdbg.json，
           每次点「应用参数」/改动下拉立即落盘，重启服务后自动恢复，不用重调</b>；
           想全部回默认就删掉数据目录里的 navdbg.json。删除文件或改回默认值后记得重启服务。
@@ -248,6 +260,12 @@
           <label>跳跃提前松方向 jump_lead
             <input id="jumplead" type="number" step="1" value="22">
           </label>
+          <label>爬绳代价 climb_cost（调小=少绕路）
+            <input id="climbcost" type="number" step="0.1" value="1.9">
+          </label>
+          <label>步间校对 step_gap（秒）
+            <input id="stepgap" type="number" step="0.05" value="0.45">
+          </label>
           <label>名字牌→人物 dx
             <input id="namedx" type="number" step="1" value="26">
           </label>
@@ -307,9 +325,10 @@ function render(d) {
   if (!d.ok) { $('err').textContent = d.err || '定位器还没起来'; return; }
   if (d.cfg) lastCfg = d.cfg;
   const info = d.info || {};
-  const run = d.mode === 'running';
+  const run = d.mode === 'running' || d.mode === 'settling';
   $('dot').className = 'dot ' + (d.mode === 'error' ? 'bad' : run ? 'run' : 'on');
-  $('mode').textContent = d.mode;
+  $('mode').textContent = d.mode === 'settling'
+    ? ('校对中 ' + ((d.settle||{}).remain ?? 0).toFixed(1) + 's') : d.mode;
   $('fg').textContent = info.fg ? 'OK' : '不在前台';
   $('fg').style.color = info.fg ? '#35d07f' : '#ff9aa5';
   $('src').textContent = info.source || '—';
@@ -331,7 +350,15 @@ function render(d) {
                           : '防抖已关闭（画面会跟着单帧识别结果跳）';
   const nstep = d.steps.length;
   $('stepno').textContent = Math.min(d.step_i + 1, nstep) + ' / ' + nstep;
-  $('stepsum').textContent = d.steps.length + ' 步 · 代价 ' + (d.cost ?? '—');
+  const rt = d.route;
+  const br = rt ? (' · 走' + (rt.counts.walk||0) + ' 跳' + (rt.counts.jump||0)
+                   + ' 爬' + (rt.counts.climb||0) + ' 落' + (rt.counts.drop||0)) : '';
+  $('stepsum').textContent = d.steps.length + ' 步 · 代价 ' + (d.cost ?? '—') + br;
+  $('stepsum').title = rt
+    ? ('代价构成：' + Object.keys(rt.cost).map(k =>
+        k + '=' + rt.cost[k]).join(' / ') + '；爬绳每像素 ' + rt.climb_cost
+        + '（比走路 1.0 贵 → 路线会绕开绳梯；调小 climb_cost 可让它优先爬绳）')
+    : '';
   let emsg = d.err || d.sender_err || '';
   // 只读出口下「点了没动」最常见的误解：键根本没发出去，Pilot 等不到位移
   // 判 stuck 是必然结果，不是规划器坏了。把这句话直接摆在错误区。
@@ -370,12 +397,16 @@ function render(d) {
   $('log').scrollTop = $('log').scrollHeight;
 
   $('btnStep').disabled = run || busy;
-  $('btnStep').textContent = run ? '⏳ 正在执行这一步…'
+  $('btnStep').textContent = d.mode === 'settling' ? '🔍 步间校对坐标中…'
+    : run ? '⏳ 正在执行这一步…'
     : (ro ? '▶ 下一步（只读预览 · 角色不会动）'
           : '▶ 下一步（先激活窗口 · 执行当前步）');
   $('btnAuto').disabled = run || busy;
-  $('btnAuto').textContent = d.auto_run
-    ? '⏩ 自动寻路中…（急停可停）' : '⏩ 自动走到目标（点图选目标后按这个）';
+  const st = d.settle || {};
+  $('btnAuto').textContent = d.mode === 'settling'
+    ? '🔍 校对中 ' + (st.remain ?? 0).toFixed(1) + 's（稳定 ' + (st.stable ?? 0) + ' 帧）'
+    : d.auto_run ? '⏩ 自动寻路中…（急停可停）'
+                 : '⏩ 自动走到目标（点图选目标后按这个）';
   $('btnAuto').style.borderColor = d.auto_run ? '#35d07f' : '';
   const g = d.goal;
   $('goallbl').textContent = g ? ('目标: (' + Math.round(g[0]) + ',' +
@@ -403,6 +434,8 @@ function render(d) {
     $('steplen').value = d.cfg.step_len;
     $('walklead').value = d.cfg.walk_lead;
     $('jumplead').value = d.cfg.jump_lead;
+    $('climbcost').value = d.cfg.climb_cost;
+    $('stepgap').value = d.cfg.step_gap;
     $('namedx').value = d.cfg.name_dx;
     $('namedy').value = d.cfg.name_dy;
     $('input').value = d.cfg.input;
@@ -471,6 +504,8 @@ function cfgPayload() {
     step_len: num('steplen', 'step_len', 40),
     walk_lead: num('walklead', 'walk_lead', 0),
     jump_lead: num('jumplead', 'jump_lead', 22),
+    climb_cost: num('climbcost', 'climb_cost', 1.9),
+    step_gap: num('stepgap', 'step_gap', 0.45),
     name_dx: num('namedx', 'name_dx', 26),
     name_dy: num('namedy', 'name_dy', -75),
     input: $('input').value,
@@ -525,7 +560,7 @@ $('showannot').onchange = () => {
   if (annotOn()) nextFrame();
 };
 ['jumpup', 'jumpdx', 'anchor', 'minup', 'inset', 'steplen', 'walklead',
- 'jumplead', 'namedx', 'namedy']
+ 'jumplead', 'climbcost', 'stepgap', 'namedx', 'namedy']
   .forEach(id => { $(id).onchange = () => applyCfg(); });
 $('btnCfg').onclick = () => applyCfg();
 
