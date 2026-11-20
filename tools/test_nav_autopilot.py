@@ -133,6 +133,28 @@ check("校准图不再连出超出包络的跳",
 check("steps 的 jump 带 dx_max（判断框/列表/规划器共用判据）",
       all("dx_max" in s for s in cal_steps if s["action"] == "jump"))
 
+# 落点内缩 + 最小起跳高度（真机截图反馈的三处问题里的两处）
+g_full = NavGraph(md, jump_up=78.0, jump_dx=105.0,
+                  jump_min_up=30.0, land_inset=20.0)
+check("新约束下边数减少但仍能从真机位置到顶端",
+      g_full.stats["edges"] < g_cal.stats["edges"]
+      and g_full.path((1359.0, 1726.0), goal)[0] is not None)
+ids_f, acts_f, _ = g_full.path((1359.0, 1726.0), goal)
+full_steps = g_full.steps(ids_f, acts_f)
+check("新路径不再连 rise < min_up 的矮台阶跳",
+      all(-s["dy"] >= 30 - 1e-6 for s in full_steps
+          if s["action"] == "jump" and s["dy"] < 0))
+check("新路径的跳/落落点全部内缩（不会落在平台最边缘）",
+      all(s.get("land_safe", True) and s.get("land_inset") is not None
+          for s in full_steps if s["action"] in ("jump", "drop")))
+check("所有 jump/drop 边的落点都过内缩检查（双向边也没漏）",
+      all(g_full._safe_landing(j)
+          for e in g_full.edges
+          for j, (c, act) in e.items() if act in ("jump", "drop")))
+check("min_up 夹紧到 jump_up/2，避免低上限时可行区间被压空",
+      NavGraph(md, jump_up=42.0, jump_dx=105.0,
+               jump_min_up=30.0, land_inset=20.0).jump_min_up == 21.0)
+
 # ---------------------------------------------------------------- [N2]
 print("[N2] 物理模型独立性")
 check("抛物线拒绝超过最大高度的跳", not sim_reachable(0, -400))

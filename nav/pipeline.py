@@ -29,6 +29,7 @@ import numpy as np
 from .charplate import CharPlate
 from .locator import Locator
 from .minilocator import MinimapLocator
+from .nameplate import NamePlate, NAME_DX, NAME_DY
 
 # 名牌世界坐标与小地图粗坐标的容许偏差（超过则判定某一级跟丢）
 CONSISTENCY_TOL = 90.0
@@ -37,14 +38,23 @@ RESEED_AFTER = 3
 
 
 class NavPipeline:
-    def __init__(self, map_id=102000000, quiet=False):
+    def __init__(self, map_id=102000000, quiet=False,
+                 name_dx=NAME_DX, name_dy=NAME_DY, use_nameplate=True):
         self.mini = MinimapLocator(map_id, quiet=quiet)
         self.loc = Locator(map_id, quiet=quiet)
         self.plate = CharPlate()
+        # 用户自己的名字牌模板：固定文字、全画面唯一，比蓝色称号牌精准得多。
+        # 偏移可校准（set_name_offset），模板文件缺失时自动回退。
+        self.nameplate = NamePlate(name_dx=name_dx, name_dy=name_dy)
+        self.use_nameplate = bool(use_nameplate)
         self.md = self.loc.md
         self.frames = 0
         self._bad = 0
         self.last = {}
+
+    def set_name_offset(self, dx=None, dy=None):
+        """页面调 name_dx/name_dy 时实时生效。"""
+        self.nameplate.set_offset(dx, dy)
 
     def update(self, frame):
         """跑一帧，返回完整状态 dict。"""
@@ -64,23 +74,33 @@ class NavPipeline:
             expect = (Minv[0, 0] * wx + Minv[0, 1] * wy + Minv[0, 2],
                       Minv[1, 0] * wx + Minv[1, 1] * wy + Minv[1, 2])
         plate = self.plate.locate(frame, expect_screen=expect)
+        # 名字牌优先级最高：固定文字模板，不会认错别人，也不会被蓝色 UI 干扰。
+        # 失败（被遮挡/换名字/模板缺失）才回退称号牌，再回退小地图粗坐标。
+        name = (self.nameplate.locate(frame, expect_screen=expect)
+                if self.use_nameplate else
+                {"ok": False, "conf": 0.0, "box": None, "screen": None,
+                 "scale": None, "ms": 0.0, "tpl": False})
 
         # 人物世界坐标：名牌屏幕坐标 + 精确 M（优先），否则退回小地图粗坐标
         player_world = None
         source = "none"
-        if plate["ok"] and cam["M"] is not None:
-            M = np.array(cam["M"], float)
-            sx, sy = plate["screen"]
-            player_world = [round(float(M[0, 0] * sx + M[0, 1] * sy + M[0, 2]), 1),
-                            round(float(M[1, 0] * sx + M[1, 1] * sy + M[1, 2]), 1)]
-            source = "plate"
+        anchor = None
+        if name["ok"] and cam["M"] is not None:
+            anchor, source = name["screen"], "nameplate"
+        elif plate["ok"] and cam["M"] is not None:
+            anchor, source = plate["screen"], "plate"
         elif mini["ok"]:
             player_world = list(mini["world"])
             source = "minimap"
+        if anchor is not None:
+            M = np.array(cam["M"], float)
+            sx, sy = anchor
+            player_world = [round(float(M[0, 0] * sx + M[0, 1] * sy + M[0, 2]), 1),
+                            round(float(M[1, 0] * sx + M[1, 1] * sy + M[1, 2]), 1)]
 
         # 一致性检查
         consistent = None
-        if player_world and mini["ok"] and source == "plate":
+        if player_world and mini["ok"] and source in ("plate", "nameplate"):
             d = math.hypot(player_world[0] - mini["world"][0],
                            player_world[1] - mini["world"][1])
             consistent = d <= CONSISTENCY_TOL
@@ -99,6 +119,7 @@ class NavPipeline:
             "mini": mini,
             "cam": cam,
             "plate": plate,
+            "nameplate": name,
             "player_world": player_world,
             "player_source": source,
             "consistent": consistent,

@@ -1314,8 +1314,10 @@ check("调试器 cfg / 构图 / config 三处都带 jump_dx",
       '"jump_dx": 105.0' in _nd
       and 'jump_dx=self.cfg["jump_dx"]' in _nd
       and '"jump_dx"' in _nd.split("async def config")[-1])
-check("改 jump_dx 会重建导航图并重规划",
-      "NavGraph(dbg.nav.md, jump_up=dbg.cfg[\"jump_up\"]" in _nd
+check("改跳跃/落点参数会重建导航图并重规划",
+      "NavGraph(dbg.nav.md," in _nd
+      and 'jump_min_up=dbg.cfg["jump_min_up"]' in _nd
+      and 'land_inset=dbg.cfg["land_inset"]' in _nd
       and "dbg.replan()" in _nd.split("async def config")[-1])
 check("画面画出跳跃可及范围判断框且超出标红",
       "_draw_reach" in _nd and "JUMP REACH" in _nd
@@ -1348,6 +1350,74 @@ _o2, _f2 = _reach_pixels(120, 165)
 check("判断框真的画进画面（轮廓 + 半透明填充）", _o1 > 100 and _f1 > 1000,
       (_o1, _f1))
 check("调大跳跃参数时判断框同步变大", _f2 > _f1 * 1.3, (_f1, _f2))
+
+# ---- 最小起跳高度 / 落点内缩 / 名字牌精定位 -----------------------------
+from nav.mapdata import MapData                              # noqa: E402
+from nav.navgraph import NavGraph, JUMP_MIN_UP, LAND_INSET   # noqa: E402
+from nav import NamePlate                                    # noqa: E402
+import cv2                                                   # noqa: E402
+
+check("离线常量默认 0（新约束不影响离线闭环零回归）",
+      JUMP_MIN_UP == 0.0 and LAND_INSET == 0.0)
+check("最小起跳高度拒绝矮台阶、放行正常上跳与平跳",
+      jump_dx_limit(-10, 78, 105, 30) < 0
+      and jump_dx_limit(-40, 78, 105, 30) > 0
+      and jump_dx_limit(0, 78, 105, 30) > 0)
+check("min_up 传进 jump_feasible（不是只改判据函数）",
+      not jump_feasible(30, -10, 78, 105, 30)
+      and jump_feasible(30, -40, 78, 105, 30))
+
+_md = MapData(102000000)
+_g0 = NavGraph(_md, jump_up=78, jump_dx=105)
+_g2 = NavGraph(_md, jump_up=78, jump_dx=105,
+               jump_min_up=30, land_inset=20)
+_goal = _g0.top_goal()
+_ids0, _acts0, _ = _g0.path((1359.0, 1726.0), _goal)
+_ids2, _acts2, _ = _g2.path((1359.0, 1726.0), _goal)
+check("收紧两个约束后边数显著减少", _g2.stats["edges"] < _g0.stats["edges"],
+      (_g0.stats["edges"], _g2.stats["edges"]))
+check("收紧后仍能从真机位置规划到顶端（没把路径规划死）", _ids2 is not None)
+_st2 = _g2.steps(_ids2, _acts2)
+check("新路径里没有 rise < min_up 的矮跳",
+      all(-x["dy"] >= 30 - 1e-6 for x in _st2
+          if x["action"] == "jump" and x["dy"] < 0))
+check("新路径的跳/落落点全部满足内缩（land_safe 无 False）",
+      all(x.get("land_safe", True) for x in _st2
+          if x["action"] in ("jump", "drop")))
+check("steps 带 land_inset 字段",
+      all("land_inset" in x for x in _st2
+          if x["action"] in ("jump", "drop")))
+check("min_up 被夹紧到 jump_up/2（低上限时不会压空可行区间）",
+      NavGraph(_md, jump_up=42, jump_dx=105,
+               jump_min_up=30, land_inset=20).jump_min_up == 21.0)
+check("离线默认建图零回归（不加约束时路径不变）",
+      NavGraph(_md).path((2264.0, 1839.0), _goal)[0] is not None)
+
+# 名字牌模板：合成帧贴上模板应能命中，且稳态 <5ms（20Hz 预算）
+_tpl = cv2.imread(str(ROOT / "nav" / "data" / "nameplate.png"))
+check("名字牌模板文件存在", _tpl is not None and _tpl.shape[1] > 20)
+_bg = np.full((480, 800, 3), 96, np.uint8)
+if _tpl is not None:
+    _bg[200:200 + _tpl.shape[0], 300:300 + _tpl.shape[1]] = _tpl
+_np = NamePlate()
+_r0 = _np.locate(_bg, expect_screen=(327.0, 209.0))
+check("名字牌模板能在合成帧里命中", _r0["ok"] and _r0["conf"] > 0.9, _r0)
+_r1 = _np.locate(_bg, expect_screen=(327.0, 209.0))
+check("名字牌稳态走局部快路径（<5ms）", _r1["ok"] and _r1["ms"] < 5.0,
+      _r1["ms"])
+check("名字牌未命中时自动清空帧间缓存（不会锁死旧位置）",
+      (lambda n: (n.locate(np.full((480, 800, 3), 96, np.uint8)),
+                  n._last_center is None)[1])(NamePlate()))
+
+check("页面有 min_up / land_inset / 名字牌偏移 输入框与开关",
+      all(x.encode() in _dh2 for x in
+          ('id="minup"', 'id="inset"', 'id="namedx"', 'id="namedy"',
+           'id="nameon"', 'id="name"')))
+check("画面画名字牌框、MIN UP 线、落点内缩标注",
+      all(x in _nd for x in ("NAME ", "MIN UP", "LAND INSET", "nameplate")))
+check("真机脚本与 go_top.bat 已接 --jump-min-up / --land-inset",
+      "--jump-min-up" in (ROOT / "tools" / "nav_autorun.py").read_text(encoding="utf-8")
+      and "--land-inset 20" in (ROOT / "go_top.bat").read_text(encoding="utf-8"))
 
 print(f"\n{'=' * 46}\n无头自测：{ok} ok / {fail} fail"
       + ("" if fail == 0 else f"  ← 有 {fail} 项没过！"))

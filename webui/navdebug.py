@@ -38,9 +38,10 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from nav import NavPipeline, NavGraph, Overlay, Pilot, wincap   # noqa: E402
-from nav.navgraph import jump_dx_limit                           # noqa: E402
-from nav.stabilizer import ViewStabilizer, StableLocator          # noqa: E402
+from nav import (NavPipeline, NavGraph, Overlay, Pilot, wincap,    # noqa: E402
+                 NAME_DX, NAME_DY)
+from nav.navgraph import jump_dx_limit, JUMP_MIN_UP, LAND_INSET    # noqa: E402
+from nav.stabilizer import ViewStabilizer, StableLocator           # noqa: E402
 
 MAP_ID = 102000000
 TICK = 0.05                 # 20Hz：抓屏/定位/控制
@@ -72,7 +73,13 @@ class NavDebugger:
         # jump_up / jump_dx 是**真机标定值**（离线默认 120 / 165）。真机轨迹里
         # 单跳峰值只有 ~78px、从未成功跨过 >105px 的水平跳；两者必须独立可校准，
         # 否则只收紧 jump_up 时 dy≈0 的平跳仍放行 165px，会连出根本跳不到的边。
+        # jump_min_up：跳跃有最小腾空高度，rise 太小的一格矮台阶跳不上去。
+        # land_inset：落点要离平台端点有内缩，不然容易没站稳就掉下去。
+        # name_*：用玩家自己的名字牌模板做人物精定位，偏移可在页面校准。
         self.cfg = {"anchor_dy": 96.0, "jump_up": 78.0, "jump_dx": 105.0,
+                    "jump_min_up": JUMP_MIN_UP if JUMP_MIN_UP > 0 else 30.0,
+                    "land_inset": LAND_INSET if LAND_INSET > 0 else 20.0,
+                    "name_dx": NAME_DX, "name_dy": NAME_DY, "name_on": True,
                     "input": "none", "port": "", "stab_on": True}
         self.stab = None
         self.steps = []
@@ -106,17 +113,25 @@ class NavDebugger:
     def ensure(self):
         with self.lock:
             if self.nav is None:
-                self.nav = NavPipeline(MAP_ID, quiet=True)
+                self.nav = NavPipeline(MAP_ID, quiet=True,
+                                       name_dx=self.cfg["name_dx"],
+                                       name_dy=self.cfg["name_dy"],
+                                       use_nameplate=self.cfg["name_on"])
                 self.graph = NavGraph(self.nav.md,
                                       jump_up=self.cfg["jump_up"],
-                                      jump_dx=self.cfg["jump_dx"])
+                                      jump_dx=self.cfg["jump_dx"],
+                                      jump_min_up=self.cfg["jump_min_up"],
+                                      land_inset=self.cfg["land_inset"])
                 # 地形/路径/人物统一走「平滑后的相机」投影，单帧识别跳变不再
                 # 让整张标注跟着抖。稳定器只做显示/测量层滤波，不动 A*/Pilot。
                 self.stab = ViewStabilizer()
                 self.ov = Overlay(StableLocator(self.nav.loc))
                 self.goal = self.graph.top_goal()
                 self._log(f"定位器/导航图就绪 jump_up={self.cfg['jump_up']} "
-                          f"jump_dx={self.cfg['jump_dx']} 画面防抖=开")
+                          f"jump_dx={self.cfg['jump_dx']} "
+                          f"min_up={self.cfg['jump_min_up']} "
+                          f"inset={self.cfg['land_inset']} "
+                          f"名字牌={'开' if self.cfg['name_on'] else '关'} 画面防抖=开")
             if self.hwnd is None:
                 self.hwnd = wincap.find_window()
                 self._log(f"游戏窗口 hwnd={self.hwnd}")
@@ -343,6 +358,7 @@ class NavDebugger:
 
             mini = st.get("mini") or {}
             plate = st.get("plate") or {}
+            name = st.get("nameplate") or {}
             cam = st.get("cam") or {}
             prev_res = self.info.get("last_res")
             prev_halt = self.info.get("last_halt")
@@ -354,6 +370,9 @@ class NavDebugger:
                 "mini_conf": mini.get("conf"),
                 "cam_mode": st.get("mode") or cam.get("mode"),
                 "plate_ok": bool(plate.get("ok")),
+                "name_ok": bool(name.get("ok")),
+                "name_conf": name.get("conf"),
+                "name_ms": name.get("ms"),
                 "consistent": st.get("consistent"),
                 "ms": st.get("ms"),
                 "fg": bool(fg),
@@ -409,6 +428,7 @@ class NavDebugger:
         """
         up = float(self.cfg["jump_up"])
         dxmax = float(self.cfg["jump_dx"])
+        min_up = float(self.cfg.get("jump_min_up", 0.0))
         reach_col = (255, 190, 60)          # BGR 青蓝
         fx, fy = float(feet[0]), float(feet[1])
 
@@ -423,6 +443,8 @@ class NavDebugger:
         # 右半包络：最高点(-up) → 地面 → 下落 200px（滞空更久能跳更远）
         dys = ([-up * k / 16.0 for k in range(16, -1, -1)]
                + [200.0 * k / 12.0 for k in range(1, 13)])
+        # 框画完整「物理包络」；最小起跳高度属于游戏规则禁区，用下面的
+        # MIN UP 横线单独标，不在这里剔除点（否则轮廓中间断开、闭合后成怪形状）。
         right = []
         for dy in dys:
             lim = jump_dx_limit(dy, up, dxmax)
@@ -439,10 +461,21 @@ class NavDebugger:
         cv2.polylines(out, [arr], True, reach_col, 2, cv2.LINE_AA)
         top = pr(fx, fy - up)
         if top:
-            cv2.putText(out, f"JUMP REACH up<={up:.0f} dx<={dxmax:.0f}",
-                        (top[0] + 8, max(32, top[1] - 8)),
+            txt = f"JUMP REACH up<={up:.0f} dx<={dxmax:.0f}"
+            if min_up > 0:
+                txt += f" MINUP>={min_up:.0f}"
+            cv2.putText(out, txt, (top[0] + 8, max(32, top[1] - 8)),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.55, reach_col, 2,
                         cv2.LINE_AA)
+        # 最小起跳高度带：脚底正上方 min_up 内是「跳不上去」的死区，
+        # 画一条醒目横线，免得用户以为那一小格台阶能跳。
+        if min_up > 0:
+            a, b = pr(fx - dxmax, fy - min_up), pr(fx + dxmax, fy - min_up)
+            if a and b:
+                cv2.line(out, a, b, (0, 0, 220), 2, cv2.LINE_AA)
+                cv2.putText(out, f"MIN UP {min_up:.0f}",
+                            (b[0] + 6, b[1] - 4), cv2.FONT_HERSHEY_SIMPLEX,
+                            0.45, (0, 0, 220), 1, cv2.LINE_AA)
 
     # ---- 标注 -----------------------------------------------------------
     def _annotate(self, frame, st, feet):
@@ -474,12 +507,28 @@ class NavDebugger:
             if a and b:
                 cv2.line(out, a, b, (0, 220, 255), 2, cv2.LINE_AA)
 
-        # 人物：称号牌框 + 中心 + 脚底
+        # 人物：名字牌框（首选识别基准）+ 称号牌框 + 中心 + 脚底
+        name = st.get("nameplate") or {}
+        if name.get("ok") and name.get("box"):
+            bx, by, bw, bh = name["box"]
+            cv2.rectangle(out, (int(bx), int(by)),
+                          (int(bx + bw), int(by + bh)), (0, 255, 120), 2)
+            cv2.putText(out, f"NAME {name.get('conf', 0):.2f}",
+                        (int(bx), max(30, int(by) - 5)),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 255, 120), 1,
+                        cv2.LINE_AA)
+            # 名字牌中心 -> 推算的人物中心，画一条引导线方便校准 name_dx/dy
+            if name.get("center") and name.get("screen"):
+                c = (int(name["center"][0]), int(name["center"][1]))
+                m = (int(name["screen"][0]), int(name["screen"][1]))
+                cv2.line(out, c, m, (0, 255, 120), 1, cv2.LINE_AA)
+                cv2.drawMarker(out, m, (0, 255, 120), cv2.MARKER_TILTED_CROSS,
+                               12, 1)
         plate = st.get("plate") or {}
         if plate.get("ok") and plate.get("box"):
             bx, by, bw, bh = plate["box"]
             cv2.rectangle(out, (int(bx), int(by)),
-                          (int(bx + bw), int(by + bh)), (255, 255, 0), 2)
+                          (int(bx + bw), int(by + bh)), (255, 255, 0), 1)
         pw = st.get("player_world")
         if pw:
             q = p(pw[0], pw[1])
@@ -555,18 +604,33 @@ class NavDebugger:
                                 (b[0] + 18, b[1] + 21),
                                 cv2.FONT_HERSHEY_SIMPLEX, 0.45, col, 1,
                                 cv2.LINE_AA)
+                # 落点离平台端点多远：规划器已按 land_inset 过滤，这里把
+                # 「这一步落在平台内侧多少」显式标出来，方便核对稳不稳。
+                li = s.get("land_inset")
+                if li is not None and s["action"] in ("jump", "drop"):
+                    edge = not s.get("land_safe", True)
+                    cv2.putText(out,
+                                f"LAND INSET {li:.0f}px"
+                                + ("  EDGE!" if edge else "  OK"),
+                                (b[0] + 18, b[1] + 38),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.45,
+                                (0, 0, 255) if edge else (90, 235, 120), 1,
+                                cv2.LINE_AA)
 
         # 顶部状态条（英文，cv2 画中文会变方框）
         cv2.rectangle(out, (0, 0), (w, 26), (0, 0, 0), -1)
         stab = ("OFF" if not self.info.get("stab_on", True)
                 else (f"HOLD{self.info.get('stab_hold', 0)}"
                       if self.info.get("stab_bad") else "OK"))
+        src = self.info.get('source') or '-'
         bar = (f"MODE:{self.mode.upper()}  FG:{'OK' if self.info.get('fg') else 'NO'}"
-               f"  SRC:{self.info.get('source') or '-':<8}"
+               f"  SRC:{src:<10}"
                f"  MINI:{self.info.get('mini_conf')}"
                f"  STEP:{min(self.step_i + 1, len(self.steps))}/{len(self.steps)}"
                f"  STAB:{stab}  REJ:{self.info.get('stab_rej', 0)}"
                f"  JMP:{self.cfg['jump_up']:.0f}/{self.cfg['jump_dx']:.0f}"
+               f"+{self.cfg['jump_min_up']:.0f}  INS:{self.cfg['land_inset']:.0f}"
+               f"  NAME:{self.info.get('name_conf') or '-'}"
                f"  FRAME:{self.frame_no}")
         cv2.putText(out, bar, (8, 18), cv2.FONT_HERSHEY_SIMPLEX,
                     0.5, (255, 255, 255), 1, cv2.LINE_AA)
@@ -588,6 +652,12 @@ class NavDebugger:
                          "bad": bool(self.info.get("stab_bad")),
                          "hold": int(self.info.get("stab_hold", 0)),
                          "rejected": int(self.info.get("stab_rej", 0))},
+                "nameplate": {"on": bool(self.cfg.get("name_on", True)),
+                              "ok": bool(self.info.get("name_ok")),
+                              "conf": self.info.get("name_conf"),
+                              "ms": self.info.get("name_ms"),
+                              "tpl": (self.nav.nameplate.tpl is not None
+                                      if self.nav else False)},
                 "goal": list(self.goal) if self.goal else None,
                 "cost": self.cost,
                 "steps": self.steps,
@@ -658,15 +728,18 @@ async def config(request: Request):
     dbg.touch()
     d = await _body(request)
     with dbg.lock:
-        old_jump = dbg.cfg["jump_up"]
-        old_dx = dbg.cfg["jump_dx"]
-        for k in ("anchor_dy", "jump_up", "jump_dx", "input", "port", "stab_on"):
+        keys = ("jump_up", "jump_dx", "jump_min_up", "land_inset")
+        old = {k: dbg.cfg[k] for k in keys}
+        floats = ("anchor_dy", "jump_up", "jump_dx", "jump_min_up",
+                  "land_inset", "name_dx", "name_dy")
+        for k in floats + ("input", "port", "stab_on", "name_on"):
             if k in d:
-                if k in ("anchor_dy", "jump_up", "jump_dx"):
+                if k in floats:
                     dbg.cfg[k] = float(d[k])
-                elif k == "stab_on":
+                elif k in ("stab_on", "name_on"):
                     new = bool(d[k])
-                    if new != dbg.cfg.get(k, True) and dbg.stab is not None:
+                    if k == "stab_on" and new != dbg.cfg.get(k, True) \
+                            and dbg.stab is not None:
                         dbg.stab.reset()   # 开关切换才重建基准，别沿用旧平滑值
                     dbg.cfg[k] = new
                 else:
@@ -676,17 +749,28 @@ async def config(request: Request):
         # 误输入（0 / 负数 / 9999）会把图建成不可达，夹到合理区间再重建
         for k in ("jump_up", "jump_dx"):
             dbg.cfg[k] = min(400.0, max(10.0, dbg.cfg[k]))
-        rebuild = (abs(dbg.cfg["jump_up"] - old_jump) > 1e-6
-                   or abs(dbg.cfg["jump_dx"] - old_dx) > 1e-6)
+        for k in ("jump_min_up", "land_inset"):
+            dbg.cfg[k] = min(200.0, max(0.0, dbg.cfg[k]))
+        # 名字牌偏移/开关实时生效，不必重建定位器
+        if dbg.nav is not None:
+            dbg.nav.use_nameplate = bool(dbg.cfg["name_on"])
+            dbg.nav.set_name_offset(dbg.cfg["name_dx"], dbg.cfg["name_dy"])
+        rebuild = any(abs(dbg.cfg[k] - old[k]) > 1e-6 for k in keys)
         if rebuild and dbg.nav is not None:
-            dbg.graph = NavGraph(dbg.nav.md, jump_up=dbg.cfg["jump_up"],
-                                 jump_dx=dbg.cfg["jump_dx"])
-            dbg._log(f"跳跃包络改为 up={dbg.cfg['jump_up']} "
-                     f"dx={dbg.cfg['jump_dx']}，重建导航图")
-            dbg.replan()   # 立刻重规划：旧路径是按旧包络连的边，留着会骗人
+            dbg.graph = NavGraph(dbg.nav.md,
+                                 jump_up=dbg.cfg["jump_up"],
+                                 jump_dx=dbg.cfg["jump_dx"],
+                                 jump_min_up=dbg.cfg["jump_min_up"],
+                                 land_inset=dbg.cfg["land_inset"])
+            dbg._log(f"跳跃/落点约束改为 up={dbg.cfg['jump_up']} "
+                     f"dx={dbg.cfg['jump_dx']} min_up={dbg.cfg['jump_min_up']} "
+                     f"inset={dbg.cfg['land_inset']}，重建导航图")
+            dbg.replan()   # 立刻重规划：旧路径是按旧约束连的边，留着会骗人
         dbg._log(f"参数已应用：出口={dbg.cfg['input']} "
-                 f"anchor_dy={dbg.cfg['anchor_dy']} "
-                 f"jump_up={dbg.cfg['jump_up']} jump_dx={dbg.cfg['jump_dx']} "
+                 f"anchor={dbg.cfg['anchor_dy']} up={dbg.cfg['jump_up']} "
+                 f"dx={dbg.cfg['jump_dx']} minup={dbg.cfg['jump_min_up']} "
+                 f"inset={dbg.cfg['land_inset']} "
+                 f"名字牌={'开' if dbg.cfg['name_on'] else '关'} "
                  f"防抖={'开' if dbg.cfg.get('stab_on', True) else '关'}")
     return JSONResponse({"ok": True, "cfg": dict(dbg.cfg)})
 

@@ -90,6 +90,7 @@
     <span class="kv">脚底 <b id="feet">—</b></span>
     <span class="kv">权限 <b id="admin">—</b></span>
     <span class="kv">防抖 <b id="stab">—</b></span>
+    <span class="kv">名字牌 <b id="name">—</b></span>
     <div class="right">
       <span class="kv">出口 <b id="sender">—</b></span>
       <span class="kv">步 <b id="stepno">—</b></span>
@@ -110,6 +111,8 @@
           <span><i style="background:#ffea00"></i><b>下一步线路 / 目的点</b></span>
           <span><i style="background:#3cbeff"></i><b>跳跃可及范围判断框</b></span>
           <span><i style="background:#ff3c3c"></i>目的点跳不到（超出框）</span>
+          <span><i style="background:#78ff3c"></i><b>名字牌识别框 / 人物推算点</b></span>
+          <span><i style="background:#0000dc"></i>MIN UP 最小起跳高度线</span>
         </div>
       </div>
       <div class="card" style="margin-top:10px">
@@ -134,8 +137,17 @@
           按参数区的 <b>jump_up / jump_dx</b> 实时画出这一跳够得着的边界；
           黄圈目的点落在框外会变成 <b style="color:#ff6b6b">红色 OUT OF REACH</b>，
           并标出实际需要的 dx/dy 与上限 LIM，一眼看出「规划器有没有连假边」。
-          两个跳跃参数改完<b>立即生效并自动重新规划</b>（真机单跳峰值约 78px、
+          跳跃参数改完<b>立即生效并自动重新规划</b>（真机单跳峰值约 78px、
           水平从未超过 105px，故默认 <b>78 / 105</b>；调大框会同步变大）。
+          <b>min_up = 最小起跳高度</b>：游戏按跳键是固定腾空高度，只差一点点高的
+          相邻台阶跳起来会越过、落不稳，所以规划器不再连 rise &lt; min_up 的边，
+          只能隔着跳（框里蓝色横线就是这条禁区线）。
+          <b>land_inset = 落点内缩</b>：跳/落的落脚点必须离平台端点至少这么多像素，
+          避免正好落在最边缘、没站稳就掉下去；当前步旁边会写 <b>LAND INSET xxpx OK/EDGE!</b>。
+          <b>人物定位改用「煎饼1987」名字牌模板</b>：绿色框是名字牌，绿线端点是从它
+          推算的人物中心；蓝色称号牌容易认错人（组队时一堆蓝条），名字文字全画面唯一、
+          像素级精确。顶部「名字牌」显示匹配置信度；若绿框端点和人物中心没对齐，
+          调 <b>name_dx / name_dy</b> 两个偏移即可（改完立即生效）。
           <b>关掉页面 2.5 秒后会自动松键</b>。
           若自动前置被系统拒绝，按钮会提示，<b>手动点一下任务栏里的游戏窗口</b>再点「下一步」，或先点「窗口前置」。
           （CH9329 小板当前没应答，硬件 HID 选项保留但会提示找不到串口。）
@@ -174,6 +186,18 @@
           <label>水平跳距 jump_dx
             <input id="jumpdx" type="number" step="1" value="105">
           </label>
+          <label>最小起跳高度 min_up
+            <input id="minup" type="number" step="1" value="30">
+          </label>
+          <label>落点内缩 land_inset
+            <input id="inset" type="number" step="1" value="20">
+          </label>
+          <label>名字牌→人物 dx
+            <input id="namedx" type="number" step="1" value="26">
+          </label>
+          <label>名字牌→人物 dy
+            <input id="namedy" type="number" step="1" value="-75">
+          </label>
           <label>按键出口
             <select id="input">
               <option value="none">只读（不发真键）</option>
@@ -188,6 +212,10 @@
           <label class="full" style="flex-direction:row;align-items:center;gap:8px">
             <input type="checkbox" id="stabon" checked style="width:auto">
             画面防抖（剔除单帧识别跳变 + 帧间平滑）
+          </label>
+          <label class="full" style="flex-direction:row;align-items:center;gap:8px">
+            <input type="checkbox" id="nameon" checked style="width:auto">
+            用「煎饼1987」名字牌精定位人物（关掉则回退蓝色称号牌）
           </label>
           <button class="full" id="btnCfg">应用参数</button>
         </div>
@@ -263,6 +291,7 @@ function render(d) {
       <div class="xy">(${s.from[0].toFixed(0)},${s.from[1].toFixed(0)}) →
         (${s.to[0].toFixed(0)},${s.to[1].toFixed(0)}) &nbsp; Δ${s.dx.toFixed(0)},${s.dy.toFixed(0)}
         ${s.action === 'jump' ? ' · 可达上限 ' + (s.dx_max ?? '—') : ''}
+        ${s.land_inset !== undefined ? ' · 落点内缩 ' + s.land_inset.toFixed(0) + (s.land_safe ? ' ✓' : ' ⚠靠边') : ''}
         ${s.action === 'jump' ? (s.feasible ? '' : ' ⚠不可行') : ''}</div>
     </div>`;
   }).join('') || '<div class="note">还没有计划，点「按当前位置重新规划」。</div>';
@@ -281,13 +310,28 @@ function render(d) {
     : (ro ? '▶ 下一步（只读预览 · 角色不会动）'
           : '▶ 下一步（先激活窗口 · 执行当前步）');
 
+  const nm = d.nameplate || {};
+  $('name').textContent = nm.on
+    ? (nm.ok ? '命中 ' + (nm.conf ?? '—') : (nm.tpl ? '未找到' : '无模板'))
+    : '已关闭';
+  $('name').style.color = (nm.on && nm.ok) ? '#35d07f'
+                        : (nm.on ? '#f0b429' : '#9aa7b6');
+  $('name').title = nm.ok
+    ? '名字牌模板精定位，耗时 ' + (nm.ms ?? '—') + ' ms；绿色框=名字牌，引线端点=推算的人物中心'
+    : (nm.on ? '这一帧没匹配到名字牌，已回退蓝色称号牌/小地图' : '用蓝色称号牌定位');
+
   if (!cfgLoaded) {
     $('anchor').value = d.cfg.anchor_dy;
     $('jumpup').value = d.cfg.jump_up;
     $('jumpdx').value = d.cfg.jump_dx;
+    $('minup').value = d.cfg.jump_min_up;
+    $('inset').value = d.cfg.land_inset;
+    $('namedx').value = d.cfg.name_dx;
+    $('namedy').value = d.cfg.name_dy;
     $('input').value = d.cfg.input;
     $('port').value = d.cfg.port || '';
     $('stabon').checked = d.cfg.stab_on !== false;
+    $('nameon').checked = d.cfg.name_on !== false;
     cfgLoaded = true;
   }
 }
@@ -330,15 +374,22 @@ async function post(path, body) {
 }
 
 function cfgPayload() {
-  const a = parseFloat($('anchor').value), j = parseFloat($('jumpup').value);
-  const d = parseFloat($('jumpdx').value);
+  const num = (id, key, def) => {
+    const v = parseFloat($(id).value);
+    return Number.isFinite(v) ? v : (lastCfg ? lastCfg[key] : def);
+  };
   return {
-    anchor_dy: Number.isFinite(a) ? a : (lastCfg ? lastCfg.anchor_dy : 96),
-    jump_up: Number.isFinite(j) ? j : (lastCfg ? lastCfg.jump_up : 78),
-    jump_dx: Number.isFinite(d) ? d : (lastCfg ? lastCfg.jump_dx : 105),
+    anchor_dy: num('anchor', 'anchor_dy', 96),
+    jump_up: num('jumpup', 'jump_up', 78),
+    jump_dx: num('jumpdx', 'jump_dx', 105),
+    jump_min_up: num('minup', 'jump_min_up', 30),
+    land_inset: num('inset', 'land_inset', 20),
+    name_dx: num('namedx', 'name_dx', 26),
+    name_dy: num('namedy', 'name_dy', -75),
     input: $('input').value,
     port: $('port').value.trim(),
-    stab_on: $('stabon').checked
+    stab_on: $('stabon').checked,
+    name_on: $('nameon').checked
   };
 }
 function applyCfg() { return post('/api/navdbg/config', cfgPayload()); }
@@ -358,9 +409,9 @@ $('btnInit').onclick = () => { lastStep = -1; post('/api/navdbg/init'); };
 // 否则改了 jump_dx，画面上的判断框还停在旧值，最容易误判能不能跳。
 $('input').onchange = () => applyCfg();
 $('stabon').onchange = () => applyCfg();
-$('jumpup').onchange = () => applyCfg();
-$('jumpdx').onchange = () => applyCfg();
-$('anchor').onchange = () => applyCfg();
+$('nameon').onchange = () => applyCfg();
+['jumpup', 'jumpdx', 'anchor', 'minup', 'inset', 'namedx', 'namedy']
+  .forEach(id => { $(id).onchange = () => applyCfg(); });
 $('btnCfg').onclick = () => applyCfg();
 
 poll();

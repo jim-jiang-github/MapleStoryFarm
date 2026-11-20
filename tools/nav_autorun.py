@@ -53,7 +53,7 @@ if str(ROOT) not in sys.path:
 
 from nav import (MapData, NavGraph, NavPipeline, Overlay,          # noqa: E402
                  SimWorld, AutoRunner, wincap)
-from nav.navgraph import JUMP_UP, JUMP_DX                           # noqa: E402
+from nav.navgraph import JUMP_UP, JUMP_DX, JUMP_MIN_UP, LAND_INSET  # noqa: E402
 
 MAP_ID = 102000000
 DEFAULT_ANCHOR_DY = 96.0        # NavPipeline 给人物中心，图节点是脚底，中心比脚底高约 96px
@@ -123,7 +123,8 @@ def run_once(args):
     nav = NavPipeline(args.map, quiet=True)   # --once 的 stdout 必须只有 JSON
     st = nav.update(frame)
     md = nav.md
-    graph = NavGraph(md, jump_up=args.jump_up, jump_dx=args.jump_dx)
+    graph = NavGraph(md, jump_up=args.jump_up, jump_dx=args.jump_dx,
+                     jump_min_up=args.jump_min_up, land_inset=args.land_inset)
     goal = tuple(args.goal) if args.goal else graph.top_goal()
 
     pw = st.get("player_world")            # 人物中心（小地图黄点/名牌）
@@ -189,7 +190,8 @@ def run_once(args):
 def run_dry(args):
     """纯离线闭环：SimWorld 当假游戏，不发真键、不碰窗口。"""
     md = MapData(args.map)
-    graph = NavGraph(md, jump_up=args.jump_up, jump_dx=args.jump_dx)
+    graph = NavGraph(md, jump_up=args.jump_up, jump_dx=args.jump_dx,
+                     jump_min_up=args.jump_min_up, land_inset=args.land_inset)
     goal = tuple(args.goal) if args.goal else graph.top_goal()
     world = SimWorld(md, start=tuple(args.start), noise=args.noise,
                      anchor_dy=args.anchor_dy)
@@ -349,6 +351,8 @@ def _write_report(rec, res, args, graph, admin, desc):
         "anchor_dy": getattr(args, "anchor_dy", None),
         "jump_up": getattr(args, "jump_up", None),
         "jump_dx": getattr(args, "jump_dx", None),
+        "jump_min_up": getattr(args, "jump_min_up", None),
+        "land_inset": getattr(args, "land_inset", None),
     }
     if rec:
         try:
@@ -397,7 +401,8 @@ def run_live(args):
 
     # 3) 定位 + 规划
     nav = NavPipeline(args.map, quiet=True)
-    graph = NavGraph(nav.md, jump_up=args.jump_up, jump_dx=args.jump_dx)
+    graph = NavGraph(nav.md, jump_up=args.jump_up, jump_dx=args.jump_dx,
+                     jump_min_up=args.jump_min_up, land_inset=args.land_inset)
     goal = tuple(args.goal) if args.goal else graph.top_goal()
     print(f"[地图] {graph.stats} | 目标 {tuple(round(v,1) for v in goal)}", flush=True)
 
@@ -479,6 +484,14 @@ def main(argv=None):
                     help="一次跳跃最大水平距离（默认 165 是离线标定；真机轨迹从未 "
                          "成功跨过 >105px，可试 --jump-dx 105。注意与 jump-up 独立："
                          "只收紧 jump-up 时平跳仍会放行 165px 的假边）")
+    ap.add_argument("--jump-min-up", type=float, default=JUMP_MIN_UP,
+                    help="最小起跳高度（默认 0 不启用）。跳跃是固定腾空高度，rise "
+                         "小于该值的矮台阶跳起来会越过、落不稳；真机建议 30。"
+                         "图内部会夹紧到 jump_up/2，防止区间被压空导致不可达")
+    ap.add_argument("--land-inset", type=float, default=LAND_INSET,
+                    help="跳/落落点离平台端点的最小内缩像素（默认 0 不启用）。"
+                         "A* 爱挑端点当落点、容易没站稳掉下去；真机建议 20，"
+                         "短平台会自动放宽到中点")
     ap.add_argument("--input", choices=("soft", "hid", "auto"), default="soft",
                     help="真机按键出口；默认 soft=SendInput(要管理员) hid=CH9329 auto=优先硬件")
     ap.add_argument("--port", default="", help="CH9329 串口，如 COM3（留空自动扫）")

@@ -41,6 +41,14 @@ JUMP_COST = 55.0       # 起跳固定代价
 JUMP_SLACK = 12.0      # 采样/落地容差
 JUMP_FALL_GAIN = 0.45  # 往下跳时滞空更久，每像素下落追加的水平距离
 
+# 真机手感约束（离线默认 0 = 不启用，保证 test_nav_autopilot 零回归）：
+#  1) 最小起跳高度：按一下跳键至少腾空 JUMP_MIN_UP，没法「轻点小跳」，
+#     所以高度差 0~min_up 的相邻台阶跳不上去（会越过），只能隔着跳。
+#  2) 落点内缩：A* 为省代价总爱挑平台端点当落点，角色容易没站稳就掉下去。
+#     落点必须离所在 foothold 端点 >= LAND_INSET（短平台放宽到中点）。
+JUMP_MIN_UP = 0.0
+LAND_INSET = 0.0
+
 DROP_DX = 90.0         # 主动下落允许的水平偏移
 DROP_MAX = 620.0       # 最大下落高度
 DROP_COST = 22.0
@@ -52,32 +60,36 @@ CLIMB_COST = 1.9       # 爬绳每像素（比走路慢）
 CELL = 200.0           # 空间网格，避免 O(n²) 找跳/落邻居
 
 
-def jump_dx_limit(dy, up=JUMP_UP, dxmax=JUMP_DX):
-    """给定垂直位移 dy，这一跳允许的最大 |dx|；dy 超出上升能力时返回 -1。
+def jump_dx_limit(dy, up=JUMP_UP, dxmax=JUMP_DX, min_up=JUMP_MIN_UP):
+    """给定垂直位移 dy，这一跳允许的最大 |dx|；不可行时返回 -1。
 
     判断框、步骤列表的「余量」、规划器连边全部走同一份判据，绝不出现
     「框里看着能跳、规划器却连了跳不到的边」的错位。
+
+    min_up：最小起跳高度。游戏里按一下跳键至少腾空这么多，所以上升
+    0 < rise < min_up 的「一小格矮台阶」跳不上去（会越过），判不可行。
     """
     if dy < 0:                              # 往上跳
         rise = -dy
-        if rise > up:
+        if rise > up or (min_up > 0 and rise < min_up):
             return -1.0
         return dxmax * math.sqrt(max(0.0, 1.0 - (rise / up) ** 2)) + JUMP_SLACK
     return dxmax + min(dy, 200.0) * JUMP_FALL_GAIN + JUMP_SLACK  # 平跳 / 往下跳
 
 
-def jump_feasible(dx, dy, up=JUMP_UP, dxmax=JUMP_DX):
+def jump_feasible(dx, dy, up=JUMP_UP, dxmax=JUMP_DX, min_up=JUMP_MIN_UP):
     """一次跳跃能否从 (0,0) 到 (dx,dy)。y 向下为正，dy<0 = 目标更高。
 
     这是「哪些距离跳得上去」的唯一判据：规划器只连可行边，执行器也用它复核。
-    往上跳用椭圆包络（越高越跳不远）；往下/平跳因为滞空更久能跳得稍远。
+    往上跳用椭圆包络（越高越跳不远）+ 最小起跳高度；往下/平跳滞空更久能跳更远。
     """
-    lim = jump_dx_limit(dy, up, dxmax)
+    lim = jump_dx_limit(dy, up, dxmax, min_up)
     return lim >= 0.0 and abs(dx) <= lim
 
 
 class NavGraph:
-    def __init__(self, md, jump_up=None, jump_dx=None):
+    def __init__(self, md, jump_up=None, jump_dx=None,
+                 jump_min_up=None, land_inset=None):
         self.md = md
         # 一次跳跃能上升多少。默认 120 是**离线标定值**；真机实测固定峰值只有
         # ~78px（trial4: 脚底 1932→1854→1932），可用 NavGraph(md, jump_up=78)
@@ -87,8 +99,22 @@ class NavGraph:
         # jump_up 收紧到 42 时，dy≈0 的平跳仍允许 165px -> 连出真机跳不到的边
         # （真机轨迹里从未成功跨过 >105px）。现在独立可校准。
         self.jump_dx = JUMP_DX if jump_dx is None else float(jump_dx)
+        # 最小起跳高度：跳跃是固定腾空高度，rise 落在 (0, min_up) 的「一小格
+        # 矮台阶」跳起来会越过、落不稳，规划器不该连这种边（只能隔着跳）。
+        self.jump_min_up_raw = (JUMP_MIN_UP if jump_min_up is None
+                                else float(jump_min_up))
+        # min_up 太接近 jump_up 会让「能跳的高度区间」被压空、A* 直接不可达
+        # （实测 up=42 + min_up=30 不可达）。夹紧到 jump_up/2，并在 state 里
+        # 暴露生效值，页面上才算得准。
+        self.jump_min_up = min(max(0.0, self.jump_min_up_raw),
+                               self.jump_up * 0.5)
+        # 落点内缩：A* 为省代价爱挑平台端点当落点，角色容易没站稳就掉下去。
+        # jump/drop 的落点必须离所在 foothold 端点 >= 该值；短平台放宽到中点。
+        self.land_inset = LAND_INSET if land_inset is None else float(land_inset)
         self.nodes = []                    # [(x, y, fid)]
         self.edges = []                    # [ {to: (cost, action)} ]
+        self.inset = []                    # 每个节点距所在段最近端点的距离
+        self.seglen = []                   # 每个节点所在 foothold 的长度
         self.by_fid = defaultdict(list)
         self.grid = defaultdict(list)      # (cx,cy) -> [node ids]
         self.climb_edges = []              # 兼容旧接口：[(kind,x,ya,yb,top,bot)]
@@ -102,9 +128,22 @@ class NavGraph:
         i = len(self.nodes)
         self.nodes.append((x, y, fid))
         self.edges.append({})
+        self.inset.append(0.0)
+        self.seglen.append(0.0)
         self.by_fid[fid].append(i)
         self.grid[(int(x // CELL), int(y // CELL))].append(i)
         return i
+
+    def _safe_landing(self, j):
+        """j 能不能当跳/落的落脚点：离所在平台两端至少 land_inset。
+
+        短平台本身没有「内侧」，放宽到「至少落在中点附近」，否则地图上
+        大量短台阶会全被判不可落，A* 直接不可达。
+        """
+        if self.land_inset <= 0:
+            return True
+        need = min(self.land_inset, self.seglen[j] * 0.5 - 1e-6)
+        return self.inset[j] >= need
 
     def _link(self, i, j, cost, action, both=False):
         if i == j:
@@ -186,8 +225,13 @@ class NavGraph:
             fid = int(s["id"])
             x1, y1, x2, y2 = s["x1"], s["y1"], s["x2"], s["y2"]
             n = max(1, int(math.ceil(math.hypot(x2 - x1, y2 - y1) / SAMPLE)))
+            L = math.hypot(x2 - x1, y2 - y1)
             ids = [self._add(x1 + (x2 - x1) * k / n, y1 + (y2 - y1) * k / n, fid)
                    for k in range(n + 1)]
+            # 记录每个采样点到所在段最近端点的距离，供落点内缩判据使用
+            for k, i in enumerate(ids):
+                self.seglen[i] = L
+                self.inset[i] = min(k, n - k) * (L / n)
             self._endpoint_nodes.add(ids[0])
             self._endpoint_nodes.add(ids[-1])
             for a, b in zip(ids, ids[1:]):
@@ -247,18 +291,29 @@ class NavGraph:
                 dx, dy = x2 - x, y2 - y          # dy>0 = 目标更低
                 if dy < -self.jump_up or dy > DROP_MAX:
                     continue
+                # 落点必须离平台端点有内缩，否则角色跳到最边缘容易没站稳就掉下去。
+                # 起跳点不受限（从平台边缘起跳是正常且必要的）。
+                if not self._safe_landing(j):
+                    continue
+                mu = self.jump_min_up
                 if dy < 0:                        # 往上跳：单向（低→高）
-                    if jump_feasible(dx, dy, up=self.jump_up, dxmax=self.jump_dx):
+                    if jump_feasible(dx, dy, up=self.jump_up,
+                                     dxmax=self.jump_dx, min_up=mu):
                         self._link(i, j, math.hypot(dx, dy) + JUMP_COST, "jump")
                 elif dy <= 40:                    # 齐平/微下跳：双向（跨小缝）
                     # 反向是「往上跳」，包络不对称（往下滞空更久、能跨更远），
                     # 必须两个方向都复核；否则降低 jump_up 校准时，A* 会选到
                     # 一条正向能跳、反向根本跳不回去的边（实测 dx=187,dy=32）。
-                    if (jump_feasible(dx, dy, up=self.jump_up, dxmax=self.jump_dx)
+                    if (jump_feasible(dx, dy, up=self.jump_up,
+                                      dxmax=self.jump_dx, min_up=mu)
                             and jump_feasible(-dx, -dy, up=self.jump_up,
-                                              dxmax=self.jump_dx)):
-                        self._link(i, j, math.hypot(dx, dy) + JUMP_COST,
-                                   "jump", both=True)
+                                              dxmax=self.jump_dx, min_up=mu)):
+                        c = math.hypot(dx, dy) + JUMP_COST
+                        # 双向边的「反向」落点是 i，必须单独复核内缩；
+                        # 用 both=True 会绕过上面只对 j 做的检查。
+                        self._link(i, j, c, "jump")
+                        if self._safe_landing(i):
+                            self._link(j, i, c, "jump")
                 else:                             # 明显往下：只从平台端点落下
                     if (i in self._endpoint_nodes and abs(dx) <= DROP_DX
                             and dy <= DROP_MAX):
@@ -365,9 +420,15 @@ class NavGraph:
                 })
             elif act == "jump":
                 st["feasible"] = jump_feasible(dx, dy, up=self.jump_up,
-                                               dxmax=self.jump_dx)
+                                               dxmax=self.jump_dx,
+                                               min_up=self.jump_min_up)
                 st["dx_max"] = round(jump_dx_limit(dy, self.jump_up,
-                                                   self.jump_dx), 1)
+                                                   self.jump_dx,
+                                                   self.jump_min_up), 1)
+            if act in ("jump", "drop"):
+                # 落点离平台端点多远：< land_inset 就是不稳妥（页面会标红）
+                st["land_inset"] = round(self.inset[ids[k + 1]], 1)
+                st["land_safe"] = self._safe_landing(ids[k + 1])
             out.append(st)
         return out
 
@@ -390,6 +451,6 @@ class NavGraph:
                 continue
             a, b = self.nodes[ids[k]], self.nodes[ids[k + 1]]
             if not jump_feasible(b[0] - a[0], b[1] - a[1], up=self.jump_up,
-                                 dxmax=self.jump_dx):
+                                 dxmax=self.jump_dx, min_up=self.jump_min_up):
                 return False
         return True
