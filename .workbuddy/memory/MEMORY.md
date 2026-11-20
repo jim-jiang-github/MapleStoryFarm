@@ -90,3 +90,16 @@
   **改控制逻辑前务必先用录下的 `.image/nav/go_top/*/track.jsonl` 重放验证假设**
   —— 曾凭摘要猜「跳跃顶点误判落地」，加了 strict_landing 后离线回归 13 项，
   重放证伪后已全部回退。
+
+### WebUI 单步调试页 `/navdbg`（2026-11-20，提交 2cfc5f2）
+- `webui/navdebug.py` + `webui/navdbg.html`；`server.py` 只 `bind(grabber, encode,
+  bring_to_front)` + `include_router`，**不反向 import server、不额外开抓屏线程**。
+  首页右下角有入口（改了 index.html 要提醒 Ctrl+F5）。
+- 后台 20Hz 抓帧→定位→标注 JPEG；A* 拆 steps，画面红圈+箭头标**下一步目的点**；
+  点「下一步」只执行一个 step，跑完/stuck 立刻松键回 idle，不会自动连跑。
+- 安全：默认 `input=none` 只读（要真动得在页面切 hid/auto/soft）、只在游戏前台
+  发键、失焦/定位丢失/**页面 2.5s 没轮询**都 `release_all`；`MAPLE_HEADLESS=1`
+  不启后台线程。cv2 画中文会方框 → 图上文字全英文。
+- 默认 `jump_up=78`（与 go_top.bat 校准一致），参数可在页面改并写进 cfg。
+  真机验证：conf≈0.968、38 步、标注 JPEG ~173KB、心跳自动停机。
+  `tools/test_headless.py` 已加 7 条断言（153 ok / 0 fail）。
