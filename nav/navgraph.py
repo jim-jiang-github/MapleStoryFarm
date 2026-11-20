@@ -343,6 +343,41 @@ class NavGraph:
         gx = sum((s["x1"] + s["x2"]) / 2.0 for s in top) / len(top)
         return (gx, ymin)
 
+    def reach(self, start_xy):
+        """从 start 沿现有边洪泛，返回可达性诊断（A* 不可达时定位原因用）。
+
+        A* 只会说 None，不会说为什么。洪泛 O(V+E) 一次就能回答：
+        起点有没有落在节点上（snap 偏大 = 中心→脚底 anchor_dy 或定位偏了）、
+        可达节点占比、可达集合最高爬到哪、离目标还差多少。
+        """
+        s = self.nearest(*start_xy)
+        g = self.nearest(*self.top_goal())
+        seen = {s}
+        stack = [s]
+        while stack:
+            i = stack.pop()
+            for j in self.edges[i]:
+                if j not in seen:
+                    seen.add(j)
+                    stack.append(j)
+        if seen:
+            best = min(seen, key=lambda i: self.nodes[i][1])
+            fx, fy, _ = self.nodes[g]
+            fr = min(seen, key=lambda i: math.hypot(self.nodes[i][0] - fx,
+                                                    self.nodes[i][1] - fy))
+            frontier = (self.nodes[fr][0], self.nodes[fr][1])
+            best_y = self.nodes[best][1]
+        else:
+            frontier, best_y = None, 0.0
+        sx, sy, _ = self.nodes[s]
+        return {
+            "start_node": s, "goal_node": g, "goal_reachable": g in seen,
+            "reachable": len(seen), "total": len(self.nodes),
+            "snap": math.hypot(sx - start_xy[0], sy - start_xy[1]),
+            "best_y": best_y, "goal_y": self.nodes[g][1],
+            "frontier": frontier,
+        }
+
     # ---- A* --------------------------------------------------------------
     def nearest(self, wx, wy):
         cand = self._near(wx, wy, CELL * 4, CELL * 4)

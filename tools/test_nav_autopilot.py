@@ -600,6 +600,24 @@ check("垂直跳起跳不按方向键（按了会斜着飞出去）",
       not any(n in ("right", "left") and d for n, d in _v), _v)
 check("斜跳仍按住方向键做空中修正", ("right", True) in _s, _s)
 
+# ---------------------------------------------------------------- [N12] 可达性诊断
+print("[N12] NavGraph.reach() 洪泛诊断（A* 只说 None，reach 说为什么）")
+_r12 = g.reach(g.top_goal())
+check("reach() 返回完整诊断字段、默认图从顶端可达目标",
+      _r12["goal_reachable"] and _r12["reachable"] > 0
+      and _r12["snap"] < 20.0
+      and {"start_node", "goal_node", "reachable", "total", "snap",
+           "best_y", "goal_y", "frontier"} <= set(_r12))
+_ru = NavGraph(md, jump_up=70, jump_dx=100, jump_min_up=30,
+               land_inset=20, step_len=50).reach((1359.0, 1726.0))
+_r40 = NavGraph(md, jump_up=70, jump_dx=100, jump_min_up=30,
+                land_inset=20, step_len=40).reach((1359.0, 1726.0))
+check("step_len 50 断链 / 40 连通 —— reach 能定位差异与卡点高度",
+      not _ru["goal_reachable"] and _r40["goal_reachable"]
+      and _ru["best_y"] > _ru["goal_y"]
+      and _ru["frontier"] is not None,
+      (_ru["best_y"], _ru["goal_y"], _ru["frontier"]))
+
 # ---------------------------------------------------------------- 汇总
 print(f"\n{'=' * 52}\n自动寻路自测：{ok} ok / {fail} fail"
       + ("" if fail == 0 else f"  ← 有 {fail} 项没过！"))

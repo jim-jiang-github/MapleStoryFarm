@@ -73,7 +73,7 @@ HEADLESS = os.environ.get("MAPLE_HEADLESS") == "1"
 CFG_FILE = apppaths.DATA_DIR / "navdbg.json"
 CFG_FLOATS = ("anchor_dy", "jump_up", "jump_dx", "jump_min_up",
               "land_inset", "step_len", "walk_lead", "name_dx", "name_dy")
-CFG_BOOLS = ("stab_on", "name_on", "show_frame")
+CFG_BOOLS = ("stab_on", "name_on", "show_frame", "show_annot")
 CFG_STRS = ("input", "port")
 
 
@@ -161,7 +161,7 @@ class NavDebugger:
                     "step_len": SAMPLE, "walk_lead": 0.0,
                     "name_dx": NAME_DX, "name_dy": NAME_DY, "name_on": True,
                     "input": "none", "port": "", "stab_on": True,
-                    "show_frame": True}
+                    "show_frame": True, "show_annot": True}
         # 页面调好的参数重启不再丢：从数据目录的 navdbg.json 恢复（出口也记住，
         # 想回只读就在页面切「只读」；删掉这个文件 = 全部回默认）。
         self.cfg = _merge_saved(self.cfg, _load_saved(CFG_FILE))
@@ -297,8 +297,8 @@ class NavDebugger:
                 return False
             ids, acts, cost = self.graph.path((float(p[0]), float(p[1])), self.goal)
             if ids is None:
-                self.err = "从当前位置到顶端不可达（A* 返回 None）"
-                self._log(self.err)
+                self.err = self._diagnose((float(p[0]), float(p[1])))
+                self._log(self.err.split("\n")[0])
                 return False
             self.ids = list(ids)
             self.steps = self.graph.steps(ids, acts)
@@ -310,6 +310,75 @@ class NavDebugger:
             self._log(f"重新规划：{len(self.steps)} 步，代价 {self.cost}，"
                       f"起点 ({p[0]:.0f},{p[1]:.0f})")
             return True
+
+    def _diagnose(self, p):
+        """A* 返回 None 时定位原因，而不是只甩一句「不可达」。
+
+        两步：1) graph.reach() 洪泛 —— 起点有没有吸附到节点、可达占比、
+        最高爬到哪差目标多少；2) 重建一批「放宽单项参数」的图现场重试 A*
+        （建图实测 ~0.05s/次），哪个改动能通就直接告诉用户改哪个。
+        """
+        base = {"jump_up": self.graph.jump_up,
+                "jump_dx": self.graph.jump_dx,
+                "jump_min_up": self.graph.jump_min_up_raw,
+                "land_inset": self.graph.land_inset,
+                "step_len": self.graph.step_len}
+        d = self.graph.reach(p)
+        lines = [f"不可达：可达 {d['reachable']}/{d['total']} 节点"]
+        if d["snap"] > base["step_len"]:
+            lines.append(f"起点吸附偏大（{d['snap']:.0f}px > 一格 "
+                         f"{base['step_len']:.0f}）——人物可能不在台阶节点上，"
+                         f"先检查 anchor_dy / 名字牌偏移")
+        if not d["goal_reachable"]:
+            gap = d["best_y"] - d["goal_y"]
+            lines.append(f"可达区最高爬到 y={d['best_y']:.0f}，目标 "
+                         f"y={d['goal_y']:.0f}（还差 {gap:.0f}px），"
+                         f"卡点约在 ({d['frontier'][0]:.0f},{d['frontier'][1]:.0f})")
+        # 逐个放宽单项参数重试（在「从当前参数出发」的基础上）
+        up, dx, mu, ins, ln = (base["jump_up"], base["jump_dx"],
+                               base["jump_min_up"], base["land_inset"],
+                               base["step_len"])
+        singles = [
+            ({"step_len": min(40.0, ln)}, f"step_len {ln:.0f}→{min(40.0, ln):.0f}（格长变短、节点变密）"),
+            ({"step_len": 30.0}, "step_len→30"),
+            ({"jump_up": up + 20}, f"jump_up {up:.0f}→{up + 20:.0f}"),
+            ({"jump_up": up + 40}, f"jump_up {up:.0f}→{up + 40:.0f}"),
+            ({"jump_dx": dx + 30}, f"jump_dx {dx:.0f}→{dx + 30:.0f}"),
+            ({"jump_dx": dx + 60}, f"jump_dx {dx:.0f}→{dx + 60:.0f}"),
+            ({"jump_min_up": 0.0}, "min_up→0"),
+            ({"land_inset": 0.0}, "land_inset→0"),
+        ]
+        combos = [
+            ({"jump_min_up": 0.0, "land_inset": 0.0}, "min_up→0 + land_inset→0"),
+            ({"jump_up": up + 40, "jump_dx": dx + 60},
+             f"jump_up→{up + 40:.0f} + jump_dx→{dx + 60:.0f}"),
+            ({"step_len": 30.0, "jump_up": up + 20},
+             f"step_len→30 + jump_up→{up + 20:.0f}"),
+        ]
+        fixes = []
+        for kw, desc in singles + combos:
+            try:
+                g2 = NavGraph(self.graph.md,
+                              jump_up=kw.get("jump_up", up),
+                              jump_dx=kw.get("jump_dx", dx),
+                              jump_min_up=kw.get("jump_min_up", mu),
+                              land_inset=kw.get("land_inset", ins),
+                              step_len=kw.get("step_len", ln))
+                if g2.path(p, self.goal)[0] is not None:
+                    fixes.append(desc)
+                    if len(fixes) >= 3:
+                        break
+            except Exception:                                # noqa: BLE001
+                pass
+        if d["goal_reachable"]:
+            lines.append("洪泛显示图上其实可达但 A* 没找到 —— 多半是起点/终点"
+                         "吸附到同一个节点附近，点「按当前位置重新规划」再试")
+        elif fixes:
+            lines.append("试试改：「" + "」或「".join(fixes) + "」（改完自动重建图重规划）")
+        else:
+            lines.append("放宽任何单项参数都不够 —— 试试组合调整，或点「重新初始化」"
+                         "确认地图数据完整")
+        return "\n".join(lines)
 
     # ---- 按键出口（只在用户点「下一步」时才实例化） -----------------------
     def _make_sender(self):
@@ -503,13 +572,19 @@ class NavDebugger:
                                   f"pos=({feet[0]:.0f},{feet[1]:.0f}) → "
                                   f"下一步 #{self.step_i + 1}/{len(self.steps)}")
 
-            # 「显示游戏画面」关闭：定位/控制/闸门照常跑（功能不受影响），
-            # 只是省掉标注绘制 + JPEG 编码这两块大头 CPU。页面 img 同步停刷。
-            if self.cfg.get("show_frame", True):
-                self.frame_jpg = self._annotate(frame, st, feet)
-            else:
-                self.frame_jpg = b""
+            # 显示开关：画面+标注 / 黑底纯标注 / 都不画（省 CPU）。
+            # 「不显示画面但显示标注」：定位/控制照常，只是画布换成全黑，
+            # 地形/绳梯/路线/标尺/轨迹全都在，游戏截图不占眼也不编码进去。
+            self.frame_jpg = self._render(frame, st, feet)
             self.frame_no += 1
+
+    def _render(self, frame, st, feet):
+        """按两个显示开关挑画布：画面+标注 / 黑底纯标注 / 都不画（b""）。"""
+        if self.cfg.get("show_frame", True):
+            return self._annotate(frame, st, feet)
+        if self.cfg.get("show_annot", True):
+            return self._annotate(np.zeros_like(frame), st, feet)
+        return b""
 
     # ---- 跳跃标尺线 -------------------------------------------------------
     def _draw_reach(self, out, feet, w, h):
@@ -801,9 +876,10 @@ async def frame():
     with dbg.lock:
         jpg = dbg.frame_jpg
     if not jpg:
-        if not dbg.cfg.get("show_frame", True):
-            # 用户关掉了「显示游戏画面」：不给帧（前端此时也不该再拉），
-            # 204 直接结束请求，绝不在这里偷偷画（那会把省下的 CPU 又吃回去）
+        if not dbg.cfg.get("show_frame", True) \
+                and not dbg.cfg.get("show_annot", True):
+            # 画面和标注都关了：不给帧（前端此时也不该再拉），204 直接结束
+            # 请求，绝不在这里偷偷画（那会把省下的 CPU 又吃回去）
             return Response(status_code=204,
                             headers={"Cache-Control": "no-store"})
         # 后台线程还没画第一帧（或 headless）：同步画一张，别让页面一直空着。
@@ -816,7 +892,7 @@ async def frame():
                     pw, _, _ = dbg._stabilize(st)
                     feet = ((float(pw[0]), float(pw[1]) + dbg.cfg["anchor_dy"])
                             if pw else None)
-                    jpg = dbg._annotate(raw, st, feet)
+                    jpg = dbg._render(raw, st, feet)
             except Exception:                                # noqa: BLE001
                 jpg = b""
     return Response(content=jpg, media_type="image/jpeg",

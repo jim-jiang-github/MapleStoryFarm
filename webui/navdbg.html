@@ -134,9 +134,10 @@
           会挡下跳变帧（保持上一帧）、对正常帧做帧间平滑、只有连续多帧指向
           同一新位置才当作真传送并清空轨迹；画面顶部 <b>STAB:OK / HOLDn / REJ:n</b>
           能看到它挡下了多少坏帧。          关掉它可对比原始逐帧效果。
-          只调参数、不看画面时，可以关掉 <b>「显示游戏画面」</b>：定位与控制
-          照常运行，只是省下<b>标注绘制 + JPEG 编码</b>这两块大头 CPU（页面也
-          停止拉帧）；重新勾上立即恢复。
+          只调参数、不看画面时，可以关掉 <b>「显示游戏画面」</b>，再保留
+          <b>「显示标注」</b>：地形、绳梯、路线、标尺、轨迹全部画在黑底上，
+          定位与控制照常运行，只是不再把游戏截图画进去 / 编码成 JPEG
+          （眼睛清爽还省 CPU）；两个都关才真的停止拉帧，重新勾上立即恢复。
           画面里的 <b>青蓝标尺</b> 就是两个跳跃参数本身：<b>竖线</b> = jump_up
           （原地<b>垂直跳</b>能升到的最高线），<b>横线</b> = jump_dx（按住方向键的
           <b>斜跳</b>最远能跨的水平距离，左右对称），线端直接写着数值，不用再猜。
@@ -167,6 +168,12 @@
           执行器提前这么多松键抵消它，<b>下一步立即生效、不用重建图</b>。
           顶部「一格」显示 <b>step_len / +walk_lead</b>；两个旋钮分别管
           「规划认为一格多长」和「执行时提前多少松键」，按你看到的现象调对应的那个。
+          <b>遇到「不可达」不用猜</b>：规划失败时后端会自动洪泛整张导航图 + 现场用
+          放宽参数重试，错误栏会直接告诉你 —— 可达节点占比、最高爬到哪差目标多少 px、
+          卡点坐标、起点吸附是否偏大（anchor_dy/名字牌偏移不对），以及
+          <b style="color:#7fd4ff">「把哪个参数改成多少就能通」</b>（比如
+          step_len 50→40）。注意 <b>step_len 调太大节点会变稀、链路会断</b>，
+          这是「之前能规划、改了一格就不可达」的最常见原因。
           <b>这里所有参数（含按键出口、串口）都会自动保存到 navdbg.json，
           每次点「应用参数」/改动下拉立即落盘，重启服务后自动恢复，不用重调</b>；
           想全部回默认就删掉数据目录里的 navdbg.json。删除文件或改回默认值后记得重启服务。
@@ -247,7 +254,11 @@
           </label>
           <label class="full" style="flex-direction:row;align-items:center;gap:8px">
             <input type="checkbox" id="showframe" checked style="width:auto">
-            显示游戏画面（关掉 = 只做定位/控制，省下标注绘制和 JPEG 编码的 CPU）
+            显示游戏画面（关掉 = 截图不画进画面，省一大块 JPEG 编码 CPU）
+          </label>
+          <label class="full" style="flex-direction:row;align-items:center;gap:8px">
+            <input type="checkbox" id="showannot" checked style="width:auto">
+            显示标注（黑底也画：地形/绳梯/路线/标尺/轨迹全保留，只是不要游戏截图）
           </label>
           <button class="full" id="btnCfg">应用参数</button>
         </div>
@@ -371,6 +382,7 @@ function render(d) {
     $('nameon').checked = d.cfg.name_on !== false;
     $('showframe').checked = d.cfg.show_frame !== false;
     showFrame = $('showframe').checked;
+    $('showannot').checked = d.cfg.show_annot !== false;
     cfgLoaded = true;
   }
 }
@@ -387,12 +399,13 @@ async function poll() {
 }
 
 let showFrame = true;          // 「显示游戏画面」开关：关掉就停止拉帧省 CPU
+function annotOn() { return $('showannot').checked; }
 function nextFrame() {
-  if (!showFrame) return;      // 关画面：不再请求 /api/navdbg/frame
+  if (!showFrame && !annotOn()) return;   // 画面和标注全关：才真的停拉帧
   const img = $('shot');
   img.onload = () => { img.classList.remove('loading'); setTimeout(nextFrame, 200); };
   img.onerror = () => { img.classList.remove('loading');
-                        if (showFrame) setTimeout(nextFrame, 800); };
+                        if (showFrame || annotOn()) setTimeout(nextFrame, 800); };
   img.src = '/api/navdbg/frame?t=' + Date.now();
 }
 
@@ -434,7 +447,8 @@ function cfgPayload() {
     port: $('port').value.trim(),
     stab_on: $('stabon').checked,
     name_on: $('nameon').checked,
-    show_frame: $('showframe').checked
+    show_frame: $('showframe').checked,
+    show_annot: $('showannot').checked
   };
 }
 function applyCfg() { return post('/api/navdbg/config', cfgPayload()); }
@@ -458,7 +472,11 @@ $('nameon').onchange = () => applyCfg();
 $('showframe').onchange = () => {
   showFrame = $('showframe').checked;
   applyCfg();
-  if (showFrame) nextFrame();      // 重新打开画面：立即恢复拉帧
+  if (showFrame || annotOn()) nextFrame();   // 重新打开：立即恢复拉帧
+};
+$('showannot').onchange = () => {
+  applyCfg();
+  if (annotOn()) nextFrame();
 };
 ['jumpup', 'jumpdx', 'anchor', 'minup', 'inset', 'steplen', 'walklead',
  'namedx', 'namedy']

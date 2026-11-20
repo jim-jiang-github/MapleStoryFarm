@@ -1398,6 +1398,27 @@ check("steps 带 land_inset 字段",
 check("min_up 被夹紧到 jump_up/2（低上限时不会压空可行区间）",
       NavGraph(_md, jump_up=42, jump_dx=105,
                jump_min_up=30, land_inset=20).jump_min_up == 21.0)
+
+# ---- 不可达诊断：reach() 洪泛 + 放宽参数重试 ----------------------------
+_gu = NavGraph(_md, jump_up=70, jump_dx=100, jump_min_up=30,
+               land_inset=20, step_len=50)
+_ru = _gu.reach((1359.0, 1726.0))
+_r40 = NavGraph(_md, jump_up=70, jump_dx=100, jump_min_up=30,
+                land_inset=20, step_len=40).reach((1359.0, 1726.0))
+check("真实复现用户案例：step_len 50 不可达 / 40 可达，reach 给出卡点",
+      not _ru["goal_reachable"] and _r40["goal_reachable"]
+      and _ru["reachable"] < _ru["total"]
+      and _ru["best_y"] > _ru["goal_y"],
+      (_ru["reachable"], _ru["total"], _ru["best_y"], _ru["goal_y"]))
+_dg = navdebug.NavDebugger()
+_dg.graph = _gu
+_dg.goal = _gu.top_goal()
+_diag = _dg._diagnose((1359.0, 1726.0))
+check("诊断不甩一句 None，直接给出可行动的参数建议（含 step_len）",
+      "step_len" in _diag and "可达" in _diag and "试试" in _diag,
+      _diag.split("\n")[:4])
+check("诊断洪泛信息齐全（占比 / 最高点 / 卡点坐标）",
+      all(x in _diag for x in ("节点", "y=", "卡点约在")))
 check("离线默认建图零回归（不加约束时路径不变）",
       NavGraph(_md).path((2264.0, 1839.0), _goal)[0] is not None)
 
@@ -1506,12 +1527,14 @@ check("坏文件 / 未知键 / 坏类型不炸启动，非法出口强制回只�
       and navdebug._merge_saved(dict(_base), "not-a-dict")["step_len"] == 40.0)
 check("页面说明写明参数自动保存与恢复",
       "自动保存到 navdbg.json".encode("utf-8") in _dh2)
-check("「显示游戏画面」开关：cfg 默认开 / 页面有框 / 关掉跳过编码+停拉帧",
-      _d3.cfg["show_frame"] is True
+check("「显示游戏画面/显示标注」双开关：cfg 默认开 / 页面有框 / 黑底纯标注",
+      _d3.cfg["show_frame"] is True and _d3.cfg["show_annot"] is True
       and 'self.cfg.get("show_frame", True)' in _nd
-      and b'id="showframe"' in _dh2
-      and b"show_frame: $('showframe')" in _dh2
-      and "if (!showFrame) return;" in _dh2.decode("utf-8"))
+      and 'self.cfg.get("show_annot", True)' in _nd
+      and "np.zeros_like(frame)" in _nd
+      and b'id="showframe"' in _dh2 and b'id="showannot"' in _dh2
+      and b"show_annot: $('showannot')" in _dh2
+      and "if (!showFrame && !annotOn()) return;" in _dh2.decode("utf-8"))
 check("页面说明写明垂直跳/斜跳分开计算与标尺含义",
       "垂直跳".encode("utf-8") in _dh2 and "JUMP^".encode("utf-8") in _dh2
       and "黄色预测线的长度".encode("utf-8") in _dh2)
