@@ -114,6 +114,20 @@
   可达性实测 up=42/dx=105 仍有 93~125 步到顶端，不会规划成不可达。
   单步页青蓝框 = 以当前脚底为原点的跳跃可及范围，目的点超框变红
   `OUT OF REACH` + `NEED dx/dy LIM=`；改跳跃参数立即重建图并自动重规划。
+- **落点内缩 / 最小起跳高度 / 名字牌精定位**（提交 6c95a0a）：
+  `NavGraph(md, jump_up=, jump_dx=, jump_min_up=, land_inset=)` 四参数。
+  `jump_min_up`（真机 30，离线 0）拒绝 `0<rise<min_up` 的矮台阶跳（跳跃是固定
+  腾空高度，会越过）；夹紧到 `jump_up/2`，否则低上限时可行区间被压空、不可达。
+  `land_inset`（真机 20，离线 0）要求 jump/drop 落点离平台端点有内缩，
+  短平台放宽到中点；**双向 jump 边要单独复核反向落点**（both=True 会绕过）。
+  `steps()` 带 `land_inset`/`land_safe`。四参数全开时边数 45149→11603 仍可达，
+  离线仿真 min_y 1497→-311（改善）。
+  人物定位改用 **`nav/data/nameplate.png`（「煎饼1987」55x18）模板匹配**：
+  `NamePlate` 多尺度 TM_CCOEFF_NORMED + 局部 ROI + 锁定尺度，稳态 <1ms；
+  `pipeline` 优先 nameplate → CharPlate → 小地图。名字牌→人物中心偏移
+  `NAME_DX=26/NAME_DY=-75` 按匹配尺度归一化，页面 `name_dx/name_dy/name_on` 可调。
+  **调人物纵向对齐优先改 name_dy，不是 anchor_dy**（两者解耦：name_* 给人物中心，
+  anchor_dy 把中心还原成脚底）。蓝色称号牌在组队时会认错人，别再当首选基准。
 
 ### WebUI 单步调试页 `/navdbg`（2026-11-20，提交 2cfc5f2）
 - `webui/navdebug.py` + `webui/navdbg.html`；`server.py` 只 `bind(grabber, encode,
