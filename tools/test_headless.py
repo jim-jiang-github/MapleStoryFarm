@@ -351,6 +351,50 @@ check("下一步执行前自动同步未应用的出口配置 / 只读给出显�
       and "只读预览".encode("utf-8") in dh
       and "只读（不发真键）".encode("utf-8") in dh)
 
+# 帧间稳定器：单帧尖峰必须被挡住，真传送要连续多帧才切换，正常小移动不糊
+from nav.stabilizer import ViewStabilizer   # noqa: E402
+_vs = ViewStabilizer()
+
+
+def _st_frame(pw, conf=0.95, cons=True):
+    return {"player_world": [float(pw[0]), float(pw[1])],
+            "cam": {"M": [[1, 0, pw[0] - 500], [0, 1, pw[1] - 300]], "ok": True},
+            "mini": {"conf": conf}, "consistent": cons}
+
+
+_p0, _m0 = _vs.update(_st_frame((100.0, 200.0)))
+check("稳定器首帧建立基准",
+      _p0 is not None and abs(_p0[0] - 100) < 1 and _m0 is not None, _p0)
+_p1, _ = _vs.update(_st_frame((900.0, -400.0)))
+check("单帧识别尖峰被挡下，稳定坐标不跳（画面不抖）",
+      _vs.last_rejected and abs(_p1[0] - 100) < 1, (_p1, _vs.rejected))
+_p2, _ = _vs.update(_st_frame((103.0, 198.0)))
+check("正常小移动仍跟随（防抖不是把画面糊住）",
+      (not _vs.last_rejected) and _p2[0] > 100, _p2)
+_tp = False
+for _ in range(8):
+    _pt, _ = _vs.update(_st_frame((900.0, -400.0)))
+    if _vs.teleport:
+        _tp = True
+check("连续多帧指向同一新位置才判定传送并切换基准",
+      _tp and abs(_pt[0] - 900) < 1, (_tp, _pt))
+_vs2 = ViewStabilizer()
+_po, _ = _vs2.update(_st_frame((100.0, 200.0)), enabled=False)
+check("防抖关闭时直接透传原始帧（可 A/B 对比）",
+      abs(_po[0] - 100) < 1, _po)
+_ndsrc2 = (ROOT / "webui" / "navdebug.py").read_bytes()
+check("地形/路径改走平滑相机投影（StableLocator 代理）",
+      b"StableLocator" in _ndsrc2 and b"set_M(M)" in _ndsrc2)
+check("轨迹异常点断开，不再画放射状长线",
+      b"TRAIL_BREAK" in _ndsrc2 and "跨度过大就断开".encode("utf-8") in _ndsrc2)
+check("页面提供画面防抖开关与状态显示",
+      b'id="stabon"' in dh and b'id="stab"' in dh
+      and "STAB:OK".encode("utf-8") in dh)
+check("state 暴露防抖状态（默认开）",
+      isinstance(ds, dict) and isinstance(ds.get("stab"), dict)
+      and ds["stab"].get("on") is True,
+      ds.get("stab") if isinstance(ds, dict) else None)
+
 # 下一步：自动把游戏窗口抬到前台再执行；路线按步骤分色（当前步黄/后续红）
 check("调试页写明下一步会先激活游戏窗口",
       "先激活窗口".encode("utf-8") in dh)

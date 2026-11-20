@@ -22,6 +22,7 @@
 from __future__ import annotations
 
 import collections
+import math
 import os
 import sys
 import threading
@@ -38,11 +39,13 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from nav import NavPipeline, NavGraph, Overlay, Pilot, wincap   # noqa: E402
+from nav.stabilizer import ViewStabilizer, StableLocator          # noqa: E402
 
 MAP_ID = 102000000
 TICK = 0.05                 # 20Hz：抓屏/定位/控制
 HEARTBEAT_SEC = 2.5         # 页面多久没轮询就松键停机
-TRAIL_MAX = 400
+TRAIL_MAX = 240
+TRAIL_BREAK = 55.0          # 世界 px：轨迹相邻点超过此距离就断开，别画成放射状长线
 # BGR（cv2 口径）：整条路线按步骤分色，当前步一眼可辨
 COLOR_DONE = (45, 150, 70)      # 暗绿：已走完的步
 COLOR_NEXT = (0, 235, 255)      # 亮黄：下一步线路 / 目的点
@@ -66,7 +69,8 @@ class NavDebugger:
         self.goal = None
         self.hwnd = None
         self.cfg = {"anchor_dy": 96.0, "jump_up": 78.0,
-                    "input": "none", "port": ""}
+                    "input": "none", "port": "", "stab_on": True}
+        self.stab = None
         self.steps = []
         self.ids = []
         self.step_i = 0
@@ -100,9 +104,12 @@ class NavDebugger:
             if self.nav is None:
                 self.nav = NavPipeline(MAP_ID, quiet=True)
                 self.graph = NavGraph(self.nav.md, jump_up=self.cfg["jump_up"])
-                self.ov = Overlay(self.nav.loc)
+                # 地形/路径/人物统一走「平滑后的相机」投影，单帧识别跳变不再
+                # 让整张标注跟着抖。稳定器只做显示/测量层滤波，不动 A*/Pilot。
+                self.stab = ViewStabilizer()
+                self.ov = Overlay(StableLocator(self.nav.loc))
                 self.goal = self.graph.top_goal()
-                self._log(f"定位器/导航图就绪 jump_up={self.cfg['jump_up']}")
+                self._log(f"定位器/导航图就绪 jump_up={self.cfg['jump_up']} 画面防抖=开")
             if self.hwnd is None:
                 self.hwnd = wincap.find_window()
                 self._log(f"游戏窗口 hwnd={self.hwnd}")
@@ -120,6 +127,7 @@ class NavDebugger:
             self.nav = None
             self.graph = None
             self.ov = None
+            self.stab = None
             self.hwnd = None
             self.steps = []
             self.ids = []
@@ -154,6 +162,21 @@ class NavDebugger:
 
     def touch(self):
         self.last_beat = time.monotonic()
+
+    # ---- 帧间稳定（防抖） ------------------------------------------------
+    def _stabilize(self, st):
+        """把这一帧的原始定位喂给稳定器，并把平滑后的 M 装进 Overlay 代理。
+
+        返回 (稳定人物世界坐标 or None, 本帧是否被判坏帧, 是否发生真传送)。
+        之后 feet / trail / ME / 地形 / 路径全都基于同一套稳定坐标，
+        单帧识别再飘也不会抖画面、不会把坏点连进轨迹。
+        """
+        if self.stab is None:
+            pw = st.get("player_world")
+            return (tuple(pw) if pw else None), False, False
+        pw, M = self.stab.update(st, bool(self.cfg.get("stab_on", True)))
+        self.ov.loc.set_M(M)
+        return pw, self.stab.last_rejected, self.stab.teleport
 
     # ---- 规划 -----------------------------------------------------------
     def replan(self, pos=None):
@@ -280,7 +303,7 @@ class NavDebugger:
         with self.lock:
             self._halt("跳过当前步")
             if self.step_i < len(self.steps):
-                self.step_i += 1
+                self.step_i = min(self.step_i + 1, len(self.steps))
             self._log(f"跳过 → 当前 #{self.step_i + 1}")
             return True
 
@@ -306,7 +329,7 @@ class NavDebugger:
             return
         with self.lock:
             st = self.nav.update(frame)
-            pw = st.get("player_world")
+            pw, rej, tele = self._stabilize(st)
             feet = ((float(pw[0]), float(pw[1]) + self.cfg["anchor_dy"])
                     if pw else None)
             fg = wincap.is_foreground(self.hwnd)
@@ -328,11 +351,19 @@ class NavDebugger:
                 "ms": st.get("ms"),
                 "fg": bool(fg),
                 "hwnd": self.hwnd,
+                "stab_on": bool(self.cfg.get("stab_on", True)),
+                "stab_bad": bool(rej),
+                "stab_hold": self.stab.hold if self.stab else 0,
+                "stab_rej": self.stab.rejected if self.stab else 0,
                 "last_res": prev_res,       # 一步结束后状态栏仍要显示上一步结果
                 "last_halt": prev_halt,
             }
             if feet:
-                self.trail.append((round(feet[0], 1), round(feet[1], 1)))
+                # 坏帧不追加轨迹；真传送则把旧轨迹清空，避免新旧位置连成一片乱线。
+                if tele:
+                    self.trail.clear()
+                if not rej:
+                    self.trail.append((round(feet[0], 1), round(feet[1], 1)))
                 # 页面刚打开时定位是异步出来的：一拿到脚底就自动规划一次，
                 # 用户不必先点「重新规划」就能看到步骤列表和红圈目的点。
                 if not self.steps and not self._auto_plan_done and self.mode != "running":
@@ -353,7 +384,7 @@ class NavDebugger:
                     if res["state"] in ("step_done", "plan_done", "stuck"):
                         self._halt("")   # 先松键，再记结果
                         if res["state"] != "stuck":
-                            self.step_i += 1
+                            self.step_i = min(self.step_i + 1, len(self.steps))
                         self._log(f"步骤结束：{res['state']} "
                                   f"pos=({feet[0]:.0f},{feet[1]:.0f}) → "
                                   f"下一步 #{self.step_i + 1}/{len(self.steps)}")
@@ -377,11 +408,15 @@ class NavDebugger:
             q = self.ov._p(wx, wy)
             return q if q and -w < q[0] < 2 * w and -h < q[1] < 2 * h else None
 
-        # 已走过的轨迹（黄）
-        pts = [p(x, y) for x, y in self.trail]
-        pts = [q for q in pts if q]
-        for a, b in zip(pts, pts[1:]):
-            cv2.line(out, a, b, (0, 220, 255), 2, cv2.LINE_AA)
+        # 已走过的轨迹（黄）：相邻点跨度过大就断开，绝不让识别跳变留下
+        # 横跨整张画面的长斜线（截图里那些放射状黄线就是这么来的）。
+        tw = list(self.trail)
+        for wa, wb in zip(tw, tw[1:]):
+            if math.hypot(wb[0] - wa[0], wb[1] - wa[1]) > TRAIL_BREAK:
+                continue
+            a, b = p(*wa), p(*wb)
+            if a and b:
+                cv2.line(out, a, b, (0, 220, 255), 2, cv2.LINE_AA)
 
         # 人物：称号牌框 + 中心 + 脚底
         plate = st.get("plate") or {}
@@ -445,10 +480,14 @@ class NavDebugger:
 
         # 顶部状态条（英文，cv2 画中文会变方框）
         cv2.rectangle(out, (0, 0), (w, 26), (0, 0, 0), -1)
+        stab = ("OFF" if not self.info.get("stab_on", True)
+                else (f"HOLD{self.info.get('stab_hold', 0)}"
+                      if self.info.get("stab_bad") else "OK"))
         bar = (f"MODE:{self.mode.upper()}  FG:{'OK' if self.info.get('fg') else 'NO'}"
                f"  SRC:{self.info.get('source') or '-':<8}"
                f"  MINI:{self.info.get('mini_conf')}"
-               f"  STEP:{self.step_i + 1}/{len(self.steps)}"
+               f"  STEP:{min(self.step_i + 1, len(self.steps))}/{len(self.steps)}"
+               f"  STAB:{stab}  REJ:{self.info.get('stab_rej', 0)}"
                f"  FRAME:{self.frame_no}")
         cv2.putText(out, bar, (8, 18), cv2.FONT_HERSHEY_SIMPLEX,
                     0.5, (255, 255, 255), 1, cv2.LINE_AA)
@@ -466,6 +505,10 @@ class NavDebugger:
                 "sender_err": (getattr(self.sender, "err", "")
                                if self.sender is not None else ""),
                 "cfg": dict(self.cfg),
+                "stab": {"on": bool(self.cfg.get("stab_on", True)),
+                         "bad": bool(self.info.get("stab_bad")),
+                         "hold": int(self.info.get("stab_hold", 0)),
+                         "rejected": int(self.info.get("stab_rej", 0))},
                 "goal": list(self.goal) if self.goal else None,
                 "cost": self.cost,
                 "steps": self.steps,
@@ -520,9 +563,9 @@ async def frame():
                 raw = dbg.grabber.snapshot()
                 if raw is not None:
                     st = dbg.nav.update(raw)
-                    feet = ((float(st["player_world"][0]),
-                             float(st["player_world"][1]) + dbg.cfg["anchor_dy"])
-                            if st.get("player_world") else None)
+                    pw, _, _ = dbg._stabilize(st)
+                    feet = ((float(pw[0]), float(pw[1]) + dbg.cfg["anchor_dy"])
+                            if pw else None)
                     jpg = dbg._annotate(raw, st, feet)
             except Exception:                                # noqa: BLE001
                 jpg = b""
@@ -537,9 +580,17 @@ async def config(request: Request):
     d = await _body(request)
     with dbg.lock:
         old_jump = dbg.cfg["jump_up"]
-        for k in ("anchor_dy", "jump_up", "input", "port"):
+        for k in ("anchor_dy", "jump_up", "input", "port", "stab_on"):
             if k in d:
-                dbg.cfg[k] = float(d[k]) if k in ("anchor_dy", "jump_up") else str(d[k])
+                if k in ("anchor_dy", "jump_up"):
+                    dbg.cfg[k] = float(d[k])
+                elif k == "stab_on":
+                    new = bool(d[k])
+                    if new != dbg.cfg.get(k, True) and dbg.stab is not None:
+                        dbg.stab.reset()   # 开关切换才重建基准，别沿用旧平滑值
+                    dbg.cfg[k] = new
+                else:
+                    dbg.cfg[k] = str(d[k])
         if dbg.cfg["input"] not in ("none", "hid", "soft", "auto"):
             dbg.cfg["input"] = "none"
         if abs(dbg.cfg["jump_up"] - old_jump) > 1e-6 and dbg.nav is not None:
@@ -547,7 +598,8 @@ async def config(request: Request):
             dbg._log(f"jump_up 改成 {dbg.cfg['jump_up']}，重建导航图")
             dbg.replan()
         dbg._log(f"参数已应用：出口={dbg.cfg['input']} "
-                 f"anchor_dy={dbg.cfg['anchor_dy']} jump_up={dbg.cfg['jump_up']}")
+                 f"anchor_dy={dbg.cfg['anchor_dy']} jump_up={dbg.cfg['jump_up']} "
+                 f"防抖={'开' if dbg.cfg.get('stab_on', True) else '关'}")
     return JSONResponse({"ok": True, "cfg": dict(dbg.cfg)})
 
 

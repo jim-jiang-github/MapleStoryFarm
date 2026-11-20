@@ -89,6 +89,7 @@
     <span class="kv">小地图 <b id="mini">—</b></span>
     <span class="kv">脚底 <b id="feet">—</b></span>
     <span class="kv">权限 <b id="admin">—</b></span>
+    <span class="kv">防抖 <b id="stab">—</b></span>
     <div class="right">
       <span class="kv">出口 <b id="sender">—</b></span>
       <span class="kv">步 <b id="stepno">—</b></span>
@@ -121,6 +122,12 @@
           也可点「应用参数」，直接点「下一步」时页面还会自动帮你应用一次。
           <b>软件注入必须服务也是管理员</b>：请用 <b>navdbg_admin.bat</b> 启动服务（UAC 点「是」），
           顶部「权限」显示 <b>管理员</b> 才生效；普通权限下 SendInput 会被 UIPI 丢弃，按钮会直接拦住并提示。
+          画面是 <b>20Hz 逐帧实时重算</b> 的：某一帧模板投票串位 / 名牌认错人，
+          相机与人物坐标会突然跳几百 px，地形、路径、人物标注就跟着抖，
+          坏点还会被轨迹永久连成放射状长线。参数区的 <b>「画面防抖」</b>（默认开）
+          会挡下跳变帧（保持上一帧）、对正常帧做帧间平滑、只有连续多帧指向
+          同一新位置才当作真传送并清空轨迹；画面顶部 <b>STAB:OK / HOLDn / REJ:n</b>
+          能看到它挡下了多少坏帧。关掉它可对比原始逐帧效果。
           <b>关掉页面 2.5 秒后会自动松键</b>。
           若自动前置被系统拒绝，按钮会提示，<b>手动点一下任务栏里的游戏窗口</b>再点「下一步」，或先点「窗口前置」。
           （CH9329 小板当前没应答，硬件 HID 选项保留但会提示找不到串口。）
@@ -167,6 +174,10 @@
           <label>串口（留空自动扫）
             <input id="port" type="text" placeholder="COM5">
           </label>
+          <label class="full" style="flex-direction:row;align-items:center;gap:8px">
+            <input type="checkbox" id="stabon" checked style="width:auto">
+            画面防抖（剔除单帧识别跳变 + 帧间平滑）
+          </label>
           <button class="full" id="btnCfg">应用参数</button>
         </div>
       </div>
@@ -210,7 +221,13 @@ function render(d) {
   $('sender').style.color = ro ? '#ff9aa5' : '#35d07f';
   $('sender').title = ro ? '只读：点下一步不会发真键，角色不会动'
                          : '当前生效的按键出口';
-  $('stepno').textContent = (d.step_i + 1) + ' / ' + d.steps.length;
+  const sb = d.stab || {};
+  $('stab').textContent = sb.on ? (sb.bad ? '保持 ' + sb.hold + ' 帧' : '稳定') : '关闭';
+  $('stab').style.color = sb.on ? (sb.bad ? '#f0b429' : '#35d07f') : '#9aa7b6';
+  $('stab').title = sb.on ? '已挡下 ' + (sb.rejected || 0) + ' 帧识别跳变'
+                          : '防抖已关闭（画面会跟着单帧识别结果跳）';
+  const nstep = d.steps.length;
+  $('stepno').textContent = Math.min(d.step_i + 1, nstep) + ' / ' + nstep;
   $('stepsum').textContent = d.steps.length + ' 步 · 代价 ' + (d.cost ?? '—');
   let emsg = d.err || d.sender_err || '';
   // 只读出口下「点了没动」最常见的误解：键根本没发出去，Pilot 等不到位移
@@ -257,6 +274,7 @@ function render(d) {
     $('jumpup').value = d.cfg.jump_up;
     $('input').value = d.cfg.input;
     $('port').value = d.cfg.port || '';
+    $('stabon').checked = d.cfg.stab_on !== false;
     cfgLoaded = true;
   }
 }
@@ -304,7 +322,8 @@ function cfgPayload() {
     anchor_dy: Number.isFinite(a) ? a : (lastCfg ? lastCfg.anchor_dy : 96),
     jump_up: Number.isFinite(j) ? j : (lastCfg ? lastCfg.jump_up : 78),
     input: $('input').value,
-    port: $('port').value.trim()
+    port: $('port').value.trim(),
+    stab_on: $('stabon').checked
   };
 }
 function applyCfg() { return post('/api/navdbg/config', cfgPayload()); }
@@ -320,8 +339,9 @@ $('btnSkip').onclick = () => post('/api/navdbg/skip');
 $('btnStop').onclick = () => post('/api/navdbg/stop');
 $('btnFocus').onclick = () => post('/api/navdbg/focus');
 $('btnInit').onclick = () => { lastStep = -1; post('/api/navdbg/init'); };
-// 改「按键出口」立即生效，不必再多点一次「应用参数」
+// 改「按键出口」/「画面防抖」立即生效，不必再多点一次「应用参数」
 $('input').onchange = () => applyCfg();
+$('stabon').onchange = () => applyCfg();
 $('btnCfg').onclick = () => applyCfg();
 
 poll();
