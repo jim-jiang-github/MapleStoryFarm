@@ -166,6 +166,10 @@
           若实测只比规划<b>多一点点</b>（松键惯性过冲），改用
           <b>walk_lead = 提前松键量</b>（默认 0）更准：填实测过冲量（比如 4），
           执行器提前这么多松键抵消它，<b>下一步立即生效、不用重建图</b>。
+          <b>跳跃落点总冲过黄圈</b>（按方向键的斜跳飞过头）就调
+          <b>jump_lead = 跳跃空中提前松方向量</b>（默认 22）：空中离目标 x
+          还剩这么多就松方向键，越大松得越早、落得越近；落不到就调小。
+          同样<b>下一步立即生效</b>；垂直跳（JUMP^，不按方向键）不受它影响。
           顶部「一格」显示 <b>step_len / +walk_lead</b>；两个旋钮分别管
           「规划认为一格多长」和「执行时提前多少松键」，按你看到的现象调对应的那个。
           <b>遇到「不可达」不用猜</b>：规划失败时后端会自动洪泛整张导航图 + 现场用
@@ -226,6 +230,9 @@
           </label>
           <label>提前松键量 walk_lead
             <input id="walklead" type="number" step="1" value="0">
+          </label>
+          <label>跳跃提前松方向 jump_lead
+            <input id="jumplead" type="number" step="1" value="22">
           </label>
           <label>名字牌→人物 dx
             <input id="namedx" type="number" step="1" value="26">
@@ -374,6 +381,7 @@ function render(d) {
     $('inset').value = d.cfg.land_inset;
     $('steplen').value = d.cfg.step_len;
     $('walklead').value = d.cfg.walk_lead;
+    $('jumplead').value = d.cfg.jump_lead;
     $('namedx').value = d.cfg.name_dx;
     $('namedy').value = d.cfg.name_dy;
     $('input').value = d.cfg.input;
@@ -441,6 +449,7 @@ function cfgPayload() {
     land_inset: num('inset', 'land_inset', 20),
     step_len: num('steplen', 'step_len', 40),
     walk_lead: num('walklead', 'walk_lead', 0),
+    jump_lead: num('jumplead', 'jump_lead', 22),
     name_dx: num('namedx', 'name_dx', 26),
     name_dy: num('namedy', 'name_dy', -75),
     input: $('input').value,
@@ -479,7 +488,7 @@ $('showannot').onchange = () => {
   if (annotOn()) nextFrame();
 };
 ['jumpup', 'jumpdx', 'anchor', 'minup', 'inset', 'steplen', 'walklead',
- 'namedx', 'namedy']
+ 'jumplead', 'namedx', 'namedy']
   .forEach(id => { $(id).onchange = () => applyCfg(); });
 $('btnCfg').onclick = () => applyCfg();
 

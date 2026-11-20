@@ -1476,7 +1476,8 @@ check("单步调试器默认 cfg 带两个新参数",
       _d2.cfg["step_len"] == 40.0 and _d2.cfg["walk_lead"] == 0.0)
 check("单步页 cfg / 构图 / config / Pilot / 状态条五处都带新参数",
       'step_len=self.cfg["step_len"]' in _nd
-      and 'tol={"walk_lead": self.cfg["walk_lead"]}' in _nd
+      and 'tol={"walk_lead": self.cfg["walk_lead"],' in _nd
+      and '"jump_lead": self.cfg["jump_lead"]' in _nd
       and 'step_len=dbg.cfg["step_len"]' in _nd
       and '"step_len"' in _nd.split("async def config")[-1]
       and '"walk_lead"' in _nd.split("async def config")[-1]
@@ -1538,6 +1539,14 @@ check("「显示游戏画面/显示标注」双开关：cfg 默认开 / 页面�
 check("页面说明写明垂直跳/斜跳分开计算与标尺含义",
       "垂直跳".encode("utf-8") in _dh2 and "JUMP^".encode("utf-8") in _dh2
       and "黄色预测线的长度".encode("utf-8") in _dh2)
+check("jump_lead 全链路接线：默认 22 / 夹紧 / Pilot tol / 页面输入框",
+      _d3.cfg["jump_lead"] == 22.0
+      and navdebug._clamp_cfg(dict(_base, jump_lead=999))["jump_lead"] == 80.0
+      and navdebug._clamp_cfg(dict(_base, jump_lead=-5))["jump_lead"] == 0.0
+      and 'tol={"walk_lead": self.cfg["walk_lead"],' in _nd
+      and '"jump_lead": self.cfg["jump_lead"]' in _nd
+      and b'id="jumplead"' in _dh2
+      and "跳跃空中提前松方向量".encode("utf-8") in _dh2)
 
 print(f"\n{'=' * 46}\n无头自测：{ok} ok / {fail} fail"
       + ("" if fail == 0 else f"  ← 有 {fail} 项没过！"))

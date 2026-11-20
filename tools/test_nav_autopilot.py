@@ -618,6 +618,39 @@ check("step_len 50 断链 / 40 连通 —— reach 能定位差异与卡点高�
       and _ru["frontier"] is not None,
       (_ru["best_y"], _ru["goal_y"], _ru["frontier"]))
 
+# ---------------------------------------------------------------- [N13] 跳跃提前松方向
+print("[N13] jump_lead 跳跃空中提前松方向量（落点冲过头的可调补偿）")
+from nav.driver import AutoRunner                                # noqa: E402
+from nav.pilot import JUMP_ARRIVE_X                              # noqa: E402
+check("默认 jump_lead = JUMP_ARRIVE_X = 22（零回归）",
+      Pilot(lambda n, d: None).jump_lead
+      == JUMP_ARRIVE_X == 22.0)
+check("jump_lead 可调且不允许为负",
+      Pilot(lambda n, d: None, tol={"jump_lead": 50}).jump_lead == 50.0
+      and Pilot(lambda n, d: None, tol={"jump_lead": -3}).jump_lead == 0.0)
+
+
+def _jump_air_keys(dx_left, lead):
+    """斜跳空中：离目标 x 还剩 dx_left 时是否仍按住方向键（看 keys 状态）。"""
+    p = Pilot(lambda n, d: None, tol={"jump_lead": lead})
+    p.set_plan([{"action": "jump", "from": [0.0, 0.0], "to": [100.0, -60.0],
+                 "dx": 100.0, "dy": -60.0, "dir": 1}])
+    p.begin((0.0, 0.0))
+    p.tick((0.0, 0.0), 0.05)              # 起跳帧
+    r = p.tick((100.0 - dx_left, -30.0), 0.05)  # 空中帧：还剩 dx_left 到目标
+    return "right" in r["keys"]
+
+
+check("剩余 30px：默认 22 仍按方向修正 / 调到 50 则提前松键",
+      _jump_air_keys(30.0, 22.0) and not _jump_air_keys(30.0, 50.0))
+_ar = AutoRunner(g, lambda: None, lambda n, d: None, goal=(0.0, 0.0),
+                 jump_lead=35.0)
+check("AutoRunner 把 jump_lead 透传进 Pilot",
+      abs(_ar.pilot.jump_lead - 35.0) < 1e-6)
+_ar2 = AutoRunner(g, lambda: None, lambda n, d: None, goal=(0.0, 0.0))
+check("不传 jump_lead 时保持默认（离线零回归）",
+      abs(_ar2.pilot.jump_lead - JUMP_ARRIVE_X) < 1e-6)
+
 # ---------------------------------------------------------------- 汇总
 print(f"\n{'=' * 52}\n自动寻路自测：{ok} ok / {fail} fail"
       + ("" if fail == 0 else f"  ← 有 {fail} 项没过！"))

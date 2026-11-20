@@ -77,6 +77,10 @@ class Pilot:
         # 默认 0 = 完全保持原行为（离线/自测零回归）。
         self.walk_lead = max(0.0, float(self.tol.get("walk_lead", 0.0)))
         self.arrive_x = ARRIVE_X + self.walk_lead
+        # jump_lead = 跳跃空中提前松方向量：空中离目标 x 还剩这么多就松开
+        # 方向键（真机空中按键有持续推力，贴着目标才松会冲过落点）。默认
+        # JUMP_ARRIVE_X=22 保持原行为；落点总是冲过头就调大，落不到就调小。
+        self.jump_lead = max(0.0, float(self.tol.get("jump_lead", JUMP_ARRIVE_X)))
         self._held = set()
         self._pulses = {}          # name -> 剩余按住秒数（Alt 点按用）
         self.plan = []
@@ -258,7 +262,7 @@ class Pilot:
             dirk = (_dir_key(dx) if abs(dx) >= VERTICAL_JUMP_DX else None)
             want = set()
             # 空中闭环打方向：还没接近目标 x 才按，接近就松（防冲过窄平台）
-            if dirk and (tx - x) * (1 if dirk == RIGHT else -1) > JUMP_ARRIVE_X:
+            if dirk and (tx - x) * (1 if dirk == RIGHT else -1) > self.jump_lead:
                 want.add(dirk)
             # 「完成」= 已经跳起来过、又落回地面（y 稳住）。不强求落在规划器给的
             # 那个精确节点：真实游戏落点由物理决定，外层 AutoRunner 会从实际位置
@@ -266,7 +270,7 @@ class Pilot:
             jumped_up = self.rise > 18.0
             landed = self.t > 0.35 and jumped_up and self._y_stable(y, dt)
             # 已经落到目标平台附近，或起跳后落地 → 都算这一步完成
-            done = landed or (abs(x - tx) <= JUMP_ARRIVE_X + 18
+            done = landed or (abs(x - tx) <= self.jump_lead + 18
                               and abs(y - ty) <= LAND_Y and jumped_up)
             return done, want
 
@@ -326,7 +330,7 @@ class Pilot:
             stable = self._y_stable(y, dt)
             done = ((self.t > 0.35 and self.fall > 18.0 and stable)
                     or (abs(y - ty) <= LAND_Y and stable
-                        and abs(x - tx) <= JUMP_ARRIVE_X + 40))
+                        and abs(x - tx) <= self.jump_lead + 40))
             return done, want
 
         return True, set()

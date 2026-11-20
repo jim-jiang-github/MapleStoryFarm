@@ -48,7 +48,7 @@ from nav import (NavPipeline, NavGraph, Overlay, Pilot, wincap,    # noqa: E402
                  NAME_DX, NAME_DY)
 from nav.navgraph import (jump_dx_limit, JUMP_MIN_UP, LAND_INSET,   # noqa: E402
                           SAMPLE)
-from nav.pilot import VERTICAL_JUMP_DX                             # noqa: E402
+from nav.pilot import VERTICAL_JUMP_DX, JUMP_ARRIVE_X               # noqa: E402
 from nav.stabilizer import ViewStabilizer, StableLocator           # noqa: E402
 
 MAP_ID = 102000000
@@ -72,7 +72,8 @@ HEADLESS = os.environ.get("MAPLE_HEADLESS") == "1"
 # DATA_DIR 下实际存在的那份，没有就用代码里的默认值（自测零回归）。
 CFG_FILE = apppaths.DATA_DIR / "navdbg.json"
 CFG_FLOATS = ("anchor_dy", "jump_up", "jump_dx", "jump_min_up",
-              "land_inset", "step_len", "walk_lead", "name_dx", "name_dy")
+              "land_inset", "step_len", "walk_lead", "jump_lead",
+              "name_dx", "name_dy")
 CFG_BOOLS = ("stab_on", "name_on", "show_frame", "show_annot")
 CFG_STRS = ("input", "port")
 
@@ -90,6 +91,10 @@ def _clamp_cfg(cfg):
     # 提前量不允许为负（负的等于延后松键，只会更过冲）。
     cfg["step_len"] = min(200.0, max(10.0, float(cfg["step_len"])))
     cfg["walk_lead"] = min(60.0, max(0.0, float(cfg["walk_lead"])))
+    # 跳跃空中提前松方向量：0 = 贴着目标才松（最容易冲过头），80 再大就
+    # 基本没空中修正了。默认 JUMP_ARRIVE_X。
+    cfg["jump_lead"] = min(80.0, max(0.0, float(cfg.get("jump_lead",
+                                                        JUMP_ARRIVE_X))))
     return cfg
 
 
@@ -155,10 +160,12 @@ class NavDebugger:
         # step_len：规划器「一格」标定长度（默认 SAMPLE=40）。真机走一格实测
         # 比这个长一点点时，把它调大，图节点/每步 dx/画面目的点间距一起对齐。
         # walk_lead：执行器提前松键量，抵消松键惯性导致的每格过冲（默认 0）。
+        # jump_lead：跳跃空中提前松方向量，落点总冲过头就调大（默认 22）。
         self.cfg = {"anchor_dy": 96.0, "jump_up": 78.0, "jump_dx": 105.0,
                     "jump_min_up": JUMP_MIN_UP if JUMP_MIN_UP > 0 else 30.0,
                     "land_inset": LAND_INSET if LAND_INSET > 0 else 20.0,
                     "step_len": SAMPLE, "walk_lead": 0.0,
+                    "jump_lead": JUMP_ARRIVE_X,
                     "name_dx": NAME_DX, "name_dy": NAME_DY, "name_on": True,
                     "input": "none", "port": "", "stab_on": True,
                     "show_frame": True, "show_annot": True}
@@ -462,9 +469,10 @@ class NavDebugger:
                 self._log(self.err)
                 return False, self.err
             st = self.steps[self.step_i]
-            # walk_lead 是执行层参数：下一步即时生效，不用重建导航图
+            # walk_lead / jump_lead 是执行层参数：下一步即时生效，不用重建图
             self.pilot = Pilot(self.sender,
-                               tol={"walk_lead": self.cfg["walk_lead"]})
+                               tol={"walk_lead": self.cfg["walk_lead"],
+                                    "jump_lead": self.cfg["jump_lead"]})
             self.pilot.set_plan([st])
             self.pilot.begin(feet)
             self.mode = "running"
@@ -801,6 +809,7 @@ class NavDebugger:
                f"  JMP:{self.cfg['jump_up']:.0f}/{self.cfg['jump_dx']:.0f}"
                f"+{self.cfg['jump_min_up']:.0f}  INS:{self.cfg['land_inset']:.0f}"
                f"  LEN:{self.cfg['step_len']:.0f} LEAD:{self.cfg['walk_lead']:.0f}"
+               f"  JLEAD:{self.cfg['jump_lead']:.0f}"
                f"  NAME:{self.info.get('name_conf') or '-'}"
                f"  FRAME:{self.frame_no}")
         cv2.putText(out, bar, (8, 18), cv2.FONT_HERSHEY_SIMPLEX,
@@ -909,7 +918,8 @@ async def config(request: Request):
         keys = ("jump_up", "jump_dx", "jump_min_up", "land_inset", "step_len")
         old = {k: dbg.cfg[k] for k in keys}
         floats = ("anchor_dy", "jump_up", "jump_dx", "jump_min_up",
-                  "land_inset", "step_len", "walk_lead", "name_dx", "name_dy")
+                  "land_inset", "step_len", "walk_lead", "jump_lead",
+                  "name_dx", "name_dy")
         for k in floats + CFG_STRS + CFG_BOOLS:
             if k in d:
                 if k in floats:
@@ -948,6 +958,7 @@ async def config(request: Request):
                  f"dx={dbg.cfg['jump_dx']} minup={dbg.cfg['jump_min_up']} "
                  f"inset={dbg.cfg['land_inset']} len={dbg.cfg['step_len']} "
                  f"lead={dbg.cfg['walk_lead']} "
+                 f"jlead={dbg.cfg['jump_lead']} "
                  f"名字牌={'开' if dbg.cfg['name_on'] else '关'} "
                  f"防抖={'开' if dbg.cfg.get('stab_on', True) else '关'}")
         # 每次应用参数都落盘：服务重启 / 电脑重启都不用重调（原子写）

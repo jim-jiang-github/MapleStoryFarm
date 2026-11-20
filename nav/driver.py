@@ -49,7 +49,8 @@ NO_PROGRESS_DX = 45.0
 class AutoRunner:
     def __init__(self, graph, observe, send, goal=None, fg=None, focus=None,
                  on_event=None, tick=DEFAULT_TICK, max_seconds=180.0,
-                 replan_every=None, anchor_dy=0.0, walk_lead=0.0):
+                 replan_every=None, anchor_dy=0.0, walk_lead=0.0,
+                 jump_lead=None):
         self.graph = graph
         self.observe = observe
         self.send = send
@@ -64,8 +65,12 @@ class AutoRunner:
         # 图节点/路径都是脚底坐标。规划与反馈前统一 +anchor_dy 还原成脚底。
         # 0 = 纯几何仿真（SimWorld 直接给脚底）。
         self.anchor_dy = float(anchor_dy)
-        # walk_lead 透传给执行器：真机每格松键过冲的补偿量（0 = 原行为）
-        self.pilot = Pilot(send, tol={"walk_lead": walk_lead})
+        # walk_lead / jump_lead 透传给执行器：真机每格松键过冲 / 跳跃落点
+        # 冲过头的提前量补偿（0 / None = 完全保持原行为，离线零回归）
+        _tol = {"walk_lead": walk_lead}
+        if jump_lead is not None:
+            _tol["jump_lead"] = jump_lead
+        self.pilot = Pilot(send, tol=_tol)
         self.start = None
         self.replans = 0
         self.frames = 0

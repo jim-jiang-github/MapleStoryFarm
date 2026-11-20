@@ -216,7 +216,8 @@ def run_dry(args):
                         tick=DEFAULT_TICK,
                         max_seconds=0,                   # 离线用帧数兜底，不看墙钟
                         anchor_dy=args.anchor_dy,
-                        walk_lead=args.walk_lead)
+                        walk_lead=args.walk_lead,
+                        jump_lead=getattr(args, "jump_lead", None))
     res = runner.run(clock=clock, max_frames=args.frames)
     res["events"] = {k: events.count(k) for k in set(events)}
     res["final_feet"] = list(world.feet())
@@ -361,6 +362,7 @@ def _write_report(rec, res, args, graph, admin, desc):
         "land_inset": getattr(args, "land_inset", None),
         "step_len": getattr(args, "step_len", None),
         "walk_lead": getattr(args, "walk_lead", None),
+        "jump_lead": getattr(args, "jump_lead", None),
     }
     if rec:
         try:
@@ -449,7 +451,8 @@ def run_live(args):
                         tick=args.tick,
                         max_seconds=args.max_seconds,
                         anchor_dy=args.anchor_dy,
-                        walk_lead=args.walk_lead)
+                        walk_lead=args.walk_lead,
+                        jump_lead=getattr(args, "jump_lead", None))
     if rec:
         rec["runner"] = runner
     print("[开始] Ctrl-C 可随时停机（会松开所有键）", flush=True)
@@ -509,6 +512,9 @@ def main(argv=None):
     ap.add_argument("--walk-lead", type=float, default=0.0,
                     help="提前松键量（默认 0）。真机松开方向键后角色还会惯性前冲"
                          "几像素、每格都多走一点点，设成实测过冲量可提前松键抵消")
+    ap.add_argument("--jump-lead", type=float, default=None,
+                    help="跳跃空中提前松方向量（默认 22=原行为）。跳跃落点总是"
+                         "冲过黄圈就调大、落不到就调小")
     ap.add_argument("--input", choices=("soft", "hid", "auto"), default="soft",
                     help="真机按键出口；默认 soft=SendInput(要管理员) hid=CH9329 auto=优先硬件")
     ap.add_argument("--port", default="", help="CH9329 串口，如 COM3（留空自动扫）")
