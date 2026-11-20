@@ -240,6 +240,10 @@ webui/explog.jsonl
 webui/explog.tmp
 # 面板 UI 状态（选中哪张技能卡之类，纯本机偏好，换台机器无意义）
 webui/ui.json
+# /navdbg 单步页参数持久化（anchor/jump/格长/出口/串口，本机真机标定值；
+# 可能含非只读按键出口，入库会让无头自测复制到非默认值，所以不跟踪）
+webui/navdbg.json
+webui/navdbg.tmp
 
 # 测谎仪分析临时产物
 data_sim/

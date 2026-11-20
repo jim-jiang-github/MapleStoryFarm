@@ -1475,6 +1475,38 @@ check("真机脚本接 --step-len / --walk-lead（构图+AutoRunner+report）",
 check("go_top.bat 带上两个默认值",
       "--step-len 40" in _gb and "--walk-lead 0" in _gb)
 
+# ---- 参数持久化（页面调好的值重启服务不再丢）---------------------------
+# navdbg.json 只认 MAPLE_DATA_DIR 下实际存在的文件（不走 data_file 的内置默认
+# 复制），所以仓库里即使有别的值也不会污染自测；出口等敏感项同样落盘但自测
+# 里始终保持 none，非默认出口只在真实数据目录出现。
+import json as _json                                            # noqa: E402
+_cf = Path(os.environ["MAPLE_DATA_DIR"]) / "navdbg.json"
+check("config 应用后参数原子落盘到数据目录",
+      _cf.exists()
+      and (lambda j: j.get("jump_up") == 78.0 and j.get("step_len") == 40.0
+           and j.get("input") == "none")(_json.loads(_cf.read_text("utf-8")))
+      and not list(_cf.parent.glob("navdbg.tmp")))
+post("/api/navdbg/config", {"step_len": 44})
+_d3 = navdebug.NavDebugger()
+check("改参数立即重新落盘，新实例启动即恢复（= 重启服务不丢）",
+      _json.loads(_cf.read_text("utf-8"))["step_len"] == 44.0
+      and _d3.cfg["step_len"] == 44.0)
+post("/api/navdbg/config", {"step_len": 40})
+check("改回默认值同样落盘，不留脏数据",
+      navdebug.NavDebugger().cfg["step_len"] == 40.0)
+_base = navdebug.NavDebugger().cfg
+check("坏文件 / 未知键 / 坏类型不炸启动，非法出口强制回只读",
+      navdebug._load_saved(_cf.parent / "no-such.json") == {}
+      and navdebug._merge_saved(
+          dict(_base), {"step_len": "abc", "input": "hack", "junk": 1}
+      )["input"] == "none"
+      and navdebug._merge_saved(
+          dict(_base), {"step_len": "abc", "input": "hack", "junk": 1}
+      )["step_len"] == 40.0
+      and navdebug._merge_saved(dict(_base), "not-a-dict")["step_len"] == 40.0)
+check("页面说明写明参数自动保存与恢复",
+      "自动保存到 navdbg.json".encode("utf-8") in _dh2)
+
 print(f"\n{'=' * 46}\n无头自测：{ok} ok / {fail} fail"
       + ("" if fail == 0 else f"  ← 有 {fail} 项没过！"))
 sys.exit(1 if fail else 0)

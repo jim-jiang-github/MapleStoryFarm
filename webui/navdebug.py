@@ -22,6 +22,7 @@
 from __future__ import annotations
 
 import collections
+import json
 import math
 import os
 import sys
@@ -37,6 +38,11 @@ from fastapi.responses import HTMLResponse, JSONResponse
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+
+_WEBUI = Path(__file__).resolve().parent
+if str(_WEBUI) not in sys.path:
+    sys.path.insert(0, str(_WEBUI))
+import paths as apppaths                                          # noqa: E402
 
 from nav import (NavPipeline, NavGraph, Overlay, Pilot, wincap,    # noqa: E402
                  NAME_DX, NAME_DY)
@@ -56,6 +62,74 @@ COLOR_REST = (0, 60, 255)       # 红：后续线路（与 Overlay.COLOR_PATH �
 COLOR_NODE = (200, 0, 200)      # 淡紫：后续步节点
 PAGE = Path(__file__).with_name("navdbg.html")
 HEADLESS = os.environ.get("MAPLE_HEADLESS") == "1"
+
+# ---- 参数持久化 ----------------------------------------------------------
+# 页面调好的参数存进数据目录的 navdbg.json（源码运行 = webui/navdbg.json，
+# 打包 exe = data/navdbg.json），每次「应用参数」原子落盘，服务启动自动恢复。
+# 故意不走 paths.data_file()：那会把仓库内置默认复制进自测的临时数据目录，
+# 文件里一旦带非只读出口，「默认只读」这条安全断言就废了。这里只认
+# DATA_DIR 下实际存在的那份，没有就用代码里的默认值（自测零回归）。
+CFG_FILE = apppaths.DATA_DIR / "navdbg.json"
+CFG_FLOATS = ("anchor_dy", "jump_up", "jump_dx", "jump_min_up",
+              "land_inset", "step_len", "walk_lead", "name_dx", "name_dy")
+CFG_BOOLS = ("stab_on", "name_on")
+CFG_STRS = ("input", "port")
+
+
+def _clamp_cfg(cfg):
+    """误输入（0 / 负数 / 9999）会把图建成不可达，统一夹进合理区间。
+
+    config 下发与从 json 恢复共用这一份，手改文件写崩也不会把图建死。
+    """
+    for k in ("jump_up", "jump_dx"):
+        cfg[k] = min(400.0, max(10.0, float(cfg[k])))
+    for k in ("jump_min_up", "land_inset"):
+        cfg[k] = min(200.0, max(0.0, float(cfg[k])))
+    # 格长太大会让绳梯吸附/落点内缩找不到节点、太小会炸出几万节点；
+    # 提前量不允许为负（负的等于延后松键，只会更过冲）。
+    cfg["step_len"] = min(200.0, max(10.0, float(cfg["step_len"])))
+    cfg["walk_lead"] = min(60.0, max(0.0, float(cfg["walk_lead"])))
+    return cfg
+
+
+def _merge_saved(cfg, raw):
+    """把保存的 json 合并回默认 cfg：只认已知键、按默认值校正类型，坏值忽略。"""
+    if not isinstance(raw, dict):
+        return cfg
+    for k in CFG_FLOATS:
+        if k in raw:
+            try:
+                cfg[k] = float(raw[k])
+            except (TypeError, ValueError):
+                pass
+    for k in CFG_BOOLS:
+        if k in raw:
+            cfg[k] = bool(raw[k])
+    for k in CFG_STRS:
+        if k in raw:
+            cfg[k] = str(raw[k])
+    if cfg.get("input") not in ("none", "hid", "soft", "auto"):
+        cfg["input"] = "none"
+    return _clamp_cfg(cfg)
+
+
+def _load_saved(path):
+    """读保存的参数；文件不存在 / 坏 json 一律当作没有（别让标定文件炸服务）。"""
+    try:
+        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def _save_cfg(path, cfg):
+    """原子写：先写临时文件再 os.replace，断电/并发也不会留半截 json。"""
+    path = Path(path)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(dict(cfg), ensure_ascii=False, indent=2),
+                   encoding="utf-8")
+    os.replace(tmp, path)
+
 
 router = APIRouter()
 
@@ -86,6 +160,10 @@ class NavDebugger:
                     "step_len": SAMPLE, "walk_lead": 0.0,
                     "name_dx": NAME_DX, "name_dy": NAME_DY, "name_on": True,
                     "input": "none", "port": "", "stab_on": True}
+        # 页面调好的参数重启不再丢：从数据目录的 navdbg.json 恢复（出口也记住，
+        # 想回只读就在页面切「只读」；删掉这个文件 = 全部回默认）。
+        self.cfg = _merge_saved(self.cfg, _load_saved(CFG_FILE))
+        self._cfg_file = CFG_FILE
         self.stab = None
         self.steps = []
         self.ids = []
@@ -757,14 +835,7 @@ async def config(request: Request):
         if dbg.cfg["input"] not in ("none", "hid", "soft", "auto"):
             dbg.cfg["input"] = "none"
         # 误输入（0 / 负数 / 9999）会把图建成不可达，夹到合理区间再重建
-        for k in ("jump_up", "jump_dx"):
-            dbg.cfg[k] = min(400.0, max(10.0, dbg.cfg[k]))
-        for k in ("jump_min_up", "land_inset"):
-            dbg.cfg[k] = min(200.0, max(0.0, dbg.cfg[k]))
-        # 格长太大会让绳梯吸附/落点内缩找不到节点、太小会炸出几万节点；
-        # 提前量不允许为负（负的等于延后松键，只会更过冲）。
-        dbg.cfg["step_len"] = min(200.0, max(10.0, dbg.cfg["step_len"]))
-        dbg.cfg["walk_lead"] = min(60.0, max(0.0, dbg.cfg["walk_lead"]))
+        _clamp_cfg(dbg.cfg)
         # 名字牌偏移/开关实时生效，不必重建定位器
         if dbg.nav is not None:
             dbg.nav.use_nameplate = bool(dbg.cfg["name_on"])
@@ -789,6 +860,11 @@ async def config(request: Request):
                  f"lead={dbg.cfg['walk_lead']} "
                  f"名字牌={'开' if dbg.cfg['name_on'] else '关'} "
                  f"防抖={'开' if dbg.cfg.get('stab_on', True) else '关'}")
+        # 每次应用参数都落盘：服务重启 / 电脑重启都不用重调（原子写）
+        try:
+            _save_cfg(dbg._cfg_file, dbg.cfg)
+        except OSError as e:                              # noqa: BLE001
+            dbg._log(f"参数保存失败（下次重启会回到默认值）：{e}")
     return JSONResponse({"ok": True, "cfg": dict(dbg.cfg)})
 
 
