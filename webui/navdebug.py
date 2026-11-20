@@ -7,10 +7,10 @@
 
 交互模型（用户要的「我先看清下一步，点一下再走」）：
   - 后台线程 20Hz 抓帧 + NavPipeline 定位 + 生成带标注的 JPEG 缓存。
-  - 页面上列出 A* 拆出来的全部 steps，当前步高亮，并在画面上用红圈/箭头
-    标出这一步的目的点。
-  - 「下一步」只把**一个** step 喂给 Pilot；跑完 / stuck / 超时立刻松键回到
-    idle 等下一次点击，绝不自动连跑。
+  - 页面上列出 A* 拆出来的全部 steps，当前步高亮，并在画面上用黄线/黄圈
+    标出这一步的线路和目的点（后续线路仍是红色，已走完的是绿点）。
+  - 「下一步」会先把游戏窗口抬到前台，然后只把**一个** step 喂给 Pilot；
+    跑完 / stuck / 超时立刻松键回到 idle 等下一次点击，绝不自动连跑。
   - 「重新规划」从角色当前实际位置重新 A*，方便看跳偏之后规划器怎么改主意。
 
 安全（比全自动更严，因为是人在页面上一帧帧盯着）：
@@ -43,6 +43,11 @@ MAP_ID = 102000000
 TICK = 0.05                 # 20Hz：抓屏/定位/控制
 HEARTBEAT_SEC = 2.5         # 页面多久没轮询就松键停机
 TRAIL_MAX = 400
+# BGR（cv2 口径）：整条路线按步骤分色，当前步一眼可辨
+COLOR_DONE = (45, 150, 70)      # 暗绿：已走完的步
+COLOR_NEXT = (0, 235, 255)      # 亮黄：下一步线路 / 目的点
+COLOR_REST = (0, 60, 255)       # 红：后续线路（与 Overlay.COLOR_PATH 一致）
+COLOR_NODE = (200, 0, 200)      # 淡紫：后续步节点
 PAGE = Path(__file__).with_name("navdbg.html")
 HEADLESS = os.environ.get("MAPLE_HEADLESS") == "1"
 
@@ -216,7 +221,24 @@ class NavDebugger:
             if feet is None:
                 return False, "没定位到人物，不能发键"
             if not wincap.is_foreground(self.hwnd):
-                return False, "游戏窗口不在前台，先点「窗口前置」"
+                # 用户要「点下一步就自己把游戏抬起来接着走」，不再让人先点一次
+                # 「窗口前置」。bring_to_front 内部会模拟 ALT 解前台锁；游戏若以
+                # 管理员运行、服务是普通权限时 UIPI 会拦下，此时只能手动点任务栏。
+                if self._bring is not None:
+                    try:
+                        bok, bmsg = self._bring()
+                        self._log(f"下一步前自动前置：{bok} {bmsg}")
+                    except Exception as e:                   # noqa: BLE001
+                        self._log(f"下一步前自动前置异常：{e}")
+                    # 前台切换是异步的，给一点时间再查；否则刚进 running 的
+                    # 第一帧就会被 _tick 的失焦闸门立刻松键，白跑一趟。
+                    for _ in range(12):
+                        if wincap.is_foreground(self.hwnd):
+                            break
+                        time.sleep(0.05)
+                if not wincap.is_foreground(self.hwnd):
+                    return False, ("窗口前置失败（游戏若以管理员运行，普通权限服务抬不动），"
+                                   "请手动点一下任务栏里的游戏窗口，或点「窗口前置」后再执行")
             try:
                 self.sender, self.release, self.sender_desc, _ = self._make_sender()
             except Exception as e:                           # noqa: BLE001
@@ -325,8 +347,10 @@ class NavDebugger:
     def _annotate(self, frame, st, feet):
         out = frame.copy()
         try:
+            # 地形/绳梯交给 Overlay；路径不再由它整条画成红色，改由下面按
+            # step 逐段着色（当前步黄、后续红、已完成绿）。
             out = self.ov.draw(out, geo=st.get("visible"),
-                               path_ids=self.ids, graph=self.graph, alpha=0.85)
+                               show_path=False, alpha=0.85)
         except Exception:                                    # noqa: BLE001
             pass
         h, w = out.shape[:2]
@@ -361,26 +385,45 @@ class NavDebugger:
                 cv2.putText(out, "FEET", (q[0] + 11, q[1] - 8),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 255, 255), 1)
 
-        # 已完成的步：绿色小点；当前步：箭头 + 醒目红圈 + 文字
+        # 路线按步骤分色：先画「已完成(绿) / 后续(红)」，当前步最后画保证在最上层。
+        # steps[k]["from"/"to"] 就是相邻图节点的世界坐标，连起来与原来 Overlay
+        # 画的节点折线完全重合，不会留下没被覆盖的红色残段。
+        for k, s in enumerate(self.steps):
+            if k == self.step_i:
+                continue
+            a, b = p(*s["from"]), p(*s["to"])
+            if not (a and b):
+                continue
+            col, thick = ((COLOR_DONE, 2) if k < self.step_i
+                          else (COLOR_REST, 3))
+            cv2.line(out, a, b, col, thick, cv2.LINE_AA)
+            if k > self.step_i:
+                cv2.circle(out, b, 3, COLOR_NODE, -1)
+
+        # 已完成的步：绿色小点
         for k in range(min(self.step_i, len(self.steps))):
             q = p(*self.steps[k]["to"])
             if q:
                 cv2.circle(out, q, 4, (60, 235, 95), -1)
+
+        # 当前步：黄色粗线 + 箭头 + 醒目黄圈（深色底衬保证亮黄在岩石上也看得清）
         if self.step_i < len(self.steps):
             s = self.steps[self.step_i]
             a, b = p(*s["from"]), p(*s["to"])
             if a and b:
-                cv2.arrowedLine(out, a, b, (0, 0, 255), 3, cv2.LINE_AA,
+                cv2.arrowedLine(out, a, b, (0, 0, 0), 9, cv2.LINE_AA,
+                                tipLength=0.18)
+                cv2.arrowedLine(out, a, b, COLOR_NEXT, 4, cv2.LINE_AA,
                                 tipLength=0.18)
             if b:
-                cv2.circle(out, b, 15, (0, 0, 255), 3)
-                cv2.circle(out, b, 3, (0, 0, 255), -1)
+                cv2.circle(out, b, 15, COLOR_NEXT, 3)
+                cv2.circle(out, b, 3, COLOR_NEXT, -1)
                 cv2.putText(out, f"NEXT #{self.step_i + 1} {s['action'].upper()}",
                             (b[0] + 18, b[1] - 14), cv2.FONT_HERSHEY_SIMPLEX,
-                            0.55, (0, 0, 255), 2, cv2.LINE_AA)
+                            0.55, COLOR_NEXT, 2, cv2.LINE_AA)
                 cv2.putText(out, f"({s['to'][0]:.0f},{s['to'][1]:.0f})",
                             (b[0] + 18, b[1] + 4), cv2.FONT_HERSHEY_SIMPLEX,
-                            0.5, (0, 0, 255), 1, cv2.LINE_AA)
+                            0.5, COLOR_NEXT, 1, cv2.LINE_AA)
 
         # 顶部状态条（英文，cv2 画中文会变方框）
         cv2.rectangle(out, (0, 0), (w, 26), (0, 0, 0), -1)

@@ -344,6 +344,56 @@ code, dcfg = post("/api/navdbg/config",
                   {"anchor_dy": 96, "jump_up": 78, "input": "none", "port": ""})
 check("POST /api/navdbg/config 参数可下发",
       code == 200 and isinstance(dcfg, dict) and dcfg.get("ok"))
+
+# 下一步：自动把游戏窗口抬到前台再执行；路线按步骤分色（当前步黄/后续红）
+check("调试页写明下一步会先激活游戏窗口",
+      "先激活窗口".encode("utf-8") in dh)
+check("图例区分下一步黄线与后续红线",
+      b"#ffea00" in dh and b"#ff3c00" in dh
+      and "后续线路".encode("utf-8") in dh)
+_ndsrc = (ROOT / "webui" / "navdebug.py").read_bytes()
+check("标注按步骤分色（当前步黄 / 后续红 / 已完成绿）",
+      b"COLOR_NEXT" in _ndsrc and b"COLOR_REST" in _ndsrc
+      and b"show_path=False" in _ndsrc)
+
+# 独立实例验证 step()：不在前台时先调注入的前置函数，成功后才进 running。
+# 全程只读出口 + 假前台判定，绝不往系统发真键，也不碰全局 dbg。
+import navdebug as _nd                                      # noqa: E402
+_d = _nd.NavDebugger()
+_calls = []
+
+
+def _fake_bring():
+    _calls.append("bring")
+    return True, "fake front"
+
+
+_d._bring = _fake_bring
+_orig_fg = _nd.wincap.is_foreground
+_seq = iter([False, True, True, True, True])
+_nd.wincap.is_foreground = lambda h: next(_seq, True)
+try:
+    _d.nav = _nd.dbg.nav
+    _d.graph = _nd.dbg.graph
+    _d.ov = _nd.dbg.ov
+    _d.goal = _nd.dbg.goal
+    _d.hwnd = 1
+    _d.info = {"feet": [100.0, 200.0]}
+    _d.steps = [{"action": "walk", "from": [100.0, 200.0],
+                 "to": [160.0, 200.0], "dx": 60.0, "dy": 0.0, "dir": 1}]
+    _d.step_i = 0
+    _d.cfg["input"] = "none"
+    _ok, _msg = _d.step()
+    check("下一步会先自动前置窗口（注入的前置函数被调用）",
+          "bring" in _calls, _calls)
+    check("前置成功后直接执行这一步（不再要求手动点「窗口前置」）",
+          _ok and _d.mode == "running", (_ok, _msg, _d.mode))
+    check("单步仍走只读出口（绝不发真键）",
+          _d.sender_desc == "只读（不发真键）", _d.sender_desc)
+    _d._halt("自测结束")
+finally:
+    _nd.wincap.is_foreground = _orig_fg
+
 code, motion = get("/api/motion")
 check("GET /api/motion 200", code == 200 and isinstance(motion, dict))
 code, stats = get("/api/stats")
