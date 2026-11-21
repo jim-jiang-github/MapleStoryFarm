@@ -35,6 +35,13 @@ LEFT, RIGHT, UP, DOWN, JUMP = "left", "right", "up", "down", "jump"
 
 ARRIVE_X = 14.0          # walk 到达 x 的容差
 JUMP_ARRIVE_X = 22.0     # jump 空中接近目标 x 就松方向（避免冲过平台）
+WALK_NUDGE_EPS = 4.0     # 微调步的紧到达容差：整步长度比正常到达余量还短时，
+                         # 沿用 arrive_x 会在第一帧就判「已到达」、方向键一下
+                         # 不按（真机 2026-11-21：Δ8px 的垂直跳锚点对齐步原地
+                         # 判 done，闸门看到 dx=12.5 判「非垂直非45°」
+                         # IMPOSSIBLE 死循环）。微调步收紧到 4px 逼它真的
+                         # 走过去；短脉冲惯性小，冲过目标由「越线即到」兜住。
+WALK_NUDGE_CROSS = 16.0  # 微调步越线判定的过冲上限（正常步 45）
 LAND_Y = 26.0            # jump/drop 落地 y 容差
 LAND_STABLE = 4.0        # y 连续变化小于这个才算站稳（排除空中掠过目标高度）
 CLIMB_DONE_Y = 10.0      # 爬绳到达 rope 顶端/底端的容差（精确端点，仅作快速路径）
@@ -369,9 +376,17 @@ class Pilot:
             # 提前这么多触发到达正好抵消过冲；speed_brake=0 时退回旧行为。
             self.arrive_x = (ARRIVE_X + self.walk_lead
                              + self.speed * self.brake_lag)
-            done = (abs(delta) <= self.arrive_x
-                    or (planned and delta * planned < 0 and abs(delta) < 45))
-            self.note = f"d={delta:.0f} ax={self.arrive_x:.0f}"
+            # 微调步：计划步长比「基础到达余量」（ARRIVE_X+walk_lead）还短
+            # —— 沿用 arrive_x 会一帧不按键就「已到达」（见 WALK_NUDGE_EPS
+            # 注释）。这种步改用紧容差 + 惯性预测项，逼它真的按键走完，
+            # 锚点才能站准；分类用计划步长（稳定），不用随速度变的 arrive_x。
+            nudge = abs(dx) <= ARRIVE_X + self.walk_lead
+            ax = (WALK_NUDGE_EPS + self.speed * self.brake_lag
+                  if nudge else self.arrive_x)
+            done = (abs(delta) <= ax
+                    or (planned and delta * planned < 0
+                        and abs(delta) < (WALK_NUDGE_CROSS if nudge else 45)))
+            self.note = f"d={delta:.0f} ax={ax:.0f}" + (" N" if nudge else "")
             if not done:
                 want = {RIGHT if delta > 0 else LEFT}
             elif (self.cruise and self.i + 1 < len(self.plan)

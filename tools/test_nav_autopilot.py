@@ -1062,6 +1062,47 @@ done_e, want_e = pj8._control(climb_step, "climb", 2193.0, 1900.0, DT)
 check("悬空补跳空中差 8px 朝绳推方向（旧阈值 16 不推）",
       "left" in want_e, want_e)
 
+# ---------------------------------------------------------------- [N20]
+print("[N20] walk 微调步：整步比到达余量短也必须真的走过去（锚点微调对齐）")
+# 真机 2026-11-21：垂直跳锚点对齐步 Δ8px < arrive_x(24)，第一帧就判
+# 「已到达」方向键不按 → 人停在 12.5px 外，闸门判「非垂直非45°」
+# IMPOSSIBLE 死循环。用户结论：没办法就微调到重叠再跳。
+# ① 真机案例：Δ8 步、人在 12.5px 外 → 必须按方向键（旧行为直接 done）：
+nst = {"action": "walk", "from": (2415.0, 1683.0), "to": (2423.0, 1682.0),
+       "dx": 8.0, "dy": -1.0, "dir": 1}
+pn1 = Pilot(Rec(), tol={"walk_lead": 10.0})
+pn1.set_plan([nst])
+pn1._begin_step((2410.5, 1683.0))
+done_1, want_1 = pn1._control(nst, "walk", 2410.5, 1683.0, DT)
+check("Δ8 微调步人在 12.5px 外：真的按方向键不虚报到达（note=N 标记）",
+      not done_1 and want_1 == {"right"} and pn1.note.endswith("N"),
+      (done_1, want_1, pn1.note))
+# ② 微调步紧容差 4px：差 3px 重叠 → 直接到达；差 8px → 继续走：
+pn2 = Pilot(Rec(), tol={"walk_lead": 10.0})
+pn2.set_plan([nst])
+pn2._begin_step((2420.0, 1683.0))
+done_2, want_2 = pn2._control(nst, "walk", 2420.0, 1683.0, DT)
+check("微调步已重叠（差 3px ≤ 4）→ 判到达",
+      done_2, (done_2, pn2.note))
+# ③ 正常 30px 步不进微调分支（walk_lead=10 → nudge 阈值 24）：
+nst3 = {"action": "walk", "from": (0.0, 0.0), "to": (30.0, 0.0),
+        "dx": 30.0, "dy": 0.0, "dir": 1}
+pn3 = Pilot(Rec(), tol={"walk_lead": 10.0})
+pn3.set_plan([nst3])
+pn3._begin_step((0.0, 0.0))
+done_3, want_3 = pn3._control(nst3, "walk", 0.0, 0.0, DT)
+check("30px 正常步旧行为（无 N 标记、按方向键）",
+      not done_3 and want_3 == {"right"} and "N" not in pn3.note,
+      (done_3, want_3, pn3.note))
+# ④ 离线（walk_lead=0 → nudge 阈值 14）Δ8 同样真的走：
+pn4 = Pilot(Rec())
+pn4.set_plan([nst])
+pn4._begin_step((2410.5, 1683.0))
+done_4, want_4 = pn4._control(nst, "walk", 2410.5, 1683.0, DT)
+check("离线 walk_lead=0 时 Δ8 ≤ 14 同样进微调分支",
+      not done_4 and want_4 == {"right"} and pn4.note.endswith("N"),
+      (done_4, want_4, pn4.note))
+
 # ---------------------------------------------------------------- 汇总
 print(f"\n{'=' * 52}\n自动寻路自测：{ok} ok / {fail} fail"
       + ("" if fail == 0 else f"  ← 有 {fail} 项没过！"))

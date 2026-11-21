@@ -1618,6 +1618,12 @@ check("绳底近距后退接线：4~16px 退出去斜跳（差几像素硬抓必
       and "ROPE_ALIGN_X < ad <= self.rope_jump_dx" in _np
       and "ROPE_GRAB_X < ad <= ROPE_ALIGN_X" in _np
       and "abs(rx - x) > ROPE_GRAB_X" in _np)
+check("walk 微调步接线：Δ步 ≤ ARRIVE_X+walk_lead 用紧容差 WALK_NUDGE_EPS "
+      "真的走过去（锚点对齐步不再原地虚报到达）",
+      "WALK_NUDGE_EPS" in _np
+      and "WALK_NUDGE_CROSS" in _np
+      and "nudge = abs(dx) <= ARRIVE_X + self.walk_lead" in _np
+      and '(" N" if nudge else "")' in _np)
 check("下落漂移/下穿全链路：默认 90/开 / 夹紧 / drop_dx_limit / 建图透传 / "
       "重建 keys 含它 / 页面输入框与说明 / CLI 接线",
       _d3.cfg["drop_dx"] == 90.0 and _d3.cfg["drop_through"] is True
