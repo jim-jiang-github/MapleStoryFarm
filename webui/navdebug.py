@@ -69,6 +69,8 @@ OSC_NET_DX = 150.0          # 连续方向交替且净位移 < 此值 → 判「
 STUCK_RECOVER_MAX = 3       # 卡住/大幅跑偏后自动纠错的重试上限（原地无推进才累计）
 STUCK_PROGRESS_DX = 40.0    # 距上次纠错起点位移超过此值 = 有推进，纠错计数清零
 STEP_DEVIATION_MAX = 70.0   # 跳/爬/落实际落点偏离预期终点超过此值记一次纠错
+JUMP_REDO_MARGIN = 6.0      # jump 步执行前可及性复核裕量：超出 LIM 这么多才
+                            # 强制重规划（贴线跳留给 Pilot 去试，别误杀）
 TRAIL_BREAK = 55.0          # 世界 px：轨迹相邻点超过此距离就断开，别画成放射状长线
 # BGR（cv2 口径）：整条路线按步骤分色，当前步一眼可辨
 COLOR_DONE = (45, 150, 70)      # 暗绿：已走完的步
@@ -499,6 +501,26 @@ class NavDebugger:
         return (abs(feet[0] - nxt["from"][0]) <= xlim
                 and abs(feet[1] - nxt["from"][1]) <= WALK_CHAIN_Y_DEV)
 
+    def _jump_reach(self, feet, st, margin=None):
+        """jump 步从**实际站位**复核可及性（执行前闸门的判据）。
+
+        规划器连边是从规划起点判可行的；人物走完上一步有落点偏差，
+        贴着极限的跳（如 LIM=71 vs 实际需要 dx=-75）站偏几像素就必失败，
+        照计划硬跳只会浪费一次尝试。与画面 OUT OF REACH 同一份判据，
+        但留 margin 裕量：超线一点点仍交给 Pilot 去试，超出裕量才拦。
+        可及返回 None；不可及返回 (dx, dy, lim) 供日志与停机提示。
+        """
+        margin = JUMP_REDO_MARGIN if margin is None else margin
+        ddx = st["to"][0] - float(feet[0])
+        ddy = st["to"][1] - float(feet[1])
+        up_eff = jump_up_for(ddx, self.cfg["jump_up"],
+                             self.cfg.get("jump_up_dx", self.cfg["jump_up"]))
+        lim = jump_dx_limit(ddy, up_eff, self.cfg["jump_dx"],
+                            float(self.cfg.get("jump_min_up", 0.0)), dx=ddx)
+        if lim < 0 or abs(ddx) > lim + margin:
+            return (ddx, ddy, lim)
+        return None
+
     def _route_breakdown(self, ids, acts):
         """把 A* 结果按动作拆成代价构成 —— 用户问「为什么绕一大圈」的答案。
 
@@ -684,6 +706,13 @@ class NavDebugger:
                 self._log(self.err)
                 return False, self.err
             st = self.steps[self.step_i]
+            if st["action"] == "jump" and feet:
+                need = self._jump_reach(feet, st, margin=0.0)
+                if need is not None:
+                    self._log(f"提醒：这步 JUMP 从实际站位不可及（NEED "
+                              f"dx={need[0]:.0f} dy={need[1]:.0f} "
+                              f"LIM={need[2]:.0f}），多半跳不到——"
+                              f"建议先「按当前位置重新规划」。仍按你的要求执行")
             # walk_lead / jump_lead / speed_brake 是执行层参数：下一步即时生效
             # （单步调试不巡航，cruise 不传 = 每步松键停下）
             self.pilot = Pilot(self.sender,
@@ -1059,6 +1088,31 @@ class NavDebugger:
             self._cruise_n = len(seg)
             self._cruise_active = self._cruise_n > 1
             st = seg[0]
+            # 执行前闸门：jump 步从**实际站位**复核可及性。规划器是从规划
+            # 起点判可行的，人物落点有偏差时贴线跳会必失败——不可及就从
+            # 当前位置重规划（多半能找到先走两步再跳的可行起跳点），原地
+            # 反复不可及由纠错守门停机，别无限空转。
+            if st["action"] == "jump" and feet:
+                need = self._jump_reach(feet, st)
+                if need is not None:
+                    ddx, ddy, lim = need
+                    self._log(f"当前步 JUMP 从实际站位不可及："
+                              f"NEED dx={ddx:.0f} dy={ddy:.0f} "
+                              f"LIM={lim:.0f} → 从当前位置重新规划")
+                    if not self._stuck_recover_ok(feet):
+                        self.err = (f"跳不上去：目的点要 dx={ddx:.0f}/"
+                                    f"dy={ddy:.0f}，当前参数最多 LIM={lim:.0f}"
+                                    f"（重规划也找不到可行起跳点）。"
+                                    f"把 jump_dx 调大（真机校准 ~105）或"
+                                    f"jump_up_dx 调大后再试")
+                        self._log(self.err)
+                        self.auto_run = False
+                        self._halt("jump 不可及")
+                        return
+                    if self._replan_locked(feet):
+                        return self._continue_auto(feet)
+                    self.auto_run = False
+                    return
             # 执行层参数：每步重建 Pilot 时都取最新值（cruise 决定段内是否
             # 保持按住方向键，speed_brake 决定自动提前松键量）
             self.pilot = Pilot(self.sender,

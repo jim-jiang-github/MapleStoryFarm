@@ -1895,6 +1895,33 @@ check("自动纠错全链路接线：stuck 恢复 / 落点偏差记账 / 复位 
       and 'was_auto and self._stuck_recover_ok(feet)' in _nd
       and "dbg._recover_reset()" in _nd)
 
+# ---- jump 执行前可及性闸门（真机 2026-11-21：落点偏差让贴线跳必失败还硬跳）----
+# 规划器从规划起点连边可行，人物走完上一步站偏几像素后 LIM 就不够了；
+# _continue_auto 执行 jump 前从实际 feet 复核，不可及 → 重规划找可行起跳点。
+from nav.navgraph import jump_dx_limit as _jdl                      # noqa: E402
+_djr = navdebug.NavDebugger()
+_djr.cfg.update({"jump_up": 76.0, "jump_up_dx": 66.0,
+                 "jump_dx": 82.0, "jump_min_up": 20.0})
+_lim46 = _jdl(-46.0, 66.0, 82.0, 20.0, dx=-80.0)    # dy=-46 斜跳的最大 |dx|
+_need = _djr._jump_reach((980.0, 1666.0),
+                         {"action": "jump", "to": (900.0, 1620.0)})
+check("jump 闸门：明显不可及（|dx| 超出 LIM+裕量）→ 拦下",
+      _lim46 > 0 and _need is not None
+      and abs(_need[0] + 80.0) < 1e-6 and abs(_need[1] + 46.0) < 1e-6
+      and abs(_need[2] - _lim46) < 1e-6)
+check("jump 闸门：可及 → 放行不误杀",
+      _djr._jump_reach((965.0, 1666.0),
+                       {"action": "jump", "to": (900.0, 1620.0)}) is None)
+check("jump 闸门：贴线跳（超出 LIM 但在裕量内）→ 仍交给 Pilot 去试",
+      _djr._jump_reach((975.0, 1666.0),
+                       {"action": "jump", "to": (900.0, 1620.0)}) is None)
+check("jump 闸门全链路接线：_continue_auto 拦下重规划 + 守门停机提示 + 单步提醒",
+      "self._jump_reach(feet, st)" in _nd
+      and "当前步 JUMP 从实际站位不可及" in _nd
+      and "jump 不可及" in _nd
+      and "把 jump_dx 调大" in _nd
+      and "仍按你的要求执行" in _nd)
+
 # ---- 连续巡航 + 在线测速（step_len 与执行步长解耦）-----------------------
 check("cruise / speed_brake 默认值与夹紧范围",
       _d3.cfg["cruise"] is True and _d3.cfg["speed_brake"] == 0.10
