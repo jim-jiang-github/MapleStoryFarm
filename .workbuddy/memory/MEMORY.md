@@ -27,8 +27,8 @@
   （`nav/data/nameplate.png`「煎饼1987」模板匹配）；`player_world` 是人物中心，
   `anchor_dy=96` 还原脚底；**调纵向对齐优先改 name_dy，不是 anchor_dy**。
 - `nav/wincap.py` 故意不 import `webui/server.py`（一 import 就开抓屏线程）。
-- 调试服务在跑时可直接 `curl 127.0.0.1:8765/api/navdbg/state` 拿
-  feet/step_i/last_res/pilot_trace 排查，不用等用户截图。
+- 调试服务在跑可 `curl 127.0.0.1:8765/api/navdbg/state` 拿 feet/step_i/
+  last_res/pilot_trace 排查，不用等用户截图。
 
 ## 自动寻路 nav/（参数判据族）
 
@@ -49,8 +49,7 @@
   `jumpshape`、CLI `--jump-shape`。
 - 真机标定：垂直跳峰值 ~78px、水平跨 ≤105px、斜跳峰值 ~58、min_up=30。
   trial1~4 轨迹在 `.image/nav/go_top/`（gitignore）留作重放基线**别删**；
-  改控制逻辑前先用 `track.jsonl` 重放验证假设（曾凭猜测改 strict_landing
-  被重放证伪回退）。
+  改控制逻辑前先用 `track.jsonl` 重放验证假设（曾凭猜测改动被重放证伪回退）。
 - 执行层：Pilot（cruise 连续巡航、在线测速 speed_brake、walk_lead/jump_lead、
   爬绳对齐锁存/绳底悬空补跳 0.7s、drop through/漂移）+ AutoRunner +
   navdebug（快续 CHAIN_ANY_DEV、`_plan_reusable`、振荡防护、微步活锁 3 层
@@ -63,7 +62,7 @@
 
 ## 其他
 
-- `ScreenTrackerApp/`（用户自加，过测谎仪小游戏）未 git 提交，**别主动动**；
-  `lie_detector_assets/` 是客户端解包的测谎 UI 图集（细节见 2026-11-17 日志）。
-- `webui/navdbg.json` 在 DATA_DIR（gitignore），缺的新键由 `_merge_saved` 补默认。
-- 详细过程查 `.workbuddy/memory/YYYY-MM-DD.md` 日志。
+- `ScreenTrackerApp/`（用户自加测谎仪用）未提交，**别动**；`lie_detector_assets/`
+  是客户端解包的测谎图集（详见 2026-11-17 日志）。
+- `webui/navdbg.json` 在 DATA_DIR（gitignore），缺键由 `_merge_saved` 补默认。
+- 详细过程查 `.workbuddy/memory/YYYY-MM-DD.md`。
