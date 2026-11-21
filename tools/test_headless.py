@@ -1922,6 +1922,40 @@ check("jump 闸门全链路接线：_continue_auto 拦下重规划 + 守门停�
       and "把 jump_dx 调大" in _nd
       and "仍按你的要求执行" in _nd)
 
+# ---- reach 诊断：state 常驻暴露「为什么标红」的数字（用户问怎么看错误）----
+_djr.steps = [{"action": "jump", "from": (1000.0, 1666.0),
+               "to": (900.0, 1620.0)}]
+_djr.step_i = 0
+_djr.info = {"feet": [980.0, 1666.0]}          # ddx=-80 → 超裕量 beyond
+_rc = _djr._cur_reach()
+check("reach 诊断：beyond 时给出 dx/dy/lim/margin 全套数字",
+      _rc is not None and _rc["beyond"] is True and _rc["tight"] is False
+      and abs(_rc["dx"] + 80.0) < 0.11 and abs(_rc["dy"] + 46.0) < 0.11
+      and _rc["lim"] is not None and abs(_rc["lim"] - _lim46) < 0.11
+      and abs(_rc["margin"] - (_lim46 - 80.0)) < 0.11)
+_djr.info = {"feet": [975.0, 1666.0]}          # ddx=-75 → 贴线 tight
+_rc2 = _djr._cur_reach()
+check("reach 诊断：贴线 tight=True / 可跳两者皆 False / 非 jump 与无定位为 None",
+      _rc2["tight"] is True and _rc2["beyond"] is False
+      and _rc2["margin"] is not None and _rc2["margin"] < 0.0
+      and _djr.info.__setitem__("feet", [965.0, 1666.0]) is None
+      and _djr._cur_reach()["tight"] is False
+      and _djr._cur_reach()["beyond"] is False
+      and _djr.steps.__setitem__(0, {"action": "walk",
+                                     "from": (0, 0), "to": (10, 0)}) is None
+      and _djr._cur_reach() is None
+      and _djr.steps.__setitem__(0, {"action": "jump",
+                                     "from": (0, 0), "to": (10, 0)}) is None
+      and _djr.info.__setitem__("feet", None) is None
+      and _djr._cur_reach() is None)
+check("reach 接线：state() 暴露 reach / 画面分档 TIGHT+余量 M= / 页面常驻诊断条",
+      '"reach": self._cur_reach()' in _nd
+      and "TIGHT " in _nd and "OUT OF REACH " in _nd
+      and "M={need[2] - abs(need[0]):+.0f}" in _nd
+      and b'id="reach"' in _dh2
+      and "贴线跳：仍会尝试".encode("utf-8") in _dh2
+      and "执行前闸门会自动从当前位置重规划".encode("utf-8") in _dh2)
+
 # ---- 连续巡航 + 在线测速（step_len 与执行步长解耦）-----------------------
 check("cruise / speed_brake 默认值与夹紧范围",
       _d3.cfg["cruise"] is True and _d3.cfg["speed_brake"] == 0.10

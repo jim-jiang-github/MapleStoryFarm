@@ -521,6 +521,35 @@ class NavDebugger:
             return (ddx, ddy, lim)
         return None
 
+    def _cur_reach(self):
+        """当前步 JUMP 从**实际站位**的可及性诊断（state.reach，页面常驻）。
+
+        与画面标注 / 执行前闸门同一份判据，把「为什么标红」翻译成数字
+        （需要 dx 多少、上限多少、余量多少），不用再去截图里辨认小字。
+        beyond=True = 超过闸门裕量（执行前会自动重规划找可行起跳点）；
+        tight=True = 贴线跳（仍会尝试，失败由自动纠错兜底）。
+        非 jump 步、还没有定位、或没有计划时返回 None。
+        """
+        if self.step_i >= len(self.steps) or self.steps[self.step_i][
+                "action"] != "jump":
+            return None
+        feet = self.info.get("feet")
+        if not feet:
+            return None
+        st = self.steps[self.step_i]
+        ddx = st["to"][0] - float(feet[0])
+        ddy = st["to"][1] - float(feet[1])
+        up_eff = jump_up_for(ddx, self.cfg["jump_up"],
+                             self.cfg.get("jump_up_dx", self.cfg["jump_up"]))
+        lim = jump_dx_limit(ddy, up_eff, self.cfg["jump_dx"],
+                            float(self.cfg.get("jump_min_up", 0.0)), dx=ddx)
+        beyond = self._jump_reach(feet, st) is not None
+        tight = (not beyond) and lim >= 0 and abs(ddx) > lim
+        return {"dx": round(ddx, 1), "dy": round(ddy, 1),
+                "lim": round(lim, 1) if lim >= 0 else None,
+                "margin": round(lim - abs(ddx), 1) if lim >= 0 else None,
+                "beyond": bool(beyond), "tight": bool(tight)}
+
     def _route_breakdown(self, ids, acts):
         """把 A* 结果按动作拆成代价构成 —— 用户问「为什么绕一大圈」的答案。
 
@@ -1309,13 +1338,16 @@ class NavDebugger:
             if q:
                 cv2.circle(out, q, 4, (60, 235, 95), -1)
 
-        # 当前步：黄色粗线 + 箭头 + 醒目黄圈。若目的点落在「跳跃可及范围」
-        # 之外，整条线/圈变红并写 OUT OF REACH —— 一眼就能判断跳不跳得到。
+        # 当前步：黄色粗线 + 箭头 + 醒目黄圈。目的点超出「跳跃可及范围」
+        # 分两档：橙色 TIGHT = 只超线但在闸门裕量内（仍会尝试，失败自动
+        # 纠错）；红色 OUT OF REACH = 连裕量也超出（执行前闸门会自动从
+        # 当前位置重规划）。一眼区分「危险」和「必然失败」。
         if self.step_i < len(self.steps):
             s = self.steps[self.step_i]
             a, b = p(*s["from"]), p(*s["to"])
             col = COLOR_NEXT
             out_reach, need = False, None
+            tight = False
             if feet and s["action"] == "jump":
                 # 用「人物当前脚底 -> 目的点」的真实位移判断，而不是规划时的
                 # from：人物可能已经偏离规划起点上百 px，那才是最真实的距离。
@@ -1331,10 +1363,13 @@ class NavDebugger:
                 lim = jump_dx_limit(ddy, up_eff, self.cfg["jump_dx"],
                                     float(self.cfg.get("jump_min_up", 0.0)),
                                     dx=ddx)
-                out_reach = lim < 0 or abs(ddx) > lim
+                out_reach = lim < 0 or abs(ddx) > lim + JUMP_REDO_MARGIN
+                tight = not out_reach and abs(ddx) > lim
                 need = (ddx, ddy, lim)
                 if out_reach:
                     col = (0, 0, 255)      # BGR 红
+                elif tight:
+                    col = (0, 150, 255)    # BGR 橙
             if a and b:
                 cv2.arrowedLine(out, a, b, (0, 0, 0), 9, cv2.LINE_AA,
                                 tipLength=0.18)
@@ -1343,7 +1378,8 @@ class NavDebugger:
             if b:
                 cv2.circle(out, b, 15, col, 3)
                 cv2.circle(out, b, 3, col, -1)
-                label = ("OUT OF REACH " if out_reach else "NEXT ") \
+                label = ("OUT OF REACH " if out_reach
+                         else ("TIGHT " if tight else "NEXT ")) \
                         + f"#{self.step_i + 1} {self._act_txt(s)}"
                 cv2.putText(out, label, (b[0] + 18, b[1] - 14),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.55, col, 2, cv2.LINE_AA)
@@ -1351,9 +1387,12 @@ class NavDebugger:
                             (b[0] + 18, b[1] + 4), cv2.FONT_HERSHEY_SIMPLEX,
                             0.5, col, 1, cv2.LINE_AA)
                 if need:
+                    # 余量 = 上限 - 需要的水平距离；负数就是差多少 px 才跳得到
+                    mtxt = (f"  M={need[2] - abs(need[0]):+.0f}"
+                            if need[2] >= 0 else "  IMPOSSIBLE")
                     cv2.putText(out,
                                 f"NEED dx={need[0]:.0f} dy={need[1]:.0f} "
-                                f"LIM={need[2]:.0f}",
+                                f"LIM={need[2]:.0f}{mtxt}",
                                 (b[0] + 18, b[1] + 21),
                                 cv2.FONT_HERSHEY_SIMPLEX, 0.45, col, 1,
                                 cv2.LINE_AA)
@@ -1432,6 +1471,7 @@ class NavDebugger:
                            "gap": self.cfg.get("step_gap", 0.45)},
                 "steps": self.steps,
                 "step_i": self.step_i,
+                "reach": self._cur_reach(),
                 "pilot_trace": list(getattr(self.pilot, "trace", []))[-40:],
                 "frame_no": self.frame_no,
                 "info": dict(self.info),

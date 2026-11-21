@@ -257,6 +257,7 @@
     <div class="panel">
       <div class="card">
         <h2>步骤分解 <span id="stepsum">—</span></h2>
+        <div class="note" id="reach" style="display:none;margin-top:6px;font-size:12px"></div>
         <div class="steps" id="steps" style="margin-top:8px"></div>
       </div>
 
@@ -446,6 +447,25 @@ function render(d) {
         k + '=' + rt.cost[k]).join(' / ') + '；爬绳每像素 ' + rt.climb_cost
         + '（比走路 1.0 贵 → 路线会绕开绳梯；调小 climb_cost 可让它优先爬绳）')
     : '';
+  // 当前步 JUMP 从实际站位的可及性诊断（后端 state.reach，同一份判据）：
+  // 把「为什么标红/标橙」翻译成数字，常驻显示不用再去截图里辨认小字。
+  const rc = d.reach;
+  const rbox = $('reach');
+  if (rc) {
+    rbox.style.display = '';
+    const mg = rc.margin === null ? '—'
+      : (rc.margin > 0 ? '+' : '') + rc.margin.toFixed(1) + 'px';
+    rbox.textContent = '当前步 JUMP 从实际站位：需要 dx=' + rc.dx + ' dy=' + rc.dy
+      + ' · 上限 ' + (rc.lim === null ? '不可跳' : rc.lim)
+      + ' · 余量 ' + mg + ' —— '
+      + (rc.beyond ? '超出裕量：执行前闸门会自动从当前位置重规划找可行起跳点'
+                   : rc.tight ? '贴线跳：仍会尝试，失败自动纠错；想稳一点调大 jump_dx / jump_up_dx'
+                   : '可跳');
+    rbox.style.color = rc.beyond ? '#ff6b6b' : (rc.tight ? '#f0b429' : '#35d07f');
+  } else {
+    rbox.style.display = 'none';
+  }
+
   let emsg = d.err || d.sender_err || '';
   // 只读出口下「点了没动」最常见的误解：键根本没发出去，Pilot 等不到位移
   // 判 stuck 是必然结果，不是规划器坏了。把这句话直接摆在错误区。
