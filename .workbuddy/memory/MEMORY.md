@@ -226,3 +226,18 @@
 - **复现教训**：离线建图在该处只有单节点、复现不出微步计划 —— 用户服务
   可能跑旧代码。排查真机问题先确认服务重启到最新，再对图。
 - 自测基线：headless **273 ok / 0 fail**、nav_autopilot **168 ok / 0 fail**。
+
+### 斜落漂移 drop_dx + 下穿软平台 drop_through（2026-11-21，提交 `7f19b1d`）
+- **drop_dx_limit(dy) 唯一判据**：漂移 ∝ sqrt(高度)，drop_dx = 下落
+  DROP_REF_H=120px 高度时按住方向键漂移的距离；None = 旧行为恒定
+  DROP_DX=90（离线零回归）。端点斜落边 |dx| ≤ limit(dy)；下穿边从任意
+  节点连正下方（|dx|≤36）仅当 drop_through。_near 搜索框半径要罩住
+  limit(DROP_MAX)。
+- steps() 的 drop 步带 `through`（from 非 _endpoint_nodes 即下穿），
+  Pilot据此分派：through=原地按住下+0.15s 后点跳（0.55s 补跳）；
+  常规=走出边缘方向+下空中漂移。
+- 页面 drop_dx 默认 90（夹 0..400，0=旧行为）、下穿默认开；状态条 DD
+  字段；重建 keys 含两者；CLI --drop-dx/--drop-through。
+- 测试踩坑：Pilot 键名 "jump"（非 "alt"）；_control 直调前先 set_plan
+  初始化 _y0；模拟下落 y 必须最终停住否则 _y_stable 永假。
+- 自测基线：headless **274 ok / 0 fail**、nav_autopilot **175 ok / 0 fail**（N18）。
