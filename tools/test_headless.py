@@ -2266,14 +2266,51 @@ def _steep_edges(g):
                     and not (_JDLO <= -dy / abs(dx) <= _JDHI):
                 bad += 1
     return bad
-check("jump_shape=True 建图：无带外陡斜 jump 边、边数不增、steps 全部 feasible",
-      _steep_edges(_gshp) == 0
-      and _gshp.stats["edges"] <= _gs0.stats["edges"]
+from nav.navgraph import jump_shape_strict as _jss                 # noqa: E402
+
+def _strict_bad(g):
+    """图里有多少条 jump 边不满足「正垂直 / 正 45°」严格两档。"""
+    bad = 0
+    for i, e in enumerate(g.edges):
+        x1, y1, _ = g.nodes[i]
+        for j, (_c, act) in e.items():
+            if act != "jump":
+                continue
+            x2, y2, _ = g.nodes[j]
+            if _jss(x2 - x1, y2 - y1) is None:
+                bad += 1
+    return bad
+
+check("jump_shape=True 建图：所有 jump 边都是严格垂直/45°、锚点补了节点、"
+      "steps 全部 feasible；关掉则与旧图节点数一致（离线零回归）",
+      _steep_edges(_gshp) == 0 and _strict_bad(_gshp) == 0
+      and _gshp.stats["nodes"] > _gs0.stats["nodes"]   # 精确起跳/落点锚点
       and _gshp.stats["jump_shape"] is True
+      and NavGraph(_md, **_gcfg).stats["nodes"] == _gs0.stats["nodes"]
       and all(s.get("feasible", True)
               for s in _gshp.steps(*_gshp.path((1305.0, 1875.0),
                                                _gshp.top_goal())[:2])
               if s["action"] == "jump"))
+# 真机截图用例：feet=(2267.9,1935.8) → goal=(2366.2,1605)，真机参数。
+# 旧图 15 步但两跳是 30° 斜跳 + 歪 12px 伪垂直；严格图必须仍然短路线
+# （不能绕 100+ 步平路），且两跳分别是正 45° / 正垂直。
+_greal = NavGraph(_md, jump_up=77.0, jump_up_dx=69.0, jump_dx=104.0,
+                  jump_min_up=30.0, land_inset=20.0, step_len=40.0,
+                  climb_cost=1.9, rope_anchor=True, rope_jump_dx=100.0,
+                  drop_dx=90.0, drop_through=True, jump_safety=12.0,
+                  jump_shape=True)
+_idsR, _actsR, _costR = _greal.path((2267.9, 1935.8), (2366.23, 1605.0))
+_stR = _greal.steps(_idsR, _actsR) if _idsR else []
+_jsR = [s for s in _stR if s["action"] == "jump"]
+check("真机案例：严格两档仍走 18 步短路线（不绕路），"
+      "一跳正 45° 一跳正垂直，且没有 30°/伪垂直",
+      len(_stR) <= 24 and len(_jsR) == 2
+      and all(_jss(s["dx"], s["dy"]) is not None for s in _jsR)
+      and any(_jss(s["dx"], s["dy"]) == "diag" for s in _jsR)
+      and any(_jss(s["dx"], s["dy"]) == "vert" for s in _jsR)
+      and all(abs(abs(s["dx"]) - (-s["dy"])) <= 6.0
+              or abs(s["dx"]) <= 4.0 for s in _jsR),
+      [(s["dx"], s["dy"]) for s in _jsR])
 check("jump_shape 全链路接线：cfg 默认开 / 建图两处透传 / 重建 keys / 诊断放宽 / "
       "状态条 / 页面勾选 / CLI / go_top.bat",
       _d3.cfg["jump_shape"] is True
@@ -2286,7 +2323,8 @@ check("jump_shape 全链路接线：cfg 默认开 / 建图两处透传 / 重建 
       and "SHAPE!" in _nd
       and '{"jump_shape": False},' in _nd
       and b'id="jumpshape"' in _dh2
-      and "跳跃姿态约束".encode("utf-8") in _dh2
+      and "严格跳跃姿态".encode("utf-8") in _dh2
+      and "正 45°".encode("utf-8") in _dh2
       and "jump_shape: $('jumpshape').checked" in _dh2.decode("utf-8")
       and all(x in _na for x in ("--jump-shape", "jump_shape=args.jump_shape",
                                  '"jump_shape": getattr'))

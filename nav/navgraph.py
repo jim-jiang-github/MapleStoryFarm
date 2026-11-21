@@ -76,6 +76,27 @@ JUMP_DIAG_HI = 1.80      # 斜率上限（≈61°）：再陡就该用垂直跳�
 JUMP_FLAT_RISE = 40.0    # rise ≤ 此值的向上跳算「矮台阶/跨缝小跳」（hop），
                          # 不按 45° 带约束 —— 跨缝平跳的反向就是浅上升，
                          # 按 45° 管会把正常的助跑跨缝边误杀
+# 规划层「严格两档」（2026-11-21 用户二次明确）：路线里的跳只能画成
+# 正垂直 或 正 45°，不要 30°、歪 12px 这种「斜一点点」的。执行闸门仍用
+# 上面的宽判据容差（真机站位有偏差，严格判据会误判不停重规划）。
+VERTICAL_STRICT_DX = 4.0  # 严格垂直：|dx| ≤ 4px（画面上就是一条正竖线）
+JUMP_45_TOL = 6.0         # 严格 45°：||dx| - rise| ≤ 6px（落点平台宽度的容差）
+SHAPE_LAND_INSET = 0.8    # 姿态跳落点内缩系数：窄平台差 1~2px 会卡断短路线
+
+
+def jump_shape_strict(dx, dy):
+    """规划连边专用：只允许「正垂直」或「正 45°」两种跳。
+
+    'vert' |dx|≤VERTICAL_STRICT_DX / 'diag' |dx|≈rise / 'flat' 平跳下跳 /
+    None 不合法。与 jump_shape() 的区别：后者是执行闸门的宽容差判据。
+    """
+    if dy >= 0:
+        return "flat"
+    if abs(dx) <= VERTICAL_STRICT_DX:
+        return "vert"
+    if abs(abs(dx) - (-dy)) <= JUMP_45_TOL:
+        return "diag"
+    return None
 
 
 def jump_shape(dx, dy):
@@ -211,6 +232,10 @@ class NavGraph:
         # dx=-24/dy=-99 这种 76° 陡斜跳不再连边，执行/画面闸门同一份判据。
         # 默认关（离线零回归），单步页默认开。
         self.jump_shape = bool(jump_shape)
+        # 严格姿态跳的精确落点节点（按 45°/垂直反推出来的），内缩检查按
+        # 0.8 倍放宽：窄平台差 1~2px 就会把短路线卡断、A* 绕 100+ 步。
+        self._shape_land_pts = set()      # (fid, x)
+        self._shape_land_ids = set()      # 节点 id
         # 一次跳跃能水平跨多远。原来写死 165，与 jump_up 完全解耦：用户把
         # jump_up 收紧到 42 时，dy≈0 的平跳仍允许 165px -> 连出真机跳不到的边
         # （真机轨迹里从未成功跨过 >105px）。现在独立可校准。
@@ -264,6 +289,8 @@ class NavGraph:
         if self.land_inset <= 0:
             return True
         need = min(self.land_inset, self.seglen[j] * 0.5 - 1e-6)
+        if j in self._shape_land_ids:       # 按 45°/垂直反推的精确落点
+            need *= SHAPE_LAND_INSET
         return self.inset[j] >= need
 
     def _jump_link_ok(self, dx, dy, up, mu):
@@ -272,9 +299,14 @@ class NavGraph:
         与画面 OUT OF REACH / 执行前闸门同一份 jump_dx_limit，只是把上限
         再收窄 jump_safety：贴着能力上限的边（余量 1~3px）真机站偏两像素
         就失败，不该让 A* 把它当成一条正常可行边选进最短路。
-        姿态约束（jump_shape）在 jump_feasible 里判：dx=-24/dy=-99 这种
-        陡斜跳（包络内但做不出来）从这里就连不进图。
+        姿态约束（jump_shape）在连边层用 **严格两档** jump_shape_strict()：
+        只允许正垂直（|dx|≤4）或正 45°（|dx|≈rise），30° 斜跳、歪 12px
+        的伪垂直一律不连边（用户 2026-11-21 明确要求路线里不要这种）。
+        执行闸门/画面仍用宽容差的 jump_shape()，真机站位偏几像素不会
+        被判成「跳不到」而无限重规划。
         """
+        if self.jump_shape and jump_shape_strict(dx, dy) is None:
+            return False
         if not jump_feasible(dx, dy, up=up, dxmax=self.jump_dx, min_up=mu,
                              shape=self.jump_shape):
             return False
@@ -365,6 +397,51 @@ class NavGraph:
                 best, score = i, sc
         return best
 
+    def _add_shape_anchors(self, anchors):
+        """按「目标平台可站落点」反推精确起跳点，两者都作为采样锚点。
+
+        图节点本来是 step_len 均匀采样，两个平台间的 (dx,dy) 完全由地形 +
+        网格凑出来，几乎不可能恰好 0 或 45°（实测真机楼梯全是 30° 斜跳、
+        歪 12px 的伪垂直）。这里反过来：对每对上下平台，取高处平台可站
+        区间内的落点 xt，按两种合法姿态反推起跳点 xs（垂直 xs=xt、45°
+        xs=xt∓rise），把 xs/xt 都插进各自平台的采样序列 —— A* 就能
+        「先走到精确起跳点，再正垂直/正 45° 跳上去」，而不是绕过整个
+        楼梯区走 100+ 步平路。只处理近水平段（地图平台绝大多数是平的）。
+        """
+        segs = []
+        for s in self.md.footholds:
+            x1, y1, x2, y2 = s["x1"], s["y1"], s["x2"], s["y2"]
+            if abs(y2 - y1) > 2.0:
+                continue
+            lo, hi = min(x1, x2), max(x1, x2)
+            L = hi - lo
+            need = min(self.land_inset, L * 0.5 - 1e-6)
+            if hi - need <= lo + need:
+                continue
+            segs.append((int(s["id"]), lo, hi, need,
+                         (y1 + y2) / 2.0, s))
+        for fidB, _blo, _bhi, needB, yB, sB in segs:
+            # 落点按 SHAPE_LAND_INSET 放宽：和 _safe_landing 白名单同一份
+            # 系数，否则反推出的 xt 会比实际允许的落点窄 1~2px，短路线
+            # 那一跳就凭空消失，A* 只能绕整个楼梯区。
+            pad = needB * (1.0 - SHAPE_LAND_INSET)
+            oklo, okhi = _blo + needB - pad, _bhi - needB + pad
+            for fidA, alo, ahi, _needA, yA, sA in segs:
+                if fidA == fidB:
+                    continue
+                rise = yA - yB
+                if not (0.0 < rise <= self.jump_up):
+                    continue
+                # 目标平台可站区间的两端 + 中点当候选落点；窄平台自然合并
+                for xt in sorted({oklo, (oklo + okhi) / 2.0, okhi}):
+                    for dx in (0.0, rise, -rise):
+                        xs = xt - dx
+                        if not (alo <= xs <= ahi):
+                            continue
+                        anchors[fidB].append((abs(xt - sB["x1"]), xt, yB))
+                        anchors[fidA].append((abs(xs - sA["x1"]), xs, yA))
+                        self._shape_land_pts.add((fidB, xt))
+
     # ---- 构图 -----------------------------------------------------------
     def _ground_near(self, x, y):
         """绳梯端点 (x,y) 竖直 ≤CLIMB_TOLY 内的可站地面 (seg, 站立y)；没有 None。"""
@@ -401,6 +478,9 @@ class NavGraph:
                     s2, gy = hit
                     t = math.hypot(x - s2["x1"], gy - s2["y1"])
                     anchors[int(s2["id"])].append((t, x, gy))
+        # 0b) 严格姿态跳锚点：让规划器主动构造正垂直 / 正 45° 的跳
+        if self.jump_shape:
+            self._add_shape_anchors(anchors)
 
         # 1) 采样 + 段内行走边
         for s in md.footholds:
@@ -426,6 +506,12 @@ class NavGraph:
                 c = math.hypot(self.nodes[b][0] - self.nodes[a][0],
                                self.nodes[b][1] - self.nodes[a][1]) * WALK_COST
                 self._link(a, b, c, "walk", both=True)
+
+        # 1b) 标记姿态跳的精确落点节点（内缩按 SHAPE_LAND_INSET 放宽）
+        for fid, xt in self._shape_land_pts:
+            for k in self.by_fid.get(fid, ()):
+                if abs(self.nodes[k][0] - xt) <= 2.0:
+                    self._shape_land_ids.add(k)
 
         # 2) prev/next 相邻地面段端点接起来（连续地面）
         for s in md.footholds:

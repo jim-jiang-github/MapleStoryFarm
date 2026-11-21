@@ -965,12 +965,22 @@ check("斜落执行：want = 朝目标方向 + 下（空中按住漂移）",
       not _done_d and "right" in _want_d and "down" in _want_d, _want_d)
 
 # ---------------------------------------------------------------- [N18] 跳跃姿态约束
-print("[N18] jump_shape：跳只有两种 —— 垂直 / ≈45° 斜跳（陡斜跳不进路线）")
-from nav.navgraph import jump_shape, JUMP_DIAG_LO, JUMP_DIAG_HI  # noqa: E402
+print("[N18] jump_shape 严格两档：正垂直 / 正 45°（规划器主动反推精确起跳点）")
+from nav.navgraph import (jump_shape, jump_shape_strict,                # noqa: E402
+                          JUMP_DIAG_LO, JUMP_DIAG_HI)
 check("jump_shape 分类：vert/diag/hop/flat/陡斜跳 None",
       jump_shape(0, -50) == "vert" and jump_shape(45, -45) == "diag"
       and jump_shape(13, -35) == "hop" and jump_shape(0, 10) == "flat"
       and jump_shape(-24, -99) is None and jump_shape(24, -60) is None)
+check("jump_shape_strict 严格两档：正垂直/正45° 合法，"
+      "30°斜跳与歪12px伪垂直都不合法",
+      jump_shape_strict(0, -50) == "vert"
+      and jump_shape_strict(3, -76) == "vert"
+      and jump_shape_strict(43, -43) == "diag"
+      and jump_shape_strict(40, -42.6) == "diag"
+      and jump_shape_strict(74.5, -43) is None
+      and jump_shape_strict(-12, -76) is None
+      and jump_shape_strict(100, 0) == "flat")
 check("shape=True：包络内的陡斜跳被拒、45°/hop 放行、默认旧行为",
       jump_feasible(24, -50, up=76, dxmax=105, min_up=0)
       and not jump_feasible(24, -50, up=76, dxmax=105, min_up=0, shape=True)
@@ -984,15 +994,20 @@ def _count_bad_shape(g):
         for j, (_c, act) in e.items():
             if act != "jump":
                 continue
+            x2, y2, _ = g.nodes[j]
             dx, dy = g.nodes[j][0] - x1, g.nodes[j][1] - y1
             if dy < 0 and abs(dx) > 12 and -dy > 40 \
                     and not (JUMP_DIAG_LO <= -dy / abs(dx) <= JUMP_DIAG_HI):
                 bad += 1
+            if jump_shape_strict(dx, dy) is None:
+                bad += 1
     return bad
-check("jump_shape=True 建图后：图内无带外陡斜 jump 边、仍可达、"
-      "路径里每个 jump 步 shape 合法",
+check("jump_shape=True 建图后：所有 jump 边都是严格两档、"
+      "锚点补了精确起跳/落点节点、关掉则旧图节点数不变（零回归）",
       _count_bad_shape(_gshp) == 0
-      and _gshp.stats["jump_shape"] is True)
+      and _gshp.stats["jump_shape"] is True
+      and _gshp.stats["nodes"] > NavGraph(md, jump_up=76,
+                                          jump_up_dx=50).stats["nodes"])
 _ids18, _acts18, _c18 = _gshp.path((1359.0, 1726.0), _gshp.top_goal())
 check("姿态约束下地图仍可达（垂直跳豁免 + hop 不受管）",
       _ids18 is not None and len(_ids18) > 20, len(_ids18) if _ids18 else 0)
