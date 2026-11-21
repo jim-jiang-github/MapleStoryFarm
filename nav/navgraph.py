@@ -62,7 +62,7 @@ DROP_REF_H = 120.0     # drop_dx 标定参考高度：drop_dx = 下落该高度�
 
 CLIMB_TOLX = 32.0      # 绳梯 x 吸附到地面的容差
 CLIMB_TOLY = 55.0      # 绳梯端点吸附到地面的 y 容差
-CLIMB_REACH = 36.0     # 绳梯底端离地面 ≤ 这个 → 直接按「上」就能抓；否则要跳起再按上
+ROPE_GRAB_GAP = 6.0     # 绳梯底端比站立面高出 ≤ 这个 → 直接按「上」就能抓；再高站着够不到，必须跳起抓
 CLIMB_COST = 1.9       # 爬绳每像素（比走路慢）
 ROPE_JUMP_COST = 30.0  # 斜跳上绳边固定惩罚：近处 A* 仍走到绳底再爬，远处才顺势跳抓
 CELL = 200.0           # 空间网格，避免 O(n²) 找跳/落邻居
@@ -401,7 +401,11 @@ class NavGraph:
                 continue
             bot_y = self.nodes[bot][1]
             gap = bot_y - yb            # >0 = 绳梯底端悬在地面上方
-            need_jump = gap > CLIMB_REACH
+            # 真机实测（2026-11-21）：绳底比脚底高 23px 时站着按上抓不到，
+            # 旧阈值 36px 会把这种绳标成不用跳 → 执行器干按上不动 → 卡住
+            # 检测抢在补跳前判死 → 重规划原地循环。阈值收紧到 6px，
+            # 只要悬空就明确告诉执行器「要跳」。
+            need_jump = gap > ROPE_GRAB_GAP
             cost = (yb - ya) * self.climb_cost + 20.0
             self._link(bot, top, cost, "climb", both=True)
             info = {"kind": kind, "x": x, "ya": ya, "yb": yb,

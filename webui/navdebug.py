@@ -482,8 +482,10 @@ class NavDebugger:
             self._recover_reset()
             self.auto_run = False
             self.err = (f"自动纠错连续 {STUCK_RECOVER_MAX} 次失败且没有净推进，"
-                        f"已停机。看「执行轨迹」定位原因：绳底够不到就调大 "
-                        f"rope_jump_dx / jump_up_dx，被墙挡住就点图换个目标")
+                        f"已停机。看「执行轨迹」定位原因：爬绳卡住（keys 只有 "
+                        f"up）多半是绳底悬空够不到，先重启服务更新修复；"
+                        f"跳不上去就调大 rope_jump_dx / jump_up_dx，"
+                        f"被墙挡住就点图换个目标")
             self._log(self.err)
             return False
         return True

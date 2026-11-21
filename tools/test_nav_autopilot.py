@@ -310,6 +310,28 @@ check("够不到绳时跳起来再按上（补跳）",
       any(n == "jump" and d for n, d in rec_j.ev), rec_j.ev)
 check("补跳时仍保持按上", "up" in pj._held, pj._held)
 
+# 真机死锁回归（2026-11-21）：绳底悬空 23px 但规划器漏标 need_jump。
+# 旧代码干按上 1.5s 才补跳，卡住检测 0.9s 就先判死 → 重规划原地循环停机。
+# 现在数据驱动：脚底比绳底低 > ROPE_JUMP_GAP 就立刻起跳。
+hung_step = dict(climb_step)                     # rope=[1727,1922] 底在 1922
+rec_h = Rec()
+ph = Pilot(rec_h, tol={"rope_jump_dx": 100})
+ph.set_plan([hung_step])
+ph._begin_step((2185.0, 1945.0))                 # 脚底 1945 = 绳底下 23px
+jumped_at = None
+stuck_at = None
+y_h = 1945.0
+for k in range(30):                              # 1.5s：旧代码这里已被 stuck 判死
+    st_h = ph.tick((2185.0, y_h), DT)
+    if jumped_at is None and any(n == "jump" and d for n, d in rec_h.ev[-4:]):
+        jumped_at = ph.t
+    if stuck_at is None and st_h["state"] == "stuck":
+        stuck_at = ph.t
+check("绳底悬空 23px 且漏标 need_jump：0.3s 内数据驱动起跳，先于卡住检测",
+      jumped_at is not None and jumped_at <= 0.3
+      and (stuck_at is None or jumped_at < stuck_at),
+      (jumped_at, stuck_at, ph.note))
+
 # 爬到绳顶站上平台：脚底比 rope 端点低几十像素，硬等端点是死循环
 rec_s = Rec()
 ps = Pilot(rec_s)

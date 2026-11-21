@@ -38,7 +38,10 @@ LAND_Y = 26.0            # jump/drop 落地 y 容差
 LAND_STABLE = 4.0        # y 连续变化小于这个才算站稳（排除空中掠过目标高度）
 CLIMB_DONE_Y = 10.0      # 爬绳到达 rope 顶端/底端的容差（精确端点，仅作快速路径）
 ROPE_ALIGN_X = 16.0      # 对齐绳梯 x 的容差
-ROPE_STALL_SEC = 1.5     # 按住上却这么久没净上升 -> 判定够不到绳，跳起来再抓
+ROPE_STALL_SEC = 0.7     # 按住上却这么久没净上升 -> 判定够不到绳，跳起来再抓。
+#   必须 < 卡住检测的 0.9s 窗口（STUCK_WINDOW*0.75），否则「干按上不动」的
+#   停顿会被 stuck 先判死，补跳永远等不到（真机绳底悬空 23px 实测死锁）。
+ROPE_JUMP_GAP = 6.0      # 绳底比脚底高出这个数 → 站着肯定够不到，立刻起跳抓
 ROPE_RISE_MIN = 20.0     # 视为"真的在往上爬"的最小净上升像素
 # 真机试跑暴露：角色爬到绳顶会站上旁边平台，脚底 y 往往比 rope 端点低 40~50px，
 # 硬等 y<=端点 永远不成立 -> 顶着 up 到 stuck -> 跳回底层 -> 死循环。
@@ -432,16 +435,25 @@ class Pilot:
                 self._rope_best_y = min(self._rope_best_y, y)
                 rised = self._rope_y0 - self._rope_best_y
                 # 够不到绳（按住上却迟迟没净上升）→ 跳起来再按上抓绳。
-                # 这是运行时兜底，不依赖规划器 need_jump：真机上绳底悬空、
-                # 角色站位偏差都可能让"规划时判定够得到"实际够不到。
-                stalled = (self.t > ROPE_STALL_SEC and rised < ROPE_RISE_MIN)
-                if stalled or st.get("need_jump"):
+                # 三条触发线互为兜底：
+                #   a. 数据驱动：绳底比脚底高 > ROPE_JUMP_GAP（悬空）→ 立刻跳，
+                #      不用等 1.5s——卡住检测 0.9s 就会先把干按上的一步判死；
+                #   b. 规划器 need_jump 标记（绳底悬空，阈值与 a 一致）；
+                #   c. 兜底：等 ROPE_STALL_SEC 还没净上升（数据错了也能自愈）。
+                on_rope = rised >= ROPE_RISE_MIN
+                out_of_reach = (up and not on_rope
+                                and y > yb + ROPE_JUMP_GAP)
+                stalled = (self.t > ROPE_STALL_SEC
+                           and rised < ROPE_RISE_MIN)
+                if stalled or (st.get("need_jump") and not on_rope) \
+                        or out_of_reach:
                     if not self.jumped:
                         self._pulse(JUMP)
                         self.jumped = True
                         self.last_jump_t = self.t
                     elif (self.t - self.last_jump_t > ROPE_JUMP_RETRY
-                          and y > yb + 20):
+                          and y > yb + ROPE_JUMP_GAP
+                          and rised < ROPE_RISE_MIN):
                         self._pulse(JUMP)
                         self.last_jump_t = self.t
                     # 空中朝绳方向推一把：人还离绳有水平距离时原地直上直下
