@@ -180,3 +180,18 @@
 - 自测最新基线：headless **248 ok / 0 fail**、nav_autopilot **149 ok / 0 fail**（N15）。
 - 改了 `webui/navdebug.py` + `navdbg.html` → 重启管理员服务（UAC 用户点）+
   浏览器 **Ctrl+F5**；`navdbg.json` 缺的新键由 `_merge_saved` 补默认值。
+
+### 斜跳上绳 rope_jump_dx + 来回振荡修复（2026-11-21，提交 7661116 / 565eb64）
+- **振荡修复**：单步页自动寻路「两步间来回踏步」三根因——每步都整条 A*、
+  快续距离含 y（feet 与节点纵向恒差 30px 使快续永不触发）、无振荡防护。
+  改成 walk→walk 沿用旧路线（AutoRunner 同款）、快续只看 x（y 差 60px
+  容差）、重规划方向交替+无净推进自动停机。
+- **rope_jump_dx 斜跳上绳**：`NavGraph(rope_jump_dx=)` 给绳底同段地面
+  离绳 ≤ 该值的节点连**只向上** climb 边（rise ≤ jump_up_for(d)-8 才连，
+  代价 +30+0.2d）；Pilot climb 阶段 1 在 (16, 该值] 区间 `_rope_jump_grab`
+  （朝绳方向+上+跳，净上升>20 锁存），阶段 2 补跳也朝绳推方向。
+  单步页默认 60（夹 0..160，0=旧行为），状态条 RJ 字段，全链路接线。
+- 测试识别抓绳边用 `a not in (info["bot"], info["top"])` 过滤（绳顶吸附
+  节点 x 也可能偏绳 x 几像素，别用「x≠绳x」判断）；keys 断言已改成逐键
+  in 验证，再加键不会再挂死字符串。
+- 自测新基线：headless **255 ok / 0 fail**、nav_autopilot **157 ok / 0 fail**（N16）。
