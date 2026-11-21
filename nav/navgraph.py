@@ -81,15 +81,22 @@ def jump_up_for(dx, up=JUMP_UP, up_dx=None):
     return up if up_dx is None else min(float(up_dx), up)
 
 
-def jump_dx_limit(dy, up=JUMP_UP, dxmax=JUMP_DX, min_up=JUMP_MIN_UP):
+def jump_dx_limit(dy, up=JUMP_UP, dxmax=JUMP_DX, min_up=JUMP_MIN_UP, dx=None):
     """给定垂直位移 dy，这一跳允许的最大 |dx|；不可行时返回 -1。
 
     判断框、步骤列表的「余量」、规划器连边全部走同一份判据，绝不出现
     「框里看着能跳、规划器却连了跳不到的边」的错位。
 
-    min_up：最小起跳高度。游戏里按一下跳键至少腾空这么多，所以上升
-    0 < rise < min_up 的「一小格矮台阶」跳不上去（会越过），判不可行。
+    min_up：最小起跳高度。游戏里按一下跳键至少腾空这么多，所以按住方向键
+    的斜跳去跳 0 < rise < min_up 的「一小格矮台阶」会整只越过去、落不稳。
+
+    dx 豁免：传 dx 且 |dx| ≤ VERTICAL_JUMP_DX（垂直跳）时 min_up 清零。
+    游戏平台从下方可以直接跳穿落上去，矮台阶「原地跳上去」是玩家最自然
+    的走法（真机 2026-11-21 用户实测：明明能直接跳上去却绕一大圈）；
+    min_up 死区只该拦斜跳。dx=None = 旧行为（离线自测零回归）。
     """
+    if dx is not None and abs(dx) <= VERTICAL_JUMP_DX:
+        min_up = 0.0
     if dy < 0:                              # 往上跳
         rise = -dy
         if rise > up or (min_up > 0 and rise < min_up):
@@ -102,9 +109,10 @@ def jump_feasible(dx, dy, up=JUMP_UP, dxmax=JUMP_DX, min_up=JUMP_MIN_UP):
     """一次跳跃能否从 (0,0) 到 (dx,dy)。y 向下为正，dy<0 = 目标更高。
 
     这是「哪些距离跳得上去」的唯一判据：规划器只连可行边，执行器也用它复核。
-    往上跳用椭圆包络（越高越跳不远）+ 最小起跳高度；往下/平跳滞空更久能跳更远。
+    往上跳用椭圆包络（越高越跳不远）+ 最小起跳高度（只拦斜跳，垂直跳
+    可直接跳穿矮平台落上去）；往下/平跳滞空更久能跳更远。
     """
-    lim = jump_dx_limit(dy, up, dxmax, min_up)
+    lim = jump_dx_limit(dy, up, dxmax, min_up, dx=dx)
     return lim >= 0.0 and abs(dx) <= lim
 
 
@@ -611,7 +619,8 @@ class NavGraph:
                                                min_up=self.jump_min_up)
                 st["dx_max"] = round(jump_dx_limit(dy, up,
                                                    self.jump_dx,
-                                                   self.jump_min_up), 1)
+                                                   self.jump_min_up,
+                                                   dx=dx), 1)
             if act == "drop":
                 # 从非端点节点落下 = 下穿软平台（按住下+点跳），执行器据此
                 # 选「原地按住下再点跳」而不是「走出去」

@@ -1116,13 +1116,16 @@ class NavDebugger:
                 cv2.line(out, a, b, col, 3, cv2.LINE_AA)
             cv2.putText(out, f"UP<={up:.0f}", (top[0] + 8, max(30, top[1] + 4)),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.55, col, 2, cv2.LINE_AA)
-            # min_up 死区刻度：竖线上这一小段以内跳不到（红色短横杠）
+            # min_up 死区刻度：只拦「按住方向键的斜跳」（矮台阶斜跳会整只
+            # 越过去落不稳）。垂直跳豁免——平台可从下方跳穿落上去，矮台阶
+            # 直接原地跳上去就行（红色短横杠，DIAG = 仅斜跳受限）。
             if 0 < min_up < up:
                 m, a, b = pr(fx, fy - min_up), pr(fx - 14, fy - min_up), \
                     pr(fx + 14, fy - min_up)
                 if m and a and b:
                     cv2.line(out, a, b, (0, 0, 230), 2, cv2.LINE_AA)
-                    cv2.putText(out, f"MIN {min_up:.0f}", (b[0] + 5, m[1] + 4),
+                    cv2.putText(out, f"MIN {min_up:.0f} DIAG",
+                                (b[0] + 5, m[1] + 4),
                                 cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 0, 230),
                                 1, cv2.LINE_AA)
             # 斜跳天花板：按住方向键的跳峰值必然低于垂直跳（橙短横杠）。
@@ -1269,7 +1272,11 @@ class NavDebugger:
                 up_eff = jump_up_for(ddx, self.cfg["jump_up"],
                                      self.cfg.get("jump_up_dx",
                                                   self.cfg["jump_up"]))
-                lim = jump_dx_limit(ddy, up_eff, self.cfg["jump_dx"])
+                # 与规划器同一份判据（含垂直跳豁免 min_up），判据不一致
+                # 就会出现「规划器连了边、画面却标红跳不到」的错位。
+                lim = jump_dx_limit(ddy, up_eff, self.cfg["jump_dx"],
+                                    float(self.cfg.get("jump_min_up", 0.0)),
+                                    dx=ddx)
                 out_reach = lim < 0 or abs(ddx) > lim
                 need = (ddx, ddy, lim)
                 if out_reach:

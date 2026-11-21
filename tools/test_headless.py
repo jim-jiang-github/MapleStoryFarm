@@ -1373,13 +1373,23 @@ import cv2                                                   # noqa: E402
 
 check("离线常量默认 0（新约束不影响离线闭环零回归）",
       JUMP_MIN_UP == 0.0 and LAND_INSET == 0.0)
-check("最小起跳高度拒绝矮台阶、放行正常上跳与平跳",
+check("最小起跳高度拒绝矮台阶、放行正常上跳与平跳（不传 dx = 旧行为）",
       jump_dx_limit(-10, 78, 105, 30) < 0
       and jump_dx_limit(-40, 78, 105, 30) > 0
       and jump_dx_limit(0, 78, 105, 30) > 0)
 check("min_up 传进 jump_feasible（不是只改判据函数）",
       not jump_feasible(30, -10, 78, 105, 30)
       and jump_feasible(30, -40, 78, 105, 30))
+check("垂直跳豁免 min_up：矮台阶原地直接跳上去（平台可从下方跳穿落稳）",
+      jump_dx_limit(-30, 78, 105, 40, dx=0) > 0
+      and jump_dx_limit(-39, 78, 105, 40, dx=5) > 0
+      and jump_feasible(0, -30, 78, 105, 40)
+      and jump_feasible(5, -35, 78, 105, 40))
+check("min_up 仍拦斜跳矮台阶（豁免只限 |dx|≤12 的垂直跳）",
+      jump_dx_limit(-30, 78, 105, 40, dx=69) < 0
+      and jump_dx_limit(-30, 78, 105, 40, dx=13) < 0
+      and jump_dx_limit(-30, 78, 105, 40, dx=12) > 0
+      and not jump_feasible(69, -30, 78, 105, 40))
 
 _md = MapData(102000000)
 _g0 = NavGraph(_md, jump_up=78, jump_dx=105)
@@ -1392,9 +1402,10 @@ check("收紧两个约束后边数显著减少", _g2.stats["edges"] < _g0.stats[
       (_g0.stats["edges"], _g2.stats["edges"]))
 check("收紧后仍能从真机位置规划到顶端（没把路径规划死）", _ids2 is not None)
 _st2 = _g2.steps(_ids2, _acts2)
-check("新路径里没有 rise < min_up 的矮跳",
+check("新路径里没有 rise < min_up 的矮斜跳（垂直跳豁免：矮台可直接跳上去）",
       all(-x["dy"] >= 30 - 1e-6 for x in _st2
-          if x["action"] == "jump" and x["dy"] < 0))
+          if x["action"] == "jump" and x["dy"] < 0
+          and abs(x["dx"]) > 12))
 check("新路径的跳/落落点全部满足内缩（land_safe 无 False）",
       all(x.get("land_safe", True) for x in _st2
           if x["action"] in ("jump", "drop")))
@@ -1448,8 +1459,8 @@ check("页面有 min_up / land_inset / 名字牌偏移 输入框与开关",
       all(x.encode() in _dh2 for x in
           ('id="minup"', 'id="inset"', 'id="namedx"', 'id="namedy"',
            'id="nameon"', 'id="name"')))
-check("画面画名字牌框、MIN UP 死区刻度、落点内缩标注",
-      all(x in _nd for x in ("NAME ", 'f"MIN {min_up:.0f}"', "LAND INSET",
+check("画面画名字牌框、MIN UP 死区刻度（DIAG=仅斜跳）、落点内缩标注",
+      all(x in _nd for x in ("NAME ", 'f"MIN {min_up:.0f} DIAG"', "LAND INSET",
                              "nameplate")))
 check("真机脚本与 go_top.bat 已接 --jump-min-up / --land-inset",
       "--jump-min-up" in (ROOT / "tools" / "nav_autorun.py").read_text(encoding="utf-8")
