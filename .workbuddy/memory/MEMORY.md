@@ -195,3 +195,23 @@
   节点 x 也可能偏绳 x 几像素，别用「x≠绳x」判断）；keys 断言已改成逐键
   in 验证，再加键不会再挂死字符串。
 - 自测新基线：headless **255 ok / 0 fail**、nav_autopilot **157 ok / 0 fail**（N16）。
+
+### 连续巡航 / 在线测速 / step_len 降级（2026-11-21，提交 `9b8a409`）
+- **step_len 只是 A* 内部网格密度**，不再是「真机走一格多长」的标定项；
+  执行层走路步长与它解耦。用户不用再调它（调太大节点变稀仍会断链）。
+- **cruise（默认开）**：单步页自动寻路把连续同向 walk 合并成段，一次交给
+  Pilot；Pilot 段内换步**不松方向键**（`_control` 里用下一步 dir 保持），
+  段末（跳/爬/落/拐弯/终点）才松键 settling。`_cruise_span` 按
+  action+dir 合并，dir=0 接缝不合并；`_tick` 段内 `step_done` 只同步
+  `step_i = _cruise_start + pilot.i`，不 halt；段末 `plan_done` 一次推进
+  整段步数。关 `cruise` = 旧行为一键回退。
+- **在线测速**：Pilot 0.45s 滑窗（≥4 帧、SPEED_MAX=600 挡传送）只在
+  平地 walk 且按住左右时采，`arrive_x = ARRIVE_X + walk_lead +
+  speed*speed_brake`。状态条 `V:`、参数栏「实测速度 xx px/s」、
+  `state()` 的 speed/cruise/cruise_n。`--speed-brake` / `--cruise` 进
+  CLI 与 go_top.bat，report.json 记录。
+- **⚠️ 诚实边界**：SimWorld 松键即停无惯性，`speed_brake=0.10` 离线会
+  `no_progress`（起跳点偏后）；`cruise=True + brake=0` 仍 reached（791 帧
+  优于旧 820）。speed_brake 只在真机启用、离线默认 0，**真机值必须真机
+  试跑校准**，别用离线结果判定。页面/CLI 默认 0.10，走不到位调小或调 0。
+- 自测最新基线：headless **268 ok / 0 fail**、nav_autopilot **168 ok / 0 fail**（N17）。
