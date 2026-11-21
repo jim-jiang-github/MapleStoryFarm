@@ -74,6 +74,17 @@
     background: #10151b; border-radius: 8px; padding: 8px 10px; color: #9fb0c2; white-space: pre-wrap; }
   .note { font-size: 12px; color: #8693a3; line-height: 1.6; }
   .note b { color: #ffd08a; }
+  /* 长篇说明收进悬停气泡：默认只占一行徽标，鼠标移上去才展开 */
+  .notehover { position: relative; margin-top: 6px; }
+  .nh-badge { display: inline-block; font-size: 12px; color: #8fa3b8;
+    background: #131b26; border: 1px solid #2a3542; border-radius: 20px;
+    padding: 4px 14px; cursor: help; user-select: none; }
+  .nh-badge:hover { color: #ffd08a; border-color: #3c4a5c; }
+  .nh-pop { display: none; position: absolute; left: 0; top: 30px; z-index: 60;
+    width: min(920px, 96vw); max-height: 62vh; overflow-y: auto;
+    background: #10161f; border: 1px solid #2a3542; border-radius: 10px;
+    padding: 12px 16px; box-shadow: 0 10px 34px rgba(0,0,0,.55); }
+  .notehover:hover .nh-pop, .notehover:focus-within .nh-pop { display: block; }
   .err { color: #ff9aa5; font-size: 12px; min-height: 16px; }
 </style>
 </head>
@@ -118,7 +129,9 @@
         </div>
       </div>
       <div class="card" style="margin-top:10px">
-        <div class="note">
+        <div class="notehover">
+          <span class="nh-badge" tabindex="0">📖 使用说明 / 参数速查（鼠标悬停展开）</span>
+          <div class="nh-pop note">
           画面上 <b>黄线 + 黄圈箭头</b> 是<b>当前这一步</b>要走的线路和目的点，
           <b>红线</b> 是后续还没走的线路，绿点是已走完的步；右侧列表是 A* 拆出来的全部步骤。
           <b>点图选目标</b>：在画面上随便点一个位置，那里就变成橙色 <b>GOAL</b> 十字
@@ -236,6 +249,7 @@
           <b>关掉页面 2.5 秒后会自动松键</b>。
           若自动前置被系统拒绝，按钮会提示，<b>手动点一下任务栏里的游戏窗口</b>再点「下一步」，或先点「窗口前置」。
           （CH9329 小板当前没应答，硬件 HID 选项保留但会提示找不到串口。）
+          </div>
         </div>
       </div>
     </div>
