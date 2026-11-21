@@ -1579,7 +1579,8 @@ check("rope_anchor 绳梯锚点：页面默认开 / 建图两处透传 / 重建 
       _d3.cfg["rope_anchor"] is True
       and _nd.count('rope_anchor=self.cfg["rope_anchor"]') == 1
       and 'rope_anchor=dbg.cfg["rope_anchor"]' in _nd
-      and '"rope_anchor")' in _nd.split("keys = ")[1].split("old = ")[0]
+      and '"rope_anchor", "drop_dx", "drop_through")'
+      in _nd.split("keys = ")[1].split("old = ")[0]
       and b'id="ropeanchor"' in _dh2
       and "绳梯锚点".encode("utf-8") in _dh2)
 
@@ -1598,6 +1599,22 @@ check("rope_jump_dx 斜跳上绳全链路：默认 60 / 夹紧 0..160 / 建图+P
                                  '"rope_jump_dx": getattr'))
       and "rope_jump_dx" in _ng and "ROPE_JUMP_COST" in _ng
       and "rope_jump_dx" in _np and "_rope_jump_grab" in _np)
+check("下落漂移/下穿全链路：默认 90/开 / 夹紧 / drop_dx_limit / 建图透传 / "
+      "重建 keys 含它 / 页面输入框与说明 / CLI 接线",
+      _d3.cfg["drop_dx"] == 90.0 and _d3.cfg["drop_through"] is True
+      and navdebug._clamp_cfg(dict(_base, drop_dx=999))["drop_dx"] == 400.0
+      and navdebug._clamp_cfg(dict(_base, drop_dx=-5))["drop_dx"] == 0.0
+      and "def drop_dx_limit" in _ng and "DROP_THRU_DX" in _ng
+      and "drop_dx=(self.cfg[\"drop_dx\"] or None)" in _nd
+      and 'drop_through=self.cfg["drop_through"]' in _nd
+      and 'drop_dx=(dbg.cfg["drop_dx"] or None)' in _nd
+      and '"drop_dx", "drop_through")' in _nd.split("keys = ")[1].split("old = ")[0]
+      and b'id="dropdx"' in _dh2 and b'id="ropethru"' in _dh2
+      and "下落漂移".encode("utf-8") in _dh2
+      and "下穿软平台".encode("utf-8") in _dh2
+      and all(x in _na for x in ("--drop-dx", "drop_dx=args.drop_dx",
+                                 "drop_through=args.drop_through",
+                                 '"drop_dx": getattr')))
 
 # ---- 点图选目标 / 自动寻路到目标 ----------------------------------------
 check("点图选目标 / 自动寻路端点与前端接线全齐",

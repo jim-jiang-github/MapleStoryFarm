@@ -7,7 +7,9 @@
 边   = 4 种动作，cost 含「动作代价」，A* 才会优先走平地而不是乱跳：
     walk  同一段/相邻(prev-next)段上的水平行走          双向
     jump  跳到更高(或齐平)的平台                        单向为主
-    drop  从平台边缘往下落                              单向
+    drop  从平台边缘走出去下落（按住方向键可斜落漂移，上限随高度 sqrt 增长）；
+          或平台中间按住 下+跳 直接下穿软平台到正下方（step 带 through=True）
+                                                                 单向
     climb 沿绳索/梯子上下，连通上下两层地面             双向
 
 v2 相对 v1 的关键修复（这三条直接决定了「能不能爬到地图顶端」）：
@@ -54,6 +56,9 @@ LAND_INSET = 0.0
 DROP_DX = 90.0         # 主动下落允许的水平偏移
 DROP_MAX = 620.0       # 最大下落高度
 DROP_COST = 22.0
+DROP_THRU_DX = 36.0    # 下穿软平台（按住下+点跳）允许的水平偏移：基本原地往下
+DROP_REF_H = 120.0     # drop_dx 标定参考高度：drop_dx = 下落该高度时按住
+                       # 方向键能漂移的水平距离（下落时长 ∝ sqrt(高度)）
 
 CLIMB_TOLX = 32.0      # 绳梯 x 吸附到地面的容差
 CLIMB_TOLY = 55.0      # 绳梯端点吸附到地面的 y 容差
@@ -107,7 +112,7 @@ class NavGraph:
     def __init__(self, md, jump_up=None, jump_dx=None,
                  jump_min_up=None, land_inset=None, step_len=None,
                  climb_cost=None, jump_up_dx=None, rope_anchor=False,
-                 rope_jump_dx=None):
+                 rope_jump_dx=None, drop_dx=None, drop_through=False):
         self.md = md
         # A* 内部网格密度（地面采样间距）。只决定图的疏密与可达性：调太大
         # 节点变稀、链路会断。真机走路步长由执行层「连续巡航 + 在线测速」
@@ -132,6 +137,16 @@ class NavGraph:
         # 跳起来按上直接抓」，规划器也应该允许在绳附近顺势起跳。None/0 =
         # 旧行为（必须走到绳底锚点才连 climb），离线/自测零回归。
         self.rope_jump_dx = max(0.0, float(rope_jump_dx or 0.0))
+        # 下落漂移（斜落）：从平台端点走出去下落时按住方向键会水平漂移，
+        # 且越高漂得越远（下落时长 ∝ sqrt(高度)，物理上不是固定距离）。
+        # drop_dx = 下落 DROP_REF_H 高度时能漂移的水平距离（真机标定），
+        # limit(dy) = drop_dx * sqrt(dy / DROP_REF_H)。None = 旧行为
+        # （恒定 DROP_DX=90，离线零回归）。
+        self.drop_dx = (max(0.0, float(drop_dx)) if drop_dx else None)
+        # 下穿软平台：站在平台中间按住 下 + 点跳 就能落到正下方，
+        # 不必走到平台端点走出去（真机用户确认游戏里普遍可行）。
+        # 默认关（离线零回归）；单步页默认开。
+        self.drop_through = bool(drop_through)
         # 一次跳跃能水平跨多远。原来写死 165，与 jump_up 完全解耦：用户把
         # jump_up 收紧到 42 时，dy≈0 的平跳仍允许 165px -> 连出真机跳不到的边
         # （真机轨迹里从未成功跨过 >105px）。现在独立可校准。
@@ -197,6 +212,17 @@ class NavGraph:
             e2 = self.edges[j]
             if i not in e2 or cost < e2[i][0]:
                 e2[i] = (cost, action)
+
+    def drop_dx_limit(self, dy):
+        """dy 高度下落、按住方向键能漂移的水平距离（斜落边唯一判据）。
+
+        下落时长 ∝ sqrt(高度)，漂移也 ∝ sqrt(高度)：drop_dx 标定的是
+        下落 DROP_REF_H 高度时的漂移量，其余高度按 sqrt 缩放。
+        drop_dx=None → 旧行为恒定 DROP_DX（离线零回归）。
+        """
+        if self.drop_dx is None:
+            return DROP_DX
+        return self.drop_dx * math.sqrt(max(0.0, dy) / DROP_REF_H)
 
     def _near(self, x, y, rx, ry):
         cx0, cx1 = int((x - rx) // CELL), int((x + rx) // CELL)
@@ -383,8 +409,12 @@ class NavGraph:
                     self._climb_by_ids[(nid, top)] = info
 
         # 4) 跳 / 落：空间网格找候选，只在不同地面段之间连
+        #    搜索框水平半径要罩住最大斜落漂移（drop_dx 开启时随高度缩放）
+        _drop_rx = (max(self.drop_dx_limit(DROP_MAX) + 10.0,
+                        self.jump_dx + 90)
+                    if self.drop_dx is not None else self.jump_dx + 90)
         for i, (x, y, fid) in enumerate(self.nodes):
-            for j in self._near(x, y, self.jump_dx + 90, max(self.jump_up, DROP_MAX)):
+            for j in self._near(x, y, _drop_rx, max(self.jump_up, DROP_MAX)):
                 if j == i:
                     continue
                 x2, y2, fid2 = self.nodes[j]
@@ -420,10 +450,18 @@ class NavGraph:
                         self._link(i, j, c, "jump")
                         if self._safe_landing(i):
                             self._link(j, i, c, "jump")
-                else:                             # 明显往下：只从平台端点落下
-                    if (i in self._endpoint_nodes and abs(dx) <= DROP_DX
-                            and dy <= DROP_MAX):
-                        self._link(i, j, dy * 0.30 + abs(dx) * 0.5 + DROP_COST,
+                else:                             # 明显往下：落
+                    # 斜落（walk-off 漂移）：端点走出去下落时按住方向键，
+                    # 漂移上限随高度 sqrt 增长（drop_dx None = 恒定 DROP_DX）
+                    lim = self.drop_dx_limit(dy)
+                    # 下穿软平台：站平台中间按住 下+点跳 落到正下方，
+                    # 不必走到端点；水平偏移很小（基本原地往下穿）
+                    if ((i in self._endpoint_nodes and abs(dx) <= lim
+                         and dy <= DROP_MAX)
+                            or (self.drop_through and abs(dx) <= DROP_THRU_DX
+                                and dy <= DROP_MAX)):
+                        self._link(i, j,
+                                   dy * 0.30 + abs(dx) * 0.5 + DROP_COST,
                                    "drop")
 
         self.stats = {
@@ -436,6 +474,8 @@ class NavGraph:
             "jump_up": self.jump_up,
             "jump_up_dx": self.jump_up_dx,
             "rope_jump_dx": self.rope_jump_dx,
+            "drop_dx": self.drop_dx,
+            "drop_through": self.drop_through,
         }
 
     # ---- 目标 -----------------------------------------------------------
@@ -572,6 +612,10 @@ class NavGraph:
                 st["dx_max"] = round(jump_dx_limit(dy, up,
                                                    self.jump_dx,
                                                    self.jump_min_up), 1)
+            if act == "drop":
+                # 从非端点节点落下 = 下穿软平台（按住下+点跳），执行器据此
+                # 选「原地按住下再点跳」而不是「走出去」
+                st["through"] = ids[k] not in self._endpoint_nodes
             if act in ("jump", "drop"):
                 # 落点离平台端点多远：< land_inset 就是不稳妥（页面会标红）
                 st["land_inset"] = round(self.inset[ids[k + 1]], 1)

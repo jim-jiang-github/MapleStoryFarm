@@ -47,6 +47,8 @@ CLIMB_SETTLE_RISE = 60.0   # 允许"站稳即完成"的最小净上升
 CLIMB_SETTLE_SEC = 0.6     # 起步 0.6s 内不判站稳（避免爬绳中途短暂停顿误判）
 JUMP_TAP_SEC = 0.06      # Alt 点按时长
 ROPE_JUMP_RETRY = 0.55   # 抓绳够不到时，隔多久补一次跳
+DROP_THRU_DELAY = 0.15   # 下穿软平台：先按住「下」这么久再点跳（下+跳落穿）
+DROP_THRU_RETRY = 0.55   # 点跳后没穿下去（没离地），隔多久补一次跳
 # 在线速度辨识 / 自动预测刹车：从连续帧位移测出人物真实水平速度，
 # 松键后的惯性过冲量 = v * speed_brake，用它自动算提前松键量，
 # 就不用再人工标定「一格多走几像素」。默认 speed_brake=0 完全关闭。
@@ -427,9 +429,24 @@ class Pilot:
             return done, want
 
         if act == "drop":
-            # 走出边缘 + 下，落地判完成（同样是「落稳即完成」，靠重规划兜底）
+            # 落地判完成（同样是「落稳即完成」，靠重规划兜底）。两种下落：
+            # 常规 = 走出平台边缘 + 下（按住方向键空中漂移，斜落）；
+            # through = 站在平台中间按住 下 + 点跳 直接落穿软平台到正下方，
+            # 不需要也不应该走到边缘。没穿下去（点跳后仍没离地）就补跳。
             dirk = _dir_key(dx) or (RIGHT if tx > x else LEFT)
-            want = {dirk, DOWN}
+            if st.get("through"):
+                want = {DOWN}
+                if not self.jumped:
+                    if self.t >= DROP_THRU_DELAY:
+                        self._pulse(JUMP)
+                        self.jumped = True
+                        self.last_jump_t = self.t
+                elif (self.fall < 8.0
+                      and self.t - self.last_jump_t > DROP_THRU_RETRY):
+                    self._pulse(JUMP)
+                    self.last_jump_t = self.t
+            else:
+                want = {dirk, DOWN}
             if self._y0 is None:
                 self._y0 = y
             self.fall = max(self.fall, y - self._y0)

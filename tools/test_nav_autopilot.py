@@ -518,6 +518,7 @@ except Exception as e:                                       # noqa: BLE001
 print("[N10] 前进一格标定长度 / 提前松键量（真机实测比标定长一点点）")
 import math as _math                                            # noqa: E402
 from nav.navgraph import SAMPLE                                  # noqa: E402
+from nav.navgraph import DROP_DX                                 # noqa: E402
 from nav.pilot import Pilot, ARRIVE_X                             # noqa: E402
 
 check("离线默认 step_len = SAMPLE = 40（零回归）",
@@ -846,6 +847,80 @@ check("离线闭环：cruise=True 连续巡航仍 reached（段内不松键零�
 # 离线默认必须 0，真机默认值需要真机试跑校准，不能用离线结果判定好坏。
 check("speed_brake 只在真机启用：离线默认 0（假游戏无松键惯性）",
       AutoRunner(g, lambda: None, lambda n, d: None).pilot.brake_lag == 0.0)
+
+# ---- N18: 下落漂移 drop_dx + 下穿软平台 drop_through -----------------------
+# 真机 2026-11-21 用户反馈：上层到下层只能规划垂直落，因为规划器把下落
+# 当成只能垂直；实际游戏里走出去下落按住方向键会水平漂移（越高漂越远），
+# 站平台中间按住 下+跳 能直接下穿软平台到正下方。
+_gdrop = NavGraph(md, jump_up=78, jump_up_dx=58, jump_dx=105,
+                  jump_min_up=30, land_inset=20, rope_anchor=True,
+                  rope_jump_dx=60, drop_dx=90, drop_through=True)
+check("drop_dx=None 旧行为：limit 恒定 DROP_DX（离线零回归）",
+      g.drop_dx is None and g.drop_through is False
+      and g.drop_dx_limit(400) == DROP_DX, g.drop_dx_limit(400))
+check("drop_dx_limit 随高度 sqrt 增长（120→90，400→~164，620→~205）",
+      abs(_gdrop.drop_dx_limit(120) - 90.0) < 1e-6
+      and abs(_gdrop.drop_dx_limit(400) - 90.0 * (400 / 120) ** 0.5) < 1e-6
+      and abs(_gdrop.drop_dx_limit(620) - 90.0 * (620 / 120) ** 0.5) < 1e-6,
+      (_gdrop.drop_dx_limit(400), _gdrop.drop_dx_limit(620)))
+
+def _drop_edges(gr):
+    out = []
+    for a in range(len(gr.nodes)):
+        for b, (c, act) in gr.edges[a].items():
+            if act == "drop":
+                out.append((a, b, abs(gr.nodes[b][0] - gr.nodes[a][0]),
+                            a not in gr._endpoint_nodes))
+    return out
+
+_d0 = _drop_edges(g)
+_d1 = _drop_edges(_gdrop)
+check("默认关闭：全部 drop 边都从端点出发且 |dx|<=90（旧行为零回归）",
+      all(x[2] <= 90.5 for x in _d0) and not any(x[3] for x in _d0),
+      (len(_d0), sum(1 for x in _d0 if x[2] > 90.5)))
+check("开启后：存在漂移 >90px 的斜落边和从非端点出发的下穿边",
+      any(x[2] > 90.5 for x in _d1) and any(x[3] for x in _d1),
+      (sum(1 for x in _d1 if x[2] > 90.5), sum(1 for x in _d1 if x[3])))
+
+_big = max(_d1, key=lambda x: x[2])
+_st_thru = _gdrop.steps([_big[0], _big[1]], ["drop"])[0]
+check("steps() 带通过标记：端点走出去=False（斜落），非端点=True（下穿）",
+      _st_thru["through"] is False,
+      (_st_thru["action"], _st_thru.get("through")))
+
+# Pilot 下穿执行：原地按住 下 → 隔一小拍点 跳 → 落地判完成，全程无左右键
+rec_t = Rec()
+pth = Pilot(rec_t)
+_thru = {"action": "drop", "from": [1000.0, 1200.0], "to": [1000.0, 1320.0],
+         "dx": 0.0, "dy": 120.0, "dir": 0, "through": True}
+pth.set_plan([_thru])
+pth.begin((1000.0, 1200.0))
+_y = 1200.0
+_saw_down, _saw_alt, _no_lr, _end_t = False, False, True, None
+for _k in range(60):
+    _res = pth.tick((1000.0, _y), DT)
+    held = set(pth._held)
+    _saw_down |= "down" in held
+    _no_lr &= not ({"left", "right"} & held)
+    if any(n == "jump" and d for n, d in rec_t.ev):
+        _saw_alt = True
+    if _res["state"] in ("plan_done", "stuck"):
+        _end_t = _res["state"]
+        break
+    if pth.jumped and _y < 1320.0:    # 点过跳后开始下落，落到目标平台停住
+        _y = min(_y + 90.0 * DT, 1320.0)
+check("下穿执行：按住下+点跳、全程无左右键、落地完成",
+      _saw_down and _saw_alt and _no_lr and _end_t == "plan_done",
+      (_saw_down, _saw_alt, _no_lr, _end_t))
+
+# 斜落（非 through）：按住方向键+下（空中漂移），原有语义
+rec_d = Pilot(Rec())
+_drift = {"action": "drop", "from": [1000.0, 1200.0], "to": [1180.0, 1320.0],
+          "dx": 180.0, "dy": 120.0, "dir": 1}
+rec_d.set_plan([_drift])
+_done_d, _want_d = rec_d._control(_drift, "drop", 1000.0, 1200.0, DT)
+check("斜落执行：want = 朝目标方向 + 下（空中按住漂移）",
+      not _done_d and "right" in _want_d and "down" in _want_d, _want_d)
 
 # ---------------------------------------------------------------- 汇总
 print(f"\n{'=' * 52}\n自动寻路自测：{ok} ok / {fail} fail"

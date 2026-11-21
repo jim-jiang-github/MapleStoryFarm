@@ -85,9 +85,9 @@ CFG_FILE = apppaths.DATA_DIR / "navdbg.json"
 CFG_FLOATS = ("anchor_dy", "jump_up", "jump_up_dx", "jump_dx", "jump_min_up",
               "land_inset", "step_len", "walk_lead", "jump_lead",
               "climb_cost", "step_gap", "name_dx", "name_dy",
-              "rope_jump_dx", "speed_brake")
+              "rope_jump_dx", "speed_brake", "drop_dx")
 CFG_BOOLS = ("stab_on", "name_on", "show_frame", "show_annot",
-             "rope_anchor", "cruise")
+             "rope_anchor", "cruise", "drop_through")
 CFG_STRS = ("input", "port")
 
 
@@ -114,6 +114,9 @@ def _clamp_cfg(cfg):
     # 的边，夹到 160。
     cfg["rope_jump_dx"] = min(160.0, max(0.0,
                               float(cfg.get("rope_jump_dx", 60.0))))
+    # 下落漂移（斜落）：drop_dx = 下落 120px 高度时按住方向键能漂移的水平
+    # 距离（真机标定），上限随高度 sqrt 增长。0 = 旧行为（恒定 90px）。
+    cfg["drop_dx"] = min(400.0, max(0.0, float(cfg.get("drop_dx", 90.0))))
     # 松键响应延迟：在线实测速度 v(px/s) × 该值(秒) = 自动提前松键量，
     # 抵消松键惯性过冲，不用再标 walk_lead。0 = 关闭；上限 0.30s。
     cfg["speed_brake"] = min(0.30, max(0.0,
@@ -202,6 +205,11 @@ class NavDebugger:
         #   只在决策点停下精定位；关掉 = 旧行为（每步停 + 校对）。
         # speed_brake：松键响应延迟（默认 0.10s），在线速度 × 它 = 自动
         #   提前松键量；0 = 关闭自动刹车。
+        # drop_dx：下落漂移（斜落）——下落 120px 高度时按住方向键能漂移的
+        #   水平距离（真机标定），高度越高上限越大（sqrt 增长）；
+        #   0 = 旧行为（恒定 90px）。改了会重建导航图。
+        # drop_through：下穿软平台（默认开）——站平台中间按住 下+跳 直接
+        #   落到正下方，不必走到平台端点。改了会重建导航图。
         self.cfg = {"anchor_dy": 96.0, "jump_up": 78.0, "jump_up_dx": 58.0,
                     "jump_dx": 105.0,
                     "jump_min_up": JUMP_MIN_UP if JUMP_MIN_UP > 0 else 30.0,
@@ -210,7 +218,7 @@ class NavDebugger:
                     "jump_lead": JUMP_ARRIVE_X,
                     "climb_cost": CLIMB_COST, "step_gap": 0.45,
                     "rope_jump_dx": 60.0, "speed_brake": 0.10,
-                    "cruise": True,
+                    "cruise": True, "drop_dx": 90.0, "drop_through": True,
                     "name_dx": NAME_DX, "name_dy": NAME_DY, "name_on": True,
                     "input": "none", "port": "", "stab_on": True,
                     "show_frame": True, "show_annot": True,
@@ -287,8 +295,10 @@ class NavDebugger:
                                       land_inset=self.cfg["land_inset"],
                                       step_len=self.cfg["step_len"],
                                       climb_cost=self.cfg["climb_cost"],
-                                      rope_anchor=self.cfg["rope_anchor"],
-                                      rope_jump_dx=self.cfg["rope_jump_dx"])
+                              rope_anchor=self.cfg["rope_anchor"],
+                              rope_jump_dx=self.cfg["rope_jump_dx"],
+                              drop_dx=(self.cfg["drop_dx"] or None),
+                              drop_through=self.cfg["drop_through"])
                 # 地形/路径/人物统一走「平滑后的相机」投影，单帧识别跳变不再
                 # 让整张标注跟着抖。稳定器只做显示/测量层滤波，不动 A*/Pilot。
                 self.stab = ViewStabilizer()
@@ -530,7 +540,9 @@ class NavDebugger:
                               climb_cost=kw.get("climb_cost",
                                                 self.graph.climb_cost),
                               rope_anchor=self.graph.rope_anchor,
-                              rope_jump_dx=self.graph.rope_jump_dx)
+                              rope_jump_dx=self.graph.rope_jump_dx,
+                              drop_dx=self.graph.drop_dx,
+                              drop_through=self.graph.drop_through)
                 if g2.path(p, self.goal)[0] is not None:
                     fixes.append(desc)
                     if len(fixes) >= 3:
@@ -1211,6 +1223,8 @@ class NavDebugger:
                f"  LEN:{self.cfg['step_len']:.0f} LEAD:{self.cfg['walk_lead']:.0f}"
                f"  JLEAD:{self.cfg['jump_lead']:.0f}"
                f"  RJ:{self.cfg.get('rope_jump_dx', 0):.0f}"
+               f"  DD:{self.cfg.get('drop_dx', 0):.0f}"
+               f"{'T' if self.cfg.get('drop_through') else '-'}"
                f"  V:{getattr(self.pilot, 'speed', 0.0):.0f}"
                f"  NAME:{self.info.get('name_conf') or '-'}"
                f"  FRAME:{self.frame_no}")
@@ -1330,12 +1344,12 @@ async def config(request: Request):
         # step_len / climb_cost 改了要重建图；walk_lead/step_gap 是执行层，下一步即生效
         keys = ("jump_up", "jump_up_dx", "jump_dx", "jump_min_up",
                 "land_inset", "step_len", "climb_cost", "rope_jump_dx",
-                "rope_anchor")
+                "rope_anchor", "drop_dx", "drop_through")
         old = {k: dbg.cfg[k] for k in keys}
         floats = ("anchor_dy", "jump_up", "jump_up_dx", "jump_dx", "jump_min_up",
                   "land_inset", "step_len", "walk_lead", "jump_lead",
                   "climb_cost", "step_gap", "name_dx", "name_dy",
-                  "rope_jump_dx", "speed_brake")
+                  "rope_jump_dx", "speed_brake", "drop_dx")
         for k in floats + CFG_STRS + CFG_BOOLS:
             if k in d:
                 if k in floats:
@@ -1367,14 +1381,18 @@ async def config(request: Request):
                                  step_len=dbg.cfg["step_len"],
                                  climb_cost=dbg.cfg["climb_cost"],
                                  rope_jump_dx=dbg.cfg["rope_jump_dx"],
-                                 rope_anchor=dbg.cfg["rope_anchor"])
+                                 rope_anchor=dbg.cfg["rope_anchor"],
+                                 drop_dx=(dbg.cfg["drop_dx"] or None),
+                                 drop_through=dbg.cfg["drop_through"])
             dbg._log(f"跳跃/落点/格长/绳价改为 up={dbg.cfg['jump_up']} "
                      f"up_dx={dbg.cfg['jump_up_dx']} "
                      f"dx={dbg.cfg['jump_dx']} min_up={dbg.cfg['jump_min_up']} "
                      f"inset={dbg.cfg['land_inset']} "
                      f"len={dbg.cfg['step_len']} "
                      f"climb={dbg.cfg['climb_cost']} "
-                     f"rjump={dbg.cfg['rope_jump_dx']}，重建导航图")
+                     f"rjump={dbg.cfg['rope_jump_dx']} "
+                     f"drop_dx={dbg.cfg['drop_dx']} "
+                     f"thru={'开' if dbg.cfg['drop_through'] else '关'}，重建导航图")
             dbg.replan()   # 立刻重规划：旧路径是按旧约束连的边，留着会骗人
         dbg._log(f"参数已应用：出口={dbg.cfg['input']} "
                  f"anchor={dbg.cfg['anchor_dy']} up={dbg.cfg['jump_up']} "

@@ -133,6 +133,10 @@
           关掉「连续巡航」即回到每步停 + 校对的旧行为。
           <b>斜跳上绳 rope_jump_dx</b>：离绳水平距离 ≤ 该值时直接朝绳
           <b>斜跳抓绳</b>，不再走到绳子正下方对齐（0 = 旧行为）；
+          <b>下落漂移 drop_dx</b>：从平台边缘走出去下落时按住方向键会
+          <b>水平漂移</b>，越高漂得越远（规划器按 sqrt(高度) 连斜落边，
+          不再只能垂直落）；<b>下穿软平台</b>：站平台中间按住
+          <b>下+跳</b> 直接落到正下方，不必走到平台端点；
           若检测到<b>路线来回翻转</b>
           （每步方向交替、位置没有净推进）或<b>微步活锁</b>
           （重规划反复生成同一步、人物没有净推进）都会<b>自动停机</b>防原地打转；
@@ -290,6 +294,9 @@
           <label>斜跳上绳距离 rope_jump_dx（0=走到绳底对齐）
             <input id="ropejumpdx" type="number" step="5" value="60">
           </label>
+          <label>下落漂移 drop_dx（下落120px高漂移的px；0=恒定90）
+            <input id="dropdx" type="number" step="10" value="90">
+          </label>
           <label>步间校对 step_gap（秒，决策点前精定位）
             <input id="stepgap" type="number" step="0.05" value="0.45">
           </label>
@@ -325,6 +332,11 @@
             <input type="checkbox" id="ropeanchor" checked style="width:auto">
             绳梯锚点（在绳子底下精确补节点：路径会正好走到绳子处停下再爬，
             不受网格密度影响；改了会重建导航图）
+          </label>
+          <label class="full" style="flex-direction:row;align-items:center;gap:8px">
+            <input type="checkbox" id="ropethru" checked style="width:auto">
+            下穿软平台（站平台中间按住 <b>下+跳</b> 直接落到正下方，
+            不必走到平台端点；改了会重建导航图）
           </label>
           <label class="full" style="flex-direction:row;align-items:center;gap:8px">
             <input type="checkbox" id="cruise" checked style="width:auto">
@@ -480,6 +492,7 @@ function render(d) {
     $('walklead').value = d.cfg.walk_lead;
     $('jumplead').value = d.cfg.jump_lead;
     $('ropejumpdx').value = d.cfg.rope_jump_dx;
+    $('dropdx').value = d.cfg.drop_dx;
     $('speedbrake').value = d.cfg.speed_brake;
     $('climbcost').value = d.cfg.climb_cost;
     $('stepgap').value = d.cfg.step_gap;
@@ -490,6 +503,7 @@ function render(d) {
     $('stabon').checked = d.cfg.stab_on !== false;
     $('nameon').checked = d.cfg.name_on !== false;
     $('ropeanchor').checked = d.cfg.rope_anchor !== false;
+    $('ropethru').checked = d.cfg.drop_through !== false;
     $('cruise').checked = d.cfg.cruise !== false;
     $('showframe').checked = d.cfg.show_frame !== false;
     showFrame = $('showframe').checked;
@@ -555,6 +569,7 @@ function cfgPayload() {
     walk_lead: num('walklead', 'walk_lead', 0),
     jump_lead: num('jumplead', 'jump_lead', 22),
     rope_jump_dx: num('ropejumpdx', 'rope_jump_dx', 60),
+    drop_dx: num('dropdx', 'drop_dx', 90),
     speed_brake: num('speedbrake', 'speed_brake', 0.10),
     climb_cost: num('climbcost', 'climb_cost', 1.9),
     step_gap: num('stepgap', 'step_gap', 0.45),
@@ -565,6 +580,7 @@ function cfgPayload() {
     stab_on: $('stabon').checked,
     name_on: $('nameon').checked,
     rope_anchor: $('ropeanchor').checked,
+    drop_through: $('ropethru').checked,
     cruise: $('cruise').checked,
     show_frame: $('showframe').checked,
     show_annot: $('showannot').checked
@@ -605,6 +621,7 @@ $('input').onchange = () => applyCfg();
 $('stabon').onchange = () => applyCfg();
 $('nameon').onchange = () => applyCfg();
 $('ropeanchor').onchange = () => applyCfg();
+$('ropethru').onchange = () => applyCfg();
 $('cruise').onchange = () => applyCfg();
 $('showframe').onchange = () => {
   showFrame = $('showframe').checked;
@@ -616,7 +633,8 @@ $('showannot').onchange = () => {
   if (annotOn()) nextFrame();
 };
 ['jumpup', 'jumpupdx', 'jumpdx', 'anchor', 'minup', 'inset', 'steplen', 'walklead',
- 'jumplead', 'climbcost', 'ropejumpdx', 'speedbrake', 'stepgap', 'namedx', 'namedy']
+ 'jumplead', 'climbcost', 'ropejumpdx', 'dropdx', 'speedbrake', 'stepgap',
+ 'namedx', 'namedy']
   .forEach(id => { $(id).onchange = () => applyCfg(); });
 $('btnCfg').onclick = () => applyCfg();
 
