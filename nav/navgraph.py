@@ -411,12 +411,21 @@ class NavGraph:
         segs = []
         for s in self.md.footholds:
             x1, y1, x2, y2 = s["x1"], s["y1"], s["x2"], s["y2"]
-            if abs(y2 - y1) > 2.0:
+            # 近水平段放宽到 |dy|≤14：地图上有不少带一点坡度的窄台子
+            # （真机 2026-11-21 蓝箭头案例：段265 |dy|=7 / 段266 |dy|=9），
+            # 旧的 ≤2 一刀切把它们排除出锚点候选 → 高处窄台永远没有跳边，
+            # A* 只能绕整个地图走 100+ 步。rise 改用实际 y 值精算。
+            if abs(y2 - y1) > 14.0:
                 continue
             lo, hi = min(x1, x2), max(x1, x2)
             L = hi - lo
             need = min(self.land_inset, L * 0.5 - 1e-6)
-            if hi - need <= lo + need:
+            pad = need * (1.0 - SHAPE_LAND_INSET)
+            # 空判也按放宽后的可站区间算：L=20/30 的窄平台 need=L/2，
+            # 旧判定（内缩后为空就整段跳过）把它们排除出锚点候选 →
+            # 高处窄平台永远没有跳边，A* 只能绕整个地图走 100+ 步
+            # （land_inset=20 恰好抵消 L/2）。落点 xt 反正用放宽区间。
+            if hi - need + pad <= lo + need - pad:
                 continue
             segs.append((int(s["id"]), lo, hi, need,
                          (y1 + y2) / 2.0, s))
@@ -429,17 +438,41 @@ class NavGraph:
             for fidA, alo, ahi, _needA, yA, sA in segs:
                 if fidA == fidB:
                     continue
-                rise = yA - yB
-                if not (0.0 < rise <= self.jump_up):
+                rise0 = yA - yB
+                if not (0.0 < rise0 <= self.jump_up):
                     continue
-                # 目标平台可站区间的两端 + 中点当候选落点；窄平台自然合并
+                # 目标平台可站区间的两端 + 中点当候选落点；窄平台自然合并。
+                # 斜段用实际 y：候选先按平均 rise 粗筛，再用 _seg_y_at 精算，
+                # 45° 的 xs 用真实 rise 再校正一次（斜段两三 px 误差，
+                # 连边时严格判据还有 ±6 容差，足够兜住）。
                 for xt in sorted({oklo, (oklo + okhi) / 2.0, okhi}):
-                    for dx in (0.0, rise, -rise):
-                        xs = xt - dx
+                    yBx = self._seg_y_at(sB, xt)
+                    if yBx is None:
+                        continue
+                    for dxs in (0.0, rise0, -rise0):
+                        xs = xt - dxs
                         if not (alo <= xs <= ahi):
                             continue
-                        anchors[fidB].append((abs(xt - sB["x1"]), xt, yB))
-                        anchors[fidA].append((abs(xs - sA["x1"]), xs, yA))
+                        yAx = self._seg_y_at(sA, xs)
+                        if yAx is None:
+                            continue
+                        rise = yAx - yBx
+                        if not (0.0 < rise <= self.jump_up):
+                            continue
+                        if dxs > 0.0:
+                            xs2 = xt - rise
+                        elif dxs < 0.0:
+                            xs2 = xt + rise
+                        else:
+                            xs2 = xs
+                        if not (alo <= xs2 <= ahi):
+                            continue
+                        yAx2 = (self._seg_y_at(sA, xs2)
+                                if xs2 != xs else yAx)
+                        if yAx2 is None:
+                            continue
+                        anchors[fidB].append((abs(xt - sB["x1"]), xt, yBx))
+                        anchors[fidA].append((abs(xs2 - sA["x1"]), xs2, yAx2))
                         self._shape_land_pts.add((fidB, xt))
 
     # ---- 构图 -----------------------------------------------------------

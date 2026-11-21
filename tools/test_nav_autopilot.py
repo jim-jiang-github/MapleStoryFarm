@@ -1103,6 +1103,31 @@ check("离线 walk_lead=0 时 Δ8 ≤ 14 同样进微调分支",
       not done_4 and want_4 == {"right"} and pn4.note.endswith("N"),
       (done_4, want_4, pn4.note))
 
+# ---------------------------------------------------------------- [N21]
+print("[N21] 微斜窄台锚点：|dy|≤14 的坡段 + 内缩放宽后为空的窄台不再漏锚点")
+# 真机 2026-11-21 蓝箭头案例：段265(L=20,|dy|=7)/段266(L=30,|dy|=9) 被
+# 「近水平≤2」和「内缩后为空」两个守卫排除出锚点候选 → 高处窄台永远
+# 没有跳边，A* 绕整个地图 112 步。修复后应走「右走 ~50px + 正45°跳」。
+_md21 = MapData(102000000)
+_g21 = NavGraph(_md21, jump_up=78.0, jump_up_dx=75.0, jump_dx=104.0,
+                jump_min_up=30.0, land_inset=20.0, step_len=40.0,
+                climb_cost=1.9, rope_anchor=True, rope_jump_dx=100.0,
+                drop_dx=90.0, drop_through=True, jump_safety=12.0,
+                jump_shape=True)
+_ids21, _acts21, _c21 = _g21.path((2359.5, 1606.5), (2490.0, 1550.0))
+_st21 = _g21.steps(_ids21, _acts21) if _ids21 else []
+_js21 = [s for s in _st21 if s["action"] == "jump"]
+check("蓝箭头案例短路线：≤12 步（旧 100+ 步绕圈）且路径 jump 全部合法",
+      0 < len(_st21) <= 12
+      and all(jump_shape_strict(s["dx"], s["dy"]) is not None
+              for s in _js21)
+      and all(s["feasible"] for s in _js21),
+      (len(_st21), len(_js21)))
+check("段265/266（斜窄台）上有锚点节点",
+      bool(_g21.by_fid.get(265)) and bool(_g21.by_fid.get(266))
+      and any(p[0] in (265, 266) for p in _g21._shape_land_pts),
+      (len(_g21.by_fid.get(265, ())), len(_g21.by_fid.get(266, ()))))
+
 # ---------------------------------------------------------------- 汇总
 print(f"\n{'=' * 52}\n自动寻路自测：{ok} ok / {fail} fail"
       + ("" if fail == 0 else f"  ← 有 {fail} 项没过！"))
