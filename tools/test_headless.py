@@ -1595,9 +1595,9 @@ check("rope_anchor 绳梯锚点：页面默认开 / 建图两处透传 / 重建 
       and b'id="ropeanchor"' in _dh2
       and "绳梯锚点".encode("utf-8") in _dh2)
 
-check("rope_jump_dx 斜跳上绳全链路：默认 60 / 夹紧 0..160 / 建图+Pilot tol 透传 / "
+check("rope_jump_dx 斜跳上绳全链路：默认 100 / 夹紧 0..160 / 建图+Pilot tol 透传 / "
       "重建 keys 含它 / 页面输入框与说明 / CLI 接线",
-      _d3.cfg["rope_jump_dx"] == 60.0
+      _d3.cfg["rope_jump_dx"] == 100.0
       and navdebug._clamp_cfg(dict(_base, rope_jump_dx=999))["rope_jump_dx"] == 160.0
       and navdebug._clamp_cfg(dict(_base, rope_jump_dx=-5))["rope_jump_dx"] == 0.0
       and 'rope_jump_dx=self.cfg["rope_jump_dx"]' in _nd

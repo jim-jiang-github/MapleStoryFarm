@@ -144,8 +144,9 @@
           再从实际位置滚动重规划（跳偏了也能接着走）。
           <b>step_len 只是 A* 的内部网格密度</b>，不是「走多远停一次」，一般不用调；
           关掉「连续巡航」即回到每步停 + 校对的旧行为。
-          <b>斜跳上绳 rope_jump_dx</b>：离绳水平距离 ≤ 该值时直接朝绳
-          <b>斜跳抓绳</b>，不再走到绳子正下方对齐（0 = 旧行为）；
+          <b>斜跳上绳 rope_jump_dx（默认方式）</b>：离绳水平距离 ≤ 该值时直接朝绳
+          <b>斜跳抓绳</b>，空中按住方向键自带对齐修正，不要求先走到绳子正下方
+          像素级对齐（默认 100，覆盖绝大多数站位偏差；0 = 旧行为）；
           <b>下落漂移 drop_dx</b>：从平台边缘走出去下落时按住方向键会
           <b>水平漂移</b>，越高漂得越远（规划器按 sqrt(高度) 连斜落边，
           不再只能垂直落）；<b>下穿软平台</b>：站平台中间按住
@@ -321,8 +322,8 @@
           <label>爬绳代价 climb_cost（调小=少绕路）
             <input id="climbcost" type="number" step="0.1" value="1.9">
           </label>
-          <label>斜跳上绳距离 rope_jump_dx（0=走到绳底对齐）
-            <input id="ropejumpdx" type="number" step="5" value="60">
+          <label>斜跳上绳距离 rope_jump_dx（默认方式；0=走到绳底精确对齐）
+            <input id="ropejumpdx" type="number" step="5" value="100">
           </label>
           <label>下落漂移 drop_dx（下落120px高漂移的px；0=恒定90）
             <input id="dropdx" type="number" step="10" value="90">
@@ -640,7 +641,7 @@ function cfgPayload() {
     step_len: num('steplen', 'step_len', 40),
     walk_lead: num('walklead', 'walk_lead', 0),
     jump_lead: num('jumplead', 'jump_lead', 22),
-    rope_jump_dx: num('ropejumpdx', 'rope_jump_dx', 60),
+    rope_jump_dx: num('ropejumpdx', 'rope_jump_dx', 100),
     drop_dx: num('dropdx', 'drop_dx', 90),
     speed_brake: num('speedbrake', 'speed_brake', 0.10),
     climb_cost: num('climbcost', 'climb_cost', 1.9),

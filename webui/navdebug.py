@@ -118,7 +118,7 @@ def _clamp_cfg(cfg):
     # 正下方对齐。0 = 旧行为（必须精确对齐）；太大（>跳距）会连出抓不到
     # 的边，夹到 160。
     cfg["rope_jump_dx"] = min(160.0, max(0.0,
-                              float(cfg.get("rope_jump_dx", 60.0))))
+                              float(cfg.get("rope_jump_dx", 100.0))))
     # 下落漂移（斜落）：drop_dx = 下落 120px 高度时按住方向键能漂移的水平
     # 距离（真机标定），上限随高度 sqrt 增长。0 = 旧行为（恒定 90px）。
     cfg["drop_dx"] = min(400.0, max(0.0, float(cfg.get("drop_dx", 90.0))))
@@ -209,8 +209,9 @@ class NavDebugger:
         # jump_lead：跳跃空中提前松方向量，落点总冲过头就调大（默认 22）。
         # climb_cost：爬绳每像素代价，调小（0.5）路线就优先爬绳不绕圈（默认 1.9）。
         # step_gap：决策点（跳/爬/落/终点）前的精定位停顿（默认 0.45s）。
-        # rope_jump_dx：斜跳上绳距离（默认 60）——离绳水平距离 ≤ 此值直接朝绳
-        #   斜跳抓绳，不再走到绳子正下方对齐；0 = 旧行为。改了会重建导航图。
+        # rope_jump_dx：斜跳上绳距离（默认 100）——离绳水平距离 ≤ 此值直接朝绳
+        #   斜跳抓绳（默认方式，空中按住方向键自带对齐修正，不要求先像素级
+        #   对齐到绳底）；超过此值才走过去，0 = 旧行为。改了会重建导航图。
         # cruise：自动寻路连续巡航（默认开）——连续同向 walk 一口气跑完，
         #   只在决策点停下精定位；关掉 = 旧行为（每步停 + 校对）。
         # speed_brake：松键响应延迟（默认 0.10s），在线速度 × 它 = 自动
@@ -227,7 +228,7 @@ class NavDebugger:
                     "step_len": SAMPLE, "walk_lead": 0.0,
                     "jump_lead": JUMP_ARRIVE_X,
                     "climb_cost": CLIMB_COST, "step_gap": 0.45,
-                    "rope_jump_dx": 60.0, "speed_brake": 0.10,
+                    "rope_jump_dx": 100.0, "speed_brake": 0.10,
                     "cruise": True, "drop_dx": 90.0, "drop_through": True,
                     "jump_safety": 12.0,
                     "name_dx": NAME_DX, "name_dy": NAME_DY, "name_on": True,

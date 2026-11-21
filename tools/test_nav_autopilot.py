@@ -742,6 +742,26 @@ po.tick((2145.0, 1900.0), DT)
 check("默认不开 rope_jump_dx 仍是走路对齐（离线零回归）",
       set(po._held) <= {"left", "right"} and "jump" not in po._held, po._held)
 
+# 新默认（rope_jump_dx=100）：离绳 ≤100px 一律跳抓，>100px 才走近
+rec_f = Rec()
+pf = Pilot(rec_f, tol={"rope_jump_dx": 100})
+far_step = dict(grab_step)
+pf.set_plan([far_step])
+pf._begin_step((2095.0, 1900.0))       # 离绳 90px：新默认窗口内
+pf.tick((2095.0, 1900.0), DT)
+check("离绳 90px（新默认 100 窗口内）直接跳抓绳并计次",
+      "up" in pf._held and any(n == "jump" and down for n, down in rec_f.ev)
+      and pf._grab_n == 1 and "jumpgrab n=1" in (pf.note or ""),
+      (pf._held, pf._grab_n, pf.note))
+rec_w = Rec()
+pw = Pilot(rec_w, tol={"rope_jump_dx": 100})
+pw.set_plan([dict(grab_step)])
+pw._begin_step((2035.0, 1900.0))       # 离绳 150px：超出窗口，走近
+pw.tick((2035.0, 1900.0), DT)
+check("离绳 150px 超出窗口仍走近对齐（不空跳）",
+      set(pw._held) <= {"left", "right"} and pw._grab_n == 0,
+      (pw._held, pw._grab_n))
+
 # ---------------------------------------------------------------- [N17] 在线测速 / 连续巡航
 print("[N17] 在线速度辨识 + 自动预测刹车 + 连续巡航段内不松键")
 from nav.pilot import Pilot, ARRIVE_X                            # noqa: E402

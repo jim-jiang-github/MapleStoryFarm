@@ -195,6 +195,7 @@ class Pilot:
         self._rope_aligned = False      # 一旦对齐就锁住，不再因 x 噪声退回左右
         self._rope_y0 = None            # 进入爬绳时的 y，用来算净上升
         self._rope_best_y = None        # 爬绳过程中的最小 y（最高点）
+        self._grab_n = 0                # 本步跳抓绳的次数（诊断用）
         if player_world:
             self.hist.append((self.total_t, player_world[0], player_world[1]))
 
@@ -217,6 +218,8 @@ class Pilot:
         净上升超过 ROPE_RISE_MIN 就认为抓到了（锁存对齐，交给正常爬绳阶段）；
         起跳弧线本身也会上升 20px+，误判时下个阶段「按住上没净上升」的
         stalled 检测会补跳再抓，自愈。一直抓不到最终由 stuck/超时兜底。
+        _grab_n 记跳了几次（轨迹面板 note 里可见），真机排查「跳了好几次
+        都抓不到」时直接看这个数——通常说明绳底比跳跃峰值还高。
         """
         if self._rope_y0 is None:            # 进入抓绳模式的基准 y
             self._rope_y0 = y
@@ -235,9 +238,13 @@ class Pilot:
             self._pulse(JUMP)
             self.jumped = True
             self.last_jump_t = self.t
+            self._grab_n += 1
         elif self.t - self.last_jump_t > ROPE_JUMP_RETRY:
             self._pulse(JUMP)                # 落回地面没抓到：隔一会儿补一跳
             self.last_jump_t = self.t
+            self._grab_n += 1
+        self.note = (f"jumpgrab n={self._grab_n} "
+                     f"d={abs(delta):.0f} rise={self._rope_y0 - self._rope_best_y:.0f}")
         return False, want
 
     # ---- 卡住检测 -------------------------------------------------------
@@ -405,9 +412,11 @@ class Pilot:
             # 一旦对齐成功就锁住，之后无论 x 怎么抖都保持按上。
             if not self._rope_aligned:
                 delta = rx - x
-                # 斜跳上绳：向上爬且离绳水平距离在 (对齐容差, rope_jump_dx]
-                # 内就不走过去对齐，朝绳方向跳起来按上直接抓。抓空回落由
-                # 补跳续命，一直抓不到最终由 stuck/超时兜底交外层重规划。
+                # 斜跳上绳（默认方式）：向上爬且离绳水平距离在 (对齐容差,
+                # rope_jump_dx] 内就不走到正下方像素级对齐，朝绳方向跳起来
+                # 按上直接抓——空中按住方向键自带对齐修正，成功率远高于
+                # 「先精确对齐再按上」。抓空回落由补跳续命（_grab_n 计次），
+                # 一直抓不到最终由 stuck/超时兜底交外层重规划。
                 if (up and self.rope_jump_dx > 0
                         and ROPE_ALIGN_X < abs(delta) <= self.rope_jump_dx):
                     return self._rope_jump_grab(delta, y)
