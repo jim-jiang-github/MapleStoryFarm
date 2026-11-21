@@ -36,7 +36,8 @@
     python tools/nav_autorun.py --input soft --jump-up 78 --jump-dx 105
                                             # 真机校准：补定位偏差 + 按实测跳跃高度规划
     python tools/nav_autorun.py --dry-run --step-len 44 --walk-lead 4
-                                            # 一格实测比 40 长 4px、松键过冲 4px
+                                            # 网格密度调到 44、额外提前量 4px
+                                            # （正常留 0，由在线测速自动算过冲）
 
 键位（用户拍板）：方向键 上/下/左/右 = 人物上下左右，Alt = 跳；遇绳按上爬，
 够不到就跳起再按上。规划器只连 jump_feasible 判为可行的跳，不会去够跳不上的距离。
@@ -221,7 +222,9 @@ def run_dry(args):
                         max_seconds=0,                   # 离线用帧数兜底，不看墙钟
                         anchor_dy=args.anchor_dy,
                         walk_lead=args.walk_lead,
-                        jump_lead=getattr(args, "jump_lead", None))
+                        jump_lead=getattr(args, "jump_lead", None),
+                        speed_brake=getattr(args, "speed_brake", 0.0),
+                        cruise=getattr(args, "cruise", False))
     res = runner.run(clock=clock, max_frames=args.frames)
     res["events"] = {k: events.count(k) for k in set(events)}
     res["final_feet"] = list(world.feet())
@@ -370,6 +373,8 @@ def _write_report(rec, res, args, graph, admin, desc):
         "step_len": getattr(args, "step_len", None),
         "walk_lead": getattr(args, "walk_lead", None),
         "jump_lead": getattr(args, "jump_lead", None),
+        "speed_brake": getattr(args, "speed_brake", 0.0),
+        "cruise": getattr(args, "cruise", False),
     }
     if rec:
         try:
@@ -461,7 +466,9 @@ def run_live(args):
                         max_seconds=args.max_seconds,
                         anchor_dy=args.anchor_dy,
                         walk_lead=args.walk_lead,
-                        jump_lead=getattr(args, "jump_lead", None))
+                        jump_lead=getattr(args, "jump_lead", None),
+                        speed_brake=getattr(args, "speed_brake", 0.0),
+                        cruise=getattr(args, "cruise", False))
     if rec:
         rec["runner"] = runner
     print("[开始] Ctrl-C 可随时停机（会松开所有键）", flush=True)
@@ -526,12 +533,21 @@ def main(argv=None):
                          "A* 爱挑端点当落点、容易没站稳掉下去；真机建议 20，"
                          "短平台会自动放宽到中点")
     ap.add_argument("--step-len", type=float, default=SAMPLE,
-                    help="一格标定长度/地面采样间距（默认 40）。真机点一次「下一步」"
-                         "走一格实际比标定长一点点时，调成实测值，图节点密度、"
-                         "每步 dx、目的点间距会一起对齐；改了会重建导航图")
+                    help="A* 内部网格密度/地面采样间距（默认 40）。只影响图节点"
+                         "疏密与可达性，不是「真机走一格多长」的标定项 —— "
+                         "执行层已改为连续巡航 + 在线测速，行走步长与它解耦；"
+                         "一般不用调，调太大节点变稀会断链；改了会重建导航图")
+    ap.add_argument("--cruise", action="store_true",
+                    help="连续巡航：连续同向 walk 段内换步不松方向键（默认关）。"
+                         "真机走长平路更连贯，离线闭环默认关保证零回归")
+    ap.add_argument("--speed-brake", type=float, default=0.0,
+                    help="松键响应延迟（秒，默认 0=关）。Pilot 在移动中在线"
+                         "测出人物速度 v(px/s)，提前 v*该值 松键抵消惯性过冲；"
+                         "真机建议 0.10。0 保持旧行为、离线零回归")
     ap.add_argument("--walk-lead", type=float, default=0.0,
-                    help="提前松键量（默认 0）。真机松开方向键后角色还会惯性前冲"
-                         "几像素、每格都多走一点点，设成实测过冲量可提前松键抵消")
+                    help="额外人工提前松键量（默认 0）。松键惯性过冲现在由"
+                         "Pilot 在线测速 × speed_brake 自动补偿，正常留 0；"
+                         "只有自动补偿后仍系统性过冲/不到位时才微调这个")
     ap.add_argument("--jump-lead", type=float, default=None,
                     help="跳跃空中提前松方向量（默认 22=原行为）。跳跃落点总是"
                          "冲过黄圈就调大、落不到就调小")

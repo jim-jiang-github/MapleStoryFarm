@@ -50,7 +50,7 @@ class AutoRunner:
     def __init__(self, graph, observe, send, goal=None, fg=None, focus=None,
                  on_event=None, tick=DEFAULT_TICK, max_seconds=180.0,
                  replan_every=None, anchor_dy=0.0, walk_lead=0.0,
-                 jump_lead=None):
+                 jump_lead=None, speed_brake=0.0, cruise=False):
         self.graph = graph
         self.observe = observe
         self.send = send
@@ -67,7 +67,10 @@ class AutoRunner:
         self.anchor_dy = float(anchor_dy)
         # walk_lead / jump_lead 透传给执行器：真机每格松键过冲 / 跳跃落点
         # 冲过头的提前量补偿（0 / None = 完全保持原行为，离线零回归）
-        _tol = {"walk_lead": walk_lead}
+        # speed_brake：在线测速 × 该延迟 = 自动提前松键量（0 = 关，离线零回归）
+        # cruise：段内换步不松方向键（单步页连续巡航同款；默认关，离线零回归）
+        _tol = {"walk_lead": walk_lead, "speed_brake": speed_brake,
+                "cruise": bool(cruise)}
         if jump_lead is not None:
             _tol["jump_lead"] = jump_lead
         self.pilot = Pilot(send, tol=_tol)

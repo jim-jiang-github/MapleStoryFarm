@@ -82,8 +82,9 @@ CFG_FILE = apppaths.DATA_DIR / "navdbg.json"
 CFG_FLOATS = ("anchor_dy", "jump_up", "jump_up_dx", "jump_dx", "jump_min_up",
               "land_inset", "step_len", "walk_lead", "jump_lead",
               "climb_cost", "step_gap", "name_dx", "name_dy",
-              "rope_jump_dx")
-CFG_BOOLS = ("stab_on", "name_on", "show_frame", "show_annot", "rope_anchor")
+              "rope_jump_dx", "speed_brake")
+CFG_BOOLS = ("stab_on", "name_on", "show_frame", "show_annot",
+             "rope_anchor", "cruise")
 CFG_STRS = ("input", "port")
 
 
@@ -110,6 +111,10 @@ def _clamp_cfg(cfg):
     # 的边，夹到 160。
     cfg["rope_jump_dx"] = min(160.0, max(0.0,
                               float(cfg.get("rope_jump_dx", 60.0))))
+    # 松键响应延迟：在线实测速度 v(px/s) × 该值(秒) = 自动提前松键量，
+    # 抵消松键惯性过冲，不用再标 walk_lead。0 = 关闭；上限 0.30s。
+    cfg["speed_brake"] = min(0.30, max(0.0,
+                            float(cfg.get("speed_brake", 0.10))))
     # 跳跃空中提前松方向量：0 = 贴着目标才松（最容易冲过头），80 再大就
     # 基本没空中修正了。默认 JUMP_ARRIVE_X。
     cfg["jump_lead"] = min(80.0, max(0.0, float(cfg.get("jump_lead",
@@ -181,14 +186,19 @@ class NavDebugger:
         # jump_min_up：跳跃有最小腾空高度，rise 太小的一格矮台阶跳不上去。
         # land_inset：落点要离平台端点有内缩，不然容易没站稳就掉下去。
         # name_*：用玩家自己的名字牌模板做人物精定位，偏移可在页面校准。
-        # step_len：规划器「一格」标定长度（默认 SAMPLE=40）。真机走一格实测
-        # 比这个长一点点时，把它调大，图节点/每步 dx/画面目的点间距一起对齐。
-        # walk_lead：执行器提前松键量，抵消松键惯性导致的每格过冲（默认 0）。
+        # step_len：A* 的**内部网格密度**（默认 SAMPLE=40），只决定图节点
+        # 疏密，不是「真机走一格多长」的标定项 —— 执行层已改成连续巡航 +
+        # 在线测速，走路步长与它解耦，一般不用调。
+        # walk_lead：额外人工提前松键量，正常留 0 让 speed_brake 自动算。
         # jump_lead：跳跃空中提前松方向量，落点总冲过头就调大（默认 22）。
         # climb_cost：爬绳每像素代价，调小（0.5）路线就优先爬绳不绕圈（默认 1.9）。
-        # step_gap：步间校对停顿，每步走完松键等坐标站稳再重规划下一步（默认 0.45s）。
+        # step_gap：决策点（跳/爬/落/终点）前的精定位停顿（默认 0.45s）。
         # rope_jump_dx：斜跳上绳距离（默认 60）——离绳水平距离 ≤ 此值直接朝绳
         #   斜跳抓绳，不再走到绳子正下方对齐；0 = 旧行为。改了会重建导航图。
+        # cruise：自动寻路连续巡航（默认开）——连续同向 walk 一口气跑完，
+        #   只在决策点停下精定位；关掉 = 旧行为（每步停 + 校对）。
+        # speed_brake：松键响应延迟（默认 0.10s），在线速度 × 它 = 自动
+        #   提前松键量；0 = 关闭自动刹车。
         self.cfg = {"anchor_dy": 96.0, "jump_up": 78.0, "jump_up_dx": 58.0,
                     "jump_dx": 105.0,
                     "jump_min_up": JUMP_MIN_UP if JUMP_MIN_UP > 0 else 30.0,
@@ -196,7 +206,8 @@ class NavDebugger:
                     "step_len": SAMPLE, "walk_lead": 0.0,
                     "jump_lead": JUMP_ARRIVE_X,
                     "climb_cost": CLIMB_COST, "step_gap": 0.45,
-                    "rope_jump_dx": 60.0,
+                    "rope_jump_dx": 60.0, "speed_brake": 0.10,
+                    "cruise": True,
                     "name_dx": NAME_DX, "name_dy": NAME_DY, "name_on": True,
                     "input": "none", "port": "", "stab_on": True,
                     "show_frame": True, "show_annot": True,
@@ -223,6 +234,11 @@ class NavDebugger:
         # 每步都整条 A* 时，起点吸附在相邻节点间摆动会让 A* 在两条代价
         # 接近的路线间来回翻转 —— 第0步方向 + - + -、人物原地左右踏步。
         self._replan_hist = collections.deque(maxlen=8)
+        # 连续巡航段：_continue_auto 一次把 N 个同向 walk 步交给 Pilot，
+        # 段内换步不松键、不停顿；段末（跳/爬/落/拐弯/终点）才 settle 精定位。
+        self._cruise_active = False       # 本次 running 是否处于巡航段
+        self._cruise_start = 0            # 巡航段在 steps 里的起始索引
+        self._cruise_n = 1                # 巡航段步数
         # 步间校对状态：松键等定位收敛，期间坐标持续刷新
         self.settle_until = 0.0
         self.settle_deadline = 0.0
@@ -576,11 +592,13 @@ class NavDebugger:
                 self._log(self.err)
                 return False, self.err
             st = self.steps[self.step_i]
-            # walk_lead / jump_lead 是执行层参数：下一步即时生效，不用重建图
+            # walk_lead / jump_lead / speed_brake 是执行层参数：下一步即时生效
+            # （单步调试不巡航，cruise 不传 = 每步松键停下）
             self.pilot = Pilot(self.sender,
                                tol={"walk_lead": self.cfg["walk_lead"],
                                     "jump_lead": self.cfg["jump_lead"],
-                                    "rope_jump_dx": self.cfg["rope_jump_dx"]})
+                                    "rope_jump_dx": self.cfg["rope_jump_dx"],
+                                    "speed_brake": self.cfg["speed_brake"]})
             self.pilot.set_plan([st])
             self.pilot.begin(feet)
             self.mode = "running"
@@ -680,17 +698,40 @@ class NavDebugger:
                 else:
                     res = self.pilot.tick(feet, dt)
                     self.info["last_res"] = res
-                    if res["state"] in ("step_done", "plan_done", "stuck"):
+                    state = res["state"]
+                    if state == "step_done" and self._cruise_active:
+                        # 巡航段内部换步：Pilot 仍按住方向键继续走，这里只
+                        # 同步页面显示的当前步索引 + 实测速度，不松键、
+                        # 不停顿、不重规划。一路走到决策点才停。
+                        self.step_i = min(self._cruise_start
+                                          + getattr(self.pilot, "i", 0),
+                                          len(self.steps))
+                        self.info["speed"] = round(
+                            getattr(self.pilot, "speed", 0.0), 1)
+                    elif state in ("step_done", "plan_done", "stuck"):
                         self._halt("")   # 先松键，再记结果
-                        if res["state"] != "stuck":
-                            self.step_i = min(self.step_i + 1, len(self.steps))
-                        self._log(f"步骤结束：{res['state']} "
+                        was_cruise = self._cruise_active
+                        self._cruise_active = False
+                        if state != "stuck":
+                            if was_cruise:
+                                # 巡航段跑完：一次推进整段步数（pilot.i 此刻
+                                # = 段长），别只 +1 让后面的步骤错位。
+                                self.step_i = min(
+                                    self._cruise_start
+                                    + getattr(self.pilot, "i", 0),
+                                    len(self.steps))
+                            else:
+                                self.step_i = min(self.step_i + 1,
+                                                  len(self.steps))
+                        self._log(f"步骤结束：{state} "
                                   f"pos=({feet[0]:.0f},{feet[1]:.0f}) → "
                                   f"下一步 #{self.step_i + 1}/{len(self.steps)}")
                         # 自动寻路模式：完成一步**不立刻续跑**（那一帧坐标往往
                         # 还在惯性/空中/定位滞后里）。但也不是一刀切：平地
                         # walk→walk 同向且没走偏时直接续下一步，否则 52 步
                         # 的路线会有近 30 秒耗在每步 0.45s 的校对上。
+                        # cruise 开的巡航段末一定是决策点（跳/爬/落/拐弯/
+                        # 终点），下面的快续条件天然不成立 → 进 settling。
                         self._auto_next = (self.auto_run
                                            and res["state"] != "stuck")
                         if self._auto_next:
@@ -814,12 +855,34 @@ class NavDebugger:
             return self._annotate(np.zeros_like(frame), st, feet)
         return b""
 
-    def _continue_auto(self, feet):
-        """自动寻路续跑（必须在 _tick 的锁里调）：滚动重规划 + 开下一步。
+    def _cruise_span(self, i):
+        """连续巡航段：从 steps[i] 起，连续同方向 walk 能一口气跑多少步。
 
-        每步完成都从**实际位置**重规划（和 AutoRunner 的滚动时域一样，
-        跳偏了也能接着走），计划走完即到达目标并停机；stuck 不续跑，
-        等用户确认。
+        段末天然就是「决策点」—— 动作切换（jump/climb/drop）、方向反转、
+        或路线终点；这些点前才值得停下来做精确定位。段内 Pilot 一直按住
+        方向键、每帧读位置闭环推进，不松键、不重规划、不校对。
+        step_len 因此只是 A* 的内部网格密度，不再是「走多远停一次」。
+        """
+        if i >= len(self.steps) or self.steps[i]["action"] != "walk":
+            return i + 1
+        d0 = self.steps[i]["dir"]
+        if not d0:                      # 零水平位移的接缝单独走，不合并
+            return i + 1
+        j = i
+        while j < len(self.steps):
+            s = self.steps[j]
+            if s["action"] != "walk" or s["dir"] != d0:
+                break
+            j += 1
+        return max(i + 1, j)
+
+    def _continue_auto(self, feet):
+        """自动寻路续跑（必须在 _tick 的锁里调）：滚动重规划 + 开下一段。
+
+        cruise 开时把连续同向 walk 合成一个巡航段一次交给 Pilot（Pilot 段内
+        换步不松键、每帧读位置闭环，边走边测速）；段末即决策点（跳/爬/落/
+        拐弯/终点），才松键进 settling 精定位。cruise 关时退化为一次一步
+        （旧行为，可一键回退）。stuck 不续跑，等用户确认。
         """
         try:
             if not self.steps or self.step_i >= len(self.steps):
@@ -830,19 +893,32 @@ class NavDebugger:
                 self.auto_run = False
                 self._log("自动寻路：到达目标，停机 ✅")
                 return
-            st = self.steps[self.step_i]
-            # walk_lead / jump_lead 是执行层参数：每步重建 Pilot 时都取最新值
+            cruise_on = bool(self.cfg.get("cruise", True)) and self.auto_run
+            seg_end = (self._cruise_span(self.step_i) if cruise_on
+                       else self.step_i + 1)
+            seg = self.steps[self.step_i:seg_end]
+            self._cruise_start = self.step_i
+            self._cruise_n = len(seg)
+            self._cruise_active = self._cruise_n > 1
+            st = seg[0]
+            # 执行层参数：每步重建 Pilot 时都取最新值（cruise 决定段内是否
+            # 保持按住方向键，speed_brake 决定自动提前松键量）
             self.pilot = Pilot(self.sender,
                                tol={"walk_lead": self.cfg["walk_lead"],
                                     "jump_lead": self.cfg["jump_lead"],
-                                    "rope_jump_dx": self.cfg["rope_jump_dx"]})
-            self.pilot.set_plan([st])
+                                    "rope_jump_dx": self.cfg["rope_jump_dx"],
+                                    "speed_brake": self.cfg["speed_brake"],
+                                    "cruise": self._cruise_active})
+            self.pilot.set_plan(seg)
             self.pilot.begin(feet)
             self.mode = "running"
             self.err = ""
             self.touch()
+            extra = (f" 连续巡航 {self._cruise_n} 步（只在决策点停）"
+                     if self._cruise_active else "")
             self._log(f"自动 #{self.step_i + 1}/{len(self.steps)} "
-                      f"{st['action'].upper()} {st['from']} -> {st['to']}")
+                      f"{st['action'].upper()} {st['from']} -> {st['to']}"
+                      f"{extra}")
         except Exception as e:                               # noqa: BLE001
             self.auto_run = False
             self._halt(f"自动寻路异常：{e}")
@@ -1091,6 +1167,7 @@ class NavDebugger:
                f"  LEN:{self.cfg['step_len']:.0f} LEAD:{self.cfg['walk_lead']:.0f}"
                f"  JLEAD:{self.cfg['jump_lead']:.0f}"
                f"  RJ:{self.cfg.get('rope_jump_dx', 0):.0f}"
+               f"  V:{getattr(self.pilot, 'speed', 0.0):.0f}"
                f"  NAME:{self.info.get('name_conf') or '-'}"
                f"  FRAME:{self.frame_no}")
         cv2.putText(out, bar, (8, 18), cv2.FONT_HERSHEY_SIMPLEX,
@@ -1121,6 +1198,9 @@ class NavDebugger:
                                       if self.nav else False)},
                 "goal": list(self.goal) if self.goal else None,
                 "auto_run": self.auto_run,
+                "cruise": bool(self._cruise_active),
+                "cruise_n": self._cruise_n,
+                "speed": round(getattr(self.pilot, "speed", 0.0), 1),
                 "cost": self.cost,
                 "route": self.route,
                 "settle": {"on": self.mode == "settling",
@@ -1211,7 +1291,7 @@ async def config(request: Request):
         floats = ("anchor_dy", "jump_up", "jump_up_dx", "jump_dx", "jump_min_up",
                   "land_inset", "step_len", "walk_lead", "jump_lead",
                   "climb_cost", "step_gap", "name_dx", "name_dy",
-                  "rope_jump_dx")
+                  "rope_jump_dx", "speed_brake")
         for k in floats + CFG_STRS + CFG_BOOLS:
             if k in d:
                 if k in floats:

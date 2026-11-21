@@ -123,11 +123,17 @@
           <b>红线</b> 是后续还没走的线路，绿点是已走完的步；右侧列表是 A* 拆出来的全部步骤。
           <b>点图选目标</b>：在画面上随便点一个位置，那里就变成橙色 <b>GOAL</b> 十字
           （y 自动吸附到脚下的地面），并立刻从当前位置规划过去；
-          点 <b>「自动走到目标」</b> 会从当前位置<b>连续执行</b>——walk 沿用旧路线
-          （走路链没断不停顿），<b>跳/爬/落完成或走偏了</b>才从实际位置
-          滚动重规划（跳偏了也能接着走）；<b>斜跳上绳 rope_jump_dx</b>：
-          离绳水平距离 ≤ 该值时直接朝绳<b>斜跳抓绳</b>，不再走到绳子正下方
-          对齐（0 = 旧行为）；若检测到<b>路线来回翻转</b>
+          点 <b>「自动走到目标」</b> 会从当前位置<b>连续巡航</b>：连续同向的
+          走路步合成一段一口气跑完，方向键不松、每帧读位置闭环，并在移动中
+          <b>自动测出人物速度</b>（参数栏实时显示 px/s；速度 × speed_brake =
+          自动提前松键量，抵消松键惯性，不用再标 walk_lead）；只在
+          <b>跳 / 爬 / 落 / 拐弯 / 终点</b> 这些决策点前才松键停下做精定位，
+          再从实际位置滚动重规划（跳偏了也能接着走）。
+          <b>step_len 只是 A* 的内部网格密度</b>，不是「走多远停一次」，一般不用调；
+          关掉「连续巡航」即回到每步停 + 校对的旧行为。
+          <b>斜跳上绳 rope_jump_dx</b>：离绳水平距离 ≤ 该值时直接朝绳
+          <b>斜跳抓绳</b>，不再走到绳子正下方对齐（0 = 旧行为）；
+          若检测到<b>路线来回翻转</b>
           （每步方向交替、位置没有净推进）会<b>自动停机</b>防原地踏步；
           一直到目标自动停机；<b>急停 / 失焦 /
           页面关掉 / 卡住</b> 都会立刻松键停机。想一步一步来就点「下一步」，
@@ -194,16 +200,16 @@
           卡点坐标、起点吸附是否偏大（anchor_dy/名字牌偏移不对），以及
           <b style="color:#7fd4ff">「把哪个参数改成多少就能通」</b>（比如
           step_len 50→40）。注意 <b>step_len 调太大节点会变稀、链路会断</b>，
-          这是「之前能规划、改了一格就不可达」的最常见原因。
-          <b>step_gap = 步间校对</b>（默认 0.45 秒）：自动寻路时走完
-          <b>跳 / 落 / 爬这类动作</b>、或<b>实际位置偏离计划超过 14px</b> 时，
-          <b>先松键停下来</b>，等定位坐标连续几帧站稳、过了这个停顿，
-          再用<b>校对后的实际坐标重新规划整条路线</b>才走下一步 ——
-          不再用「刚停下来那一帧」还在惯性/空中/滞后的坐标，延迟不会逐步累积。
-          平地连续走路（walk→walk 同向且没走偏）会<b>直接续跑不停顿</b>，
-          不会一步一步耗在校对上。顶部显示 <b>「校对中 x.x s」</b>和抖动量；
-          偶尔看到「校对中」停着检测，就是刚做完一个跳/爬，等坐标站稳（最多
-          等 2.5s 会强制续跑）；设 0 就退回「每步完成立即续跑」。
+          这是「之前能规划、改了网格密度就不可达」的最常见原因。
+          <b>step_gap = 决策点精定位</b>（默认 0.45 秒）：连续巡航只在
+          <b>跳 / 落 / 爬 / 拐弯 / 终点</b>前松键停下，等定位坐标连续几帧
+          站稳、过了这个停顿，再用<b>校对后的实际坐标重新规划</b>才继续 ——
+          不再用「刚停下来那一帧」还在惯性/空中/滞后的坐标，延迟不会累积。
+          平地连续走路现在整段一口气跑完、<b>直接续跑不停顿</b>（方向键不松、
+          边走边读位置并自动测速），不会一步一步耗在校对上。
+          顶部显示 <b>「校对中 x.x s」</b>和抖动量；偶尔看到「校对中」停着检测，
+          就是到了决策点等坐标站稳（最多等 2.5s 强制续跑）；设 0 就退回
+          「到点立即续跑」。关掉「连续巡航」= 每步停 + 校对的旧行为。
           <b>climb_cost = 爬绳每像素代价</b>（默认 1.9）：A* 走的是
           <b>代价最短路，不是画面上的直线</b>。走路 1.0/px、爬绳 1.9/px、
           往下落只要 0.3~0.5/px，所以它常常宁可「绕一大圈走平路再落下来」
@@ -248,7 +254,7 @@
       </div>
 
       <div class="card">
-        <h2>参数</h2>
+        <h2>参数 <span id="speedlbl" style="font-size:11px;color:#8fa3b8"></span></h2>
         <div class="cfg" style="margin-top:8px">
           <label>中心→脚底 anchor_dy
             <input id="anchor" type="number" step="1" value="96">
@@ -268,10 +274,10 @@
           <label>落点内缩 land_inset
             <input id="inset" type="number" step="1" value="20">
           </label>
-          <label>一格标定长度 step_len
+          <label>内部网格密度 step_len（一般不用调）
             <input id="steplen" type="number" step="1" value="40">
           </label>
-          <label>提前松键量 walk_lead
+          <label>提前松键量 walk_lead（额外微调，正常留 0）
             <input id="walklead" type="number" step="1" value="0">
           </label>
           <label>跳跃提前松方向 jump_lead
@@ -283,8 +289,11 @@
           <label>斜跳上绳距离 rope_jump_dx（0=走到绳底对齐）
             <input id="ropejumpdx" type="number" step="5" value="60">
           </label>
-          <label>步间校对 step_gap（秒）
+          <label>步间校对 step_gap（秒，决策点前精定位）
             <input id="stepgap" type="number" step="0.05" value="0.45">
+          </label>
+          <label>松键响应 speed_brake（秒，0=关自动刹车）
+            <input id="speedbrake" type="number" step="0.02" value="0.10">
           </label>
           <label>名字牌→人物 dx
             <input id="namedx" type="number" step="1" value="26">
@@ -314,7 +323,13 @@
           <label class="full" style="flex-direction:row;align-items:center;gap:8px">
             <input type="checkbox" id="ropeanchor" checked style="width:auto">
             绳梯锚点（在绳子底下精确补节点：路径会正好走到绳子处停下再爬，
-            不受一格标定长度影响；改了会重建导航图）
+            不受网格密度影响；改了会重建导航图）
+          </label>
+          <label class="full" style="flex-direction:row;align-items:center;gap:8px">
+            <input type="checkbox" id="cruise" checked style="width:auto">
+            <b>连续巡航</b>（自动寻路时连续同向走路一口气跑完，边走边读位置、
+            自动测速，只在<b>跳 / 爬 / 落 / 拐弯 / 终点</b>前停下精定位；
+            关掉 = 每步停 + 校对的旧行为）
           </label>
           <label class="full" style="flex-direction:row;align-items:center;gap:8px">
             <input type="checkbox" id="showframe" checked style="width:auto">
@@ -449,7 +464,9 @@ function render(d) {
     : (nm.on ? '这一帧没匹配到名字牌，已回退蓝色称号牌/小地图' : '用蓝色称号牌定位');
   $('grid').textContent = d.cfg
     ? d.cfg.step_len + ' / +' + d.cfg.walk_lead : '—';
-  $('grid').title = '一格标定长度 / 提前松键量（过冲补偿）：真机走一格比标定长一点点就调这两个';
+  $('grid').title = '内部网格密度 step_len（旧称「一格标定长度」，现已与走路步长解耦，一般不用调）/ 额外提前松键量';
+  $('speedlbl').textContent = '实测速度 ' + Math.round(d.speed ?? 0) + ' px/s'
+    + (d.cruise ? ' · 巡航 ' + d.cruise_n + ' 步' : '');
 
   if (!cfgLoaded) {
     $('anchor').value = d.cfg.anchor_dy;
@@ -462,6 +479,7 @@ function render(d) {
     $('walklead').value = d.cfg.walk_lead;
     $('jumplead').value = d.cfg.jump_lead;
     $('ropejumpdx').value = d.cfg.rope_jump_dx;
+    $('speedbrake').value = d.cfg.speed_brake;
     $('climbcost').value = d.cfg.climb_cost;
     $('stepgap').value = d.cfg.step_gap;
     $('namedx').value = d.cfg.name_dx;
@@ -471,6 +489,7 @@ function render(d) {
     $('stabon').checked = d.cfg.stab_on !== false;
     $('nameon').checked = d.cfg.name_on !== false;
     $('ropeanchor').checked = d.cfg.rope_anchor !== false;
+    $('cruise').checked = d.cfg.cruise !== false;
     $('showframe').checked = d.cfg.show_frame !== false;
     showFrame = $('showframe').checked;
     $('showannot').checked = d.cfg.show_annot !== false;
@@ -535,6 +554,7 @@ function cfgPayload() {
     walk_lead: num('walklead', 'walk_lead', 0),
     jump_lead: num('jumplead', 'jump_lead', 22),
     rope_jump_dx: num('ropejumpdx', 'rope_jump_dx', 60),
+    speed_brake: num('speedbrake', 'speed_brake', 0.10),
     climb_cost: num('climbcost', 'climb_cost', 1.9),
     step_gap: num('stepgap', 'step_gap', 0.45),
     name_dx: num('namedx', 'name_dx', 26),
@@ -544,6 +564,7 @@ function cfgPayload() {
     stab_on: $('stabon').checked,
     name_on: $('nameon').checked,
     rope_anchor: $('ropeanchor').checked,
+    cruise: $('cruise').checked,
     show_frame: $('showframe').checked,
     show_annot: $('showannot').checked
   };
@@ -583,6 +604,7 @@ $('input').onchange = () => applyCfg();
 $('stabon').onchange = () => applyCfg();
 $('nameon').onchange = () => applyCfg();
 $('ropeanchor').onchange = () => applyCfg();
+$('cruise').onchange = () => applyCfg();
 $('showframe').onchange = () => {
   showFrame = $('showframe').checked;
   applyCfg();
@@ -593,7 +615,7 @@ $('showannot').onchange = () => {
   if (annotOn()) nextFrame();
 };
 ['jumpup', 'jumpupdx', 'jumpdx', 'anchor', 'minup', 'inset', 'steplen', 'walklead',
- 'jumplead', 'climbcost', 'ropejumpdx', 'stepgap', 'namedx', 'namedy']
+ 'jumplead', 'climbcost', 'ropejumpdx', 'speedbrake', 'stepgap', 'namedx', 'namedy']
   .forEach(id => { $(id).onchange = () => applyCfg(); });
 $('btnCfg').onclick = () => applyCfg();
 

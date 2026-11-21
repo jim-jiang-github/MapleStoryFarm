@@ -47,6 +47,13 @@ CLIMB_SETTLE_RISE = 60.0   # 允许"站稳即完成"的最小净上升
 CLIMB_SETTLE_SEC = 0.6     # 起步 0.6s 内不判站稳（避免爬绳中途短暂停顿误判）
 JUMP_TAP_SEC = 0.06      # Alt 点按时长
 ROPE_JUMP_RETRY = 0.55   # 抓绳够不到时，隔多久补一次跳
+# 在线速度辨识 / 自动预测刹车：从连续帧位移测出人物真实水平速度，
+# 松键后的惯性过冲量 = v * speed_brake，用它自动算提前松键量，
+# 就不用再人工标定「一格多走几像素」。默认 speed_brake=0 完全关闭。
+SPEED_WINDOW = 0.45      # 测速滑动窗口（秒）
+SPEED_MIN_SAMPLES = 4    # 窗口内至少这么多帧才估计
+SPEED_MAX = 600.0        # 速度上限 px/s：超过视为定位跳变/传送，不采信
+BRAKE_LAG_MAX = 0.30     # speed_brake 上限（秒）
 
 # 每类动作的超时（秒），超时即判 stuck
 TIMEOUT = {"walk": 4.0, "jump": 2.2, "climb": 8.0, "drop": 3.0}
@@ -87,6 +94,17 @@ class Pilot:
         # (ROPE_ALIGN_X, 该值] 内就不走到正下方，朝绳方向跳起来按上直接抓
         # （玩家惯用操作，省掉精确对齐的走位与步间校对）。0 = 旧行为。
         self.rope_jump_dx = max(0.0, float(self.tol.get("rope_jump_dx", 0.0)))
+        # 连续巡航：一次 set_plan 里多个同向 walk 步连着跑，段内换步**不松
+        # 方向键**（AutoRunner 同款语义）。只由单步页自动寻路的巡航段开启，
+        # 默认关 = 旧行为（每步松键停下）。
+        self.cruise = bool(self.tol.get("cruise", False))
+        # 在线测速 → 自动预测刹车：松键后人物还会按当前速度惯性前冲一小段，
+        # 提前量 = 实测速度 v(px/s) × speed_brake(秒)。0 = 关闭（离线零回归），
+        # 页面/CLI 传 0.10 左右；walk_lead 仍可作额外人工微调叠加。
+        self.brake_lag = min(BRAKE_LAG_MAX,
+                             max(0.0, float(self.tol.get("speed_brake", 0.0))))
+        self.speed = 0.0              # 最近一次按住方向键行走的实测速度 px/s
+        self._speed_hist = deque()    # (total_t, x)，只在平地行走时采
         self._held = set()
         self._pulses = {}          # name -> 剩余按住秒数（Alt 点按用）
         self.plan = []
@@ -253,11 +271,15 @@ class Pilot:
             return self.status
 
         done, want = self._control(st, act, x, y, dt)
+        self._track_speed(x, act, want)
         self._apply(want)
         self.released = False
 
         if done:
-            self._apply(set())
+            # 巡航段内换步不松键（方向键由 _control 保持按住）；非巡航仍按
+            # 老规矩每步完成先松键停下。段末 plan_done 由 _advance 统一松键。
+            if not self.cruise:
+                self._apply(set())
             if self._advance(player_world):
                 return self.status
             self.status = {"state": "step_done", "i": self.i,
@@ -266,8 +288,33 @@ class Pilot:
 
         self.status = {"state": "running", "i": self.i, "n": len(self.plan),
                        "action": act, "pos": [round(x, 1), round(y, 1)],
-                       "t": round(self.t, 2), "keys": sorted(want)}
+                       "t": round(self.t, 2), "keys": sorted(want),
+                       "speed": round(self.speed, 1)}
         return self.status
+
+    # ---- 在线速度辨识 -----------------------------------------------------
+    def _track_speed(self, x, act, want):
+        """从连续帧位移在线测人物水平速度（px/s）。
+
+        只在平地 walk 且按住左右键时采样：空中、静止、动作切换都不污染。
+        窗口 SPEED_WINDOW 秒，至少 4 帧；速度上限挡定位跳变/传送尖峰。
+        段内换步不清窗口 —— 速度本来就该跨步连续测。
+        """
+        if act != "walk" or not ({LEFT, RIGHT} & set(want)):
+            return
+        h = self._speed_hist
+        h.append((self.total_t, x))
+        while h and self.total_t - h[0][0] > SPEED_WINDOW:
+            h.popleft()
+        if len(h) < SPEED_MIN_SAMPLES:
+            return
+        t0, x0 = h[0]
+        t1, x1 = h[-1]
+        if t1 - t0 < 0.12:
+            return
+        v = abs(x1 - x0) / (t1 - t0)
+        if v <= SPEED_MAX:
+            self.speed = v
 
     # ---- 每种动作这一帧该按住的键 ---------------------------------------
     def _control(self, st, act, x, y, dt):
@@ -277,10 +324,22 @@ class Pilot:
         if act == "walk":
             delta = tx - x
             planned = 1 if dx > 0 else -1 if dx < 0 else 0
-            # 到达，或小幅越过（避免斜坡/惯性导致永远差一点）
+            # 在线测速 → 预测刹车：松键后按当前速度惯性前冲 v*brake_lag，
+            # 提前这么多触发到达正好抵消过冲；speed_brake=0 时退回旧行为。
+            self.arrive_x = (ARRIVE_X + self.walk_lead
+                             + self.speed * self.brake_lag)
             done = (abs(delta) <= self.arrive_x
                     or (planned and delta * planned < 0 and abs(delta) < 45))
-            want = set() if done else {RIGHT if delta > 0 else LEFT}
+            if not done:
+                want = {RIGHT if delta > 0 else LEFT}
+            elif (self.cruise and self.i + 1 < len(self.plan)
+                  and self.plan[self.i + 1]["action"] == "walk"):
+                # 巡航段内换步：方向键保持按住，下一帧直接走向下一个节点，
+                # 不松键、不停顿 —— 这才是「边走边检测」。
+                nxt = self.plan[self.i + 1]
+                want = {RIGHT if nxt.get("dir", 0) > 0 else LEFT}
+            else:
+                want = set()
             return done, want
 
         if act == "jump":

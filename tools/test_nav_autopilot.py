@@ -741,6 +741,112 @@ po.tick((2145.0, 1900.0), DT)
 check("默认不开 rope_jump_dx 仍是走路对齐（离线零回归）",
       set(po._held) <= {"left", "right"} and "jump" not in po._held, po._held)
 
+# ---------------------------------------------------------------- [N17] 在线测速 / 连续巡航
+print("[N17] 在线速度辨识 + 自动预测刹车 + 连续巡航段内不松键")
+from nav.pilot import Pilot, ARRIVE_X                            # noqa: E402
+
+_walk_long = {"action": "walk", "from": [1000.0, 1900.0],
+              "to": [1300.0, 1900.0], "dx": 300.0, "dy": 0.0, "dir": 1}
+rec_v = Rec()
+pv = Pilot(rec_v, tol={"speed_brake": 0.10})
+pv.set_plan([_walk_long])
+pv.begin((1000.0, 1900.0))
+_xv = 1000.0
+for _k in range(20):
+    _stv = pv.tick((_xv, 1900.0), DT)
+    _xv += 200.0 * DT                       # 人物匀速 200 px/s
+    if _stv["state"] != "running":
+        break
+check("在线测速：连续帧位移自动算出人物水平速度 ≈200px/s",
+      180.0 < pv.speed < 220.0, round(pv.speed, 1))
+check("自动预测刹车：arrive_x = ARRIVE_X + v*speed_brake",
+      abs(pv.arrive_x - (ARRIVE_X + pv.speed * 0.10)) < 1e-6,
+      (round(pv.arrive_x, 2), round(pv.speed, 1)))
+
+p0 = Pilot(Rec())                           # 默认 speed_brake=0
+p0.set_plan([_walk_long])
+p0.begin((1000.0, 1900.0))
+_x0 = 1000.0
+for _k in range(12):
+    p0.tick((_x0, 1900.0), DT)
+    _x0 += 200.0 * DT
+check("speed_brake=0（默认）完全保持旧行为：arrive_x == ARRIVE_X",
+      abs(p0.arrive_x - ARRIVE_X) < 1e-6, p0.arrive_x)
+
+# 空中/动作切换不污染测速：jump 帧的 x 位移不该算进走路速度
+pj2 = Pilot(Rec(), tol={"speed_brake": 0.10})
+pj2.set_plan([_walk_long])
+pj2.begin((1000.0, 1900.0))
+_jstep = {"action": "jump", "from": [1000.0, 1900.0],
+          "to": [1100.0, 1830.0], "dx": 100.0, "dy": -70.0, "dir": 1}
+for _dt, _xx in ((0.033, 1000.0), (0.033, 1007.0), (0.033, 1014.0),
+                 (0.033, 1021.0)):
+    pj2._track_speed(_xx, "jump", {"right"})
+check("空中/非 walk 动作不污染走路速度辨识", pj2.speed == 0.0, pj2.speed)
+
+# 连续巡航：3 个同向 walk 一次交给 Pilot，段内换步不松方向键
+_seg = [
+    {"action": "walk", "from": [1000.0, 1900.0], "to": [1040.0, 1900.0],
+     "dx": 40.0, "dy": 0.0, "dir": 1},
+    {"action": "walk", "from": [1040.0, 1900.0], "to": [1080.0, 1900.0],
+     "dx": 40.0, "dy": 0.0, "dir": 1},
+    {"action": "walk", "from": [1080.0, 1900.0], "to": [1120.0, 1900.0],
+     "dx": 40.0, "dy": 0.0, "dir": 1},
+]
+rec_c = Rec()
+pc = Pilot(rec_c, tol={"cruise": True})
+pc.set_plan(_seg)
+pc.begin((1000.0, 1900.0))
+_xc, _helds, _end = 1000.0, [], None
+for _k in range(80):
+    _stc = pc.tick((_xc, 1900.0), DT)
+    if _stc["state"] == "step_done":
+        _helds.append(set(pc._held))
+    if _stc["state"] in ("plan_done", "stuck"):
+        _end = _stc["state"]
+        break
+    _xc += 120.0 * DT
+check("连续巡航段内换步不松方向键（step_done 时仍按住 right）",
+      len(_helds) >= 2 and all("right" in h for h in _helds), _helds)
+check("连续巡航一口气跑完整段（段末 plan_done）", _end == "plan_done", _end)
+check("巡航段末松掉所有键", not pc._held, pc._held)
+
+po = Pilot(Rec())                           # cruise 默认 False
+po.set_plan(_seg)
+po.i, po.step = 0, _seg[0]
+_done_o, _want_o = po._control(_seg[0], "walk", 1040.0, 1900.0, DT)
+check("cruise 关闭（默认）到达即松键，旧行为零回归",
+      _done_o and _want_o == set(), _want_o)
+
+pc2 = Pilot(Rec(), tol={"cruise": True})
+pc2.set_plan(_seg)
+pc2.i, pc2.step = 0, _seg[0]
+_done_c, _want_c = pc2._control(_seg[0], "walk", 1040.0, 1900.0, DT)
+check("cruise 开启段内到达不松键（want 仍含方向键）",
+      _done_c and "right" in _want_c, _want_c)
+
+# 离线闭环：连续巡航段内不松键仍能跑到顶端（真机语义的离线校验）
+_wc = SimWorld(md, start=START, noise=0.0, anchor_dy=0.0)
+
+
+def _clock_c():
+    _wc.advance(DT)
+    return _wc.player_world(), None
+
+
+_rc = AutoRunner(g, observe=lambda: _wc.player_world(), send=_wc,
+                 goal=g.top_goal(), fg=lambda: True, focus=lambda: True,
+                 tick=DT, max_seconds=0, cruise=True, speed_brake=0.0)
+_res_c = _rc.run(clock=_clock_c, max_frames=4000)
+_rc.pilot.release_all()
+check("离线闭环：cruise=True 连续巡航仍 reached（段内不松键零回归）",
+      _res_c["state"] == "reached", (_res_c["state"], _res_c.get("min_y")))
+# 诚实边界：SimWorld 是「松键即停」的假物理、没有惯性，speed_brake 的
+# 提前松键在离线里反而让起跳点偏后（实测 no_progress）。它只在真机启用，
+# 离线默认必须 0，真机默认值需要真机试跑校准，不能用离线结果判定好坏。
+check("speed_brake 只在真机启用：离线默认 0（假游戏无松键惯性）",
+      AutoRunner(g, lambda: None, lambda n, d: None).pilot.brake_lag == 0.0)
+
 # ---------------------------------------------------------------- 汇总
 print(f"\n{'=' * 52}\n自动寻路自测：{ok} ok / {fail} fail"
       + ("" if fail == 0 else f"  ← 有 {fail} 项没过！"))

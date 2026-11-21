@@ -1462,6 +1462,7 @@ _ng = (ROOT / "nav" / "navgraph.py").read_text(encoding="utf-8")
 _na = (ROOT / "tools" / "nav_autorun.py").read_text(encoding="utf-8")
 _ng = (ROOT / "nav" / "navgraph.py").read_text(encoding="utf-8")
 _np = (ROOT / "nav" / "pilot.py").read_text(encoding="utf-8")
+_drv = (ROOT / "nav" / "driver.py").read_text(encoding="utf-8")
 _gb = (ROOT / "go_top.bat").read_text(encoding="utf-8")
 
 check("离线默认值零回归：SAMPLE=40 / walk_lead 默认 0",
@@ -1809,6 +1810,124 @@ for _x, _s in ((100.0, 1), (140.0, 1), (180.0, 1), (220.0, 1)):
     _ds3._replan_hist.append((_x, _s))
 check("同方向连续重规划（正常推进）不判振荡",
       not _ds3._oscillating())
+
+# ---- 连续巡航 + 在线测速（step_len 与执行步长解耦）-----------------------
+check("cruise / speed_brake 默认值与夹紧范围",
+      _d3.cfg["cruise"] is True and _d3.cfg["speed_brake"] == 0.10
+      and navdebug._clamp_cfg(dict(_base, speed_brake=99))["speed_brake"] == 0.30
+      and navdebug._clamp_cfg(dict(_base, speed_brake=-1))["speed_brake"] == 0.0)
+check("连续巡航接线：_cruise_span / Pilot tol cruise / 段内 step_done 不 halt",
+      "_cruise_span" in _nd
+      and '"cruise": self._cruise_active' in _nd
+      and '"speed_brake": self.cfg["speed_brake"]' in _nd
+      and 'state == "step_done" and self._cruise_active' in _nd
+      and "巡航段内部换步" in _nd
+      and "self.cruise" in _np and "_track_speed" in _np)
+check("cruise/speed_brake 是执行层参数：改了不重建导航图（不进 keys）",
+      '"cruise"' not in _nd.split("keys = ")[1].split("old = ")[0]
+      and '"speed_brake"' not in _nd.split("keys = ")[1].split("old = ")[0]
+      and '"speed_brake"' in _nd.split("floats = ")[1].split("for k in")[0])
+check("在线测速全链路：Pilot 测速刹车 / driver tol / CLI / report / 页面显示",
+      "SPEED_WINDOW" in _np and "SPEED_MAX" in _np
+      and "self.speed * self.brake_lag" in _np
+      and '"speed_brake": speed_brake' in _drv
+      and '"cruise": bool(cruise)' in _drv
+      and all(x in _na for x in ("--speed-brake", "--cruise",
+                                 "speed_brake=getattr", "cruise=getattr",
+                                 '"speed_brake": getattr'))
+      and "--cruise --speed-brake 0.10" in _gb
+      and b'id="cruise"' in _dh2 and b'id="speedbrake"' in _dh2
+      and b'id="speedlbl"' in _dh2
+      and "实测速度".encode("utf-8") in _dh2
+      and "连续巡航".encode("utf-8") in _dh2)
+check("step_len 降级为内部网格密度（页面/图/CLI 不再说标定一格）",
+      "内部网格密度".encode("utf-8") in _dh2
+      and "A* 内部网格密度" in _ng
+      and "不是「真机走一格多长」的标定项" in _ng
+      and "不是「真机走一格多长」的标定项" in _na
+      and "旧称「一格标定长度」".encode("utf-8") in _dh2)
+
+
+def _wstep(d):
+    return {"action": "walk", "from": [1000, 1900], "to": [1040, 1900],
+            "dx": 40, "dy": 0, "dir": d}
+
+
+def _jstep():
+    return {"action": "jump", "from": [1120, 1900], "to": [1160, 1830],
+            "dx": 40, "dy": -70, "dir": 1}
+
+
+_dcr = navdebug.NavDebugger()
+_dcr.steps = [_wstep(1), _wstep(1), _wstep(1), _jstep(),
+              _wstep(-1), _wstep(-1)]
+check("巡航段：连续同向 walk 合并，jump 前断开", _dcr._cruise_span(0) == 3)
+check("巡航段：非 walk 单步 / 反向段独立成段",
+      _dcr._cruise_span(3) == 4 and _dcr._cruise_span(4) == 6)
+_dcr.steps[4]["dir"] = 0
+check("巡航段：dir=0 接缝不合并", _dcr._cruise_span(4) == 5)
+_dcr.steps[4]["dir"] = -1
+_dcr.auto_run = True
+_dcr.cfg["cruise"] = True
+_dcr.sender = lambda n, d: None
+_dcr.release = lambda: None
+_dcr.step_i = 0
+_dcr._continue_auto((1000.0, 1900.0))
+check("cruise 开：整段一次交给 Pilot（连续跑不逐格停）",
+      _dcr._cruise_active and _dcr._cruise_n == 3
+      and len(_dcr.pilot.plan) == 3, _dcr._cruise_n)
+_dcr.cfg["cruise"] = False
+_dcr._continue_auto((1000.0, 1900.0))
+check("cruise 关：一键回退为一次一步（旧行为）",
+      not _dcr._cruise_active and _dcr._cruise_n == 1
+      and len(_dcr.pilot.plan) == 1)
+
+# 段内 step_done 不松键不停顿、段末一次推进整段步数
+_dcru = navdebug.NavDebugger()
+_dcru.nav = _FakeNav(_md)
+_dcru.graph = _ds.graph
+_dcru.ov = _ds.ov
+_dcru.hwnd, _dcru.stab, _dcru.ensure = 1, None, lambda: True
+_dcru.goal = _ds.graph.top_goal()
+_dcru.grabber = _ds.grabber
+_dcru._encode = lambda out, **kw: b"JPG"
+_dcru.cfg.update(show_frame=False, show_annot=False, input="none", step_gap=0.0)
+_dcru.info = {"feet": [1359.0, 1726.0]}
+_dcru._auto_plan_done = True
+_dcru.sender = lambda n, d: None
+_dcru.release = lambda: None
+_dcru.auto_run = True
+_dcru.last_beat = time.monotonic()
+_dcru.steps = [_wstep(1), _wstep(1), _wstep(1), _jstep()]
+_dcru.step_i, _dcru.mode, _dcru.cost = 0, "running", 1.0
+_dcru._cruise_active, _dcru._cruise_start, _dcru._cruise_n = True, 0, 3
+_dcru.pilot = type("P", (), {
+    "i": 2, "speed": 180.0,
+    "tick": lambda s, feet, dt: {"state": "step_done", "keys": [],
+                                 "pos": list(feet)},
+    "release_all": lambda s: None})()
+_dcru._tick(0.05)
+check("巡航段内 step_done：不 halt 不 settling、索引按 pilot.i 推进、显示实测速度",
+      _dcru.mode == "running" and _dcru.step_i == 2
+      and _dcru._cruise_active and _dcru.info.get("speed") == 180.0,
+      (_dcru.mode, _dcru.step_i, _dcru.info.get("speed")))
+_dcru._cruise_active, _dcru._cruise_start, _dcru._cruise_n = True, 0, 3
+_dcru.mode = "running"
+_dcru.pilot = type("P", (), {
+    "i": 3, "speed": 180.0,
+    "tick": lambda s, feet, dt: {"state": "plan_done", "keys": [],
+                                 "pos": list(feet)},
+    "release_all": lambda s: None})()
+_dcru._tick(0.05)
+check("巡航段末 plan_done：一次推进整段步数（不是只 +1）",
+      _dcru.step_i == 3 and not _dcru._cruise_active,
+      (_dcru.step_i, _dcru._cruise_active))
+post("/api/navdbg/config", {"cruise": False, "speed_brake": 0.15})
+_cc = _json.loads(_cf.read_text("utf-8"))
+check("config 接受 cruise/speed_brake 并落盘（重启不丢、可一键回退）",
+      _cc["cruise"] is False and _cc["speed_brake"] == 0.15
+      and navdebug.NavDebugger().cfg["cruise"] is False, _cc)
+post("/api/navdbg/config", {"cruise": True, "speed_brake": 0.10})
 
 print(f"\n{'=' * 46}\n无头自测：{ok} ok / {fail} fail"
       + ("" if fail == 0 else f"  ← 有 {fail} 项没过！"))
