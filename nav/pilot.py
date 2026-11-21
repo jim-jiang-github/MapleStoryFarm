@@ -61,6 +61,8 @@ BRAKE_LAG_MAX = 0.30     # speed_brake 上限（秒）
 TIMEOUT = {"walk": 4.0, "jump": 2.2, "climb": 8.0, "drop": 3.0}
 STUCK_WINDOW = 1.2       # 观察窗口
 STUCK_MOVE = 7.0         # 窗口内最大位移小于这个 = 卡住
+TRACE_MAX = 120          # 执行轨迹环形缓冲条数（20Hz 下约 6 秒窗口）
+KEY_ABBR = {"left": "L", "right": "R", "up": "U", "down": "D", "jump": "J"}
 
 
 def _dir_key(dx):
@@ -120,6 +122,10 @@ class Pilot:
         self.last_jump_t = -99.0
         self.released = False
         self.status = {"state": "idle"}
+        # 执行轨迹：每帧一行「时间 动作 (x,y) [键] 进度」，stuck 后回看最后
+        # 几帧就知道卡住时人物在哪、按着什么键、动作进行到哪一步。
+        self.trace = deque(maxlen=TRACE_MAX)
+        self.note = ""               # 本帧动作进度摘要（_control 里填）
 
     # ---- 键输出 ---------------------------------------------------------
     def _apply(self, want):
@@ -155,6 +161,12 @@ class Pilot:
         self._pulses.clear()
         self.released = True
 
+    def _trace_add(self, tag, x=None, y=None, keys=""):
+        """往执行轨迹里记一行。keys 传缩写串（如 "DL"=下+左），"-"=已松键。"""
+        pos = f"({x:.0f},{y:.0f})" if x is not None else ""
+        self.trace.append(f"t={self.total_t:6.2f} {tag:<14} {pos:<14} "
+                          f"[{keys}] {self.note}".rstrip())
+
     # ---- 计划 -----------------------------------------------------------
     def set_plan(self, steps):
         self.plan = list(steps or [])
@@ -173,6 +185,7 @@ class Pilot:
         self.t = 0.0
         self.jumped = False
         self.last_jump_t = -99.0
+        self.note = ""
         self.hist.clear()
         self._ys = deque(maxlen=4)       # y 稳定窗口，必须每步清空
         self._y0 = None                  # 本步起始 y（判「离地又落地」）
@@ -250,6 +263,7 @@ class Pilot:
 
         if player_world is None:
             self._apply(set())
+            self._trace_add("lost", keys="-")
             self.status = {"state": "lost", "i": self.i, "n": len(self.plan)}
             return self.status
         x, y = float(player_world[0]), float(player_world[1])
@@ -266,10 +280,15 @@ class Pilot:
 
         # 超时 / 卡住 → 交给外层重新规划
         if self.t > TIMEOUT.get(act, 4.0) or self._stuck(self.total_t, x, y):
+            lim = TIMEOUT.get(act, 4.0)
+            why = (f"超时>{lim:.0f}s" if self.t > lim
+                   else f"停滞{STUCK_WINDOW:.1f}s位移<{STUCK_MOVE:.0f}px")
+            held = sorted(self._held)
             self._apply(set())
+            self._trace_add(f"STUCK:{why}", x, y, "-")
             self.status = {"state": "stuck", "i": self.i, "n": len(self.plan),
                            "action": act, "pos": [x, y],
-                           "t": round(self.t, 2)}
+                           "t": round(self.t, 2), "why": why, "keys": held}
             return self.status
 
         done, want = self._control(st, act, x, y, dt)
@@ -278,6 +297,7 @@ class Pilot:
         self.released = False
 
         if done:
+            self._trace_add(f"done:{act}", x, y, "")
             # 巡航段内换步不松键（方向键由 _control 保持按住）；非巡航仍按
             # 老规矩每步完成先松键停下。段末 plan_done 由 _advance 统一松键。
             if not self.cruise:
@@ -292,6 +312,8 @@ class Pilot:
                        "action": act, "pos": [round(x, 1), round(y, 1)],
                        "t": round(self.t, 2), "keys": sorted(want),
                        "speed": round(self.speed, 1)}
+        self._trace_add("run:" + act, x, y,
+                        "".join(KEY_ABBR.get(k, k) for k in sorted(want)))
         return self.status
 
     # ---- 在线速度辨识 -----------------------------------------------------
@@ -332,6 +354,7 @@ class Pilot:
                              + self.speed * self.brake_lag)
             done = (abs(delta) <= self.arrive_x
                     or (planned and delta * planned < 0 and abs(delta) < 45))
+            self.note = f"d={delta:.0f} ax={self.arrive_x:.0f}"
             if not done:
                 want = {RIGHT if delta > 0 else LEFT}
             elif (self.cruise and self.i + 1 < len(self.plan)
@@ -366,6 +389,7 @@ class Pilot:
             # 重新 A*（滚动时域），这样跳偏了也能继续往上，不会死等一个到不了的点。
             jumped_up = self.rise > 18.0
             landed = self.t > 0.35 and jumped_up and self._y_stable(y, dt)
+            self.note = f"rise={self.rise:.0f} land={int(landed)}"
             # 已经落到目标平台附近，或起跳后落地 → 都算这一步完成
             done = landed or (abs(x - tx) <= self.jump_lead + 18
                               and abs(y - ty) <= LAND_Y and jumped_up)
@@ -426,6 +450,10 @@ class Pilot:
                 rised = self._rope_y0 - self._rope_best_y
                 if rised >= CLIMB_SETTLE_RISE and self._y_stable(y, dt):
                     done = True
+            rise_n = ((self._rope_y0 - self._rope_best_y)
+                      if self._rope_y0 is not None else 0.0)
+            self.note = (f"al={int(self._rope_aligned)} rise={rise_n:.0f} "
+                         f"rx={rx:.0f}")
             return done, want
 
         if act == "drop":
@@ -451,6 +479,8 @@ class Pilot:
                 self._y0 = y
             self.fall = max(self.fall, y - self._y0)
             stable = self._y_stable(y, dt)
+            self.note = (f"fall={self.fall:.0f} stable={int(stable)} "
+                         f"dx={x - tx:.0f}")
             done = ((self.t > 0.35 and self.fall > 18.0 and stable)
                     or (abs(y - ty) <= LAND_Y and stable
                         and abs(x - tx) <= self.jump_lead + 40))

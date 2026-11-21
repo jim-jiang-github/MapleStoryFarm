@@ -775,6 +775,20 @@ class NavDebugger:
                         self._log(f"步骤结束：{state} "
                                   f"pos=({feet[0]:.0f},{feet[1]:.0f}) → "
                                   f"下一步 #{self.step_i + 1}/{len(self.steps)}")
+                        if state == "stuck":
+                            # 卡住是「为什么停住」的头号嫌疑：光记一句 stuck
+                            # 没法定位。把 Pilot 每帧记的执行轨迹最后几行
+                            # （时间/位置/按住的键/动作进度）与卡住原因一起
+                            # 写进日志，页面「执行轨迹」面板也有完整窗口。
+                            why = res.get("why") or "?"
+                            act_s = res.get("action") or "?"
+                            self.err = (f"#{self.step_i + 1} {act_s.upper()} "
+                                        f"卡住（{why}），已自动停机；"
+                                        f"看「执行轨迹」最后几帧定位原因")
+                            self._log(self.err)
+                            tr = list(getattr(self.pilot, "trace", []))[-8:]
+                            if tr:
+                                self._log("轨迹最后 8 帧：\n" + "\n".join(tr))
                         # 自动寻路模式：完成一步**不立刻续跑**（那一帧坐标往往
                         # 还在惯性/空中/定位滞后里）。但也不是一刀切：平地
                         # walk→walk 同向且没走偏时直接续下一步，否则 52 步
@@ -1269,6 +1283,7 @@ class NavDebugger:
                            "gap": self.cfg.get("step_gap", 0.45)},
                 "steps": self.steps,
                 "step_i": self.step_i,
+                "pilot_trace": list(getattr(self.pilot, "trace", []))[-40:],
                 "frame_no": self.frame_no,
                 "info": dict(self.info),
                 "log": list(self.log)[-40:],

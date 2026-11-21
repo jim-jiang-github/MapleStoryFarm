@@ -360,6 +360,18 @@
         <h2>运行日志 <span id="lastres"></span></h2>
         <div class="log" id="log" style="margin-top:8px"></div>
       </div>
+
+      <div class="card">
+        <h2>执行轨迹 <span id="tracehd" style="font-size:11px;color:#8fa3b8"></span></h2>
+        <div class="log" id="trace" style="margin-top:8px;max-height:180px"></div>
+        <div class="note" style="font-size:11px;margin-top:5px">
+          执行器每帧记一行：时间 · 动作 · 人物位置 · [按住的键 L左 R右 U上 D下 J跳]
+          · 动作进度（walk: d=离目标x ax=到达判定；
+          jump: rise=离地高度 land=落地判定；
+          climb: al=已对齐绳 rise=净上升；drop: fall=已下落 stable=y站稳）。
+          卡住停机时看最后几行就能定位原因。
+        </div>
+      </div>
     </div>
   </div>
 </div>
@@ -415,7 +427,8 @@ function render(d) {
   let emsg = d.err || d.sender_err || '';
   // 只读出口下「点了没动」最常见的误解：键根本没发出去，Pilot 等不到位移
   // 判 stuck 是必然结果，不是规划器坏了。把这句话直接摆在错误区。
-  if (!emsg && ro && (info.last_res || {}).state === 'stuck') {
+  const lastStuck = (info.last_res || {}).state === 'stuck';
+  if (!emsg && ro && lastStuck) {
     emsg = '当前是「只读」出口：刚才那一步没发真键，角色当然不会动、才会判 stuck。'
          + '把「按键出口」切到「软件注入 SendInput」再点下一步。';
   }
@@ -423,6 +436,14 @@ function render(d) {
 
   const res = info.last_res;
   $('lastres').textContent = res ? (res.state + (res.pos ? ' @' + res.pos.map(Math.round).join(',') : '')) : '';
+  // 执行轨迹面板：Pilot 逐帧轨迹（后端只回最近 40 行）
+  const tr = d.pilot_trace || [];
+  $('trace').textContent = tr.slice(-18).join('\n');
+  $('trace').scrollTop = $('trace').scrollHeight;
+  $('tracehd').textContent = res
+    ? (res.state + (res.why ? ' · ' + res.why : '')
+       + (res.keys && res.keys.length ? ' · keys: ' + res.keys.join('+') : ''))
+    : '';
 
   const box = $('steps');
   box.innerHTML = d.steps.map((s, i) => {
