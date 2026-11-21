@@ -134,7 +134,8 @@ def run_once(args):
                      rope_jump_dx=args.rope_jump_dx,
                      drop_dx=args.drop_dx,
                      drop_through=args.drop_through,
-                     jump_safety=args.jump_safety)
+                     jump_safety=args.jump_safety,
+                     jump_shape=args.jump_shape)
     goal = tuple(args.goal) if args.goal else graph.top_goal()
 
     pw = st.get("player_world")            # 人物中心（小地图黄点/名牌）
@@ -207,7 +208,8 @@ def run_dry(args):
                      rope_jump_dx=args.rope_jump_dx,
                      drop_dx=args.drop_dx,
                      drop_through=args.drop_through,
-                     jump_safety=args.jump_safety)
+                     jump_safety=args.jump_safety,
+                     jump_shape=args.jump_shape)
     goal = tuple(args.goal) if args.goal else graph.top_goal()
     world = SimWorld(md, start=tuple(args.start), noise=args.noise,
                      anchor_dy=args.anchor_dy)
@@ -378,6 +380,7 @@ def _write_report(rec, res, args, graph, admin, desc):
         "jump_dx": getattr(args, "jump_dx", None),
         "jump_min_up": getattr(args, "jump_min_up", None),
         "jump_safety": getattr(args, "jump_safety", None),
+        "jump_shape": getattr(args, "jump_shape", False),
         "land_inset": getattr(args, "land_inset", None),
         "step_len": getattr(args, "step_len", None),
         "walk_lead": getattr(args, "walk_lead", None),
@@ -439,7 +442,8 @@ def run_live(args):
                      rope_jump_dx=args.rope_jump_dx,
                      drop_dx=args.drop_dx,
                      drop_through=args.drop_through,
-                     jump_safety=args.jump_safety)
+                     jump_safety=args.jump_safety,
+                     jump_shape=args.jump_shape)
     goal = tuple(args.goal) if args.goal else graph.top_goal()
     print(f"[地图] {graph.stats} | 目标 {tuple(round(v,1) for v in goal)}", flush=True)
 
@@ -560,6 +564,10 @@ def main(argv=None):
     ap.add_argument("--drop-through", action="store_true",
                     help="下穿软平台：站平台中间按住 下+跳 直接落到正下方，"
                          "不必走到平台端点（默认关）")
+    ap.add_argument("--jump-shape", action="store_true",
+                    help="跳跃姿态约束：向上跳只连「垂直 或 ≈45° 斜跳」两种"
+                         "真实姿态的边，76° 陡斜跳不再进路线（默认关 = 旧行为；"
+                         "真机建议开）")
     ap.add_argument("--cruise", action="store_true",
                     help="连续巡航：连续同向 walk 段内换步不松方向键（默认关）。"
                          "真机走长平路更连贯，离线闭环默认关保证零回归")

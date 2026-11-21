@@ -964,6 +964,44 @@ _done_d, _want_d = rec_d._control(_drift, "drop", 1000.0, 1200.0, DT)
 check("斜落执行：want = 朝目标方向 + 下（空中按住漂移）",
       not _done_d and "right" in _want_d and "down" in _want_d, _want_d)
 
+# ---------------------------------------------------------------- [N18] 跳跃姿态约束
+print("[N18] jump_shape：跳只有两种 —— 垂直 / ≈45° 斜跳（陡斜跳不进路线）")
+from nav.navgraph import jump_shape, JUMP_DIAG_LO, JUMP_DIAG_HI  # noqa: E402
+check("jump_shape 分类：vert/diag/hop/flat/陡斜跳 None",
+      jump_shape(0, -50) == "vert" and jump_shape(45, -45) == "diag"
+      and jump_shape(13, -35) == "hop" and jump_shape(0, 10) == "flat"
+      and jump_shape(-24, -99) is None and jump_shape(24, -60) is None)
+check("shape=True：包络内的陡斜跳被拒、45°/hop 放行、默认旧行为",
+      jump_feasible(24, -50, up=76, dxmax=105, min_up=0)
+      and not jump_feasible(24, -50, up=76, dxmax=105, min_up=0, shape=True)
+      and jump_feasible(45, -45, up=76, dxmax=105, min_up=0, shape=True)
+      and jump_feasible(24, -35, up=76, dxmax=105, min_up=0, shape=True))
+_gshp = NavGraph(md, jump_up=76, jump_up_dx=50, jump_shape=True)
+def _count_bad_shape(g):
+    bad = 0
+    for i, e in enumerate(g.edges):
+        x1, y1, _ = g.nodes[i]
+        for j, (_c, act) in e.items():
+            if act != "jump":
+                continue
+            dx, dy = g.nodes[j][0] - x1, g.nodes[j][1] - y1
+            if dy < 0 and abs(dx) > 12 and -dy > 40 \
+                    and not (JUMP_DIAG_LO <= -dy / abs(dx) <= JUMP_DIAG_HI):
+                bad += 1
+    return bad
+check("jump_shape=True 建图后：图内无带外陡斜 jump 边、仍可达、"
+      "路径里每个 jump 步 shape 合法",
+      _count_bad_shape(_gshp) == 0
+      and _gshp.stats["jump_shape"] is True)
+_ids18, _acts18, _c18 = _gshp.path((1359.0, 1726.0), _gshp.top_goal())
+check("姿态约束下地图仍可达（垂直跳豁免 + hop 不受管）",
+      _ids18 is not None and len(_ids18) > 20, len(_ids18) if _ids18 else 0)
+_st18 = _gshp.steps(_ids18, _acts18) if _ids18 else []
+check("路径 jump 步全部 shape 合法且 feasible",
+      all(jump_shape(s["dx"], s["dy"]) is not None and s["feasible"]
+          for s in _st18 if s["action"] == "jump"),
+      len([s for s in _st18 if s["action"] == "jump"]))
+
 # ---------------------------------------------------------------- 汇总
 print(f"\n{'=' * 52}\n自动寻路自测：{ok} ok / {fail} fail"
       + ("" if fail == 0 else f"  ← 有 {fail} 项没过！"))

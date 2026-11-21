@@ -67,7 +67,32 @@ CLIMB_COST = 1.9       # 爬绳每像素（比走路慢）
 ROPE_JUMP_COST = 30.0  # 斜跳上绳边固定惩罚：近处 A* 仍走到绳底再爬，远处才顺势跳抓
 CELL = 200.0           # 空间网格，避免 O(n²) 找跳/落邻居
 VERTICAL_JUMP_DX = 12.0  # |dx| ≤ 此值的 jump 是「垂直跳」（原地上跳不按方向键）
+# 游戏里的跳只有两种姿态（真机 2026-11-21 用户结论）：垂直跳、≈45° 斜跳。
+# 像 dx=-24/dy=-99 这种「又陡又偏」的斜跳（76°）物理上做不出来 —— 按住方向
+# 键的水平速度是固定的，跳得越高必然飞得越远。斜率带 = rise/|dx| 允许区间，
+# 约束开启时规划器不再连带外的 jump 边（执行/画面闸门同一份判据）。
+JUMP_DIAG_LO = 0.50      # 斜率下限（≈27°）：再平就说不上一次「斜跳爬升」了
+JUMP_DIAG_HI = 1.80      # 斜率上限（≈61°）：再陡就该用垂直跳而不是斜跳
+JUMP_FLAT_RISE = 40.0    # rise ≤ 此值的向上跳算「矮台阶/跨缝小跳」（hop），
+                         # 不按 45° 带约束 —— 跨缝平跳的反向就是浅上升，
+                         # 按 45° 管会把正常的助跑跨缝边误杀
 
+
+def jump_shape(dx, dy):
+    """向上跳（dy<0）的合法姿态分类；None = 不合法（开启约束时不许连）。
+
+    'vert' 垂直跳（|dx|≤12）/ 'diag' ≈45° 斜跳（rise>40 且斜率带内）/
+    'hop' 矮台阶小跳（rise≤40，仍受椭圆与 min_up 管辖）/ 'flat' 平跳下跳。
+    """
+    if dy >= 0:
+        return "flat"
+    if abs(dx) <= VERTICAL_JUMP_DX:
+        return "vert"
+    rise = -dy
+    if rise <= JUMP_FLAT_RISE:
+        return "hop"
+    s = rise / abs(dx)
+    return "diag" if JUMP_DIAG_LO <= s <= JUMP_DIAG_HI else None
 
 def jump_up_for(dx, up=JUMP_UP, up_dx=None):
     """这一跳允许的峰值高度：垂直跳用 up，斜跳用 up_dx（必然低于垂直跳）。
@@ -81,7 +106,8 @@ def jump_up_for(dx, up=JUMP_UP, up_dx=None):
     return up if up_dx is None else min(float(up_dx), up)
 
 
-def jump_dx_limit(dy, up=JUMP_UP, dxmax=JUMP_DX, min_up=JUMP_MIN_UP, dx=None):
+def jump_dx_limit(dy, up=JUMP_UP, dxmax=JUMP_DX, min_up=JUMP_MIN_UP, dx=None,
+                  shape=False):
     """给定垂直位移 dy，这一跳允许的最大 |dx|；不可行时返回 -1。
 
     判断框、步骤列表的「余量」、规划器连边全部走同一份判据，绝不出现
@@ -94,6 +120,12 @@ def jump_dx_limit(dy, up=JUMP_UP, dxmax=JUMP_DX, min_up=JUMP_MIN_UP, dx=None):
     游戏平台从下方可以直接跳穿落上去，矮台阶「原地跳上去」是玩家最自然
     的走法（真机 2026-11-21 用户实测：明明能直接跳上去却绕一大圈）；
     min_up 死区只该拦斜跳。dx=None = 旧行为（离线自测零回归）。
+
+    shape：开启「垂直 或 ≈45° 斜跳」姿态约束（jump_shape()）。爬升跳
+    （rise>40 且非垂直）的 |dx| 上限再被斜率带截一刀（rise/DIAG_LO）；
+    连最陡允许斜率（rise/DIAG_HI）都超上限 → 这个高度斜跳根本够不着，
+    返回 -1。矮台阶小跳（rise≤40）不受带约束。只在传了 dx（有具体跳向）
+    时生效；dx=None 的纯展示调用保持椭圆上限。
     """
     if dx is not None and abs(dx) <= VERTICAL_JUMP_DX:
         min_up = 0.0
@@ -101,18 +133,30 @@ def jump_dx_limit(dy, up=JUMP_UP, dxmax=JUMP_DX, min_up=JUMP_MIN_UP, dx=None):
         rise = -dy
         if rise > up or (min_up > 0 and rise < min_up):
             return -1.0
-        return dxmax * math.sqrt(max(0.0, 1.0 - (rise / up) ** 2)) + JUMP_SLACK
+        lim = dxmax * math.sqrt(max(0.0, 1.0 - (rise / up) ** 2)) + JUMP_SLACK
+        if (shape and dx is not None and abs(dx) > VERTICAL_JUMP_DX
+                and rise > JUMP_FLAT_RISE):
+            lim = min(lim, rise / JUMP_DIAG_LO)
+            if lim < rise / JUMP_DIAG_HI:
+                return -1.0                 # 这个高度斜跳也够不着，只能垂直跳
+        return lim
     return dxmax + min(dy, 200.0) * JUMP_FALL_GAIN + JUMP_SLACK  # 平跳 / 往下跳
 
 
-def jump_feasible(dx, dy, up=JUMP_UP, dxmax=JUMP_DX, min_up=JUMP_MIN_UP):
+def jump_feasible(dx, dy, up=JUMP_UP, dxmax=JUMP_DX, min_up=JUMP_MIN_UP,
+                  shape=False):
     """一次跳跃能否从 (0,0) 到 (dx,dy)。y 向下为正，dy<0 = 目标更高。
 
     这是「哪些距离跳得上去」的唯一判据：规划器只连可行边，执行器也用它复核。
     往上跳用椭圆包络（越高越跳不远）+ 最小起跳高度（只拦斜跳，垂直跳
     可直接跳穿矮平台落上去）；往下/平跳滞空更久能跳更远。
+
+    shape：开启后向上跳还必须姿态合法（jump_shape）——垂直 或 ≈45° 斜跳；
+    dx=-24/dy=-99 这种陡斜跳直接判不可行。
     """
-    lim = jump_dx_limit(dy, up, dxmax, min_up, dx=dx)
+    if shape and jump_shape(dx, dy) is None:
+        return False
+    lim = jump_dx_limit(dy, up, dxmax, min_up, dx=dx, shape=shape)
     return lim >= 0.0 and abs(dx) <= lim
 
 
@@ -121,7 +165,7 @@ class NavGraph:
                  jump_min_up=None, land_inset=None, step_len=None,
                  climb_cost=None, jump_up_dx=None, rope_anchor=False,
                  rope_jump_dx=None, drop_dx=None, drop_through=False,
-                 jump_safety=None):
+                 jump_safety=None, jump_shape=False):
         self.md = md
         # A* 内部网格密度（地面采样间距）。只决定图的疏密与可达性：调太大
         # 节点变稀、链路会断。真机走路步长由执行层「连续巡航 + 在线测速」
@@ -161,6 +205,12 @@ class NavGraph:
         # 必失败；以前只在执行层「执行前闸门」补救（反复重规划），这里从
         # 源头不连这种边。0 = 旧行为（离线零回归），页面默认 12px。
         self.jump_safety = max(0.0, float(jump_safety or 0.0))
+        # 跳跃姿态约束（2026-11-21 用户结论）：跳只有两种 —— 垂直跳、≈45°
+        # 斜跳。开启后爬升 jump 边（rise>40 且非垂直）必须落在斜率带
+        # [JUMP_DIAG_LO, JUMP_DIAG_HI] 内（矮台阶小跳 hop 不受带管）；
+        # dx=-24/dy=-99 这种 76° 陡斜跳不再连边，执行/画面闸门同一份判据。
+        # 默认关（离线零回归），单步页默认开。
+        self.jump_shape = bool(jump_shape)
         # 一次跳跃能水平跨多远。原来写死 165，与 jump_up 完全解耦：用户把
         # jump_up 收紧到 42 时，dy≈0 的平跳仍允许 165px -> 连出真机跳不到的边
         # （真机轨迹里从未成功跨过 >105px）。现在独立可校准。
@@ -217,14 +267,20 @@ class NavGraph:
         return self.inset[j] >= need
 
     def _jump_link_ok(self, dx, dy, up, mu):
-        """连 jump 边用的判据 = 基础可行性 + 规划层安全余量。
+        """连 jump 边用的判据 = 基础可行性 + 跳跃姿态 + 规划层安全余量。
 
         与画面 OUT OF REACH / 执行前闸门同一份 jump_dx_limit，只是把上限
         再收窄 jump_safety：贴着能力上限的边（余量 1~3px）真机站偏两像素
         就失败，不该让 A* 把它当成一条正常可行边选进最短路。
+        姿态约束（jump_shape）在 jump_feasible 里判：dx=-24/dy=-99 这种
+        陡斜跳（包络内但做不出来）从这里就连不进图。
         """
-        lim = jump_dx_limit(dy, up, self.jump_dx, mu, dx=dx)
-        return lim >= 0.0 and abs(dx) <= lim - self.jump_safety
+        if not jump_feasible(dx, dy, up=up, dxmax=self.jump_dx, min_up=mu,
+                             shape=self.jump_shape):
+            return False
+        lim = jump_dx_limit(dy, up, self.jump_dx, mu, dx=dx,
+                            shape=self.jump_shape)
+        return abs(dx) <= lim - self.jump_safety
 
     def _link(self, i, j, cost, action, both=False):
         if i == j:
@@ -496,6 +552,7 @@ class NavGraph:
             "jump_up": self.jump_up,
             "jump_up_dx": self.jump_up_dx,
             "jump_safety": self.jump_safety,
+            "jump_shape": self.jump_shape,
             "rope_jump_dx": self.rope_jump_dx,
             "drop_dx": self.drop_dx,
             "drop_through": self.drop_through,
@@ -631,11 +688,13 @@ class NavGraph:
                 up = jump_up_for(dx, self.jump_up, self.jump_up_dx)
                 st["feasible"] = jump_feasible(dx, dy, up=up,
                                                dxmax=self.jump_dx,
-                                               min_up=self.jump_min_up)
+                                               min_up=self.jump_min_up,
+                                               shape=self.jump_shape)
                 st["dx_max"] = round(jump_dx_limit(dy, up,
                                                    self.jump_dx,
                                                    self.jump_min_up,
-                                                   dx=dx), 1)
+                                                   dx=dx,
+                                                   shape=self.jump_shape), 1)
             if act == "drop":
                 # 从非端点节点落下 = 下穿软平台（按住下+点跳），执行器据此
                 # 选「原地按住下再点跳」而不是「走出去」
@@ -668,6 +727,7 @@ class NavGraph:
             if not jump_feasible(b[0] - a[0], b[1] - a[1],
                                  up=jump_up_for(b[0] - a[0], self.jump_up,
                                                 self.jump_up_dx),
-                                 dxmax=self.jump_dx, min_up=self.jump_min_up):
+                                 dxmax=self.jump_dx, min_up=self.jump_min_up,
+                                 shape=self.jump_shape):
                 return False
         return True

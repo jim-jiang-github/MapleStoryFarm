@@ -46,8 +46,8 @@ import paths as apppaths                                          # noqa: E402
 
 from nav import (NavPipeline, NavGraph, Overlay, Pilot, wincap,    # noqa: E402
                  NAME_DX, NAME_DY)
-from nav.navgraph import (jump_dx_limit, jump_up_for, JUMP_MIN_UP,    # noqa: E402
-                          LAND_INSET, SAMPLE, CLIMB_COST)
+from nav.navgraph import (jump_dx_limit, jump_up_for, jump_shape,    # noqa: E402
+                          JUMP_MIN_UP, LAND_INSET, SAMPLE, CLIMB_COST)
 from nav.pilot import VERTICAL_JUMP_DX, JUMP_ARRIVE_X               # noqa: E402
 from nav.stabilizer import ViewStabilizer, StableLocator           # noqa: E402
 
@@ -92,7 +92,7 @@ CFG_FLOATS = ("anchor_dy", "jump_up", "jump_up_dx", "jump_dx", "jump_min_up",
               "climb_cost", "step_gap", "name_dx", "name_dy",
               "rope_jump_dx", "speed_brake", "drop_dx", "jump_safety")
 CFG_BOOLS = ("stab_on", "name_on", "show_frame", "show_annot",
-             "rope_anchor", "cruise", "drop_through")
+             "rope_anchor", "cruise", "drop_through", "jump_shape")
 CFG_STRS = ("input", "port")
 
 
@@ -230,7 +230,7 @@ class NavDebugger:
                     "climb_cost": CLIMB_COST, "step_gap": 0.45,
                     "rope_jump_dx": 100.0, "speed_brake": 0.10,
                     "cruise": True, "drop_dx": 90.0, "drop_through": True,
-                    "jump_safety": 12.0,
+                    "jump_safety": 12.0, "jump_shape": True,
                     "name_dx": NAME_DX, "name_dy": NAME_DY, "name_on": True,
                     "input": "none", "port": "", "stab_on": True,
                     "show_frame": True, "show_annot": True,
@@ -316,7 +316,8 @@ class NavDebugger:
                               rope_jump_dx=self.cfg["rope_jump_dx"],
                               drop_dx=(self.cfg["drop_dx"] or None),
                               drop_through=self.cfg["drop_through"],
-                              jump_safety=self.cfg["jump_safety"])
+                              jump_safety=self.cfg["jump_safety"],
+                              jump_shape=self.cfg["jump_shape"])
                 # 地形/路径/人物统一走「平滑后的相机」投影，单帧识别跳变不再
                 # 让整张标注跟着抖。稳定器只做显示/测量层滤波，不动 A*/Pilot。
                 self.stab = ViewStabilizer()
@@ -527,7 +528,11 @@ class NavDebugger:
                              self.cfg.get("jump_up_dx", self.cfg["jump_up"]))
         lim = jump_dx_limit(ddy, up_eff, self.cfg["jump_dx"],
                             float(self.cfg.get("jump_min_up", 0.0)), dx=ddx)
-        if lim < 0 or abs(ddx) > lim + margin:
+        # 姿态约束（垂直 或 45° 斜跳）：包络内但形状做不出来的跳（如
+        # dx=-24/dy=-99 的 76° 陡斜跳）同样判不可及，闸门直接重规划。
+        bad_shape = (bool(self.cfg.get("jump_shape", True))
+                     and jump_shape(ddx, ddy) is None)
+        if lim < 0 or bad_shape or abs(ddx) > lim + margin:
             return (ddx, ddy, lim)
         return None
 
@@ -553,11 +558,15 @@ class NavDebugger:
                              self.cfg.get("jump_up_dx", self.cfg["jump_up"]))
         lim = jump_dx_limit(ddy, up_eff, self.cfg["jump_dx"],
                             float(self.cfg.get("jump_min_up", 0.0)), dx=ddx)
+        shp = jump_shape(ddx, ddy)
         beyond = self._jump_reach(feet, st) is not None
         tight = (not beyond) and lim >= 0 and abs(ddx) > lim
         return {"dx": round(ddx, 1), "dy": round(ddy, 1),
                 "lim": round(lim, 1) if lim >= 0 else None,
                 "margin": round(lim - abs(ddx), 1) if lim >= 0 else None,
+                "shape": shp,
+                "bad_shape": (bool(self.cfg.get("jump_shape", True))
+                              and shp is None),
                 "beyond": bool(beyond), "tight": bool(tight)}
 
     def _route_breakdown(self, ids, acts):
@@ -626,6 +635,8 @@ class NavDebugger:
             ({"land_inset": 0.0}, "land_inset→0"),
             ({"jump_safety": 0.0},
              f"jump_safety {base['jump_safety']:.0f}→0（放开规划层安全余量）"),
+            ({"jump_shape": False},
+             "关闭「垂直或45°」姿态约束（允许任意斜率跳边）"),
         ]
         combos = [
             ({"jump_min_up": 0.0, "land_inset": 0.0}, "min_up→0 + land_inset→0"),
@@ -651,7 +662,9 @@ class NavDebugger:
                               drop_dx=self.graph.drop_dx,
                               drop_through=self.graph.drop_through,
                               jump_safety=kw.get("jump_safety",
-                                                 base["jump_safety"]))
+                                                 base["jump_safety"]),
+                              jump_shape=kw.get("jump_shape",
+                                                self.graph.jump_shape))
                 if g2.path(p, self.goal)[0] is not None:
                     fixes.append(desc)
                     if len(fixes) >= 3:
@@ -1373,14 +1386,17 @@ class NavDebugger:
                 up_eff = jump_up_for(ddx, self.cfg["jump_up"],
                                      self.cfg.get("jump_up_dx",
                                                   self.cfg["jump_up"]))
-                # 与规划器同一份判据（含垂直跳豁免 min_up），判据不一致
-                # 就会出现「规划器连了边、画面却标红跳不到」的错位。
+                # 与规划器同一份判据（含垂直跳豁免 min_up + 45° 姿态约束），
+                # 判据不一致就会出现「规划器连了边、画面却标红跳不到」的错位。
                 lim = jump_dx_limit(ddy, up_eff, self.cfg["jump_dx"],
                                     float(self.cfg.get("jump_min_up", 0.0)),
                                     dx=ddx)
-                out_reach = lim < 0 or abs(ddx) > lim + JUMP_REDO_MARGIN
+                bad_shape = (bool(self.cfg.get("jump_shape", True))
+                             and jump_shape(ddx, ddy) is None)
+                out_reach = (lim < 0 or bad_shape
+                             or abs(ddx) > lim + JUMP_REDO_MARGIN)
                 tight = not out_reach and abs(ddx) > lim
-                need = (ddx, ddy, lim)
+                need = (ddx, ddy, lim, bad_shape)
                 if out_reach:
                     col = (0, 0, 255)      # BGR 红
                 elif tight:
@@ -1405,6 +1421,8 @@ class NavDebugger:
                     # 余量 = 上限 - 需要的水平距离；负数就是差多少 px 才跳得到
                     mtxt = (f"  M={need[2] - abs(need[0]):+.0f}"
                             if need[2] >= 0 else "  IMPOSSIBLE")
+                    if need[3]:
+                        mtxt += "  SHAPE!"       # 陡斜跳：包络内但姿态做不出来
                     cv2.putText(out,
                                 f"NEED dx={need[0]:.0f} dy={need[1]:.0f} "
                                 f"LIM={need[2]:.0f}{mtxt}",
@@ -1443,6 +1461,7 @@ class NavDebugger:
                f"  DD:{self.cfg.get('drop_dx', 0):.0f}"
                f"{'T' if self.cfg.get('drop_through') else '-'}"
                f"  SF:{self.cfg.get('jump_safety', 0):.0f}"
+               f"  45:{'Y' if self.cfg.get('jump_shape', True) else 'N'}"
                f"  V:{getattr(self.pilot, 'speed', 0.0):.0f}"
                f"  NAME:{self.info.get('name_conf') or '-'}"
                f"  FRAME:{self.frame_no}")
@@ -1564,7 +1583,8 @@ async def config(request: Request):
         # step_len / climb_cost 改了要重建图；walk_lead/step_gap 是执行层，下一步即生效
         keys = ("jump_up", "jump_up_dx", "jump_dx", "jump_min_up",
                 "land_inset", "step_len", "climb_cost", "jump_safety",
-                "rope_jump_dx", "rope_anchor", "drop_dx", "drop_through")
+                "rope_jump_dx", "rope_anchor", "drop_dx", "drop_through",
+                "jump_shape")
         old = {k: dbg.cfg[k] for k in keys}
         floats = ("anchor_dy", "jump_up", "jump_up_dx", "jump_dx", "jump_min_up",
                   "land_inset", "step_len", "walk_lead", "jump_lead",
@@ -1604,7 +1624,8 @@ async def config(request: Request):
                                  rope_anchor=dbg.cfg["rope_anchor"],
                                  drop_dx=(dbg.cfg["drop_dx"] or None),
                                  drop_through=dbg.cfg["drop_through"],
-                                 jump_safety=dbg.cfg["jump_safety"])
+                                 jump_safety=dbg.cfg["jump_safety"],
+                                 jump_shape=dbg.cfg["jump_shape"])
             dbg._log(f"跳跃/落点/格长/绳价改为 up={dbg.cfg['jump_up']} "
                      f"up_dx={dbg.cfg['jump_up_dx']} "
                      f"dx={dbg.cfg['jump_dx']} min_up={dbg.cfg['jump_min_up']} "
@@ -1613,7 +1634,8 @@ async def config(request: Request):
                      f"climb={dbg.cfg['climb_cost']} "
                      f"rjump={dbg.cfg['rope_jump_dx']} "
                      f"drop_dx={dbg.cfg['drop_dx']} "
-                     f"thru={'开' if dbg.cfg['drop_through'] else '关'}，重建导航图")
+                     f"thru={'开' if dbg.cfg['drop_through'] else '关'} "
+                     f"45°={'开' if dbg.cfg['jump_shape'] else '关'}，重建导航图")
             dbg.replan()   # 立刻重规划：旧路径是按旧约束连的边，留着会骗人
         dbg._log(f"参数已应用：出口={dbg.cfg['input']} "
                  f"anchor={dbg.cfg['anchor_dy']} up={dbg.cfg['jump_up']} "

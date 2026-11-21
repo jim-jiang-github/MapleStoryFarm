@@ -1590,7 +1590,7 @@ check("rope_anchor 绳梯锚点：页面默认开 / 建图两处透传 / 重建 
       _d3.cfg["rope_anchor"] is True
       and _nd.count('rope_anchor=self.cfg["rope_anchor"]') == 1
       and 'rope_anchor=dbg.cfg["rope_anchor"]' in _nd
-      and '"rope_anchor", "drop_dx", "drop_through")'
+      and '"rope_anchor", "drop_dx", "drop_through",'
       in _nd.split("keys = ")[1].split("old = ")[0]
       and b'id="ropeanchor"' in _dh2
       and "绳梯锚点".encode("utf-8") in _dh2)
@@ -1619,7 +1619,8 @@ check("下落漂移/下穿全链路：默认 90/开 / 夹紧 / drop_dx_limit / �
       and "drop_dx=(self.cfg[\"drop_dx\"] or None)" in _nd
       and 'drop_through=self.cfg["drop_through"]' in _nd
       and 'drop_dx=(dbg.cfg["drop_dx"] or None)' in _nd
-      and '"drop_dx", "drop_through")' in _nd.split("keys = ")[1].split("old = ")[0]
+      and '"drop_dx", "drop_through",'
+      in _nd.split("keys = ")[1].split("old = ")[0]
       and b'id="dropdx"' in _dh2 and b'id="ropethru"' in _dh2
       and "下落漂移".encode("utf-8") in _dh2
       and "下穿软平台".encode("utf-8") in _dh2
@@ -2224,6 +2225,72 @@ check("jump_safety 全链路接线：建图/配置重建/不可达诊断/页面/
       and "_jump_link_ok" in _ng
       and navdebug._clamp_cfg(dict(_base, jump_safety=999))["jump_safety"] == 60.0
       and navdebug._clamp_cfg(dict(_base, jump_safety=-5))["jump_safety"] == 0.0)
+
+# ---- S13: 跳跃姿态约束（垂直 或 ≈45° 斜跳；2026-11-21 用户结论）----
+# 根因：路线出现 dx=-24/dy=-99 的 76° 陡斜跳 —— 椭圆包络判可行，但按住
+# 方向键的水平速度固定，「又陡又偏」的跳物理上做不出来。开启约束后爬升跳
+# （rise>40 且非垂直）必须落在斜率带 [0.50,1.80] 内；矮台阶小跳不受管。
+from nav.navgraph import jump_shape as _jshp, JUMP_DIAG_LO as _JDLO, \
+    JUMP_DIAG_HI as _JDHI                                  # noqa: E402
+check("jump_shape 姿态分类：垂直/45°/hop/平跳/陡斜跳不合法",
+      _jshp(0, -40) == "vert" and _jshp(12, -40) == "vert"
+      and _jshp(13, -40) == "hop" and _jshp(45, -45) == "diag"
+      and _jshp(60, -45) == "diag" and _jshp(0, 10) == "flat"
+      and _jshp(-24, -99) is None and _jshp(24, -60) is None
+      and _jshp(90, -30) == "hop" and _jshp(105, -56) == "diag")
+check("jump_feasible shape=True 拒绝包络内的陡斜跳、放行 45°/hop、"
+      "shape=False 旧行为",
+      jump_feasible(24, -50, 78, 105, 0)
+      and not jump_feasible(24, -50, 78, 105, 0, shape=True)
+      and jump_feasible(45, -45, 78, 105, 0, shape=True)
+      and jump_feasible(24, -35, 78, 105, 0, shape=True)
+      and not jump_feasible(-24, -99, 78, 105, 0, shape=True))
+check("jump_dx_limit shape=True：爬升跳上限被斜率带截断 / 陡到斜跳够不着判 -1",
+      _jdl(-50, 78, 105, 0, dx=24, shape=True) > 0       # 上限本身不算 -1
+      and _jdl(-45, 78, 105, 0, dx=45, shape=True)
+          <= 45.0 / _JDLO + 1e-6
+      and _jdl(-76, 78, 105, 0, dx=30, shape=True) == -1.0
+      and _jdl(-76, 78, 105, 0, dx=30) > 0
+      and _jdl(-35, 78, 105, 0, dx=24, shape=True) > 0)  # hop 不受带管
+_gshp = NavGraph(_md, jump_shape=True, **_gcfg)
+def _steep_edges(g):
+    bad = 0
+    for i, e in enumerate(g.edges):
+        x1, y1, _ = g.nodes[i]
+        for j, (_c, act) in e.items():
+            if act != "jump":
+                continue
+            x2, y2, _ = g.nodes[j]
+            dx, dy = x2 - x1, y2 - y1
+            if dy < 0 and abs(dx) > 12 and -dy > 40 \
+                    and not (_JDLO <= -dy / abs(dx) <= _JDHI):
+                bad += 1
+    return bad
+check("jump_shape=True 建图：无带外陡斜 jump 边、边数不增、steps 全部 feasible",
+      _steep_edges(_gshp) == 0
+      and _gshp.stats["edges"] <= _gs0.stats["edges"]
+      and _gshp.stats["jump_shape"] is True
+      and all(s.get("feasible", True)
+              for s in _gshp.steps(*_gshp.path((1305.0, 1875.0),
+                                               _gshp.top_goal())[:2])
+              if s["action"] == "jump"))
+check("jump_shape 全链路接线：cfg 默认开 / 建图两处透传 / 重建 keys / 诊断放宽 / "
+      "状态条 / 页面勾选 / CLI / go_top.bat",
+      _d3.cfg["jump_shape"] is True
+      and 'jump_shape=self.cfg["jump_shape"]' in _nd
+      and 'jump_shape=dbg.cfg["jump_shape"]' in _nd
+      and '"jump_shape")' in _nd.split("keys = ")[1].split("old = ")[0]
+      and "jump_shape=kw.get" in _nd
+      and "45:{'Y' if self.cfg.get('jump_shape'" in _nd
+      and "jump_shape(ddx, ddy)" in _nd
+      and "SHAPE!" in _nd
+      and '{"jump_shape": False},' in _nd
+      and b'id="jumpshape"' in _dh2
+      and "跳跃姿态约束".encode("utf-8") in _dh2
+      and "jump_shape: $('jumpshape').checked" in _dh2.decode("utf-8")
+      and all(x in _na for x in ("--jump-shape", "jump_shape=args.jump_shape",
+                                 '"jump_shape": getattr'))
+      and "--jump-shape" in (ROOT / "go_top.bat").read_text(encoding="utf-8"))
 
 print(f"\n{'=' * 46}\n无头自测：{ok} ok / {fail} fail"
       + ("" if fail == 0 else f"  ← 有 {fail} 项没过！"))

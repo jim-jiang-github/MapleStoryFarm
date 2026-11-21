@@ -149,8 +149,15 @@
           像素级对齐（默认 100，覆盖绝大多数站位偏差；0 = 旧行为）；
           <b>下落漂移 drop_dx</b>：从平台边缘走出去下落时按住方向键会
           <b>水平漂移</b>，越高漂得越远（规划器按 sqrt(高度) 连斜落边，
-          不再只能垂直落）；<b>下穿软平台</b>：站平台中间按住
+          不再只能垂直落）；          <b>下穿软平台</b>：站平台中间按住
           <b>下+跳</b> 直接落到正下方，不必走到平台端点；
+          <b>跳跃姿态约束（默认开）</b>：游戏里的跳只有两种 ——
+          <b>垂直跳</b>（原地上跳）和 <b>≈45° 斜跳</b>（按住方向键跳）。
+          开启后规划器只连这两种姿态的跳边，像 dx=-24/dy=-99 那种
+          <b>76° 陡斜跳</b>（包络内但物理上做不出来）不会再出现在路线里；
+          画面 NEED 行出现 <b>SHAPE!</b> 就是当前站位对目标构成这种跳不动
+          的姿态，自动重规划会换个起跳点。若个别地形因此不可达，
+          在参数里关掉「跳跃姿态约束」再试；
           若检测到<b>路线来回翻转</b>
           （每步方向交替、位置没有净推进）或<b>微步活锁</b>
           （重规划反复生成同一步、人物没有净推进）都会<b>自动停机</b>防原地打转；
@@ -376,6 +383,11 @@
             关掉 = 每步停 + 校对的旧行为）
           </label>
           <label class="full" style="flex-direction:row;align-items:center;gap:8px">
+            <input type="checkbox" id="jumpshape" checked style="width:auto">
+            <b>跳跃姿态约束</b>（游戏里的跳只有两种：<b>垂直跳</b>、<b>≈45° 斜跳</b>；
+            规划器不再连 76° 陡斜跳那种做不出来的边；改了会重建导航图）
+          </label>
+          <label class="full" style="flex-direction:row;align-items:center;gap:8px">
             <input type="checkbox" id="showframe" checked style="width:auto">
             显示游戏画面（关掉 = 截图不画进画面，省一大块 JPEG 编码 CPU）
           </label>
@@ -464,9 +476,11 @@ function render(d) {
     const mg = rc.margin === null ? '—'
       : (rc.margin > 0 ? '+' : '') + rc.margin.toFixed(1) + 'px';
     rbox.textContent = '当前步 JUMP 从实际站位：需要 dx=' + rc.dx + ' dy=' + rc.dy
+      + (rc.shape ? ' · 姿态 ' + ({vert: '垂直', diag: '45°斜跳', hop: '矮台阶', flat: '平跳'}[rc.shape] || rc.shape) : '')
       + ' · 上限 ' + (rc.lim === null ? '不可跳' : rc.lim)
       + ' · 余量 ' + mg + ' —— '
-      + (rc.beyond ? '超出裕量：执行前闸门会自动从当前位置重规划找可行起跳点'
+      + (rc.bad_shape ? '陡斜跳（非垂直也非45°）：游戏里做不出来，闸门会自动重规划'
+       : rc.beyond ? '超出裕量：执行前闸门会自动从当前位置重规划找可行起跳点'
                    : rc.tight ? '贴线跳：仍会尝试，失败自动纠错；想稳一点调大 jump_dx / jump_up_dx'
                    : '可跳');
     rbox.style.color = rc.beyond ? '#ff6b6b' : (rc.tight ? '#f0b429' : '#35d07f');
@@ -576,6 +590,7 @@ function render(d) {
     $('nameon').checked = d.cfg.name_on !== false;
     $('ropeanchor').checked = d.cfg.rope_anchor !== false;
     $('ropethru').checked = d.cfg.drop_through !== false;
+    $('jumpshape').checked = d.cfg.jump_shape !== false;
     $('cruise').checked = d.cfg.cruise !== false;
     $('showframe').checked = d.cfg.show_frame !== false;
     showFrame = $('showframe').checked;
@@ -654,6 +669,7 @@ function cfgPayload() {
     name_on: $('nameon').checked,
     rope_anchor: $('ropeanchor').checked,
     drop_through: $('ropethru').checked,
+    jump_shape: $('jumpshape').checked,
     cruise: $('cruise').checked,
     show_frame: $('showframe').checked,
     show_annot: $('showannot').checked
@@ -695,6 +711,7 @@ $('stabon').onchange = () => applyCfg();
 $('nameon').onchange = () => applyCfg();
 $('ropeanchor').onchange = () => applyCfg();
 $('ropethru').onchange = () => applyCfg();
+$('jumpshape').onchange = () => applyCfg();
 $('cruise').onchange = () => applyCfg();
 $('showframe').onchange = () => {
   showFrame = $('showframe').checked;
