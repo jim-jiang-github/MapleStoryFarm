@@ -120,7 +120,8 @@ class NavGraph:
     def __init__(self, md, jump_up=None, jump_dx=None,
                  jump_min_up=None, land_inset=None, step_len=None,
                  climb_cost=None, jump_up_dx=None, rope_anchor=False,
-                 rope_jump_dx=None, drop_dx=None, drop_through=False):
+                 rope_jump_dx=None, drop_dx=None, drop_through=False,
+                 jump_safety=None):
         self.md = md
         # A* 内部网格密度（地面采样间距）。只决定图的疏密与可达性：调太大
         # 节点变稀、链路会断。真机走路步长由执行层「连续巡航 + 在线测速」
@@ -155,6 +156,11 @@ class NavGraph:
         # 不必走到平台端点走出去（真机用户确认游戏里普遍可行）。
         # 默认关（离线零回归）；单步页默认开。
         self.drop_through = bool(drop_through)
+        # 规划层安全余量：连 jump 边时要求 |dx| <= LIM - jump_safety。
+        # 真机峰值/落点都有几 px 抖动，贴着能力上限的边（余量 1~3px）几乎
+        # 必失败；以前只在执行层「执行前闸门」补救（反复重规划），这里从
+        # 源头不连这种边。0 = 旧行为（离线零回归），页面默认 12px。
+        self.jump_safety = max(0.0, float(jump_safety or 0.0))
         # 一次跳跃能水平跨多远。原来写死 165，与 jump_up 完全解耦：用户把
         # jump_up 收紧到 42 时，dy≈0 的平跳仍允许 165px -> 连出真机跳不到的边
         # （真机轨迹里从未成功跨过 >105px）。现在独立可校准。
@@ -209,6 +215,16 @@ class NavGraph:
             return True
         need = min(self.land_inset, self.seglen[j] * 0.5 - 1e-6)
         return self.inset[j] >= need
+
+    def _jump_link_ok(self, dx, dy, up, mu):
+        """连 jump 边用的判据 = 基础可行性 + 规划层安全余量。
+
+        与画面 OUT OF REACH / 执行前闸门同一份 jump_dx_limit，只是把上限
+        再收窄 jump_safety：贴着能力上限的边（余量 1~3px）真机站偏两像素
+        就失败，不该让 A* 把它当成一条正常可行边选进最短路。
+        """
+        lim = jump_dx_limit(dy, up, self.jump_dx, mu, dx=dx)
+        return lim >= 0.0 and abs(dx) <= lim - self.jump_safety
 
     def _link(self, i, j, cost, action, both=False):
         if i == j:
@@ -436,22 +452,16 @@ class NavGraph:
                 if not self._safe_landing(j):
                     continue
                 mu = self.jump_min_up
+                up = jump_up_for(dx, self.jump_up, self.jump_up_dx)
                 if dy < 0:                        # 往上跳：单向（低→高）
-                    if jump_feasible(dx, dy, up=jump_up_for(dx, self.jump_up,
-                                                            self.jump_up_dx),
-                                     dxmax=self.jump_dx, min_up=mu):
+                    if self._jump_link_ok(dx, dy, up, mu):
                         self._link(i, j, math.hypot(dx, dy) + JUMP_COST, "jump")
                 elif dy <= 40:                    # 齐平/微下跳：双向（跨小缝）
                     # 反向是「往上跳」，包络不对称（往下滞空更久、能跨更远），
                     # 必须两个方向都复核；否则降低 jump_up 校准时，A* 会选到
                     # 一条正向能跳、反向根本跳不回去的边（实测 dx=187,dy=32）。
-                    if (jump_feasible(dx, dy, up=jump_up_for(dx, self.jump_up,
-                                                             self.jump_up_dx),
-                                      dxmax=self.jump_dx, min_up=mu)
-                            and jump_feasible(-dx, -dy,
-                                              up=jump_up_for(dx, self.jump_up,
-                                                             self.jump_up_dx),
-                                              dxmax=self.jump_dx, min_up=mu)):
+                    if (self._jump_link_ok(dx, dy, up, mu)
+                            and self._jump_link_ok(-dx, -dy, up, mu)):
                         c = math.hypot(dx, dy) + JUMP_COST
                         # 双向边的「反向」落点是 i，必须单独复核内缩；
                         # 用 both=True 会绕过上面只对 j 做的检查。
@@ -481,6 +491,7 @@ class NavGraph:
             "climb_cost": self.climb_cost,
             "jump_up": self.jump_up,
             "jump_up_dx": self.jump_up_dx,
+            "jump_safety": self.jump_safety,
             "rope_jump_dx": self.rope_jump_dx,
             "drop_dx": self.drop_dx,
             "drop_through": self.drop_through,

@@ -133,7 +133,8 @@ def run_once(args):
                      step_len=args.step_len, rope_anchor=args.rope_anchor,
                      rope_jump_dx=args.rope_jump_dx,
                      drop_dx=args.drop_dx,
-                     drop_through=args.drop_through)
+                     drop_through=args.drop_through,
+                     jump_safety=args.jump_safety)
     goal = tuple(args.goal) if args.goal else graph.top_goal()
 
     pw = st.get("player_world")            # 人物中心（小地图黄点/名牌）
@@ -205,7 +206,8 @@ def run_dry(args):
                      step_len=args.step_len, rope_anchor=args.rope_anchor,
                      rope_jump_dx=args.rope_jump_dx,
                      drop_dx=args.drop_dx,
-                     drop_through=args.drop_through)
+                     drop_through=args.drop_through,
+                     jump_safety=args.jump_safety)
     goal = tuple(args.goal) if args.goal else graph.top_goal()
     world = SimWorld(md, start=tuple(args.start), noise=args.noise,
                      anchor_dy=args.anchor_dy)
@@ -375,6 +377,7 @@ def _write_report(rec, res, args, graph, admin, desc):
         "drop_through": getattr(args, "drop_through", False),
         "jump_dx": getattr(args, "jump_dx", None),
         "jump_min_up": getattr(args, "jump_min_up", None),
+        "jump_safety": getattr(args, "jump_safety", None),
         "land_inset": getattr(args, "land_inset", None),
         "step_len": getattr(args, "step_len", None),
         "walk_lead": getattr(args, "walk_lead", None),
@@ -435,7 +438,8 @@ def run_live(args):
                      step_len=args.step_len, rope_anchor=args.rope_anchor,
                      rope_jump_dx=args.rope_jump_dx,
                      drop_dx=args.drop_dx,
-                     drop_through=args.drop_through)
+                     drop_through=args.drop_through,
+                     jump_safety=args.jump_safety)
     goal = tuple(args.goal) if args.goal else graph.top_goal()
     print(f"[地图] {graph.stats} | 目标 {tuple(round(v,1) for v in goal)}", flush=True)
 
@@ -545,6 +549,10 @@ def main(argv=None):
                          "疏密与可达性，不是「真机走一格多长」的标定项 —— "
                          "执行层已改为连续巡航 + 在线测速，行走步长与它解耦；"
                          "一般不用调，调太大节点变稀会断链；改了会重建导航图")
+    ap.add_argument("--jump-safety", type=float, default=0.0,
+                    help="规划层跳跃安全余量 px（默认 0=旧行为）。连 jump 边时要求 "
+                         "|dx| <= LIM-该值，从源头不把余量 1~3px 的贴线跳选进最短路；"
+                         "真机建议 12。太大(>30)会砍掉楼梯跳边、逼 A* 绕远路")
     ap.add_argument("--drop-dx", type=float, default=None,
                     help="下落漂移（斜落）：下落 120px 高度时按住方向键能漂移"
                          "的水平距离，上限随高度 sqrt 增长；默认关 = 恒定 90px。"

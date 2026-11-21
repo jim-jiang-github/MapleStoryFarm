@@ -2175,6 +2175,56 @@ with _tempfile.TemporaryDirectory() as _cal_tmp:
     check("--apply 下界只往上抬：已填 105 不会被下界 88 覆盖",
           _json.loads(_cal_cfg.read_text("utf-8"))["jump_dx"] == 105.0)
 
+# ---- S12: 规划层跳跃安全余量（真机：楼梯明明一级一级却规划出贴线两格跳）----
+# 根因：A* 只按「距离 + 固定起跳代价」选最短路，贴着能力上限（余量 1~3px）
+# 的跳被当成正常可行边；执行层只能反复重规划补救。这里从连边源头收窄判据。
+from nav.navgraph import jump_up_for as _juf                       # noqa: E402
+_gcfg = dict(jump_up=69.0, jump_up_dx=69.0, jump_dx=100.0,
+             jump_min_up=30.0, land_inset=20.0, step_len=40.0,
+             climb_cost=1.9)
+_gs0 = NavGraph(_md, **_gcfg)
+_gs12 = NavGraph(_md, jump_safety=12.0, **_gcfg)
+check("jump_safety 默认 0 = 旧行为；开 12px 后贴线边被砍掉",
+      _gs0.jump_safety == 0.0 and _gs12.jump_safety == 12.0
+      and _gs12.stats["edges"] < _gs0.stats["edges"]
+      and _gs12.stats["jump_safety"] == 12.0)
+_ids12, _acts12, _c12 = _gs12.path((1305.0, 1875.0), _gs12.top_goal())
+_st12 = _gs12.steps(_ids12, _acts12) if _ids12 else []
+_js12 = [s for s in _st12 if s["action"] == "jump"]
+_margins = [
+    _jdl(s["dy"], _juf(s["dx"], 69.0, 69.0), 100.0, 30.0, dx=s["dx"])
+    - abs(s["dx"])
+    for s in _js12[:12]
+]
+check("安全余量后仍可达，且前 12 个 jump 步从规划起点算余量都 >= 12px",
+      bool(_st12) and len(_js12) >= 5
+      and all(m >= 12.0 - 1e-6 for m in _margins), _margins[:5])
+# 截图案例：旧图首步 Δ-69,-56 余量只有 1.4px，新图第一步必须先走近再跳
+_s0 = _gs0.steps(*_gs0.path((1305.0, 1875.0), _gs0.top_goal())[:2])
+_s1 = _st12[0] if _st12 else None
+check("真机案例：旧图首步是贴线两格跳，新图改成先走 30px 再跳（余量足）",
+      _s0 and _s0[0]["action"] == "jump"
+      and abs(_s0[0]["dx"] + 69) < 1 and abs(_s0[0]["dy"] + 56) < 1
+      and _s1 is not None and _s1["action"] == "walk"
+      and abs(_s1["dx"] + 30) < 1)
+_gs40 = NavGraph(_md, jump_safety=40.0, **_gcfg)
+_c40 = _gs40.path((1305.0, 1875.0), _gs40.top_goal())[2]
+check("余量设太大（40px）会砍掉楼梯跳边、逼 A* 绕远路（所以要夹上限）",
+      _c40 > _c12, (round(_c12), round(_c40)))
+check("jump_safety 全链路接线：建图/配置重建/不可达诊断/页面/CLI/夹紧",
+      'jump_safety=self.cfg["jump_safety"]' in _nd
+      and 'jump_safety=dbg.cfg["jump_safety"]' in _nd
+      and '"jump_safety",' in _nd.split("keys = ")[1].split("old = ")[0]
+      and "jump_safety=kw.get" in _nd
+      and "SF:{self.cfg.get('jump_safety'" in _nd
+      and b'id="jumpsafety"' in _dh2
+      and "jump_safety: num('jumpsafety'" in _dh2.decode("utf-8")
+      and "--jump-safety" in _na
+      and "jump_safety=args.jump_safety" in _na
+      and "_jump_link_ok" in _ng
+      and navdebug._clamp_cfg(dict(_base, jump_safety=999))["jump_safety"] == 60.0
+      and navdebug._clamp_cfg(dict(_base, jump_safety=-5))["jump_safety"] == 0.0)
+
 print(f"\n{'=' * 46}\n无头自测：{ok} ok / {fail} fail"
       + ("" if fail == 0 else f"  ← 有 {fail} 项没过！"))
 sys.exit(1 if fail else 0)

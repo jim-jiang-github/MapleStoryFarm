@@ -90,7 +90,7 @@ CFG_FILE = apppaths.DATA_DIR / "navdbg.json"
 CFG_FLOATS = ("anchor_dy", "jump_up", "jump_up_dx", "jump_dx", "jump_min_up",
               "land_inset", "step_len", "walk_lead", "jump_lead",
               "climb_cost", "step_gap", "name_dx", "name_dy",
-              "rope_jump_dx", "speed_brake", "drop_dx")
+              "rope_jump_dx", "speed_brake", "drop_dx", "jump_safety")
 CFG_BOOLS = ("stab_on", "name_on", "show_frame", "show_annot",
              "rope_anchor", "cruise", "drop_through")
 CFG_STRS = ("input", "port")
@@ -130,6 +130,11 @@ def _clamp_cfg(cfg):
     # 基本没空中修正了。默认 JUMP_ARRIVE_X。
     cfg["jump_lead"] = min(80.0, max(0.0, float(cfg.get("jump_lead",
                                                         JUMP_ARRIVE_X))))
+    # 规划层跳跃安全余量：连边时要求 |dx| <= LIM - 该值，从源头不把
+    # 「余量 1~3px 的贴线跳」选进最短路。0 = 旧行为；太大（>60）会
+    # 把楼梯跳边全砍掉、逼 A* 绕远路甚至不可达。默认 12。
+    cfg["jump_safety"] = min(60.0, max(0.0,
+                            float(cfg.get("jump_safety", 12.0))))
     # 爬绳每像素代价：调小（如 0.5）A* 就爱走绳梯直达，不会绕平路一大圈。
     cfg["climb_cost"] = min(4.0, max(0.1, float(cfg.get("climb_cost",
                                                         CLIMB_COST))))
@@ -224,6 +229,7 @@ class NavDebugger:
                     "climb_cost": CLIMB_COST, "step_gap": 0.45,
                     "rope_jump_dx": 60.0, "speed_brake": 0.10,
                     "cruise": True, "drop_dx": 90.0, "drop_through": True,
+                    "jump_safety": 12.0,
                     "name_dx": NAME_DX, "name_dy": NAME_DY, "name_on": True,
                     "input": "none", "port": "", "stab_on": True,
                     "show_frame": True, "show_annot": True,
@@ -308,7 +314,8 @@ class NavDebugger:
                               rope_anchor=self.cfg["rope_anchor"],
                               rope_jump_dx=self.cfg["rope_jump_dx"],
                               drop_dx=(self.cfg["drop_dx"] or None),
-                              drop_through=self.cfg["drop_through"])
+                              drop_through=self.cfg["drop_through"],
+                              jump_safety=self.cfg["jump_safety"])
                 # 地形/路径/人物统一走「平滑后的相机」投影，单帧识别跳变不再
                 # 让整张标注跟着抖。稳定器只做显示/测量层滤波，不动 A*/Pilot。
                 self.stab = ViewStabilizer()
@@ -587,7 +594,8 @@ class NavDebugger:
                 "jump_dx": self.graph.jump_dx,
                 "jump_min_up": self.graph.jump_min_up_raw,
                 "land_inset": self.graph.land_inset,
-                "step_len": self.graph.step_len}
+                "step_len": self.graph.step_len,
+                "jump_safety": self.graph.jump_safety}
         d = self.graph.reach(p)
         lines = [f"不可达：可达 {d['reachable']}/{d['total']} 节点"]
         if d["snap"] > base["step_len"]:
@@ -613,6 +621,8 @@ class NavDebugger:
             ({"jump_dx": dx + 60}, f"jump_dx {dx:.0f}→{dx + 60:.0f}"),
             ({"jump_min_up": 0.0}, "min_up→0"),
             ({"land_inset": 0.0}, "land_inset→0"),
+            ({"jump_safety": 0.0},
+             f"jump_safety {base['jump_safety']:.0f}→0（放开规划层安全余量）"),
         ]
         combos = [
             ({"jump_min_up": 0.0, "land_inset": 0.0}, "min_up→0 + land_inset→0"),
@@ -636,7 +646,9 @@ class NavDebugger:
                               rope_anchor=self.graph.rope_anchor,
                               rope_jump_dx=self.graph.rope_jump_dx,
                               drop_dx=self.graph.drop_dx,
-                              drop_through=self.graph.drop_through)
+                              drop_through=self.graph.drop_through,
+                              jump_safety=kw.get("jump_safety",
+                                                 base["jump_safety"]))
                 if g2.path(p, self.goal)[0] is not None:
                     fixes.append(desc)
                     if len(fixes) >= 3:
@@ -1427,6 +1439,7 @@ class NavDebugger:
                f"  RJ:{self.cfg.get('rope_jump_dx', 0):.0f}"
                f"  DD:{self.cfg.get('drop_dx', 0):.0f}"
                f"{'T' if self.cfg.get('drop_through') else '-'}"
+               f"  SF:{self.cfg.get('jump_safety', 0):.0f}"
                f"  V:{getattr(self.pilot, 'speed', 0.0):.0f}"
                f"  NAME:{self.info.get('name_conf') or '-'}"
                f"  FRAME:{self.frame_no}")
@@ -1547,13 +1560,13 @@ async def config(request: Request):
     with dbg.lock:
         # step_len / climb_cost 改了要重建图；walk_lead/step_gap 是执行层，下一步即生效
         keys = ("jump_up", "jump_up_dx", "jump_dx", "jump_min_up",
-                "land_inset", "step_len", "climb_cost", "rope_jump_dx",
-                "rope_anchor", "drop_dx", "drop_through")
+                "land_inset", "step_len", "climb_cost", "jump_safety",
+                "rope_jump_dx", "rope_anchor", "drop_dx", "drop_through")
         old = {k: dbg.cfg[k] for k in keys}
         floats = ("anchor_dy", "jump_up", "jump_up_dx", "jump_dx", "jump_min_up",
                   "land_inset", "step_len", "walk_lead", "jump_lead",
                   "climb_cost", "step_gap", "name_dx", "name_dy",
-                  "rope_jump_dx", "speed_brake", "drop_dx")
+                  "rope_jump_dx", "speed_brake", "drop_dx", "jump_safety")
         for k in floats + CFG_STRS + CFG_BOOLS:
             if k in d:
                 if k in floats:
@@ -1587,7 +1600,8 @@ async def config(request: Request):
                                  rope_jump_dx=dbg.cfg["rope_jump_dx"],
                                  rope_anchor=dbg.cfg["rope_anchor"],
                                  drop_dx=(dbg.cfg["drop_dx"] or None),
-                                 drop_through=dbg.cfg["drop_through"])
+                                 drop_through=dbg.cfg["drop_through"],
+                                 jump_safety=dbg.cfg["jump_safety"])
             dbg._log(f"跳跃/落点/格长/绳价改为 up={dbg.cfg['jump_up']} "
                      f"up_dx={dbg.cfg['jump_up_dx']} "
                      f"dx={dbg.cfg['jump_dx']} min_up={dbg.cfg['jump_min_up']} "

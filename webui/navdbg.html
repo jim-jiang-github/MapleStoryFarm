@@ -201,6 +201,10 @@
           刻度就是这条禁区，标 <b>DIAG</b> = 仅斜跳受限）；
           <b>垂直跳豁免</b>——平台可以从下方跳穿落上去，矮台阶
           <b>原地直接跳上去</b>照样连边，不会再「明明能直接跳上去却绕一大圈」。
+          <b>jump_safety = 规划安全余量</b>：连 jump 边时要求 |dx| ≤ LIM − 该值
+          （默认 12px），从源头不把「余量只剩 1~3px 的贴线跳」选进最短路——
+          以前只能靠执行前闸门反复重规划补救；设 0 退回旧行为，
+          设太大（&gt;30）会把楼梯跳边全砍掉逼 A* 绕远路甚至不可达。
           <b>land_inset = 落点内缩</b>：跳/落的落脚点必须离平台端点至少这么多像素，
           避免正好落在最边缘、没站稳就掉下去；当前步旁边会写 <b>LAND INSET xxpx OK/EDGE!</b>。
           <b>人物定位改用「煎饼1987」名字牌模板</b>：绿色框是名字牌，绿线端点是从它
@@ -298,6 +302,9 @@
           </label>
           <label>最小起跳高度 min_up
             <input id="minup" type="number" step="1" value="30">
+          </label>
+          <label>规划安全余量 jump_safety（px，0=旧行为）
+            <input id="jumpsafety" type="number" step="2" value="12">
           </label>
           <label>落点内缩 land_inset
             <input id="inset" type="number" step="1" value="20">
@@ -550,6 +557,7 @@ function render(d) {
     $('jumpupdx').value = d.cfg.jump_up_dx;
     $('jumpdx').value = d.cfg.jump_dx;
     $('minup').value = d.cfg.jump_min_up;
+    $('jumpsafety').value = d.cfg.jump_safety ?? 12;
     $('inset').value = d.cfg.land_inset;
     $('steplen').value = d.cfg.step_len;
     $('walklead').value = d.cfg.walk_lead;
@@ -627,6 +635,7 @@ function cfgPayload() {
     jump_up_dx: num('jumpupdx', 'jump_up_dx', 58),
     jump_dx: num('jumpdx', 'jump_dx', 105),
     jump_min_up: num('minup', 'jump_min_up', 30),
+    jump_safety: num('jumpsafety', 'jump_safety', 12),
     land_inset: num('inset', 'land_inset', 20),
     step_len: num('steplen', 'step_len', 40),
     walk_lead: num('walklead', 'walk_lead', 0),
@@ -695,7 +704,7 @@ $('showannot').onchange = () => {
   applyCfg();
   if (annotOn()) nextFrame();
 };
-['jumpup', 'jumpupdx', 'jumpdx', 'anchor', 'minup', 'inset', 'steplen', 'walklead',
+['jumpup', 'jumpupdx', 'jumpdx', 'anchor', 'minup', 'jumpsafety', 'inset', 'steplen', 'walklead',
  'jumplead', 'climbcost', 'ropejumpdx', 'dropdx', 'speedbrake', 'stepgap',
  'namedx', 'namedy']
   .forEach(id => { $(id).onchange = () => applyCfg(); });
