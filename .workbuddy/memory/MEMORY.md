@@ -57,8 +57,8 @@
   离线必须 0**（SimWorld 无惯性）。
 - 诚实边界：离线仿真只证明控制自洽，**不是像素级游戏物理**；真机参数必须真机
   试跑校准。绳底悬空排查：live state 看 keys/up + need_jump + rised。
-- 自测基线（2026-11-21 末）：headless **308 ok / 0 fail**（S13=jump_shape）、
-  nav_autopilot **183 ok / 0 fail**（N18）。
+- 自测基线（2026-11-21 末）：headless **309 ok**、nav_autopilot **184 ok**
+  （S13/N18 全绿，0 fail）。
 
 ## 其他
 
