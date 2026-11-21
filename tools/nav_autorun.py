@@ -129,7 +129,8 @@ def run_once(args):
     graph = NavGraph(md, jump_up=args.jump_up, jump_up_dx=args.jump_up_dx,
                      jump_dx=args.jump_dx,
                      jump_min_up=args.jump_min_up, land_inset=args.land_inset,
-                     step_len=args.step_len, rope_anchor=args.rope_anchor)
+                     step_len=args.step_len, rope_anchor=args.rope_anchor,
+                     rope_jump_dx=args.rope_jump_dx)
     goal = tuple(args.goal) if args.goal else graph.top_goal()
 
     pw = st.get("player_world")            # 人物中心（小地图黄点/名牌）
@@ -198,7 +199,8 @@ def run_dry(args):
     graph = NavGraph(md, jump_up=args.jump_up, jump_up_dx=args.jump_up_dx,
                      jump_dx=args.jump_dx,
                      jump_min_up=args.jump_min_up, land_inset=args.land_inset,
-                     step_len=args.step_len, rope_anchor=args.rope_anchor)
+                     step_len=args.step_len, rope_anchor=args.rope_anchor,
+                     rope_jump_dx=args.rope_jump_dx)
     goal = tuple(args.goal) if args.goal else graph.top_goal()
     world = SimWorld(md, start=tuple(args.start), noise=args.noise,
                      anchor_dy=args.anchor_dy)
@@ -361,6 +363,7 @@ def _write_report(rec, res, args, graph, admin, desc):
         "jump_up": getattr(args, "jump_up", None),
         "jump_up_dx": getattr(args, "jump_up_dx", None),
         "rope_anchor": getattr(args, "rope_anchor", False),
+        "rope_jump_dx": getattr(args, "rope_jump_dx", None),
         "jump_dx": getattr(args, "jump_dx", None),
         "jump_min_up": getattr(args, "jump_min_up", None),
         "land_inset": getattr(args, "land_inset", None),
@@ -418,7 +421,8 @@ def run_live(args):
     graph = NavGraph(nav.md, jump_up=args.jump_up, jump_up_dx=args.jump_up_dx,
                      jump_dx=args.jump_dx,
                      jump_min_up=args.jump_min_up, land_inset=args.land_inset,
-                     step_len=args.step_len, rope_anchor=args.rope_anchor)
+                     step_len=args.step_len, rope_anchor=args.rope_anchor,
+                     rope_jump_dx=args.rope_jump_dx)
     goal = tuple(args.goal) if args.goal else graph.top_goal()
     print(f"[地图] {graph.stats} | 目标 {tuple(round(v,1) for v in goal)}", flush=True)
 
@@ -498,6 +502,10 @@ def main(argv=None):
     ap.add_argument("--rope-anchor", action="store_true",
                     help="在绳梯底/顶端地面精确补节点：路径正好走到绳子处停下"
                          "再爬，不受一格标定长度影响（默认关）")
+    ap.add_argument("--rope-jump-dx", type=float, default=None,
+                    help="斜跳上绳距离（默认关）。离绳水平距离 ≤ 此值时路径直接"
+                         "从附近节点朝绳斜跳抓绳，不再走到绳子正下方对齐；"
+                         "真机建议 60~90，0/不传 = 旧行为")
     ap.add_argument("--jump-up-dx", type=float, default=None,
                     help="斜跳峰值上限（默认=jump_up 旧行为）。按住方向键的跳"
                          "峰值必然低于垂直跳，贴着垂直上限的斜坡台阶必须正着跳；"

@@ -81,7 +81,8 @@ HEADLESS = os.environ.get("MAPLE_HEADLESS") == "1"
 CFG_FILE = apppaths.DATA_DIR / "navdbg.json"
 CFG_FLOATS = ("anchor_dy", "jump_up", "jump_up_dx", "jump_dx", "jump_min_up",
               "land_inset", "step_len", "walk_lead", "jump_lead",
-              "climb_cost", "step_gap", "name_dx", "name_dy")
+              "climb_cost", "step_gap", "name_dx", "name_dy",
+              "rope_jump_dx")
 CFG_BOOLS = ("stab_on", "name_on", "show_frame", "show_annot", "rope_anchor")
 CFG_STRS = ("input", "port")
 
@@ -104,6 +105,11 @@ def _clamp_cfg(cfg):
     # 的台阶却提示不可达/绕路就调大。不许超过垂直上限。
     cfg["jump_up_dx"] = min(cfg["jump_up"],
                             max(10.0, float(cfg.get("jump_up_dx", 58.0))))
+    # 斜跳上绳距离：离绳水平距离 ≤ 此值直接朝绳斜跳抓绳，不再走到绳子
+    # 正下方对齐。0 = 旧行为（必须精确对齐）；太大（>跳距）会连出抓不到
+    # 的边，夹到 160。
+    cfg["rope_jump_dx"] = min(160.0, max(0.0,
+                              float(cfg.get("rope_jump_dx", 60.0))))
     # 跳跃空中提前松方向量：0 = 贴着目标才松（最容易冲过头），80 再大就
     # 基本没空中修正了。默认 JUMP_ARRIVE_X。
     cfg["jump_lead"] = min(80.0, max(0.0, float(cfg.get("jump_lead",
@@ -181,6 +187,8 @@ class NavDebugger:
         # jump_lead：跳跃空中提前松方向量，落点总冲过头就调大（默认 22）。
         # climb_cost：爬绳每像素代价，调小（0.5）路线就优先爬绳不绕圈（默认 1.9）。
         # step_gap：步间校对停顿，每步走完松键等坐标站稳再重规划下一步（默认 0.45s）。
+        # rope_jump_dx：斜跳上绳距离（默认 60）——离绳水平距离 ≤ 此值直接朝绳
+        #   斜跳抓绳，不再走到绳子正下方对齐；0 = 旧行为。改了会重建导航图。
         self.cfg = {"anchor_dy": 96.0, "jump_up": 78.0, "jump_up_dx": 58.0,
                     "jump_dx": 105.0,
                     "jump_min_up": JUMP_MIN_UP if JUMP_MIN_UP > 0 else 30.0,
@@ -188,6 +196,7 @@ class NavDebugger:
                     "step_len": SAMPLE, "walk_lead": 0.0,
                     "jump_lead": JUMP_ARRIVE_X,
                     "climb_cost": CLIMB_COST, "step_gap": 0.45,
+                    "rope_jump_dx": 60.0,
                     "name_dx": NAME_DX, "name_dy": NAME_DY, "name_on": True,
                     "input": "none", "port": "", "stab_on": True,
                     "show_frame": True, "show_annot": True,
@@ -254,7 +263,8 @@ class NavDebugger:
                                       land_inset=self.cfg["land_inset"],
                                       step_len=self.cfg["step_len"],
                                       climb_cost=self.cfg["climb_cost"],
-                                      rope_anchor=self.cfg["rope_anchor"])
+                                      rope_anchor=self.cfg["rope_anchor"],
+                                      rope_jump_dx=self.cfg["rope_jump_dx"])
                 # 地形/路径/人物统一走「平滑后的相机」投影，单帧识别跳变不再
                 # 让整张标注跟着抖。稳定器只做显示/测量层滤波，不动 A*/Pilot。
                 self.stab = ViewStabilizer()
@@ -466,7 +476,8 @@ class NavDebugger:
                               step_len=kw.get("step_len", ln),
                               climb_cost=kw.get("climb_cost",
                                                 self.graph.climb_cost),
-                              rope_anchor=self.graph.rope_anchor)
+                              rope_anchor=self.graph.rope_anchor,
+                              rope_jump_dx=self.graph.rope_jump_dx)
                 if g2.path(p, self.goal)[0] is not None:
                     fixes.append(desc)
                     if len(fixes) >= 3:
@@ -568,7 +579,8 @@ class NavDebugger:
             # walk_lead / jump_lead 是执行层参数：下一步即时生效，不用重建图
             self.pilot = Pilot(self.sender,
                                tol={"walk_lead": self.cfg["walk_lead"],
-                                    "jump_lead": self.cfg["jump_lead"]})
+                                    "jump_lead": self.cfg["jump_lead"],
+                                    "rope_jump_dx": self.cfg["rope_jump_dx"]})
             self.pilot.set_plan([st])
             self.pilot.begin(feet)
             self.mode = "running"
@@ -822,7 +834,8 @@ class NavDebugger:
             # walk_lead / jump_lead 是执行层参数：每步重建 Pilot 时都取最新值
             self.pilot = Pilot(self.sender,
                                tol={"walk_lead": self.cfg["walk_lead"],
-                                    "jump_lead": self.cfg["jump_lead"]})
+                                    "jump_lead": self.cfg["jump_lead"],
+                                    "rope_jump_dx": self.cfg["rope_jump_dx"]})
             self.pilot.set_plan([st])
             self.pilot.begin(feet)
             self.mode = "running"
@@ -1077,6 +1090,7 @@ class NavDebugger:
                f"+{self.cfg['jump_min_up']:.0f}  INS:{self.cfg['land_inset']:.0f}"
                f"  LEN:{self.cfg['step_len']:.0f} LEAD:{self.cfg['walk_lead']:.0f}"
                f"  JLEAD:{self.cfg['jump_lead']:.0f}"
+               f"  RJ:{self.cfg.get('rope_jump_dx', 0):.0f}"
                f"  NAME:{self.info.get('name_conf') or '-'}"
                f"  FRAME:{self.frame_no}")
         cv2.putText(out, bar, (8, 18), cv2.FONT_HERSHEY_SIMPLEX,
@@ -1191,11 +1205,13 @@ async def config(request: Request):
     with dbg.lock:
         # step_len / climb_cost 改了要重建图；walk_lead/step_gap 是执行层，下一步即生效
         keys = ("jump_up", "jump_up_dx", "jump_dx", "jump_min_up",
-                "land_inset", "step_len", "climb_cost", "rope_anchor")
+                "land_inset", "step_len", "climb_cost", "rope_jump_dx",
+                "rope_anchor")
         old = {k: dbg.cfg[k] for k in keys}
         floats = ("anchor_dy", "jump_up", "jump_up_dx", "jump_dx", "jump_min_up",
                   "land_inset", "step_len", "walk_lead", "jump_lead",
-                  "climb_cost", "step_gap", "name_dx", "name_dy")
+                  "climb_cost", "step_gap", "name_dx", "name_dy",
+                  "rope_jump_dx")
         for k in floats + CFG_STRS + CFG_BOOLS:
             if k in d:
                 if k in floats:
@@ -1226,13 +1242,15 @@ async def config(request: Request):
                                  land_inset=dbg.cfg["land_inset"],
                                  step_len=dbg.cfg["step_len"],
                                  climb_cost=dbg.cfg["climb_cost"],
+                                 rope_jump_dx=dbg.cfg["rope_jump_dx"],
                                  rope_anchor=dbg.cfg["rope_anchor"])
             dbg._log(f"跳跃/落点/格长/绳价改为 up={dbg.cfg['jump_up']} "
                      f"up_dx={dbg.cfg['jump_up_dx']} "
                      f"dx={dbg.cfg['jump_dx']} min_up={dbg.cfg['jump_min_up']} "
                      f"inset={dbg.cfg['land_inset']} "
                      f"len={dbg.cfg['step_len']} "
-                     f"climb={dbg.cfg['climb_cost']}，重建导航图")
+                     f"climb={dbg.cfg['climb_cost']} "
+                     f"rjump={dbg.cfg['rope_jump_dx']}，重建导航图")
             dbg.replan()   # 立刻重规划：旧路径是按旧约束连的边，留着会骗人
         dbg._log(f"参数已应用：出口={dbg.cfg['input']} "
                  f"anchor={dbg.cfg['anchor_dy']} up={dbg.cfg['jump_up']} "

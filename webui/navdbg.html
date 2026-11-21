@@ -125,7 +125,9 @@
           （y 自动吸附到脚下的地面），并立刻从当前位置规划过去；
           点 <b>「自动走到目标」</b> 会从当前位置<b>连续执行</b>——walk 沿用旧路线
           （走路链没断不停顿），<b>跳/爬/落完成或走偏了</b>才从实际位置
-          滚动重规划（跳偏了也能接着走）；若检测到<b>路线来回翻转</b>
+          滚动重规划（跳偏了也能接着走）；<b>斜跳上绳 rope_jump_dx</b>：
+          离绳水平距离 ≤ 该值时直接朝绳<b>斜跳抓绳</b>，不再走到绳子正下方
+          对齐（0 = 旧行为）；若检测到<b>路线来回翻转</b>
           （每步方向交替、位置没有净推进）会<b>自动停机</b>防原地踏步；
           一直到目标自动停机；<b>急停 / 失焦 /
           页面关掉 / 卡住</b> 都会立刻松键停机。想一步一步来就点「下一步」，
@@ -277,6 +279,9 @@
           </label>
           <label>爬绳代价 climb_cost（调小=少绕路）
             <input id="climbcost" type="number" step="0.1" value="1.9">
+          </label>
+          <label>斜跳上绳距离 rope_jump_dx（0=走到绳底对齐）
+            <input id="ropejumpdx" type="number" step="5" value="60">
           </label>
           <label>步间校对 step_gap（秒）
             <input id="stepgap" type="number" step="0.05" value="0.45">
@@ -456,6 +461,7 @@ function render(d) {
     $('steplen').value = d.cfg.step_len;
     $('walklead').value = d.cfg.walk_lead;
     $('jumplead').value = d.cfg.jump_lead;
+    $('ropejumpdx').value = d.cfg.rope_jump_dx;
     $('climbcost').value = d.cfg.climb_cost;
     $('stepgap').value = d.cfg.step_gap;
     $('namedx').value = d.cfg.name_dx;
@@ -528,6 +534,7 @@ function cfgPayload() {
     step_len: num('steplen', 'step_len', 40),
     walk_lead: num('walklead', 'walk_lead', 0),
     jump_lead: num('jumplead', 'jump_lead', 22),
+    rope_jump_dx: num('ropejumpdx', 'rope_jump_dx', 60),
     climb_cost: num('climbcost', 'climb_cost', 1.9),
     step_gap: num('stepgap', 'step_gap', 0.45),
     name_dx: num('namedx', 'name_dx', 26),
@@ -586,7 +593,7 @@ $('showannot').onchange = () => {
   if (annotOn()) nextFrame();
 };
 ['jumpup', 'jumpupdx', 'jumpdx', 'anchor', 'minup', 'inset', 'steplen', 'walklead',
- 'jumplead', 'climbcost', 'stepgap', 'namedx', 'namedy']
+ 'jumplead', 'climbcost', 'ropejumpdx', 'stepgap', 'namedx', 'namedy']
   .forEach(id => { $(id).onchange = () => applyCfg(); });
 $('btnCfg').onclick = () => applyCfg();
 

@@ -7,7 +7,8 @@
           —— 只有 NavGraph.jump_feasible() 判为可行的跳才会进计划，够不到的距离
              规划器根本不会连边（「自己判断哪些跳得上去」）
   climb  先对齐到 rope_x，按 上 爬；绳梯底端悬空够不到时(need_jump)先点一下
-         Alt 跳起再按 上 抓绳；下绳按 下
+         Alt 跳起再按 上 抓绳；开了 rope_jump_dx 时离绳不远可以直接朝绳
+         斜跳抓绳，不用先走到绳子正下方；下绳按 下
   drop   按住 朝向方向 + 下，走出平台边缘自然落下
 
 设计要点：
@@ -82,6 +83,10 @@ class Pilot:
         # 方向键（真机空中按键有持续推力，贴着目标才松会冲过落点）。默认
         # JUMP_ARRIVE_X=22 保持原行为；落点总是冲过头就调大，落不到就调小。
         self.jump_lead = max(0.0, float(self.tol.get("jump_lead", JUMP_ARRIVE_X)))
+        # rope_jump_dx = 斜跳上绳距离：向上爬绳时离绳水平距离在
+        # (ROPE_ALIGN_X, 该值] 内就不走到正下方，朝绳方向跳起来按上直接抓
+        # （玩家惯用操作，省掉精确对齐的走位与步间校对）。0 = 旧行为。
+        self.rope_jump_dx = max(0.0, float(self.tol.get("rope_jump_dx", 0.0)))
         self._held = set()
         self._pulses = {}          # name -> 剩余按住秒数（Alt 点按用）
         self.plan = []
@@ -171,6 +176,36 @@ class Pilot:
         self.step = self.plan[self.i]
         self._begin_step(player_world)
         return False
+
+    # ---- 斜跳抓绳 ---------------------------------------------------------
+    def _rope_jump_grab(self, delta, y):
+        """向上爬绳且离绳不远时的替代对齐：朝绳方向跳起来按上直接抓。
+
+        净上升超过 ROPE_RISE_MIN 就认为抓到了（锁存对齐，交给正常爬绳阶段）；
+        起跳弧线本身也会上升 20px+，误判时下个阶段「按住上没净上升」的
+        stalled 检测会补跳再抓，自愈。一直抓不到最终由 stuck/超时兜底。
+        """
+        if self._rope_y0 is None:            # 进入抓绳模式的基准 y
+            self._rope_y0 = y
+            self._rope_best_y = y
+        self._rope_best_y = min(self._rope_best_y, y)
+        if self._rope_y0 - self._rope_best_y > ROPE_RISE_MIN:
+            # 抓住了：以最高点为基准重新计净上升，方向键交给阶段 2 松开
+            self._rope_aligned = True
+            self._rope_y0 = self._rope_best_y
+            return False, {UP}
+        want = {UP}
+        dirk = _dir_key(delta)
+        if dirk:
+            want.add(dirk)
+        if not self.jumped:
+            self._pulse(JUMP)
+            self.jumped = True
+            self.last_jump_t = self.t
+        elif self.t - self.last_jump_t > ROPE_JUMP_RETRY:
+            self._pulse(JUMP)                # 落回地面没抓到：隔一会儿补一跳
+            self.last_jump_t = self.t
+        return False, want
 
     # ---- 卡住检测 -------------------------------------------------------
     def _stuck(self, now, x, y):
@@ -285,6 +320,12 @@ class Pilot:
             # 一旦对齐成功就锁住，之后无论 x 怎么抖都保持按上。
             if not self._rope_aligned:
                 delta = rx - x
+                # 斜跳上绳：向上爬且离绳水平距离在 (对齐容差, rope_jump_dx]
+                # 内就不走过去对齐，朝绳方向跳起来按上直接抓。抓空回落由
+                # 补跳续命，一直抓不到最终由 stuck/超时兜底交外层重规划。
+                if (up and self.rope_jump_dx > 0
+                        and ROPE_ALIGN_X < abs(delta) <= self.rope_jump_dx):
+                    return self._rope_jump_grab(delta, y)
                 if abs(delta) > ROPE_ALIGN_X:
                     return False, {RIGHT if delta > 0 else LEFT}
                 self._rope_aligned = True
@@ -309,6 +350,11 @@ class Pilot:
                           and y > yb + 20):
                         self._pulse(JUMP)
                         self.last_jump_t = self.t
+                    # 空中朝绳方向推一把：人还离绳有水平距离时原地直上直下
+                    # 永远蹭不到绳（抓绳时按住左右键不影响攀爬）
+                    dk = _dir_key(rx - x)
+                    if abs(rx - x) > ROPE_ALIGN_X and dk:
+                        want.add(dk)
             edge = ya if up else yb
             done = ((y <= edge + CLIMB_DONE_Y) if up
                     else (y >= edge - CLIMB_DONE_Y))

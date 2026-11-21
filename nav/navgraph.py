@@ -57,6 +57,7 @@ CLIMB_TOLX = 32.0      # 绳梯 x 吸附到地面的容差
 CLIMB_TOLY = 55.0      # 绳梯端点吸附到地面的 y 容差
 CLIMB_REACH = 36.0     # 绳梯底端离地面 ≤ 这个 → 直接按「上」就能抓；否则要跳起再按上
 CLIMB_COST = 1.9       # 爬绳每像素（比走路慢）
+ROPE_JUMP_COST = 30.0  # 斜跳上绳边固定惩罚：近处 A* 仍走到绳底再爬，远处才顺势跳抓
 CELL = 200.0           # 空间网格，避免 O(n²) 找跳/落邻居
 VERTICAL_JUMP_DX = 12.0  # |dx| ≤ 此值的 jump 是「垂直跳」（原地上跳不按方向键）
 
@@ -103,7 +104,8 @@ def jump_feasible(dx, dy, up=JUMP_UP, dxmax=JUMP_DX, min_up=JUMP_MIN_UP):
 class NavGraph:
     def __init__(self, md, jump_up=None, jump_dx=None,
                  jump_min_up=None, land_inset=None, step_len=None,
-                 climb_cost=None, jump_up_dx=None, rope_anchor=False):
+                 climb_cost=None, jump_up_dx=None, rope_anchor=False,
+                 rope_jump_dx=None):
         self.md = md
         # 一格标定长度（地面采样间距）。真机点一次「下一步」走一格，实际位移
         # 常比标定值长一点点（松键惯性 + 定位平滑滞后）；step_len 可在单步页 /
@@ -123,6 +125,11 @@ class NavGraph:
         # 区域（如 102000000 的 2440-2560/370-580）会在新路线上暴露
         # 「落点平台走两步就滑落」的旧几何缺陷，与锚点本身无关。
         self.rope_anchor = bool(rope_anchor)
+        # 斜跳上绳：离绳水平距离 ≤ rope_jump_dx 的同段地面节点直接连一条
+        # 向上的 climb 边 —— 玩家惯用操作是「不用走到绳子正下方，朝绳方向
+        # 跳起来按上直接抓」，规划器也应该允许在绳附近顺势起跳。None/0 =
+        # 旧行为（必须走到绳底锚点才连 climb），离线/自测零回归。
+        self.rope_jump_dx = max(0.0, float(rope_jump_dx or 0.0))
         # 一次跳跃能水平跨多远。原来写死 165，与 jump_up 完全解耦：用户把
         # jump_up 收紧到 42 时，dy≈0 的平跳仍允许 165px -> 连出真机跳不到的边
         # （真机轨迹里从未成功跨过 >105px）。现在独立可校准。
@@ -352,6 +359,26 @@ class NavGraph:
             self.climb_edges.append((kind, x, ya, yb, top, bot))
             self._climb_by_ids[(bot, top)] = info
             self._climb_by_ids[(top, bot)] = info
+            # 斜跳上绳边：绳底同一片地面、离绳 x ≤ rope_jump_dx 的节点直接
+            # 连向上的 climb（只连向上 —— 从绳顶下来仍应落在绳底正下方）。
+            # 够得着绳底才连：绳底比脚底高出超过该距离的斜跳峰值就抓不到。
+            if self.rope_jump_dx > 0:
+                for nid in self.by_fid.get(int(self.nodes[bot][2]), ()):
+                    if nid in (bot, top):
+                        continue
+                    nx, ny, _ = self.nodes[nid]
+                    d = abs(nx - x)
+                    if d > self.rope_jump_dx:
+                        continue
+                    rise = ny - yb               # 绳底比该节点脚底高多少
+                    if rise < 0:                 # 绳底在脚下：不是「往上抓」的场景
+                        continue
+                    if rise > jump_up_for(d, self.jump_up,
+                                          self.jump_up_dx) - 8.0:
+                        continue
+                    self._link(nid, top,
+                               cost + ROPE_JUMP_COST + d * 0.2, "climb")
+                    self._climb_by_ids[(nid, top)] = info
 
         # 4) 跳 / 落：空间网格找候选，只在不同地面段之间连
         for i, (x, y, fid) in enumerate(self.nodes):
@@ -406,6 +433,7 @@ class NavGraph:
             "climb_cost": self.climb_cost,
             "jump_up": self.jump_up,
             "jump_up_dx": self.jump_up_dx,
+            "rope_jump_dx": self.rope_jump_dx,
         }
 
     # ---- 目标 -----------------------------------------------------------

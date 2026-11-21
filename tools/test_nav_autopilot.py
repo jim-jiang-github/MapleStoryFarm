@@ -698,6 +698,49 @@ _ids2, _acts2, _cost2 = _gd.path((1359.0, 1726.0), _gd.top_goal())
 check("加了锚点与斜跳上限后地图仍然可达",
       _ids2 is not None and len(_ids2) > 20, len(_ids2) if _ids2 else 0)
 
+# ---------------------------------------------------------------- [N16] 斜跳上绳
+print("[N16] rope_jump_dx 斜跳上绳（离绳不远直接跳抓，不走到绳子正下方对齐）")
+_gj = NavGraph(md, jump_up=76, jump_up_dx=50, rope_anchor=True, rope_jump_dx=90)
+_grabs = [(a, b, info) for (a, b), info in _gj._climb_by_ids.items()
+          if a not in (info["bot"], info["top"])]
+check("rope_jump_dx=90 建出斜跳上绳边（起点不在绳 x 上的 climb 边）",
+      len(_grabs) > 0, len(_grabs))
+check("斜跳上绳边只连向上（起点在绳底地面、终点是绳顶）",
+      all(_gj.nodes[a][1] > _gj.nodes[b][1] for a, b, _ in _grabs))
+check("抓绳起点都落在 rope_jump_dx 范围内（太远的不连）",
+      all(abs(_gj.nodes[a][0] - info["x"]) <= 90 + 1e-6
+          for a, b, info in _grabs))
+check("同参数关掉 rope_jump_dx 与旧行为完全一致（离线零回归）",
+      NavGraph(md, jump_up=76, jump_up_dx=50, rope_anchor=True,
+               rope_jump_dx=0)._climb_by_ids == _gd._climb_by_ids)
+_ids3, _acts3, _cost3 = _gj.path((1359.0, 1726.0), _gj.top_goal())
+check("加了斜跳上绳边后地图仍可达", _ids3 is not None,
+      len(_ids3) if _ids3 else 0)
+
+grab_step = dict(climb_step)
+rec_g = Rec()
+pg = Pilot(rec_g, tol={"rope_jump_dx": 80})
+pg.set_plan([grab_step])
+pg._begin_step((2145.0, 1900.0))       # 离绳 40px：> 对齐容差、≤ rope_jump_dx
+pg.tick((2145.0, 1900.0), DT)
+held_g = set(pg._held)
+check("离绳 40px 直接进入斜跳抓绳（按上+朝绳方向+跳脉冲），不走过去对齐",
+      "up" in held_g and ("left" in held_g or "right" in held_g)
+      and any(n == "jump" and down for n, down in rec_g.ev),
+      (held_g, rec_g.ev[:6]))
+st_g2 = pg.tick((2143.0, 1868.0), DT)  # 净上升 32px > ROPE_RISE_MIN → 判抓住
+check("抓绳净上升足够 → 锁存对齐、松开方向只按 up",
+      pg._rope_aligned and "up" in pg._held
+      and "left" not in pg._held and "right" not in pg._held,
+      (pg._rope_aligned, pg._held))
+rec_o = Rec()
+po = Pilot(rec_o)                      # 不开 rope_jump_dx
+po.set_plan([grab_step])
+po._begin_step((2145.0, 1900.0))
+po.tick((2145.0, 1900.0), DT)
+check("默认不开 rope_jump_dx 仍是走路对齐（离线零回归）",
+      set(po._held) <= {"left", "right"} and "jump" not in po._held, po._held)
+
 # ---------------------------------------------------------------- 汇总
 print(f"\n{'=' * 52}\n自动寻路自测：{ok} ok / {fail} fail"
       + ("" if fail == 0 else f"  ← 有 {fail} 项没过！"))

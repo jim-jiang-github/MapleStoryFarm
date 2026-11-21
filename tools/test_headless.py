@@ -1460,6 +1460,8 @@ from nav.navgraph import SAMPLE                                  # noqa: E402
 from nav.pilot import Pilot, ARRIVE_X                             # noqa: E402
 _ng = (ROOT / "nav" / "navgraph.py").read_text(encoding="utf-8")
 _na = (ROOT / "tools" / "nav_autorun.py").read_text(encoding="utf-8")
+_ng = (ROOT / "nav" / "navgraph.py").read_text(encoding="utf-8")
+_np = (ROOT / "nav" / "pilot.py").read_text(encoding="utf-8")
 _gb = (ROOT / "go_top.bat").read_text(encoding="utf-8")
 
 check("离线默认值零回归：SAMPLE=40 / walk_lead 默认 0",
@@ -1488,9 +1490,12 @@ check("单步页 cfg / 构图 / config / Pilot / 状态条五处都带新参数"
       and '"step_len"' in _nd.split("async def config")[-1]
       and '"walk_lead"' in _nd.split("async def config")[-1]
       and "LEN:" in _nd and "LEAD:" in _nd)
-check("改格长/爬绳/斜跳上限/绳梯锚点会重建导航图并重规划（提前量/步间校对只在下一步生效）",
-      'keys = ("jump_up", "jump_up_dx", "jump_dx", "jump_min_up",\n'
-      '                "land_inset", "step_len", "climb_cost", "rope_anchor")' in _nd
+check("改格长/爬绳/斜跳上限/绳梯锚点/斜跳上绳会重建导航图并重规划"
+      "（提前量/步间校对只在下一步生效）",
+      all(x in _nd.split("keys = ")[1].split("old = ")[0]
+          for x in ('"jump_up"', '"jump_up_dx"', '"jump_min_up"',
+                    '"land_inset"', '"step_len"', '"climb_cost"',
+                    '"rope_jump_dx"', '"rope_anchor"'))
       and 'old = {k: dbg.cfg[k] for k in keys}' in _nd
       and "rebuild = any" in _nd.split("async def config")[-1]
       and "dbg.replan()" in _nd.split("async def config")[-1])
@@ -1576,6 +1581,22 @@ check("rope_anchor 绳梯锚点：页面默认开 / 建图两处透传 / 重建 
       and '"rope_anchor")' in _nd.split("keys = ")[1].split("old = ")[0]
       and b'id="ropeanchor"' in _dh2
       and "绳梯锚点".encode("utf-8") in _dh2)
+
+check("rope_jump_dx 斜跳上绳全链路：默认 60 / 夹紧 0..160 / 建图+Pilot tol 透传 / "
+      "重建 keys 含它 / 页面输入框与说明 / CLI 接线",
+      _d3.cfg["rope_jump_dx"] == 60.0
+      and navdebug._clamp_cfg(dict(_base, rope_jump_dx=999))["rope_jump_dx"] == 160.0
+      and navdebug._clamp_cfg(dict(_base, rope_jump_dx=-5))["rope_jump_dx"] == 0.0
+      and 'rope_jump_dx=self.cfg["rope_jump_dx"]' in _nd
+      and 'rope_jump_dx=dbg.cfg["rope_jump_dx"]' in _nd
+      and _nd.count('"rope_jump_dx": self.cfg["rope_jump_dx"]') == 2
+      and '"rope_jump_dx"' in _nd.split("keys = ")[1].split("old = ")[0]
+      and b'id="ropejumpdx"' in _dh2
+      and "斜跳上绳".encode("utf-8") in _dh2
+      and all(x in _na for x in ("--rope-jump-dx", "rope_jump_dx=args.rope_jump_dx",
+                                 '"rope_jump_dx": getattr'))
+      and "rope_jump_dx" in _ng and "ROPE_JUMP_COST" in _ng
+      and "rope_jump_dx" in _np and "_rope_jump_grab" in _np)
 
 # ---- 点图选目标 / 自动寻路到目标 ----------------------------------------
 check("点图选目标 / 自动寻路端点与前端接线全齐",
