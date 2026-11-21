@@ -1923,19 +1923,30 @@ check("jump 闸门全链路接线：_continue_auto 拦下重规划 + 守门停�
       and "把 jump_dx 调大" in _nd
       and "仍按你的要求执行" in _nd)
 
-# ---- 纵向噪声容忍 + 快续对齐（真机 2026-11-21：76.7px 垂直跳余量 0.3px，
-# feet 单步内 y 摆 8px，闸门在「可及/IMPOSSIBLE」间抖；快续 12px 把 jump
-# 从严格锚点 8px 外放行，窄平台落空）----
-check("jump 闸门纵向噪声容忍：rise 略超 cfg jump_up（≤JUMP_RISE_NOISE）不判不可及",
-      _djr._jump_reach((980.0, 1699.0),
-                       {"action": "jump", "to": (980.0, 1620.0)}) is None
-      and _djr._jump_reach((980.0, 1705.0),
-                           {"action": "jump", "to": (980.0, 1620.0)})
-      is not None)
-check("快续进 jump 收紧对齐：JUMP_ALIGN_DEV 接线（源码含常量与 jump 分支）",
-      "JUMP_ALIGN_DEV" in _nd
-      and 'if nxt["action"] == "jump"' in _nd
-      and "严格姿态锚点" in _nd)
+# ---- 贴极限垂直跳横向容差 + 微步快续回退（真机 2026-11-21 死循环复盘）----
+# feet=(2414.3,1683.9) 距锚点 2423 差 8.7px，dy=-78.9 比 jump_up=78 大
+# 0.9px 纯定位噪声；旧逻辑 lim 钳 0 + 快续收紧 4px → 补位 walk Δ8px
+# （<到达阈值 24px）原地结束 → 闸门判超裕量 → 重规划死循环（REJ:13）。
+# 修法：垂直跳钳回 VERTICAL_JUMP_DX 横向容差、快续恢复 12px。
+_djn = navdebug.NavDebugger()
+_djn.cfg.update({"jump_up": 78.0, "jump_up_dx": 69.0,
+                 "jump_dx": 104.0, "jump_min_up": 30.0})
+_djst = {"action": "jump", "from": (2423.0, 1681.7),
+         "to": (2423.0, 1605.0)}
+check("贴极限垂直跳带 8.7px 横偏：闸门放行（不再因 lim=0 判超裕量重规划）",
+      _djn._jump_reach((2414.3, 1683.9), _djst) is None
+      and navdebug._noise_vert_lim(-1.0, 8.7, -78.9, 78.0) == 12.0)
+check("噪声钳位只给垂直跳：斜跳 |dx|>12 不钳、仍拦下",
+      navdebug._noise_vert_lim(-1.0, 15.0, -78.9, 69.0) == -1.0
+      and _djn._jump_reach((2408.0, 1683.9), _djst) is not None)
+check("闸门/诊断/画面标注三处共用 _noise_vert_lim（不再各写一份 lim=0）",
+      _nd.count("lim = _noise_vert_lim(") == 3
+      and "def _noise_vert_lim(" in _nd
+      and "lim = 0.0" not in _nd)
+check("微步快续回退：jump 恢复 12px 快续（删掉 JUMP_ALIGN_DEV 收紧分支）",
+      "JUMP_ALIGN_DEV" not in _nd
+      and "dev <= CHAIN_ANY_DEV" in _nd
+      and 'if nxt["action"] == "jump"' not in _nd)
 
 # ---- reach 诊断：state 常驻暴露「为什么标红」的数字（用户问怎么看错误）----
 _djr.steps = [{"action": "jump", "from": (1000.0, 1666.0),
