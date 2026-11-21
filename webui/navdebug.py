@@ -64,6 +64,15 @@ WALK_CHAIN_Y_DEV = 60.0     # 快续/沿用的 y 容差：feet 与图节点的�
 WALK_REUSE_X = 45.0         # 步间校对后沿用旧路线的 x 距离（=walk 越过判定上限）
 REUSE_X_OTHER = 20.0        # 下一步是跳/爬/落时沿用旧路线的 x 距离（动作起点要贴得近些）
 CHAIN_ANY_DEV = 12.0        # 微步快续：离下一步起点 ≤ 此值时任意动作都不校对直接续
+JUMP_ALIGN_DEV = 4.0        # 快续进 jump 的额外对齐要求：严格姿态锚点（正垂直/
+                            # 正45°）就是为了精确起跳位，快续放行 12px 等于把
+                            # 精确锚点白建了（真机 2026-11-21：跳从锚点 8px 外
+                            # 起跳，窄平台 15px 直接落空）
+JUMP_RISE_NOISE = 6.0       # jump 可及性判据的纵向噪声容忍：规划边 rise ≤
+                            # cfg jump_up 由连边判据保证，实测 rise 超出 cfg
+                            # 只可能是 feet 纵向定位噪声（真机单步内 y 摆
+                            # 1675~1683 共 8px，76.7px 的跳余量只剩 0.3px），
+                            # 不该据此判 IMPOSSIBLE 触发无意义重规划
 SAME_REPLAN_LIMIT = 3       # 连续这么多次重规划都生成同一步 → 判卡死停机（微步活锁）
 OSC_NET_DX = 150.0          # 连续方向交替且净位移 < 此值 → 判「来回振荡」停机
 STUCK_RECOVER_MAX = 3       # 卡住/大幅跑偏后自动纠错的重试上限（原地无推进才累计）
@@ -528,6 +537,12 @@ class NavDebugger:
                              self.cfg.get("jump_up_dx", self.cfg["jump_up"]))
         lim = jump_dx_limit(ddy, up_eff, self.cfg["jump_dx"],
                             float(self.cfg.get("jump_min_up", 0.0)), dx=ddx)
+        if lim < 0 and ddy < 0 and (-ddy) - up_eff <= JUMP_RISE_NOISE:
+            # lim<0 只因实测 rise 略超 cfg jump_up：规划边自身的 rise ≤
+            # jump_up 是连边判据保证的，这里超出的部分是 feet 纵向定位
+            # 噪声（真机单步内摆 8px，贴极限的垂直跳 0.3px 余量一抖就
+            # "IMPOSSIBLE"）。按 lim=0 放行——能不能跳还看横向对齐。
+            lim = 0.0
         # 姿态约束（垂直 或 45° 斜跳）：包络内但形状做不出来的跳（如
         # dx=-24/dy=-99 的 76° 陡斜跳）同样判不可及，闸门直接重规划。
         bad_shape = (bool(self.cfg.get("jump_shape", True))
@@ -558,6 +573,8 @@ class NavDebugger:
                              self.cfg.get("jump_up_dx", self.cfg["jump_up"]))
         lim = jump_dx_limit(ddy, up_eff, self.cfg["jump_dx"],
                             float(self.cfg.get("jump_min_up", 0.0)), dx=ddx)
+        if lim < 0 and ddy < 0 and (-ddy) - up_eff <= JUMP_RISE_NOISE:
+            lim = 0.0                    # 与 _jump_reach 同一份噪声容忍
         shp = jump_shape(ddx, ddy)
         beyond = self._jump_reach(feet, st) is not None
         tight = (not beyond) and lim >= 0 and abs(ddx) > lim
@@ -982,17 +999,24 @@ class NavDebugger:
                                    if nxt else 1e9)
                             ydev = (abs(feet[1] - nxt["from"][1])
                                     if nxt else 1e9)
+                            # 快续两种：① 走路链（walk→walk 同向，离
+                            # 下一步起点 ≤14px）；② 微步衔接 —— 离下一
+                            # 步起点 ≤12px 时不管下一步是什么都直接续。
+                            # 后者是活锁根治点：微型桥接 walk(Δ2,1) 完成后
+                            # 若仍进校对+整条重规划，起点吸附回原节点又生成
+                            # 同一微步，DROP 永远排不到（真机 2026-11-21）。
+                            # 例外：下一步是 jump 时 ② 收紧到 JUMP_ALIGN_DEV
+                            # ——严格姿态锚点（正垂直/正45°）就是精确起跳位，
+                            # 12px 外直接起跳等于白建锚点（真机 2026-11-21：
+                            # 锚点 8px 外起跳，15px 窄平台落空）。差的那几
+                            # px 走校对→重规划→补一段 walk 补齐，不是活锁。
                             if (nxt and ydev <= WALK_CHAIN_Y_DEV
-                                    and (dev <= CHAIN_ANY_DEV
+                                    and (dev <= (JUMP_ALIGN_DEV
+                                                 if nxt["action"] == "jump"
+                                                 else CHAIN_ANY_DEV)
                                          or (prev["action"] == "walk"
                                              and nxt["action"] == "walk"
                                              and dev <= WALK_CHAIN_DEV))):
-                                # 快续两种：① 走路链（walk→walk 同向，离
-                                # 下一步起点 ≤14px）；② 微步衔接 —— 离下一
-                                # 步起点 ≤12px 时不管下一步是什么都直接续。
-                                # 后者是活锁根治点：微型桥接 walk(Δ2,1) 完成后
-                                # 若仍进校对+整条重规划，起点吸附回原节点又生成
-                                # 同一微步，DROP 永远排不到（真机 2026-11-21）。
                                 self._auto_next = False
                                 self._log(f"快续：离下一步起点 {dev:.0f}px，"
                                           f"不停顿")
@@ -1391,6 +1415,8 @@ class NavDebugger:
                 lim = jump_dx_limit(ddy, up_eff, self.cfg["jump_dx"],
                                     float(self.cfg.get("jump_min_up", 0.0)),
                                     dx=ddx)
+                if lim < 0 and ddy < 0 and (-ddy) - up_eff <= JUMP_RISE_NOISE:
+                    lim = 0.0                # 与 _jump_reach 同一份噪声容忍
                 bad_shape = (bool(self.cfg.get("jump_shape", True))
                              and jump_shape(ddx, ddy) is None)
                 out_reach = (lim < 0 or bad_shape

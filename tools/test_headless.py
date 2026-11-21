@@ -1923,6 +1923,20 @@ check("jump 闸门全链路接线：_continue_auto 拦下重规划 + 守门停�
       and "把 jump_dx 调大" in _nd
       and "仍按你的要求执行" in _nd)
 
+# ---- 纵向噪声容忍 + 快续对齐（真机 2026-11-21：76.7px 垂直跳余量 0.3px，
+# feet 单步内 y 摆 8px，闸门在「可及/IMPOSSIBLE」间抖；快续 12px 把 jump
+# 从严格锚点 8px 外放行，窄平台落空）----
+check("jump 闸门纵向噪声容忍：rise 略超 cfg jump_up（≤JUMP_RISE_NOISE）不判不可及",
+      _djr._jump_reach((980.0, 1699.0),
+                       {"action": "jump", "to": (980.0, 1620.0)}) is None
+      and _djr._jump_reach((980.0, 1705.0),
+                           {"action": "jump", "to": (980.0, 1620.0)})
+      is not None)
+check("快续进 jump 收紧对齐：JUMP_ALIGN_DEV 接线（源码含常量与 jump 分支）",
+      "JUMP_ALIGN_DEV" in _nd
+      and 'if nxt["action"] == "jump"' in _nd
+      and "严格姿态锚点" in _nd)
+
 # ---- reach 诊断：state 常驻暴露「为什么标红」的数字（用户问怎么看错误）----
 _djr.steps = [{"action": "jump", "from": (1000.0, 1666.0),
                "to": (900.0, 1620.0)}]
