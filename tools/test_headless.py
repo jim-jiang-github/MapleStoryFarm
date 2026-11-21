@@ -2040,6 +2040,107 @@ check("config 接受 cruise/speed_brake 并落盘（重启不丢、可一键回�
       and navdebug.NavDebugger().cfg["cruise"] is False, _cc)
 post("/api/navdbg/config", {"cruise": True, "speed_brake": 0.10})
 
+# ---- S11 自动校准器：从 track.jsonl 反推物理参数（纯合成轨迹，不依赖真机文件）----
+import tempfile as _tempfile                                # noqa: E402
+sys.path.insert(0, str(ROOT))
+import tools.nav_calibrate as _cal                          # noqa: E402
+
+
+def _mkjump(t0, y0, x0, peak, land_y, land_x, diag):
+    """合成一次抛物线跳跃：起跳脉冲 → 上升 5 帧 → 下降 5 帧 → 落地站稳 3 帧。"""
+    rs = [{"t": t0, "action": "jump", "feet": [x0, y0],
+           "keys": ["jump"] + (["left"] if diag else [])}]
+    for i in range(1, 6):
+        rs.append({"t": t0 + .05 * i, "action": "jump",
+                   "feet": [x0 + (land_x - x0) * i / 10,
+                            y0 + (peak - y0) * i / 5],
+                   "keys": ["left"] if diag else []})
+    for i in range(1, 6):
+        rs.append({"t": t0 + .25 + .05 * i, "action": "jump",
+                   "feet": [x0 + (land_x - x0) * (5 + i) / 10,
+                            peak + (land_y - peak) * i / 5],
+                   "keys": ["left"] if diag else []})
+    for i in range(3):
+        rs.append({"t": t0 + .5 + .05 * i, "action": "jump",
+                   "feet": [land_x, land_y], "keys": []})
+    return rs
+
+
+_cal_rows = []
+for _k in range(5):                       # 垂直跳 rise=78、落回同层
+    _cal_rows += _mkjump(_k * 2, 1900, 1000, 1822, 1900, 1000, False)
+for _k in range(5):                       # 斜跳 rise=60、dy=-40、dx=80
+    _cal_rows += _mkjump(10 + _k * 2, 1900, 1000, 1840, 1860, 1080, True)
+_cal_res = _cal.calibrate(_cal_rows)
+_cal_p = {k: v["value"] for k, v in _cal_res["params"].items()}
+check("校准器从合成轨迹精确还原 jump_up / jump_up_dx / jump_dx 真值",
+      _cal_p["jump_up"] == 78.0 and _cal_p["jump_up_dx"] == 60.0
+      and abs(_cal_p["jump_dx"] - 91.2) < 0.5, _cal_p)
+check("校准器样本统计：10 次跳跃 / 5 斜跳上升 / 5 个 dxmax 反解",
+      _cal_res["stats"]["jumps"] == 10
+      and _cal_res["stats"]["dx_candidates"] == 5)
+check("斜跳按水平净位移判定（keys 带 left 但 dx=0 的垂直跳不算斜跳）",
+      _cal.calibrate(_mkjump(0, 1900, 1000, 1822, 1900, 1000, True))
+      ["stats"]["diagonal"] == 0)
+check("dxmax 下界取最紧样本，不把全力平跳当离群剔除",
+      _cal._lower_bound([27.8, 18.8, 38.1, 88.0]) == 88.0
+      and _cal._lower_bound([-25.9, 3.0, 210.0]) is None)
+check("校准器如实列出不能自动校准的策略/画面参数",
+      all(k in _cal_res["manual"] for k in
+          ("climb_cost", "step_len", "land_inset", "anchor_dy", "name_dy")))
+
+# 松键过冲：真松键要连续几帧无方向键且人停住，按键毛刺不算
+# 前 3 帧按住 left 匀速走（v=120px/s），第 4 帧松键，滑 7px 后停稳
+_cal_ov = [
+    {"t": 0.00, "action": "walk", "feet": [80, 100], "keys": ["left"]},
+    {"t": 0.05, "action": "walk", "feet": [86, 100], "keys": ["left"]},
+    {"t": 0.10, "action": "walk", "feet": [92, 100], "keys": ["left"]},
+    {"t": 0.15, "action": "walk", "feet": [98, 100], "keys": []},
+    {"t": 0.20, "action": "walk", "feet": [104, 100], "keys": []},
+    {"t": 0.25, "action": "walk", "feet": [105, 100], "keys": []},
+    {"t": 0.30, "action": "walk", "feet": [105, 100], "keys": []},
+    {"t": 0.35, "action": "walk", "feet": [105, 100], "keys": []},
+]
+_cal_ovs = list(_cal.iter_walk_overshoot(_cal_ov))
+check("松键过冲只认真松键且停住（drift=7px 而不是 40px 的按键毛刺）",
+      len(_cal_ovs) == 1 and abs(_cal_ovs[0]["drift"] - 7) < 0.5
+      and _cal_ovs[0]["v"] > 20, _cal_ovs)
+_cal_glitch = [dict(r) for r in _cal_ov]
+_cal_glitch[5] = {"t": 0.25, "action": "walk", "feet": [105, 100],
+                  "keys": ["left"]}       # 松键后又按上 = 毛刺
+check("按键毛刺（松键后马上又按上）不产生过冲样本",
+      len(list(_cal.iter_walk_overshoot(_cal_glitch))) == 0)
+
+# --apply：只写 high/mid、自动备份、绝不碰仓库真实配置
+with _tempfile.TemporaryDirectory() as _cal_tmp:
+    _cal_cfg = Path(_cal_tmp) / "navdbg.json"
+    _cal_cfg.write_text(_json.dumps({"jump_up": 60.0, "climb_cost": 1.9}),
+                        encoding="utf-8")
+    _fake = {"params": {
+        "jump_up": {"value": 78.0, "n": 36, "conf": "high", "why": "",
+                    "advice": "="},
+        "jump_up_dx": {"value": 64.0, "n": 2, "conf": "low", "why": "",
+                       "advice": ">="},
+        "jump_dx": {"value": 88.0, "n": 5, "conf": "high", "why": "",
+                    "advice": ">="},
+        "drop_dx": {"value": None, "n": 0, "conf": "none", "why": "",
+                    "advice": ">="},
+    }}
+    _chg, _bak = _cal.apply_cfg(_fake, _cal_cfg)
+    _after = _json.loads(_cal_cfg.read_text("utf-8"))
+    check("--apply 只写 high/mid：low / none 不写、策略参数不动、生成备份",
+          _after["jump_up"] == 78.0 and _after["jump_dx"] == 88.0
+          and "jump_up_dx" not in _after and "drop_dx" not in _after
+          and _after["climb_cost"] == 1.9 and Path(_bak).exists(), _after)
+    check("--apply 幂等：再跑一次没有改动",
+          _cal.apply_cfg(_fake, _cal_cfg)[0] == [])
+    # jump_dx 是下界：用户已调到 105（比建议 88 大）时绝不压回 88
+    _cal_cfg.write_text(_json.dumps({"jump_dx": 105.0, "jump_up": 60.0}),
+                        encoding="utf-8")
+    _cal.apply_cfg(_fake, _cal_cfg)
+    check("--apply 下界只往上抬：已填 105 不会被下界 88 覆盖",
+          _json.loads(_cal_cfg.read_text("utf-8"))["jump_dx"] == 105.0)
+
 print(f"\n{'=' * 46}\n无头自测：{ok} ok / {fail} fail"
       + ("" if fail == 0 else f"  ← 有 {fail} 项没过！"))
 sys.exit(1 if fail else 0)
