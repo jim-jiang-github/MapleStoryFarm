@@ -1856,6 +1856,34 @@ check("沿用判定：walk 下一步 44px 仍可沿用（walk 容差宽）",
 check("沿用判定：没有下一步 → 不沿用（该重规划或到站停机）",
       not _dlk._plan_reusable((1082.4, 1206.2), None))
 
+# ---- 卡住/跑偏自动纠错（真机 2026-11-21：跳抓绳失败掉回原地就死等人工）----
+# 根治：卡住 / 落点大幅跑偏不再停机，等坐标站稳后从实际位置重规划续跑；
+# 只有相对上次纠错起点无净推进、连续 STUCK_RECOVER_MAX 次才真正停机。
+_dr1 = navdebug.NavDebugger()
+_dr1.auto_run = True
+check("纠错守门：首次卡住放行自动纠错",
+      _dr1._stuck_recover_ok((833.0, 1665.0)) and _dr1._stuck_streak == 1)
+check("纠错守门：原地反复卡住累计 ≤3 次都放行重试",
+      all(_dr1._stuck_recover_ok((833.0, 1665.0)) for _ in range(2))
+      and _dr1._stuck_streak == 3)
+check("纠错守门：第 4 次原地卡住 → 放弃纠错停机 + err 排查提示",
+      not _dr1._stuck_recover_ok((834.0, 1664.0))
+      and _dr1.auto_run is False and "自动纠错" in _dr1.err)
+_dr2 = navdebug.NavDebugger()
+_dr2.auto_run = True
+_dr2._stuck_recover_ok((833.0, 1665.0))
+_dr2._stuck_recover_ok((840.0, 1670.0))
+check("纠错守门：距上次纠错起点位移 >40px = 有推进，计数清零重试",
+      _dr2._stuck_recover_ok((900.0, 1700.0))
+      and _dr2._stuck_streak == 1 and _dr2._stuck_anchor == (900.0, 1700.0))
+check("自动纠错全链路接线：stuck 恢复 / 落点偏差记账 / 复位 / 启动清零",
+      "STUCK_RECOVER_MAX" in _nd and "STUCK_PROGRESS_DX" in _nd
+      and "STEP_DEVIATION_MAX" in _nd
+      and 'in ("jump", "climb", "drop")' in _nd
+      and "_stuck_recover_ok" in _nd and "_recover_reset" in _nd
+      and 'was_auto and self._stuck_recover_ok(feet)' in _nd
+      and "dbg._recover_reset()" in _nd)
+
 # ---- 连续巡航 + 在线测速（step_len 与执行步长解耦）-----------------------
 check("cruise / speed_brake 默认值与夹紧范围",
       _d3.cfg["cruise"] is True and _d3.cfg["speed_brake"] == 0.10

@@ -66,6 +66,9 @@ REUSE_X_OTHER = 20.0        # 下一步是跳/爬/落时沿用旧路线的 x 距
 CHAIN_ANY_DEV = 12.0        # 微步快续：离下一步起点 ≤ 此值时任意动作都不校对直接续
 SAME_REPLAN_LIMIT = 3       # 连续这么多次重规划都生成同一步 → 判卡死停机（微步活锁）
 OSC_NET_DX = 150.0          # 连续方向交替且净位移 < 此值 → 判「来回振荡」停机
+STUCK_RECOVER_MAX = 3       # 卡住/大幅跑偏后自动纠错的重试上限（原地无推进才累计）
+STUCK_PROGRESS_DX = 40.0    # 距上次纠错起点位移超过此值 = 有推进，纠错计数清零
+STEP_DEVIATION_MAX = 70.0   # 跳/爬/落实际落点偏离预期终点超过此值记一次纠错
 TRAIL_BREAK = 55.0          # 世界 px：轨迹相邻点超过此距离就断开，别画成放射状长线
 # BGR（cv2 口径）：整条路线按步骤分色，当前步一眼可辨
 COLOR_DONE = (45, 150, 70)      # 暗绿：已走完的步
@@ -250,6 +253,11 @@ class NavDebugger:
         # 重规划又吸附回同一节点再生成同一微步，后面的 DROP 永远排不到），
         # 到 SAME_REPLAN_LIMIT 停机提示，别空转一天。
         self._same_replans = 0
+        # 自动纠错预算：卡住 / 跳抓绳失败掉回原位时不再死等人工 —— 从实际
+        # 位置重规划续跑；只有相对上次纠错起点没有净推进、连续失败超过
+        # STUCK_RECOVER_MAX 次才真正停机（防原地无限重试）。
+        self._stuck_streak = 0
+        self._stuck_anchor = None
         # 连续巡航段：_continue_auto 一次把 N 个同向 walk 步交给 Pilot，
         # 段内换步不松键、不停顿；段末（跳/爬/落/拐弯/终点）才 settle 精定位。
         self._cruise_active = False       # 本次 running 是否处于巡航段
@@ -439,6 +447,41 @@ class NavDebugger:
         if 0 in signs or any(signs[i] == signs[i + 1] for i in range(3)):
             return False
         return abs(h[-1][0] - h[-4][0]) < OSC_NET_DX
+
+    def _stuck_recover_ok(self, feet):
+        """自动纠错守门：有净推进就允许继续试，原地反复失败才停机。
+
+        「掉下来之后就不动了」的根治：卡住、跳抓绳失败掉回原地都不再是
+        死局 —— 只要人物相对上次纠错起点挪动超过 STUCK_PROGRESS_DX，
+        就算有进展、计数清零；连续 STUCK_RECOVER_MAX 次困在原地才真正
+        停机并给出排查提示（False 时会置 err 并关掉 auto_run）。
+        """
+        p = (float(feet[0]), float(feet[1]))
+        if self._stuck_anchor is None:
+            self._stuck_anchor = p
+            self._stuck_streak = 1
+            return True
+        moved = max(abs(p[0] - self._stuck_anchor[0]),
+                    abs(p[1] - self._stuck_anchor[1]))
+        if moved > STUCK_PROGRESS_DX:
+            self._stuck_anchor = p
+            self._stuck_streak = 1
+            return True
+        self._stuck_streak += 1
+        if self._stuck_streak > STUCK_RECOVER_MAX:
+            self._recover_reset()
+            self.auto_run = False
+            self.err = (f"自动纠错连续 {STUCK_RECOVER_MAX} 次失败且没有净推进，"
+                        f"已停机。看「执行轨迹」定位原因：绳底够不到就调大 "
+                        f"rope_jump_dx / jump_up_dx，被墙挡住就点图换个目标")
+            self._log(self.err)
+            return False
+        return True
+
+    def _recover_reset(self):
+        """回到正轨（落点符合预期 / 新一次自动寻路）：清空纠错计数。"""
+        self._stuck_streak = 0
+        self._stuck_anchor = None
 
     def _plan_reusable(self, feet, nxt):
         """feet 贴近当前待执行步的起点 → 沿用旧计划不重规划。
@@ -782,13 +825,57 @@ class NavDebugger:
                             # 写进日志，页面「执行轨迹」面板也有完整窗口。
                             why = res.get("why") or "?"
                             act_s = res.get("action") or "?"
-                            self.err = (f"#{self.step_i + 1} {act_s.upper()} "
-                                        f"卡住（{why}），已自动停机；"
-                                        f"看「执行轨迹」最后几帧定位原因")
-                            self._log(self.err)
                             tr = list(getattr(self.pilot, "trace", []))[-8:]
+                            was_auto = self.auto_run
+                            recover = was_auto and self._stuck_recover_ok(feet)
+                            if recover:
+                                # 自动纠错：位置已经和计划对不上了（典型：
+                                # 跳抓绳失败掉回原地）。不死等人工 —— 进校对，
+                                # 坐标站稳后沿用/重规划续跑；原地反复失败由
+                                # _stuck_recover_ok 兜底停机。
+                                gap = float(self.cfg.get("step_gap", 0.45))
+                                now = time.monotonic()
+                                self.settle_until = now + gap
+                                self.settle_deadline = (now + gap
+                                                        + SETTLE_MAX_WAIT)
+                                self.settle_stable = 0
+                                self.settle_jitter = 0.0
+                                self._settle_hist.clear()
+                                self.mode = "settling"
+                                self.err = ""
+                                self._log(f"#{self.step_i + 1} {act_s.upper()} "
+                                          f"卡住（{why}）→ 自动纠错：等坐标"
+                                          f"站稳后从 ({feet[0]:.0f},"
+                                          f"{feet[1]:.0f}) 重规划续跑")
+                            elif was_auto:
+                                # 纠错放弃（原地连续失败）：守门里已停机+写 err
+                                pass
+                            else:
+                                self.err = (f"#{self.step_i + 1} {act_s.upper()} "
+                                            f"卡住（{why}），已自动停机；"
+                                            f"看「执行轨迹」最后几帧定位原因")
+                                self._log(self.err)
                             if tr:
                                 self._log("轨迹最后 8 帧：\n" + "\n".join(tr))
+                        elif self.auto_run:
+                            # 跳/爬/落的落点大幅偏离预期终点（典型：跳抓绳
+                            # 失败、人掉回地面）不算 stuck，但同样是「实际
+                            # 位置和预期不一样」——记一次纠错并照常滚动
+                            # 重规划；原地反复跑偏由守门兜底，别无限跳。
+                            act_s = res.get("action") or "?"
+                            exp = self.steps[max(self.step_i - 1, 0)]["to"]
+                            dev = max(abs(feet[0] - exp[0]),
+                                      abs(feet[1] - exp[1]))
+                            if (act_s in ("jump", "climb", "drop")
+                                    and dev > STEP_DEVIATION_MAX):
+                                self._log(f"{act_s.upper()} 落点偏差 "
+                                          f"{dev:.0f}px（预期 "
+                                          f"({exp[0]:.0f},{exp[1]:.0f})，实际 "
+                                          f"({feet[0]:.0f},{feet[1]:.0f})）"
+                                          f"→ 记一次自动纠错")
+                                self._stuck_recover_ok(feet)
+                            else:
+                                self._recover_reset()
                         # 自动寻路模式：完成一步**不立刻续跑**（那一帧坐标往往
                         # 还在惯性/空中/定位滞后里）。但也不是一刀切：平地
                         # walk→walk 同向且没走偏时直接续下一步，否则 52 步
@@ -952,7 +1039,8 @@ class NavDebugger:
         cruise 开时把连续同向 walk 合成一个巡航段一次交给 Pilot（Pilot 段内
         换步不松键、每帧读位置闭环，边走边测速）；段末即决策点（跳/爬/落/
         拐弯/终点），才松键进 settling 精定位。cruise 关时退化为一次一步
-        （旧行为，可一键回退）。stuck 不续跑，等用户确认。
+        （旧行为，可一键回退）。stuck 也不死等人工：进校对等坐标站稳后
+        自动纠错续跑（原地连续失败超限才真正停机）。
         """
         try:
             if not self.steps or self.step_i >= len(self.steps):
@@ -1496,6 +1584,7 @@ async def auto():
     dbg.auto_run = True
     dbg._replan_hist.clear()   # 新一次自动寻路：振荡检测从头计数
     dbg._same_replans = 0      # 卡死检测同样从头计数
+    dbg._recover_reset()       # 自动纠错计数同样从头计数
     ok, msg = dbg.step()
     if not ok:
         dbg.auto_run = False
