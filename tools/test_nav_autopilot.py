@@ -1017,6 +1017,51 @@ check("路径 jump 步全部 shape 合法且 feasible",
           for s in _st18 if s["action"] == "jump"),
       len([s for s in _st18 if s["action"] == "jump"]))
 
+# ---------------------------------------------------------------- [N19]
+print("[N19] 绳底近距后退：4~16px 差一点对齐不硬抓，退出去斜跳抓绳")
+# 真机 2026-11-21：离绳 5~15px 时旧逻辑判「已对齐」按上爬，手够不着绳、
+# 原地补跳空中又不推方向 → 反复原地干跳抓空。用户结论：往后退一点，
+# 离绳远一点再斜跳，空中方向键自带对齐，成功率高得多。
+# rope_x=2185（climb_step 复用 N4b 的绳）。① 差 10px → 后退远离绳：
+rec_b = Rec()
+pb = Pilot(rec_b, tol={"rope_jump_dx": 100})
+pb.set_plan([climb_step])
+pb._begin_step((2195.0, 1900.0))                 # 人物在绳右 10px，delta=-10
+done_b, want_b = pb._control(climb_step, "climb", 2195.0, 1900.0, DT)
+pb._apply(want_b)
+check("离绳 10px 不判对齐：朝远离绳方向后退（right）",
+      "right" in want_b and "right" in pb._held and pb.note.startswith("backoff"),
+      (want_b, pb.note))
+# ② 退过 16px（人物 2210，delta=-25）→ 落入斜跳窗口，跳抓：
+rec_b.ev.clear()
+done_b, want_b = pb._control(climb_step, "climb", 2210.0, 1900.0, DT)
+pb._apply(want_b)
+check("退过 16px 后进入斜跳抓绳（朝绳方向 + 上 + 跳）",
+      want_b == {"up", "left"}
+      and any(n == "jump" and d for n, d in rec_b.ev)
+      and "jumpgrab" in pb.note, (want_b, rec_b.ev, pb.note))
+# ③ ≤4px 几乎完全对齐 → 旧路径直接按上爬：
+pc3 = Pilot(Rec(), tol={"rope_jump_dx": 100})
+pc3.set_plan([climb_step])
+pc3._begin_step((2188.0, 1900.0))                # delta=-3
+done_c, want_c = pc3._control(climb_step, "climb", 2188.0, 1900.0, DT)
+check("离绳 3px 直接判对齐按上爬（旧路径保留）", want_c == {"up"}, want_c)
+# ④ rope_jump_dx=0（显式关斜跳）→ 4~16px 保持旧对齐行为：
+pd0 = Pilot(Rec(), tol={"rope_jump_dx": 0})
+pd0.set_plan([climb_step])
+pd0._begin_step((2195.0, 1900.0))
+done_d, want_d = pd0._control(climb_step, "climb", 2195.0, 1900.0, DT)
+check("rope_jump_dx=0 时 4~16px 旧行为（判对齐按上）", want_d == {"up"}, want_d)
+# ⑤ 悬空补跳空中推方向阈值放宽：差 8px 也朝绳推（旧阈值 16px 不推）：
+pj8 = Pilot(Rec(), tol={"rope_jump_dx": 0})
+pj8.set_plan([climb_step])
+pj8._begin_step((2193.0, 1900.0))                # delta=-8
+pj8._rope_aligned, pj8._rope_y0, pj8._rope_best_y = True, 1900.0, 1900.0
+pj8.t, pj8.total_t = 2.0, 2.0                    # 超过 ROPE_STALL_SEC 触发补跳
+done_e, want_e = pj8._control(climb_step, "climb", 2193.0, 1900.0, DT)
+check("悬空补跳空中差 8px 朝绳推方向（旧阈值 16 不推）",
+      "left" in want_e, want_e)
+
 # ---------------------------------------------------------------- 汇总
 print(f"\n{'=' * 52}\n自动寻路自测：{ok} ok / {fail} fail"
       + ("" if fail == 0 else f"  ← 有 {fail} 项没过！"))

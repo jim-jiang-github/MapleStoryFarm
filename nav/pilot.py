@@ -6,9 +6,10 @@
   jump   按住 朝向方向 + 点一下 Alt（起跳），空中按 x 反馈松/续方向，落地判完成
           —— 只有 NavGraph.jump_feasible() 判为可行的跳才会进计划，够不到的距离
              规划器根本不会连边（「自己判断哪些跳得上去」）
-  climb  先对齐到 rope_x，按 上 爬；绳梯底端悬空够不到时(need_jump)先点一下
-         Alt 跳起再按 上 抓绳；开了 rope_jump_dx 时离绳不远可以直接朝绳
-         斜跳抓绳，不用先走到绳子正下方；下绳按 下
+  climb  离绳 ≤4px 直接按 上 爬；4~16px（差一点对齐）先朝远离绳方向退
+         出去再斜跳；16px 外直接朝绳斜跳抓绳（rope_jump_dx 窗口内）——
+         空中方向键自带对齐，比硬凑精确站位成功率高；绳底悬空够不到时
+         (need_jump)先点一下 Alt 跳起再按 上 抓绳；下绳按 下
   drop   按住 朝向方向 + 下，走出平台边缘自然落下
 
 设计要点：
@@ -37,7 +38,13 @@ JUMP_ARRIVE_X = 22.0     # jump 空中接近目标 x 就松方向（避免冲过
 LAND_Y = 26.0            # jump/drop 落地 y 容差
 LAND_STABLE = 4.0        # y 连续变化小于这个才算站稳（排除空中掠过目标高度）
 CLIMB_DONE_Y = 10.0      # 爬绳到达 rope 顶端/底端的容差（精确端点，仅作快速路径）
-ROPE_ALIGN_X = 16.0      # 对齐绳梯 x 的容差
+ROPE_ALIGN_X = 16.0      # 对齐绳梯 x 的容差（rope_jump_dx=0 时的旧行为阈值）
+ROPE_GRAB_X = 4.0        # 离绳 ≤ 此值才算"真正对齐"（直接按上爬）。4~16px 是
+                         # 最危险的区间：看着对齐了，按上/原地跳都蹭不到绳
+                         # （差几 px 手够不着，原地跳空中又不推方向）——
+                         # 处理办法是朝远离绳方向退出去，交给斜跳抓绳窗口
+                         # （真机 2026-11-21 用户结论：往后退一点再斜着跳，
+                         # 空中方向键自带对齐，比硬凑精确对齐成功率高得多）
 ROPE_STALL_SEC = 0.7     # 按住上却这么久没净上升 -> 判定够不到绳，跳起来再抓。
 #   必须 < 卡住检测的 0.9s 窗口（STUCK_WINDOW*0.75），否则「干按上不动」的
 #   停顿会被 stuck 先判死，补跳永远等不到（真机绳底悬空 23px 实测死锁）。
@@ -415,14 +422,24 @@ class Pilot:
             # 一旦对齐成功就锁住，之后无论 x 怎么抖都保持按上。
             if not self._rope_aligned:
                 delta = rx - x
+                ad = abs(delta)
                 # 斜跳上绳（默认方式）：向上爬且离绳水平距离在 (对齐容差,
                 # rope_jump_dx] 内就不走到正下方像素级对齐，朝绳方向跳起来
                 # 按上直接抓——空中按住方向键自带对齐修正，成功率远高于
                 # 「先精确对齐再按上」。抓空回落由补跳续命（_grab_n 计次），
                 # 一直抓不到最终由 stuck/超时兜底交外层重规划。
                 if (up and self.rope_jump_dx > 0
-                        and ROPE_ALIGN_X < abs(delta) <= self.rope_jump_dx):
+                        and ROPE_ALIGN_X < ad <= self.rope_jump_dx):
                     return self._rope_jump_grab(delta, y)
+                if up and self.rope_jump_dx > 0 \
+                        and ROPE_GRAB_X < ad <= ROPE_ALIGN_X:
+                    # 差几像素"看似对齐"：直接判对齐按上，手够不着绳只会
+                    # 原地干跳（空中推方向的条件 |dx|>16 此时不满足）。
+                    # 朝**远离绳**方向退出去——后退几帧越过 ROPE_ALIGN_X
+                    # 就落入上面的斜跳窗口，由 _rope_jump_grab 带方向跳抓。
+                    # 远离绳方向必然朝人物所在侧的平台内部，不会踩空。
+                    self.note = f"backoff d={ad:.0f}"
+                    return False, {_dir_key(-delta)}
                 if abs(delta) > ROPE_ALIGN_X:
                     return False, {RIGHT if delta > 0 else LEFT}
                 self._rope_aligned = True
@@ -457,9 +474,11 @@ class Pilot:
                         self._pulse(JUMP)
                         self.last_jump_t = self.t
                     # 空中朝绳方向推一把：人还离绳有水平距离时原地直上直下
-                    # 永远蹭不到绳（抓绳时按住左右键不影响攀爬）
+                    # 永远蹭不到绳（抓绳时按住左右键不影响攀爬）。阈值用
+                    # ROPE_GRAB_X：差 4px 以上就该空中修正，16px 太宽——
+                    # 「看似对齐」的原地补跳正是抓空的主因（真机 2026-11-21）
                     dk = _dir_key(rx - x)
-                    if abs(rx - x) > ROPE_ALIGN_X and dk:
+                    if abs(rx - x) > ROPE_GRAB_X and dk:
                         want.add(dk)
             edge = ya if up else yb
             done = ((y <= edge + CLIMB_DONE_Y) if up

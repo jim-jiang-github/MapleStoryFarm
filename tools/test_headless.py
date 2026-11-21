@@ -1610,6 +1610,14 @@ check("rope_jump_dx 斜跳上绳全链路：默认 100 / 夹紧 0..160 / 建图+
                                  '"rope_jump_dx": getattr'))
       and "rope_jump_dx" in _ng and "ROPE_JUMP_COST" in _ng
       and "rope_jump_dx" in _np and "_rope_jump_grab" in _np)
+check("绳底近距后退接线：4~16px 退出去斜跳（差几像素硬抓必失败）+ "
+      "补跳空中推方向放宽到 ROPE_GRAB_X",
+      "ROPE_GRAB_X" in _np
+      and "_dir_key(-delta)" in _np
+      and "backoff" in _np
+      and "ROPE_ALIGN_X < ad <= self.rope_jump_dx" in _np
+      and "ROPE_GRAB_X < ad <= ROPE_ALIGN_X" in _np
+      and "abs(rx - x) > ROPE_GRAB_X" in _np)
 check("下落漂移/下穿全链路：默认 90/开 / 夹紧 / drop_dx_limit / 建图透传 / "
       "重建 keys 含它 / 页面输入框与说明 / CLI 接线",
       _d3.cfg["drop_dx"] == 90.0 and _d3.cfg["drop_through"] is True
