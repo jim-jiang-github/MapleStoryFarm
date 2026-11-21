@@ -62,6 +62,9 @@ WALK_CHAIN_DEV = 14.0       # 走路链快续：实际位置离下一步起点 �
 WALK_CHAIN_Y_DEV = 60.0     # 快续/沿用的 y 容差：feet 与图节点的纵向差多半是
                             # 定位系统偏差（名字牌/锚定校准几十 px），不算走偏
 WALK_REUSE_X = 45.0         # 步间校对后沿用旧路线的 x 距离（=walk 越过判定上限）
+REUSE_X_OTHER = 20.0        # 下一步是跳/爬/落时沿用旧路线的 x 距离（动作起点要贴得近些）
+CHAIN_ANY_DEV = 12.0        # 微步快续：离下一步起点 ≤ 此值时任意动作都不校对直接续
+SAME_REPLAN_LIMIT = 3       # 连续这么多次重规划都生成同一步 → 判卡死停机（微步活锁）
 OSC_NET_DX = 150.0          # 连续方向交替且净位移 < 此值 → 判「来回振荡」停机
 TRAIL_BREAK = 55.0          # 世界 px：轨迹相邻点超过此距离就断开，别画成放射状长线
 # BGR（cv2 口径）：整条路线按步骤分色，当前步一眼可辨
@@ -234,6 +237,11 @@ class NavDebugger:
         # 每步都整条 A* 时，起点吸附在相邻节点间摆动会让 A* 在两条代价
         # 接近的路线间来回翻转 —— 第0步方向 + - + -、人物原地左右踏步。
         self._replan_hist = collections.deque(maxlen=8)
+        # 卡死防护：连续 N 次自动重规划的第 0 步都是「人物已站在其终点上」
+        # 的零作用微步 → 重规划在原地打转（典型：微型桥接 walk 一帧完成、
+        # 重规划又吸附回同一节点再生成同一微步，后面的 DROP 永远排不到），
+        # 到 SAME_REPLAN_LIMIT 停机提示，别空转一天。
+        self._same_replans = 0
         # 连续巡航段：_continue_auto 一次把 N 个同向 walk 步交给 Pilot，
         # 段内换步不松键、不停顿；段末（跳/爬/落/拐弯/终点）才 settle 精定位。
         self._cruise_active = False       # 本次 running 是否处于巡航段
@@ -386,10 +394,23 @@ class NavDebugger:
         self.trail.clear()
         self._auto_plan_done = True
         if self.auto_run and self.steps:
+            # 卡死检测：新计划第 0 步是「人物已经站在它终点上」的零作用微步
+            # （|dx| ≤ CHAIN_ANY_DEV 且 feet 已在 to 附近）。重规划反复生成它
+            # 说明起点吸附在两个近邻节点间打转 —— 真机 2026-11-21 实测：微型
+            # 桥接 walk(Δ2,1) 一帧就「完成」→ 校对 → 重规划又吸附回原节点
+            # 生成同一微步 → 后面的 DROP 永远排不进来，REJ 空转。
+            st1 = self.steps[0]
+            noop = (st1["action"] == "walk"
+                    and abs(st1["dx"]) <= CHAIN_ANY_DEV
+                    and abs(float(p[0]) - st1["to"][0]) <= CHAIN_ANY_DEV + 6.0
+                    and abs(float(p[1]) - st1["to"][1]) <= WALK_CHAIN_Y_DEV)
+            self._same_replans = self._same_replans + 1 if noop else 0
             # 只记录自动寻路里的重规划（手动按钮不算）：振荡防护的数据源
             d0 = self.steps[0].get("dx", 0.0)
             self._replan_hist.append(
                 (float(p[0]), 1 if d0 > 0.5 else (-1 if d0 < -0.5 else 0)))
+        elif not self.auto_run:
+            self._same_replans = 0
         self._log(f"重新规划：{len(self.steps)} 步，代价 {self.cost}，"
                   f"起点 ({p[0]:.0f},{p[1]:.0f})")
         return True
@@ -408,6 +429,22 @@ class NavDebugger:
         if 0 in signs or any(signs[i] == signs[i + 1] for i in range(3)):
             return False
         return abs(h[-1][0] - h[-4][0]) < OSC_NET_DX
+
+    def _plan_reusable(self, feet, nxt):
+        """feet 贴近当前待执行步的起点 → 沿用旧计划不重规划。
+
+        **任意动作**都适用（旧版只认 walk→walk，真机 2026-11-21 踩坑：
+        微型桥接 walk(Δ2,1) + DROP 的组合，微步一帧「完成」→ 校对 →
+        重规划吸附回同一节点又生成同一微步 → DROP 永远排不进来，活锁）。
+        x 容差：walk 宽（WALK_REUSE_X，=越过判定上限）；跳/爬/落紧
+        （REUSE_X_OTHER，动作起点要贴得近些）。y 统一 WALK_CHAIN_Y_DEV
+        ——feet 与图节点的纵向差是定位系统偏差，不算走偏。
+        """
+        if nxt is None:
+            return False
+        xlim = (WALK_REUSE_X if nxt["action"] == "walk" else REUSE_X_OTHER)
+        return (abs(feet[0] - nxt["from"][0]) <= xlim
+                and abs(feet[1] - nxt["from"][1]) <= WALK_CHAIN_Y_DEV)
 
     def _route_breakdown(self, ids, acts):
         """把 A* 结果按动作拆成代价构成 —— 用户问「为什么绕一大圈」的答案。
@@ -744,15 +781,22 @@ class NavDebugger:
                             # 每步都进校对 + 整条重规划）。
                             dev = (abs(feet[0] - nxt["from"][0])
                                    if nxt else 1e9)
-                            if (prev["action"] == "walk" and nxt
-                                    and nxt["action"] == "walk"
-                                    and dev <= WALK_CHAIN_DEV
-                                    and abs(feet[1] - nxt["from"][1])
-                                    <= WALK_CHAIN_Y_DEV):
-                                # 走路链快续：不停顿、不重规划，接着走
+                            ydev = (abs(feet[1] - nxt["from"][1])
+                                    if nxt else 1e9)
+                            if (nxt and ydev <= WALK_CHAIN_Y_DEV
+                                    and (dev <= CHAIN_ANY_DEV
+                                         or (prev["action"] == "walk"
+                                             and nxt["action"] == "walk"
+                                             and dev <= WALK_CHAIN_DEV))):
+                                # 快续两种：① 走路链（walk→walk 同向，离
+                                # 下一步起点 ≤14px）；② 微步衔接 —— 离下一
+                                # 步起点 ≤12px 时不管下一步是什么都直接续。
+                                # 后者是活锁根治点：微型桥接 walk(Δ2,1) 完成后
+                                # 若仍进校对+整条重规划，起点吸附回原节点又生成
+                                # 同一微步，DROP 永远排不到（真机 2026-11-21）。
                                 self._auto_next = False
-                                self._log(f"走路链续跑：离下一步起点 "
-                                          f"{dev:.0f}px，不停顿")
+                                self._log(f"快续：离下一步起点 {dev:.0f}px，"
+                                          f"不停顿")
                                 self._continue_auto(feet)
                             else:
                                 gap = float(self.cfg.get("step_gap", 0.45))
@@ -800,32 +844,32 @@ class NavDebugger:
                             self._log(f"坐标 {SETTLE_MAX_WAIT:.1f}s 一直没稳"
                                       f"（抖动 ~{self.settle_jitter:.0f}px），"
                                       f"强制续跑")
-                        # 走路链没断就沿用旧计划（AutoRunner 滚动时域同款语义：
-                        # walk 是确定性的）。每步都从实际位置整条 A* 时，起点
-                        # 吸附会随几十 px 的定位偏差在相邻节点间摆动，A* 跟着
-                        # 在两条代价接近的路线间来回翻转 —— 每步方向反转，
-                        # 人物原地左右踏步不前进（真机 2026-11-21 实测）。
-                        # 只有跳/爬/落完成、没有下一步、或走偏了才重规划。
+                        # 走路链没断 / feet 贴近当前步起点就沿用旧计划
+                        # （AutoRunner 滚动时域同款语义：walk 是确定性的）。
+                        # 每步都从实际位置整条 A* 时，起点吸附会随几十 px 的
+                        # 定位偏差在相邻节点间摆动，A* 跟着在两条代价接近的
+                        # 路线间来回翻转 —— 每步方向反转，人物原地踏步
+                        # （真机 2026-11-21 实测）。只有真走偏 / 没有下一步
+                        # 才重规划。
                         nxt = (self.steps[self.step_i]
                                if self.step_i < len(self.steps) else None)
-                        prev = (self.steps[self.step_i - 1]
-                                if 0 < self.step_i <= len(self.steps) else None)
-                        reuse = (nxt is not None and prev is not None
-                                 and prev["action"] == "walk"
-                                 and nxt["action"] == "walk"
-                                 and abs(feet[0] - nxt["from"][0]) <= WALK_REUSE_X
-                                 and abs(feet[1] - nxt["from"][1])
-                                 <= WALK_CHAIN_Y_DEV)
-                        if reuse:
+                        if self._plan_reusable(feet, nxt):
                             self._log(f"校对完成：稳定 {self.settle_stable}/"
                                       f"{SETTLE_FRAMES} 帧 "
                                       f"抖动 {self.settle_jitter:.0f}px "
                                       f"pos=({feet[0]:.0f},{feet[1]:.0f})，"
-                                      f"路线沿用（离下一步起点 dx "
+                                      f"路线沿用（离当前步起点 dx "
                                       f"{abs(feet[0] - nxt['from'][0]):.0f}px）")
                             self._continue_auto(feet)
                         elif not self._replan_locked(feet):
                             self.auto_run = False
+                        elif self._same_replans >= SAME_REPLAN_LIMIT:
+                            self.auto_run = False
+                            self.err = ("重规划反复生成同一步但人物没有净推进"
+                                        "（微步活锁，起点吸附在近邻节点间打转），"
+                                        "已自动停机。点图重选目标，或把内部网格"
+                                        "密度 step_len 调大消除近邻节点")
+                            self._log(self.err)
                         elif self._oscillating():
                             self.auto_run = False
                             self.err = ("路线来回翻转（每步方向交替且位置没有"
@@ -1418,6 +1462,7 @@ async def auto():
     dbg.touch()
     dbg.auto_run = True
     dbg._replan_hist.clear()   # 新一次自动寻路：振荡检测从头计数
+    dbg._same_replans = 0      # 卡死检测同样从头计数
     ok, msg = dbg.step()
     if not ok:
         dbg.auto_run = False

@@ -1770,8 +1770,9 @@ _ds2._tick(0.05)
 check("走路链走偏 >14px 仍进步间校对（快续不放走偏的行）",
       _ds2.mode == "settling" and _ds2.step_i == 1, (_ds2.mode, _ds2.step_i))
 
-check("走路链快续 + 滑窗抖动判定都已接线（源码 + 页面文案）",
-      "WALK_CHAIN_DEV" in _nd and "走路链续跑" in _nd
+check("快续（走路链 + 微步衔接）+ 滑窗抖动判定都已接线（源码 + 页面文案）",
+      "WALK_CHAIN_DEV" in _nd and "CHAIN_ANY_DEV" in _nd
+      and "快续：离下一步起点" in _nd
       and "_settle_hist" in _nd
       and "抖动".encode("utf-8") in _dh2
       and "直接续跑不停顿".encode("utf-8") in _dh2)
@@ -1784,14 +1785,20 @@ check("快续/沿用距离只看 x（y 是定位系统偏差，不算走偏）",
       "WALK_CHAIN_Y_DEV" in _nd
       and 'abs(feet[0] - nxt["from"][0])' in _nd
       and "math.hypot(feet[0] - nxt" not in _nd)
-check("步间校对后 walk→walk 沿用旧路线（不整条重规划，防 A* 翻转来回踏步）",
-      "WALK_REUSE_X" in _nd and "路线沿用" in _nd
-      and 'nxt["action"] == "walk"' in _nd
-      and "prev[\"action\"] == \"walk\"" in _nd)
+check("步间校对后沿用旧路线改为任意动作（_plan_reusable：微步桥接+DROP "
+      "若每次重规划会活锁，DROP 永远排不到）",
+      "WALK_REUSE_X" in _nd and "REUSE_X_OTHER" in _nd
+      and "路线沿用" in _nd
+      and "_plan_reusable(feet, nxt)" in _nd
+      and 'nxt["action"] == "walk"' in _nd)
 check("振荡防护：方向交替+无净推进 → 自动停机并提示（源码接线）",
       "_oscillating" in _nd and "OSC_NET_DX" in _nd
       and "_replan_hist.clear()" in _nd
       and "来回翻转".encode("utf-8") in _dh2)
+check("微步活锁防护：重规划反复生成零作用微步 → 停机提示（源码接线）",
+      "_same_replans" in _nd and "SAME_REPLAN_LIMIT" in _nd
+      and "_same_replans = 0" in _nd
+      and "微步活锁".encode("utf-8") in _dh2)
 
 # 振荡判定行为级测试：直接喂重规划历史
 _ds3 = navdebug.NavDebugger()
@@ -1810,6 +1817,27 @@ for _x, _s in ((100.0, 1), (140.0, 1), (180.0, 1), (220.0, 1)):
     _ds3._replan_hist.append((_x, _s))
 check("同方向连续重规划（正常推进）不判振荡",
       not _ds3._oscillating())
+
+# 微步活锁（真机 2026-11-21：微型桥接 walk(Δ2,1) 一帧就「完成」→ 校对 →
+# 重规划吸附回同一节点又生成同一微步 → 后面的 DROP 永远排不到，REJ 空转）。
+# 三层防护：① 微步衔接快续（离下一步起点 ≤12px 任意动作直接续）；
+# ② 校对后 _plan_reusable 任意动作沿用旧计划；③ 重规划反复生成
+# 「人物已站在其终点上」的零作用微步 → 停机提示。
+_dlk = navdebug.NavDebugger()
+_dlk.auto_run = True
+_drop = {"action": "drop", "from": [1083.0, 1207.0], "to": [1172.0, 1259.0],
+         "dx": 89.0, "dy": 52.0, "dir": 1}
+check("沿用判定：feet 贴近 DROP 起点（1px）→ 沿用旧计划不重规划",
+      _dlk._plan_reusable((1082.4, 1206.2), _drop))
+check("沿用判定：feet 离 DROP 起点 30px → 不沿用（动作起点要贴，走重规划）",
+      not _dlk._plan_reusable((1053.0, 1206.2), _drop))
+check("沿用判定：walk 下一步 44px 仍可沿用（walk 容差宽）",
+      _dlk._plan_reusable((1129.0, 1259.0),
+                          {"action": "walk", "from": [1172.0, 1259.0],
+                           "to": [1208.0, 1259.0], "dx": 36.0, "dy": 0.0,
+                           "dir": 1}))
+check("沿用判定：没有下一步 → 不沿用（该重规划或到站停机）",
+      not _dlk._plan_reusable((1082.4, 1206.2), None))
 
 # ---- 连续巡航 + 在线测速（step_len 与执行步长解耦）-----------------------
 check("cruise / speed_brake 默认值与夹紧范围",
