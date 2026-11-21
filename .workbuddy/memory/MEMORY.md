@@ -37,13 +37,16 @@
   `jump_safety`（规划余量）、`land_inset`/`drop_dx`/`drop_through`/
   `rope_jump_dx`/`rope_anchor`。**离线默认全旧行为零回归；单步页与
   go_top.bat 用真机值 78/105/58/30/20/safety12/shape 开**。
-- **跳跃姿态约束（2026-11-21 用户结论，提交 060147c）**：跳只有两种——
-  垂直跳、≈45° 斜跳；`jump_shape(dx,dy)` 分类
-  vert(|dx|≤12)/diag(rise>40 且斜率带 [0.50,1.80])/hop(rise≤40 不受带管)/
-  flat(dy≥0)/None。陡斜跳（如 dx-24/dy-99 的 76°）不连边；
-  `_jump_reach`/画面闸门/NEED 行 `SHAPE!` 同一份判据；页面勾选
-  `jumpshape`、CLI `--jump-shape`。陡斜跳的拒绝在 jump_feasible 的带检查
-  （lim 本身不是 -1），闸门必须单独判 jump_shape 不能只看 lim。
+- **跳跃姿态严格两档（2026-11-21，提交 060147c/afccdac）**：规划路线只走
+  **正垂直(|dx|≤4) / 正45°(||dx|-rise|≤6)**，不要 30° 斜跳、歪 12px 伪垂直。
+  `jump_shape_strict()` 管连边；`jump_shape()` 宽判据（vert12 / diag 斜率带
+  0.50~1.80 / hop rise≤40 / flat / None）只管执行闸门与画面 `SHAPE!`
+  （真机站位偏差需容差）。**关键：`_add_shape_anchors()` 按目标平台可站
+  落点反推精确起跳点，xs/xt 都插进采样序列**（类似 rope_anchor），否则
+  固定 40 网格凑不出 0/45°、A* 会绕 100+ 步；`SHAPE_LAND_INSET=0.8` 对
+  姿态落点放宽内缩、锚点反推同系数（窄平台差 1~2px 就卡断短路线）。
+  真机 15步→18步 cost 1001→982，两跳 (40,-42.6)/(0,-76.7)。页面勾选
+  `jumpshape`、CLI `--jump-shape`。
 - 真机标定：垂直跳峰值 ~78px、水平跨 ≤105px、斜跳峰值 ~58、min_up=30。
   trial1~4 轨迹在 `.image/nav/go_top/`（gitignore）留作重放基线**别删**；
   改控制逻辑前先用 `track.jsonl` 重放验证假设（曾凭猜测改 strict_landing
