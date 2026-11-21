@@ -26,12 +26,13 @@ from __future__ import annotations
 
 from collections import deque
 
+from nav.navgraph import VERTICAL_JUMP_DX      # 垂直跳阈值单一来源在规划器
+
 # ---- 手感/容差参数（世界像素、秒） ----------------------------------------
 LEFT, RIGHT, UP, DOWN, JUMP = "left", "right", "up", "down", "jump"
 
 ARRIVE_X = 14.0          # walk 到达 x 的容差
 JUMP_ARRIVE_X = 22.0     # jump 空中接近目标 x 就松方向（避免冲过平台）
-VERTICAL_JUMP_DX = 12.0  # |dx| 小于此值的 jump 是「垂直跳」：原地上跳不按方向键
 LAND_Y = 26.0            # jump/drop 落地 y 容差
 LAND_STABLE = 4.0        # y 连续变化小于这个才算站稳（排除空中掠过目标高度）
 CLIMB_DONE_Y = 10.0      # 爬绳到达 rope 顶端/底端的容差（精确端点，仅作快速路径）

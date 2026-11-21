@@ -151,11 +151,16 @@
           跳跃分两种、分开计算：<b>垂直跳</b>（不按方向键原地往上，比如上楼梯，
           目的点标 <b>JUMP^</b>、预测线竖直向上）和<b>斜跳</b>（按住方向键往前/
           往后跳）；按 |dx| 是否小于 12px 区分，垂直跳执行时<b>不会按方向键</b>，
-          不会再斜着飞出去。黄圈目的点比竖线高或水平超出横线会变成
+          不会再斜着飞出去。<b>垂直跳峰值才能到 jump_up</b>；斜跳峰值必然更低，
+          由 <b>jump_up_dx</b> 单独限制（竖线上的橙色 <b>DXUP</b> 刻度）——
+          贴着垂直上限的斜坡台阶必须正着跳才够得到，规划器已按这个上限连边。
+          黄圈目的点比竖线高或水平超出横线会变成
           <b style="color:#ff6b6b">红色 OUT OF REACH</b>，并标出实际需要的 dx/dy
           与上限 LIM，一眼看出「规划器有没有连假边」。
-          跳跃参数改完<b>立即生效并自动重新规划</b>（真机单跳峰值约 78px、
-          水平从未超过 105px，故默认 <b>78 / 105</b>；标尺会同步变长）。
+          跳跃参数改完<b>立即生效并自动重新规划</b>（真机垂直跳峰值约 78px、
+          水平从未超过 105px，故默认 <b>78 / 105</b>；斜跳上限默认 58：
+          斜跳总落不上去就调小，明明能斜跳上去的台阶却提示不可达就调大；
+          标尺会同步变长）。
           <b>min_up = 最小起跳高度</b>：游戏按跳键是固定腾空高度，只差一点点高的
           相邻台阶跳起来会越过、落不稳，所以规划器不再连 rise &lt; min_up 的边，
           只能隔着跳（竖线上那段红色 <b>MIN</b> 刻度就是这条禁区）。
@@ -246,6 +251,9 @@
           <label>跳跃上限 jump_up
             <input id="jumpup" type="number" step="1" value="78">
           </label>
+          <label>斜跳上限 jump_up_dx
+            <input id="jumpupdx" type="number" step="1" value="58">
+          </label>
           <label>水平跳距 jump_dx
             <input id="jumpdx" type="number" step="1" value="105">
           </label>
@@ -294,6 +302,11 @@
           <label class="full" style="flex-direction:row;align-items:center;gap:8px">
             <input type="checkbox" id="nameon" checked style="width:auto">
             用「煎饼1987」名字牌精定位人物（关掉则回退蓝色称号牌）
+          </label>
+          <label class="full" style="flex-direction:row;align-items:center;gap:8px">
+            <input type="checkbox" id="ropeanchor" checked style="width:auto">
+            绳梯锚点（在绳子底下精确补节点：路径会正好走到绳子处停下再爬，
+            不受一格标定长度影响；改了会重建导航图）
           </label>
           <label class="full" style="flex-direction:row;align-items:center;gap:8px">
             <input type="checkbox" id="showframe" checked style="width:auto">
@@ -433,6 +446,7 @@ function render(d) {
   if (!cfgLoaded) {
     $('anchor').value = d.cfg.anchor_dy;
     $('jumpup').value = d.cfg.jump_up;
+    $('jumpupdx').value = d.cfg.jump_up_dx;
     $('jumpdx').value = d.cfg.jump_dx;
     $('minup').value = d.cfg.jump_min_up;
     $('inset').value = d.cfg.land_inset;
@@ -447,6 +461,7 @@ function render(d) {
     $('port').value = d.cfg.port || '';
     $('stabon').checked = d.cfg.stab_on !== false;
     $('nameon').checked = d.cfg.name_on !== false;
+    $('ropeanchor').checked = d.cfg.rope_anchor !== false;
     $('showframe').checked = d.cfg.show_frame !== false;
     showFrame = $('showframe').checked;
     $('showannot').checked = d.cfg.show_annot !== false;
@@ -503,6 +518,7 @@ function cfgPayload() {
   return {
     anchor_dy: num('anchor', 'anchor_dy', 96),
     jump_up: num('jumpup', 'jump_up', 78),
+    jump_up_dx: num('jumpupdx', 'jump_up_dx', 58),
     jump_dx: num('jumpdx', 'jump_dx', 105),
     jump_min_up: num('minup', 'jump_min_up', 30),
     land_inset: num('inset', 'land_inset', 20),
@@ -517,6 +533,7 @@ function cfgPayload() {
     port: $('port').value.trim(),
     stab_on: $('stabon').checked,
     name_on: $('nameon').checked,
+    rope_anchor: $('ropeanchor').checked,
     show_frame: $('showframe').checked,
     show_annot: $('showannot').checked
   };
@@ -555,6 +572,7 @@ $('btnInit').onclick = () => { lastStep = -1; post('/api/navdbg/init'); };
 $('input').onchange = () => applyCfg();
 $('stabon').onchange = () => applyCfg();
 $('nameon').onchange = () => applyCfg();
+$('ropeanchor').onchange = () => applyCfg();
 $('showframe').onchange = () => {
   showFrame = $('showframe').checked;
   applyCfg();
@@ -564,7 +582,7 @@ $('showannot').onchange = () => {
   applyCfg();
   if (annotOn()) nextFrame();
 };
-['jumpup', 'jumpdx', 'anchor', 'minup', 'inset', 'steplen', 'walklead',
+['jumpup', 'jumpupdx', 'jumpdx', 'anchor', 'minup', 'inset', 'steplen', 'walklead',
  'jumplead', 'climbcost', 'stepgap', 'namedx', 'namedy']
   .forEach(id => { $(id).onchange = () => applyCfg(); });
 $('btnCfg').onclick = () => applyCfg();

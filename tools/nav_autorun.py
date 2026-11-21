@@ -126,9 +126,10 @@ def run_once(args):
     nav = NavPipeline(args.map, quiet=True)   # --once 的 stdout 必须只有 JSON
     st = nav.update(frame)
     md = nav.md
-    graph = NavGraph(md, jump_up=args.jump_up, jump_dx=args.jump_dx,
+    graph = NavGraph(md, jump_up=args.jump_up, jump_up_dx=args.jump_up_dx,
+                     jump_dx=args.jump_dx,
                      jump_min_up=args.jump_min_up, land_inset=args.land_inset,
-                     step_len=args.step_len)
+                     step_len=args.step_len, rope_anchor=args.rope_anchor)
     goal = tuple(args.goal) if args.goal else graph.top_goal()
 
     pw = st.get("player_world")            # 人物中心（小地图黄点/名牌）
@@ -194,9 +195,10 @@ def run_once(args):
 def run_dry(args):
     """纯离线闭环：SimWorld 当假游戏，不发真键、不碰窗口。"""
     md = MapData(args.map)
-    graph = NavGraph(md, jump_up=args.jump_up, jump_dx=args.jump_dx,
+    graph = NavGraph(md, jump_up=args.jump_up, jump_up_dx=args.jump_up_dx,
+                     jump_dx=args.jump_dx,
                      jump_min_up=args.jump_min_up, land_inset=args.land_inset,
-                     step_len=args.step_len)
+                     step_len=args.step_len, rope_anchor=args.rope_anchor)
     goal = tuple(args.goal) if args.goal else graph.top_goal()
     world = SimWorld(md, start=tuple(args.start), noise=args.noise,
                      anchor_dy=args.anchor_dy)
@@ -357,6 +359,8 @@ def _write_report(rec, res, args, graph, admin, desc):
         # 校准参数写进报告，几次真机试跑才能对照（trial4 卡住就是靠这些字段复盘的）
         "anchor_dy": getattr(args, "anchor_dy", None),
         "jump_up": getattr(args, "jump_up", None),
+        "jump_up_dx": getattr(args, "jump_up_dx", None),
+        "rope_anchor": getattr(args, "rope_anchor", False),
         "jump_dx": getattr(args, "jump_dx", None),
         "jump_min_up": getattr(args, "jump_min_up", None),
         "land_inset": getattr(args, "land_inset", None),
@@ -411,9 +415,10 @@ def run_live(args):
 
     # 3) 定位 + 规划
     nav = NavPipeline(args.map, quiet=True)
-    graph = NavGraph(nav.md, jump_up=args.jump_up, jump_dx=args.jump_dx,
+    graph = NavGraph(nav.md, jump_up=args.jump_up, jump_up_dx=args.jump_up_dx,
+                     jump_dx=args.jump_dx,
                      jump_min_up=args.jump_min_up, land_inset=args.land_inset,
-                     step_len=args.step_len)
+                     step_len=args.step_len, rope_anchor=args.rope_anchor)
     goal = tuple(args.goal) if args.goal else graph.top_goal()
     print(f"[地图] {graph.stats} | 目标 {tuple(round(v,1) for v in goal)}", flush=True)
 
@@ -490,6 +495,13 @@ def main(argv=None):
     ap.add_argument("--anchor-dy", type=float, default=DEFAULT_ANCHOR_DY,
                     help="人物中心->脚底的 y 偏移（真机 NavPipeline 约 96；若 --once "
                          "报 feet_ground_gap≈57，可试 153 把定位偏差补回来）")
+    ap.add_argument("--rope-anchor", action="store_true",
+                    help="在绳梯底/顶端地面精确补节点：路径正好走到绳子处停下"
+                         "再爬，不受一格标定长度影响（默认关）")
+    ap.add_argument("--jump-up-dx", type=float, default=None,
+                    help="斜跳峰值上限（默认=jump_up 旧行为）。按住方向键的跳"
+                         "峰值必然低于垂直跳，贴着垂直上限的斜坡台阶必须正着跳；"
+                         "真机垂直 ~76px 时可试 --jump-up-dx 58")
     ap.add_argument("--jump-up", type=float, default=JUMP_UP,
                     help="一次跳跃最大上升像素（默认 120 是离线标定；真机实测峰值 "
                          "只有 ~78px，可试 --jump-up 78 让规划器别连跳不上去的边）")

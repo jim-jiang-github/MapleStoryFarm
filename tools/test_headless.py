@@ -1488,9 +1488,11 @@ check("单步页 cfg / 构图 / config / Pilot / 状态条五处都带新参数"
       and '"step_len"' in _nd.split("async def config")[-1]
       and '"walk_lead"' in _nd.split("async def config")[-1]
       and "LEN:" in _nd and "LEAD:" in _nd)
-check("改格长/爬绳代价会重建导航图并重规划（提前量/步间校对只在下一步生效）",
-      'keys = ("jump_up", "jump_dx", "jump_min_up", "land_inset", "step_len",' in _nd
-      and '"climb_cost")' in _nd
+check("改格长/爬绳/斜跳上限/绳梯锚点会重建导航图并重规划（提前量/步间校对只在下一步生效）",
+      'keys = ("jump_up", "jump_up_dx", "jump_dx", "jump_min_up",\n'
+      '                "land_inset", "step_len", "climb_cost", "rope_anchor")' in _nd
+      and 'old = {k: dbg.cfg[k] for k in keys}' in _nd
+      and "rebuild = any" in _nd.split("async def config")[-1]
       and "dbg.replan()" in _nd.split("async def config")[-1])
 check("页面有 step_len / walk_lead 输入框、顶部「一格」显示、说明文字",
       all(x.encode() in _dh2 for x in
@@ -1554,6 +1556,26 @@ check("jump_lead 全链路接线：默认 22 / 夹紧 / Pilot tol / 页面输入
       and '"jump_lead": self.cfg["jump_lead"]' in _nd
       and b'id="jumplead"' in _dh2
       and "跳跃空中提前松方向量".encode("utf-8") in _dh2)
+
+check("jump_up_dx 斜跳上限全链路：默认 58 / 夹紧 ≤jump_up / 建图两处透传 / "
+      "OUT OF REACH 分跳法 / 页面输入框与 DXUP 刻度",
+      _d3.cfg["jump_up_dx"] == 58.0
+      and navdebug._clamp_cfg(dict(_base, jump_up_dx=999))["jump_up_dx"] == 78.0
+      and navdebug._clamp_cfg(dict(_base, jump_up_dx=-5))["jump_up_dx"] == 10.0
+      and 'jump_up_dx=self.cfg["jump_up_dx"]' in _nd
+      and 'jump_up_dx=dbg.cfg["jump_up_dx"]' in _nd
+      and "jump_up_for(ddx" in _nd and "DXUP" in _nd
+      and b'id="jumpupdx"' in _dh2
+      and "DXUP".encode("utf-8") in _dh2
+      and "斜跳峰值必然更低".encode("utf-8") in _dh2)
+
+check("rope_anchor 绳梯锚点：页面默认开 / 建图两处透传 / 重建 keys 含它",
+      _d3.cfg["rope_anchor"] is True
+      and _nd.count('rope_anchor=self.cfg["rope_anchor"]') == 1
+      and 'rope_anchor=dbg.cfg["rope_anchor"]' in _nd
+      and '"rope_anchor")' in _nd.split("keys = ")[1].split("old = ")[0]
+      and b'id="ropeanchor"' in _dh2
+      and "绳梯锚点".encode("utf-8") in _dh2)
 
 # ---- 点图选目标 / 自动寻路到目标 ----------------------------------------
 check("点图选目标 / 自动寻路端点与前端接线全齐",

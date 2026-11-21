@@ -58,6 +58,19 @@ CLIMB_TOLY = 55.0      # 绳梯端点吸附到地面的 y 容差
 CLIMB_REACH = 36.0     # 绳梯底端离地面 ≤ 这个 → 直接按「上」就能抓；否则要跳起再按上
 CLIMB_COST = 1.9       # 爬绳每像素（比走路慢）
 CELL = 200.0           # 空间网格，避免 O(n²) 找跳/落邻居
+VERTICAL_JUMP_DX = 12.0  # |dx| ≤ 此值的 jump 是「垂直跳」（原地上跳不按方向键）
+
+
+def jump_up_for(dx, up=JUMP_UP, up_dx=None):
+    """这一跳允许的峰值高度：垂直跳用 up，斜跳用 up_dx（必然低于垂直跳）。
+
+    真机实测：垂直跳极限 ~76px；按住方向键的斜跳峰值必然低于它 ——
+    贴着垂直上限的斜跳（比如斜坡上一格 70+px 的台阶）会跳不上去，
+    必须正着跳。up_dx=None 时退回旧行为（斜跳同上限，离线零回归）。
+    """
+    if abs(dx) <= VERTICAL_JUMP_DX:
+        return up
+    return up if up_dx is None else min(float(up_dx), up)
 
 
 def jump_dx_limit(dy, up=JUMP_UP, dxmax=JUMP_DX, min_up=JUMP_MIN_UP):
@@ -90,7 +103,7 @@ def jump_feasible(dx, dy, up=JUMP_UP, dxmax=JUMP_DX, min_up=JUMP_MIN_UP):
 class NavGraph:
     def __init__(self, md, jump_up=None, jump_dx=None,
                  jump_min_up=None, land_inset=None, step_len=None,
-                 climb_cost=None):
+                 climb_cost=None, jump_up_dx=None, rope_anchor=False):
         self.md = md
         # 一格标定长度（地面采样间距）。真机点一次「下一步」走一格，实际位移
         # 常比标定值长一点点（松键惯性 + 定位平滑滞后）；step_len 可在单步页 /
@@ -101,6 +114,15 @@ class NavGraph:
         # ~78px（trial4: 脚底 1932→1854→1932），可用 NavGraph(md, jump_up=78)
         # 或 tools/nav_autorun.py --jump-up 78 校准，规划器就不会再连跳不上去的边。
         self.jump_up = JUMP_UP if jump_up is None else float(jump_up)
+        # 斜跳峰值上限：按住方向键的跳必然低于垂直跳（真机垂直 ~76px，
+        # 贴着上限的斜跳会跳不上去，必须正着跳）。None = 旧行为（同上限）。
+        self.jump_up_dx = (self.jump_up if jump_up_dx is None
+                           else min(float(jump_up_dx), self.jump_up))
+        # 绳梯锚点：在绳梯底/顶端地面精确补节点（自适应停在绳子底下）。
+        # 默认关（离线闭环零回归）；单步页默认开。离线仿真器在个别重叠平台
+        # 区域（如 102000000 的 2440-2560/370-580）会在新路线上暴露
+        # 「落点平台走两步就滑落」的旧几何缺陷，与锚点本身无关。
+        self.rope_anchor = bool(rope_anchor)
         # 一次跳跃能水平跨多远。原来写死 165，与 jump_up 完全解耦：用户把
         # jump_up 收紧到 42 时，dy≈0 的平跳仍允许 165px -> 连出真机跳不到的边
         # （真机轨迹里从未成功跨过 >105px）。现在独立可校准。
@@ -229,20 +251,60 @@ class NavGraph:
         return best
 
     # ---- 构图 -----------------------------------------------------------
+    def _ground_near(self, x, y):
+        """绳梯端点 (x,y) 竖直 ≤CLIMB_TOLY 内的可站地面 (seg, 站立y)；没有 None。"""
+        best, bd = None, 1e18
+        for s in self.md.footholds:
+            lo, hi = min(s["x1"], s["x2"]), max(s["x1"], s["x2"])
+            if not (lo <= x <= hi):
+                continue
+            gy = self._seg_y_at(s, x)
+            if gy is None:
+                continue
+            d = abs(gy - y)
+            if d <= CLIMB_TOLY and d < bd:
+                bd, best = d, s
+        if best is None:
+            return None
+        return best, self._seg_y_at(best, x)
+
     def _build(self):
         md = self.md
+        # 0) 绳梯锚点：底端/顶端在地面的精确落点（按 foothold 分组，参数 t）。
+        # 均匀采样网格不一定正好落在绳梯 x 上，最近节点可能偏离半个 step_len
+        # —— 路径就会「走过绳子再回头爬」，step_len 越大偏得越多。先把锚点
+        # 算好、采样时精确插进去：不管 step_len 多大，路径都能正好走到绳子
+        # 底下停住再爬（自适应停靠，不用把 step_len 调小硬凑）。
+        anchors = defaultdict(list)              # fid -> [(t, x, y)]
+        if self.rope_anchor:
+            for r in list(md.ropes) + list(md.ladders):
+                x, ya, yb = r["x"], min(r["y1"], r["y2"]), max(r["y1"], r["y2"])
+                for y_end in (ya, yb):
+                    hit = self._ground_near(x, y_end)
+                    if hit is None:
+                        continue
+                    s2, gy = hit
+                    t = math.hypot(x - s2["x1"], gy - s2["y1"])
+                    anchors[int(s2["id"])].append((t, x, gy))
+
         # 1) 采样 + 段内行走边
         for s in md.footholds:
             fid = int(s["id"])
             x1, y1, x2, y2 = s["x1"], s["y1"], s["x2"], s["y2"]
-            n = max(1, int(math.ceil(math.hypot(x2 - x1, y2 - y1) / self.step_len)))
             L = math.hypot(x2 - x1, y2 - y1)
-            ids = [self._add(x1 + (x2 - x1) * k / n, y1 + (y2 - y1) * k / n, fid)
-                   for k in range(n + 1)]
+            n = max(1, int(math.ceil(L / self.step_len)))
+            ts = [k * L / n for k in range(n + 1)]
+            # 锚点插进采样序列；离已有采样点 <6px 就合并，避免重复节点
+            for t, _ax, _ay in sorted(anchors.get(fid, [])):
+                if all(abs(t - u) >= 6.0 for u in ts):
+                    ts.append(t)
+            ts.sort()
+            ids = [self._add(x1 + (x2 - x1) * t / L, y1 + (y2 - y1) * t / L, fid)
+                   for t in ts]
             # 记录每个采样点到所在段最近端点的距离，供落点内缩判据使用
-            for k, i in enumerate(ids):
+            for t, i in zip(ts, ids):
                 self.seglen[i] = L
-                self.inset[i] = min(k, n - k) * (L / n)
+                self.inset[i] = min(t, L - t)
             self._endpoint_nodes.add(ids[0])
             self._endpoint_nodes.add(ids[-1])
             for a, b in zip(ids, ids[1:]):
@@ -308,16 +370,20 @@ class NavGraph:
                     continue
                 mu = self.jump_min_up
                 if dy < 0:                        # 往上跳：单向（低→高）
-                    if jump_feasible(dx, dy, up=self.jump_up,
+                    if jump_feasible(dx, dy, up=jump_up_for(dx, self.jump_up,
+                                                            self.jump_up_dx),
                                      dxmax=self.jump_dx, min_up=mu):
                         self._link(i, j, math.hypot(dx, dy) + JUMP_COST, "jump")
                 elif dy <= 40:                    # 齐平/微下跳：双向（跨小缝）
                     # 反向是「往上跳」，包络不对称（往下滞空更久、能跨更远），
                     # 必须两个方向都复核；否则降低 jump_up 校准时，A* 会选到
                     # 一条正向能跳、反向根本跳不回去的边（实测 dx=187,dy=32）。
-                    if (jump_feasible(dx, dy, up=self.jump_up,
+                    if (jump_feasible(dx, dy, up=jump_up_for(dx, self.jump_up,
+                                                             self.jump_up_dx),
                                       dxmax=self.jump_dx, min_up=mu)
-                            and jump_feasible(-dx, -dy, up=self.jump_up,
+                            and jump_feasible(-dx, -dy,
+                                              up=jump_up_for(dx, self.jump_up,
+                                                             self.jump_up_dx),
                                               dxmax=self.jump_dx, min_up=mu)):
                         c = math.hypot(dx, dy) + JUMP_COST
                         # 双向边的「反向」落点是 i，必须单独复核内缩；
@@ -338,6 +404,8 @@ class NavGraph:
             "ropes": len(md.ropes) + len(md.ladders),
             "step_len": self.step_len,
             "climb_cost": self.climb_cost,
+            "jump_up": self.jump_up,
+            "jump_up_dx": self.jump_up_dx,
         }
 
     # ---- 目标 -----------------------------------------------------------
@@ -467,10 +535,11 @@ class NavGraph:
                     "height": info.get("height", abs(dy)),
                 })
             elif act == "jump":
-                st["feasible"] = jump_feasible(dx, dy, up=self.jump_up,
+                up = jump_up_for(dx, self.jump_up, self.jump_up_dx)
+                st["feasible"] = jump_feasible(dx, dy, up=up,
                                                dxmax=self.jump_dx,
                                                min_up=self.jump_min_up)
-                st["dx_max"] = round(jump_dx_limit(dy, self.jump_up,
+                st["dx_max"] = round(jump_dx_limit(dy, up,
                                                    self.jump_dx,
                                                    self.jump_min_up), 1)
             if act in ("jump", "drop"):
@@ -498,7 +567,9 @@ class NavGraph:
             if act != "jump":
                 continue
             a, b = self.nodes[ids[k]], self.nodes[ids[k + 1]]
-            if not jump_feasible(b[0] - a[0], b[1] - a[1], up=self.jump_up,
+            if not jump_feasible(b[0] - a[0], b[1] - a[1],
+                                 up=jump_up_for(b[0] - a[0], self.jump_up,
+                                                self.jump_up_dx),
                                  dxmax=self.jump_dx, min_up=self.jump_min_up):
                 return False
         return True

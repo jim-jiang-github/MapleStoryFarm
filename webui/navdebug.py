@@ -46,8 +46,8 @@ import paths as apppaths                                          # noqa: E402
 
 from nav import (NavPipeline, NavGraph, Overlay, Pilot, wincap,    # noqa: E402
                  NAME_DX, NAME_DY)
-from nav.navgraph import (jump_dx_limit, JUMP_MIN_UP, LAND_INSET,   # noqa: E402
-                          SAMPLE, CLIMB_COST)
+from nav.navgraph import (jump_dx_limit, jump_up_for, JUMP_MIN_UP,    # noqa: E402
+                          LAND_INSET, SAMPLE, CLIMB_COST)
 from nav.pilot import VERTICAL_JUMP_DX, JUMP_ARRIVE_X               # noqa: E402
 from nav.stabilizer import ViewStabilizer, StableLocator           # noqa: E402
 
@@ -75,10 +75,10 @@ HEADLESS = os.environ.get("MAPLE_HEADLESS") == "1"
 # 文件里一旦带非只读出口，「默认只读」这条安全断言就废了。这里只认
 # DATA_DIR 下实际存在的那份，没有就用代码里的默认值（自测零回归）。
 CFG_FILE = apppaths.DATA_DIR / "navdbg.json"
-CFG_FLOATS = ("anchor_dy", "jump_up", "jump_dx", "jump_min_up",
+CFG_FLOATS = ("anchor_dy", "jump_up", "jump_up_dx", "jump_dx", "jump_min_up",
               "land_inset", "step_len", "walk_lead", "jump_lead",
               "climb_cost", "step_gap", "name_dx", "name_dy")
-CFG_BOOLS = ("stab_on", "name_on", "show_frame", "show_annot")
+CFG_BOOLS = ("stab_on", "name_on", "show_frame", "show_annot", "rope_anchor")
 CFG_STRS = ("input", "port")
 
 
@@ -95,6 +95,11 @@ def _clamp_cfg(cfg):
     # 提前量不允许为负（负的等于延后松键，只会更过冲）。
     cfg["step_len"] = min(200.0, max(10.0, float(cfg["step_len"])))
     cfg["walk_lead"] = min(60.0, max(0.0, float(cfg["walk_lead"])))
+    # 斜跳峰值上限：按住方向键的跳必然低于垂直跳（真机垂直 ~76px）。
+    # 默认 58（≈0.75×垂直上限）：斜跳总落不上去就调小；明明能斜跳上去
+    # 的台阶却提示不可达/绕路就调大。不许超过垂直上限。
+    cfg["jump_up_dx"] = min(cfg["jump_up"],
+                            max(10.0, float(cfg.get("jump_up_dx", 58.0))))
     # 跳跃空中提前松方向量：0 = 贴着目标才松（最容易冲过头），80 再大就
     # 基本没空中修正了。默认 JUMP_ARRIVE_X。
     cfg["jump_lead"] = min(80.0, max(0.0, float(cfg.get("jump_lead",
@@ -172,7 +177,8 @@ class NavDebugger:
         # jump_lead：跳跃空中提前松方向量，落点总冲过头就调大（默认 22）。
         # climb_cost：爬绳每像素代价，调小（0.5）路线就优先爬绳不绕圈（默认 1.9）。
         # step_gap：步间校对停顿，每步走完松键等坐标站稳再重规划下一步（默认 0.45s）。
-        self.cfg = {"anchor_dy": 96.0, "jump_up": 78.0, "jump_dx": 105.0,
+        self.cfg = {"anchor_dy": 96.0, "jump_up": 78.0, "jump_up_dx": 58.0,
+                    "jump_dx": 105.0,
                     "jump_min_up": JUMP_MIN_UP if JUMP_MIN_UP > 0 else 30.0,
                     "land_inset": LAND_INSET if LAND_INSET > 0 else 20.0,
                     "step_len": SAMPLE, "walk_lead": 0.0,
@@ -180,7 +186,8 @@ class NavDebugger:
                     "climb_cost": CLIMB_COST, "step_gap": 0.45,
                     "name_dx": NAME_DX, "name_dy": NAME_DY, "name_on": True,
                     "input": "none", "port": "", "stab_on": True,
-                    "show_frame": True, "show_annot": True}
+                    "show_frame": True, "show_annot": True,
+                    "rope_anchor": True}
         # 页面调好的参数重启不再丢：从数据目录的 navdbg.json 恢复（出口也记住，
         # 想回只读就在页面切「只读」；删掉这个文件 = 全部回默认）。
         self.cfg = _merge_saved(self.cfg, _load_saved(CFG_FILE))
@@ -233,11 +240,13 @@ class NavDebugger:
                                        use_nameplate=self.cfg["name_on"])
                 self.graph = NavGraph(self.nav.md,
                                       jump_up=self.cfg["jump_up"],
+                                      jump_up_dx=self.cfg["jump_up_dx"],
                                       jump_dx=self.cfg["jump_dx"],
                                       jump_min_up=self.cfg["jump_min_up"],
                                       land_inset=self.cfg["land_inset"],
                                       step_len=self.cfg["step_len"],
-                                      climb_cost=self.cfg["climb_cost"])
+                                      climb_cost=self.cfg["climb_cost"],
+                                      rope_anchor=self.cfg["rope_anchor"])
                 # 地形/路径/人物统一走「平滑后的相机」投影，单帧识别跳变不再
                 # 让整张标注跟着抖。稳定器只做显示/测量层滤波，不动 A*/Pilot。
                 self.stab = ViewStabilizer()
@@ -379,6 +388,7 @@ class NavDebugger:
         （建图实测 ~0.05s/次），哪个改动能通就直接告诉用户改哪个。
         """
         base = {"jump_up": self.graph.jump_up,
+                "jump_up_dx": self.graph.jump_up_dx,
                 "jump_dx": self.graph.jump_dx,
                 "jump_min_up": self.graph.jump_min_up_raw,
                 "land_inset": self.graph.land_inset,
@@ -395,12 +405,13 @@ class NavDebugger:
                          f"y={d['goal_y']:.0f}（还差 {gap:.0f}px），"
                          f"卡点约在 ({d['frontier'][0]:.0f},{d['frontier'][1]:.0f})")
         # 逐个放宽单项参数重试（在「从当前参数出发」的基础上）
-        up, dx, mu, ins, ln = (base["jump_up"], base["jump_dx"],
-                               base["jump_min_up"], base["land_inset"],
-                               base["step_len"])
+        up, udx, dx, mu, ins, ln = (base["jump_up"], base["jump_up_dx"],
+                                    base["jump_dx"], base["jump_min_up"],
+                                    base["land_inset"], base["step_len"])
         singles = [
             ({"step_len": min(40.0, ln)}, f"step_len {ln:.0f}→{min(40.0, ln):.0f}（格长变短、节点变密）"),
             ({"step_len": 30.0}, "step_len→30"),
+            ({"jump_up_dx": up}, f"jump_up_dx {udx:.0f}→{up:.0f}（斜跳放开到垂直上限）"),
             ({"jump_up": up + 20}, f"jump_up {up:.0f}→{up + 20:.0f}"),
             ({"jump_up": up + 40}, f"jump_up {up:.0f}→{up + 40:.0f}"),
             ({"jump_dx": dx + 30}, f"jump_dx {dx:.0f}→{dx + 30:.0f}"),
@@ -420,12 +431,14 @@ class NavDebugger:
             try:
                 g2 = NavGraph(self.graph.md,
                               jump_up=kw.get("jump_up", up),
+                              jump_up_dx=kw.get("jump_up_dx", udx),
                               jump_dx=kw.get("jump_dx", dx),
                               jump_min_up=kw.get("jump_min_up", mu),
                               land_inset=kw.get("land_inset", ins),
                               step_len=kw.get("step_len", ln),
                               climb_cost=kw.get("climb_cost",
-                                                self.graph.climb_cost))
+                                                self.graph.climb_cost),
+                              rope_anchor=self.graph.rope_anchor)
                 if g2.path(p, self.goal)[0] is not None:
                     fixes.append(desc)
                     if len(fixes) >= 3:
@@ -771,6 +784,7 @@ class NavDebugger:
         水平超出横线 → 当前步标红 OUT OF REACH。
         """
         up = float(self.cfg["jump_up"])
+        up_dx = float(self.cfg.get("jump_up_dx", up))
         dxmax = float(self.cfg["jump_dx"])
         min_up = float(self.cfg.get("jump_min_up", 0.0))
         col = (255, 190, 60)                # BGR 青蓝
@@ -801,6 +815,17 @@ class NavDebugger:
                     cv2.line(out, a, b, (0, 0, 230), 2, cv2.LINE_AA)
                     cv2.putText(out, f"MIN {min_up:.0f}", (b[0] + 5, m[1] + 4),
                                 cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 0, 230),
+                                1, cv2.LINE_AA)
+            # 斜跳天花板：按住方向键的跳峰值必然低于垂直跳（橙短横杠）。
+            # 目的点高于这条线时必须正着跳（垂直跳）才够得到。
+            if up_dx < up:
+                d2, a, b = pr(fx, fy - up_dx), pr(fx - 14, fy - up_dx), \
+                    pr(fx + 14, fy - up_dx)
+                if d2 and a and b:
+                    cv2.line(out, a, b, (60, 130, 255), 2, cv2.LINE_AA)
+                    cv2.putText(out, f"DXUP {up_dx:.0f}",
+                                (b[0] + 5, d2[1] - 4),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.45, (60, 130, 255),
                                 1, cv2.LINE_AA)
         # 水平标尺：脚底向左/右各 jump_dx（斜跳最远能跨的距离）
         lft, rgt = pr(fx - dxmax, fy), pr(fx + dxmax, fy)
@@ -928,10 +953,14 @@ class NavDebugger:
             if feet and s["action"] == "jump":
                 # 用「人物当前脚底 -> 目的点」的真实位移判断，而不是规划时的
                 # from：人物可能已经偏离规划起点上百 px，那才是最真实的距离。
+                # 峰值上限按跳法分：|dx|≤12 垂直跳用 jump_up，斜跳用
+                # jump_up_dx（必然更低，贴着垂直上限的斜跳真机跳不上去）。
                 ddx = s["to"][0] - feet[0]
                 ddy = s["to"][1] - feet[1]
-                lim = jump_dx_limit(ddy, self.cfg["jump_up"],
-                                    self.cfg["jump_dx"])
+                up_eff = jump_up_for(ddx, self.cfg["jump_up"],
+                                     self.cfg.get("jump_up_dx",
+                                                  self.cfg["jump_up"]))
+                lim = jump_dx_limit(ddy, up_eff, self.cfg["jump_dx"])
                 out_reach = lim < 0 or abs(ddx) > lim
                 need = (ddx, ddy, lim)
                 if out_reach:
@@ -1099,10 +1128,10 @@ async def config(request: Request):
     d = await _body(request)
     with dbg.lock:
         # step_len / climb_cost 改了要重建图；walk_lead/step_gap 是执行层，下一步即生效
-        keys = ("jump_up", "jump_dx", "jump_min_up", "land_inset", "step_len",
-                "climb_cost")
+        keys = ("jump_up", "jump_up_dx", "jump_dx", "jump_min_up",
+                "land_inset", "step_len", "climb_cost", "rope_anchor")
         old = {k: dbg.cfg[k] for k in keys}
-        floats = ("anchor_dy", "jump_up", "jump_dx", "jump_min_up",
+        floats = ("anchor_dy", "jump_up", "jump_up_dx", "jump_dx", "jump_min_up",
                   "land_inset", "step_len", "walk_lead", "jump_lead",
                   "climb_cost", "step_gap", "name_dx", "name_dy")
         for k in floats + CFG_STRS + CFG_BOOLS:
@@ -1129,12 +1158,15 @@ async def config(request: Request):
         if rebuild and dbg.nav is not None:
             dbg.graph = NavGraph(dbg.nav.md,
                                  jump_up=dbg.cfg["jump_up"],
+                                 jump_up_dx=dbg.cfg["jump_up_dx"],
                                  jump_dx=dbg.cfg["jump_dx"],
                                  jump_min_up=dbg.cfg["jump_min_up"],
                                  land_inset=dbg.cfg["land_inset"],
                                  step_len=dbg.cfg["step_len"],
-                                 climb_cost=dbg.cfg["climb_cost"])
+                                 climb_cost=dbg.cfg["climb_cost"],
+                                 rope_anchor=dbg.cfg["rope_anchor"])
             dbg._log(f"跳跃/落点/格长/绳价改为 up={dbg.cfg['jump_up']} "
+                     f"up_dx={dbg.cfg['jump_up_dx']} "
                      f"dx={dbg.cfg['jump_dx']} min_up={dbg.cfg['jump_min_up']} "
                      f"inset={dbg.cfg['land_inset']} "
                      f"len={dbg.cfg['step_len']} "

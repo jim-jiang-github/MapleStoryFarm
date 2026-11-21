@@ -670,6 +670,34 @@ check("真机参数下调小 climb_cost → 路线更爱爬绳、绕开的跳跃
       _a05["climb"] > _a19["climb"] and _a05["jump"] < _a19["jump"],
       (dict(_a19), dict(_a05)))
 
+# ---------------------------------------------------------------- [N15] 斜跳上限 / 绳梯锚点
+print("[N15] jump_up_dx 斜跳峰值上限 + 绳梯锚点（自适应停在绳子底下）")
+from nav.navgraph import jump_up_for, VERTICAL_JUMP_DX           # noqa: E402
+check("jump_up_for：|dx|≤12 垂直跳用 jump_up / 斜跳用 jump_up_dx",
+      jump_up_for(5, 76, 50) == 76 and jump_up_for(30, 76, 50) == 50
+      and jump_up_for(30, 76, None) == 76)
+_gv = NavGraph(md, jump_up=76)
+_gd = NavGraph(md, jump_up=76, jump_up_dx=50, rope_anchor=True)
+check("默认 None=旧行为（斜跳同上限，离线零回归）/ 设 50 生效 / 超 up 夹紧",
+      _gv.jump_up_dx == 76 and _gd.jump_up_dx == 50
+      and NavGraph(md, jump_up=76, jump_up_dx=200).jump_up_dx == 76
+      and _gd.stats["jump_up_dx"] == 50)
+# 斜坡台阶（dx=60, rise=65）：上限 76 的斜跳包络放得下、50 放不下 ——
+# 贴着垂直上限的斜坡必须正着跳；垂直跳（|dx|≤12）即便上限 50 仍可用 76
+check("贴着垂直上限的斜跳被 jump_up_dx 拒连（必须正着跳）",
+      jump_feasible(60, -65, up=76, dxmax=105, min_up=0)
+      and not jump_feasible(60, -65, up=50, dxmax=105, min_up=0)
+      and jump_up_for(0, 76, 50) == 76 and jump_up_for(60, 76, 50) == 50)
+_rope_hit = sum(1 for r in md.ropes + md.ladders
+                if any(abs(n[0] - r["x"]) < 1.0 for n in _gd.nodes))
+check("绳梯锚点（rope_anchor=True）：绝大多数绳梯底端正好有节点在绳 x 上",
+      _rope_hit >= 12, _rope_hit)
+check("默认 rope_anchor=False 与旧图完全一致（离线零回归）",
+      NavGraph(md).stats["nodes"] == _gv.stats["nodes"] == 1498)
+_ids2, _acts2, _cost2 = _gd.path((1359.0, 1726.0), _gd.top_goal())
+check("加了锚点与斜跳上限后地图仍然可达",
+      _ids2 is not None and len(_ids2) > 20, len(_ids2) if _ids2 else 0)
+
 # ---------------------------------------------------------------- 汇总
 print(f"\n{'=' * 52}\n自动寻路自测：{ok} ok / {fail} fail"
       + ("" if fail == 0 else f"  ← 有 {fail} 项没过！"))
