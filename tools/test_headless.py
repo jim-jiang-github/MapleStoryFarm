@@ -1754,6 +1754,41 @@ check("走路链快续 + 滑窗抖动判定都已接线（源码 + 页面文案�
       and "抖动".encode("utf-8") in _dh2
       and "直接续跑不停顿".encode("utf-8") in _dh2)
 
+# 来回振荡修复（真机 2026-11-21 实测：人物在两个目的点之间来回踏步不前进）。
+# 根因：每步校对都整条 A*，起点吸附随定位偏差在相邻节点间摆动 → A* 在两条
+# 代价接近的路线间来回翻转，每步方向反转；且旧快续用含 y 的欧氏距离，
+# feet 与节点的 30px 纵向系统偏差让它永远 >14 → 快续从不触发，每步必重规划。
+check("快续/沿用距离只看 x（y 是定位系统偏差，不算走偏）",
+      "WALK_CHAIN_Y_DEV" in _nd
+      and 'abs(feet[0] - nxt["from"][0])' in _nd
+      and "math.hypot(feet[0] - nxt" not in _nd)
+check("步间校对后 walk→walk 沿用旧路线（不整条重规划，防 A* 翻转来回踏步）",
+      "WALK_REUSE_X" in _nd and "路线沿用" in _nd
+      and 'nxt["action"] == "walk"' in _nd
+      and "prev[\"action\"] == \"walk\"" in _nd)
+check("振荡防护：方向交替+无净推进 → 自动停机并提示（源码接线）",
+      "_oscillating" in _nd and "OSC_NET_DX" in _nd
+      and "_replan_hist.clear()" in _nd
+      and "来回翻转".encode("utf-8") in _dh2)
+
+# 振荡判定行为级测试：直接喂重规划历史
+_ds3 = navdebug.NavDebugger()
+_ds3.auto_run = True
+for _x, _s in ((100.0, 1), (105.0, -1), (98.0, 1), (103.0, -1)):
+    _ds3._replan_hist.append((_x, _s))
+check("振荡判定：第0步方向 +−+− 且净位移 <150px → 判振荡",
+      _ds3._oscillating(), list(_ds3._replan_hist))
+_ds3._replan_hist.clear()
+for _x, _s in ((0.0, 1), (60.0, -1), (120.0, 1), (180.0, -1)):
+    _ds3._replan_hist.append((_x, _s))
+check("方向交替但净推进 ≥150px（正常绕路）不误判振荡",
+      not _ds3._oscillating())
+_ds3._replan_hist.clear()
+for _x, _s in ((100.0, 1), (140.0, 1), (180.0, 1), (220.0, 1)):
+    _ds3._replan_hist.append((_x, _s))
+check("同方向连续重规划（正常推进）不判振荡",
+      not _ds3._oscillating())
+
 print(f"\n{'=' * 46}\n无头自测：{ok} ok / {fail} fail"
       + ("" if fail == 0 else f"  ← 有 {fail} 项没过！"))
 sys.exit(1 if fail else 0)

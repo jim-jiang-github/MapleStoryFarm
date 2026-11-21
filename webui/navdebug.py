@@ -59,6 +59,10 @@ SETTLE_EPS = 6.0            # 步间校对：脚底坐标连续帧位移 < 这�
 SETTLE_FRAMES = 3           # 需要连续几帧稳定
 SETTLE_MAX_WAIT = 2.5       # 步间校对最长等待（超出强制续跑，防卡死）
 WALK_CHAIN_DEV = 14.0       # 走路链快续：实际位置离下一步起点 ≤ 这个就不停顿
+WALK_CHAIN_Y_DEV = 60.0     # 快续/沿用的 y 容差：feet 与图节点的纵向差多半是
+                            # 定位系统偏差（名字牌/锚定校准几十 px），不算走偏
+WALK_REUSE_X = 45.0         # 步间校对后沿用旧路线的 x 距离（=walk 越过判定上限）
+OSC_NET_DX = 150.0          # 连续方向交替且净位移 < 此值 → 判「来回振荡」停机
 TRAIL_BREAK = 55.0          # 世界 px：轨迹相邻点超过此距离就断开，别画成放射状长线
 # BGR（cv2 口径）：整条路线按步骤分色，当前步一眼可辨
 COLOR_DONE = (45, 150, 70)      # 暗绿：已走完的步
@@ -206,6 +210,10 @@ class NavDebugger:
         self.pilot = None
         self.auto_run = False        # 自动寻路：步完成后自动续下一步直到目标
         self._auto_next = False      # 本 tick 刚完成一步、待进入步间校对的标记
+        # 自动寻路的重规划历史 (人物x, 新计划第0步方向)：振荡防护用。
+        # 每步都整条 A* 时，起点吸附在相邻节点间摆动会让 A* 在两条代价
+        # 接近的路线间来回翻转 —— 第0步方向 + - + -、人物原地左右踏步。
+        self._replan_hist = collections.deque(maxlen=8)
         # 步间校对状态：松键等定位收敛，期间坐标持续刷新
         self.settle_until = 0.0
         self.settle_deadline = 0.0
@@ -351,9 +359,29 @@ class NavDebugger:
         self.err = ""
         self.trail.clear()
         self._auto_plan_done = True
+        if self.auto_run and self.steps:
+            # 只记录自动寻路里的重规划（手动按钮不算）：振荡防护的数据源
+            d0 = self.steps[0].get("dx", 0.0)
+            self._replan_hist.append(
+                (float(p[0]), 1 if d0 > 0.5 else (-1 if d0 < -0.5 else 0)))
         self._log(f"重新规划：{len(self.steps)} 步，代价 {self.cost}，"
                   f"起点 ({p[0]:.0f},{p[1]:.0f})")
         return True
+
+    def _oscillating(self):
+        """最近 4 次自动重规划第 0 步方向严格交替且位置没净推进 → 来回振荡。
+
+        触发即停机（auto_run=False + err 提示），防人物在两个目的点之间
+        原地踏步一整天。正常推进即使偶有折返也不会命中：方向交替 4 次
+        且 x 净位移 < OSC_NET_DX 同时成立非常罕见。
+        """
+        h = list(self._replan_hist)
+        if len(h) < 4:
+            return False
+        signs = [s for _, s in h[-4:]]
+        if 0 in signs or any(signs[i] == signs[i + 1] for i in range(3)):
+            return False
+        return abs(h[-1][0] - h[-4][0]) < OSC_NET_DX
 
     def _route_breakdown(self, ids, acts):
         """把 A* 结果按动作拆成代价构成 —— 用户问「为什么绕一大圈」的答案。
@@ -657,12 +685,17 @@ class NavDebugger:
                             prev = self.steps[self.step_i - 1]
                             nxt = (self.steps[self.step_i]
                                    if self.step_i < len(self.steps) else None)
-                            dev = (math.hypot(feet[0] - nxt["from"][0],
-                                              feet[1] - nxt["from"][1])
+                            # walk 是水平动作：快续距离只看 x。y 上 feet 与
+                            # 图节点常有几十 px 的定位系统偏差（真机实测 30px
+                            # 恒差曾让欧氏 dev 永远 >14 → 快续死活不触发，
+                            # 每步都进校对 + 整条重规划）。
+                            dev = (abs(feet[0] - nxt["from"][0])
                                    if nxt else 1e9)
                             if (prev["action"] == "walk" and nxt
                                     and nxt["action"] == "walk"
-                                    and dev <= WALK_CHAIN_DEV):
+                                    and dev <= WALK_CHAIN_DEV
+                                    and abs(feet[1] - nxt["from"][1])
+                                    <= WALK_CHAIN_Y_DEV):
                                 # 走路链快续：不停顿、不重规划，接着走
                                 self._auto_next = False
                                 self._log(f"走路链续跑：离下一步起点 "
@@ -714,16 +747,45 @@ class NavDebugger:
                             self._log(f"坐标 {SETTLE_MAX_WAIT:.1f}s 一直没稳"
                                       f"（抖动 ~{self.settle_jitter:.0f}px），"
                                       f"强制续跑")
-                        self._log(f"校对完成：稳定 {self.settle_stable}/"
-                                  f"{SETTLE_FRAMES} 帧 "
-                                  f"抖动 {self.settle_jitter:.0f}px "
-                                  f"pos=({feet[0]:.0f},{feet[1]:.0f})，"
-                                  f"从实际位置重规划")
-                        # 每步之后都从校对过的实际坐标重建整条路线：
-                        # 走偏了立刻纠正，不让上一步的偏差带进下一步。
-                        if not self._replan_locked(feet):
+                        # 走路链没断就沿用旧计划（AutoRunner 滚动时域同款语义：
+                        # walk 是确定性的）。每步都从实际位置整条 A* 时，起点
+                        # 吸附会随几十 px 的定位偏差在相邻节点间摆动，A* 跟着
+                        # 在两条代价接近的路线间来回翻转 —— 每步方向反转，
+                        # 人物原地左右踏步不前进（真机 2026-11-21 实测）。
+                        # 只有跳/爬/落完成、没有下一步、或走偏了才重规划。
+                        nxt = (self.steps[self.step_i]
+                               if self.step_i < len(self.steps) else None)
+                        prev = (self.steps[self.step_i - 1]
+                                if 0 < self.step_i <= len(self.steps) else None)
+                        reuse = (nxt is not None and prev is not None
+                                 and prev["action"] == "walk"
+                                 and nxt["action"] == "walk"
+                                 and abs(feet[0] - nxt["from"][0]) <= WALK_REUSE_X
+                                 and abs(feet[1] - nxt["from"][1])
+                                 <= WALK_CHAIN_Y_DEV)
+                        if reuse:
+                            self._log(f"校对完成：稳定 {self.settle_stable}/"
+                                      f"{SETTLE_FRAMES} 帧 "
+                                      f"抖动 {self.settle_jitter:.0f}px "
+                                      f"pos=({feet[0]:.0f},{feet[1]:.0f})，"
+                                      f"路线沿用（离下一步起点 dx "
+                                      f"{abs(feet[0] - nxt['from'][0]):.0f}px）")
+                            self._continue_auto(feet)
+                        elif not self._replan_locked(feet):
                             self.auto_run = False
+                        elif self._oscillating():
+                            self.auto_run = False
+                            self.err = ("路线来回翻转（每步方向交替且位置没有"
+                                        "净推进），已自动停机防原地踏步。"
+                                        "点图选一个明确目标，或调 climb_cost / "
+                                        "step_len 改变路线代价再试")
+                            self._log(self.err)
                         else:
+                            self._log(f"校对完成：稳定 {self.settle_stable}/"
+                                      f"{SETTLE_FRAMES} 帧 "
+                                      f"抖动 {self.settle_jitter:.0f}px "
+                                      f"pos=({feet[0]:.0f},{feet[1]:.0f})，"
+                                      f"从实际位置重规划")
                             self._continue_auto(feet)
 
             # 显示开关：画面+标注 / 黑底纯标注 / 都不画（省 CPU）。
@@ -1257,6 +1319,7 @@ async def auto():
     """自动寻路到目标：从当前步开始连续执行（失焦/卡住/换目标即停）。"""
     dbg.touch()
     dbg.auto_run = True
+    dbg._replan_hist.clear()   # 新一次自动寻路：振荡检测从头计数
     ok, msg = dbg.step()
     if not ok:
         dbg.auto_run = False
