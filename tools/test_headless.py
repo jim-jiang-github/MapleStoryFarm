@@ -1574,6 +1574,20 @@ check("jump_lead 全链路接线：默认 22 / 夹紧 / Pilot tol / 页面输入
       and b'id="jumplead"' in _dh2
       and "跳跃空中提前松方向量".encode("utf-8") in _dh2)
 
+check("jump_align 起跳预对齐全链路：cfg 默认 10 / 夹紧 0~60 / 两处 Pilot tol / "
+      "config floats / 状态条 ALI / 页面输入框 / 跳板接近步收紧",
+      _d3.cfg["jump_align"] == 10.0
+      and navdebug._clamp_cfg(dict(_base, jump_align=999))["jump_align"] == 60.0
+      and navdebug._clamp_cfg(dict(_base, jump_align=-5))["jump_align"] == 0.0
+      and '"jump_align"' in _nd.split("CFG_FLOATS = ")[1].split(")")[0]
+      and _nd.count('"jump_align": self.cfg["jump_align"]') == 2
+      and '"jump_align"' in _nd.split("floats = ")[1].split(")")[0]
+      and "ALI:" in _nd
+      and b'id="jumpalign"' in _dh2
+      and "jump_align: num('jumpalign', 'jump_align', 10)" in _dh2.decode("utf-8")
+      and "起跳前预对齐".encode("utf-8") in _dh2
+      and 'nxt.get("action") == "jump"' in _np)
+
 check("jump_up_dx 斜跳上限全链路：默认 58 / 夹紧 ≤jump_up / 建图两处透传 / "
       "OUT OF REACH 分跳法 / 页面输入框与 DXUP 刻度",
       _d3.cfg["jump_up_dx"] == 58.0

@@ -50,7 +50,8 @@ class AutoRunner:
     def __init__(self, graph, observe, send, goal=None, fg=None, focus=None,
                  on_event=None, tick=DEFAULT_TICK, max_seconds=180.0,
                  replan_every=None, anchor_dy=0.0, walk_lead=0.0,
-                 jump_lead=None, speed_brake=0.0, cruise=False):
+                 jump_lead=None, speed_brake=0.0, cruise=False,
+                 jump_align=None):
         self.graph = graph
         self.observe = observe
         self.send = send
@@ -73,6 +74,9 @@ class AutoRunner:
                 "cruise": bool(cruise)}
         if jump_lead is not None:
             _tol["jump_lead"] = jump_lead
+        # jump_align：起跳前预对齐容差（None = 用 Pilot 默认 10px；0 = 关）
+        if jump_align is not None:
+            _tol["jump_align"] = jump_align
         self.pilot = Pilot(send, tol=_tol)
         self.start = None
         self.replans = 0

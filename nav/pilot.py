@@ -42,6 +42,11 @@ WALK_NUDGE_EPS = 4.0     # 微调步的紧到达容差：整步长度比正常�
                          # IMPOSSIBLE 死循环）。微调步收紧到 4px 逼它真的
                          # 走过去；短脉冲惯性小，冲过目标由「越线即到」兜住。
 WALK_NUDGE_CROSS = 16.0  # 微调步越线判定的过冲上限（正常步 45）
+JUMP_ALIGN_X = 10.0      # 起跳前预对齐容差：jump 步按下 Alt 前先核对实际站位
+                         # 与规划起跳点 from[0] 的偏差；超过就先微调走过去、
+                         # 停住再跳。真机 2026-11-22：跳板起跳点贴平台边缘，
+                         # walk 的到达余量+越线容忍+惯性会让人直接走出边缘
+                         # 掉下去 —— 现在跳板接近步收紧 + 起跳前预对齐双保险。
 LAND_Y = 26.0            # jump/drop 落地 y 容差
 LAND_STABLE = 4.0        # y 连续变化小于这个才算站稳（排除空中掠过目标高度）
 CLIMB_DONE_Y = 10.0      # 爬绳到达 rope 顶端/底端的容差（精确端点，仅作快速路径）
@@ -111,6 +116,12 @@ class Pilot:
         # 方向键（真机空中按键有持续推力，贴着目标才松会冲过落点）。默认
         # JUMP_ARRIVE_X=22 保持原行为；落点总是冲过头就调大，落不到就调小。
         self.jump_lead = max(0.0, float(self.tol.get("jump_lead", JUMP_ARRIVE_X)))
+        # jump_align = 起跳前预对齐容差：jump 步按下 Alt 前先核对实际站位与
+        # 规划起跳点 from[0] 的偏差，超过就先微调走过去、停住再跳；已越过
+        # 起跳点（朝跳的方向=边缘侧）时立刻原地起跳，绝不继续走。0 = 旧行为
+        # （一到 jump 步立即起跳，站位全靠前面的 walk 步碰运气）。
+        self.jump_align = max(0.0, float(self.tol.get("jump_align",
+                                                      JUMP_ALIGN_X)))
         # rope_jump_dx = 斜跳上绳距离：向上爬绳时离绳水平距离在
         # (ROPE_ALIGN_X, 该值] 内就不走到正下方，朝绳方向跳起来按上直接抓
         # （玩家惯用操作，省掉精确对齐的走位与步间校对）。0 = 旧行为。
@@ -381,12 +392,21 @@ class Pilot:
             # 注释）。这种步改用紧容差 + 惯性预测项，逼它真的按键走完，
             # 锚点才能站准；分类用计划步长（稳定），不用随速度变的 arrive_x。
             nudge = abs(dx) <= ARRIVE_X + self.walk_lead
+            # 跳板接近步：下一步是 jump 时收紧 —— 起跳点常贴平台边缘，
+            # 普通到达余量（14+lead+brake 可达 50px）和 45px 越线容忍会让
+            # 人冲过边缘直接掉下去（真机 2026-11-22）。紧到达 + 取消越线
+            # 捷径（冲过起跳点立即反向走回），停稳交给 jump 步预对齐起跳。
+            nxt = (self.plan[self.i + 1]
+                   if self.i + 1 < len(self.plan) else None)
+            to_jump = bool(nxt and nxt.get("action") == "jump")
             ax = (WALK_NUDGE_EPS + self.speed * self.brake_lag
-                  if nudge else self.arrive_x)
-            done = (abs(delta) <= ax
-                    or (planned and delta * planned < 0
-                        and abs(delta) < (WALK_NUDGE_CROSS if nudge else 45)))
-            self.note = f"d={delta:.0f} ax={ax:.0f}" + (" N" if nudge else "")
+                  if (nudge or to_jump) else self.arrive_x)
+            done = abs(delta) <= ax
+            if not done and not to_jump:
+                done = (planned and delta * planned < 0
+                        and abs(delta) < (WALK_NUDGE_CROSS if nudge else 45))
+            self.note = (f"d={delta:.0f} ax={ax:.0f}"
+                         + (" N" if nudge else "") + (" J" if to_jump else ""))
             if not done:
                 want = {RIGHT if delta > 0 else LEFT}
             elif (self.cruise and self.i + 1 < len(self.plan)
@@ -400,8 +420,22 @@ class Pilot:
             return done, want
 
         if act == "jump":
-            # 起跳：朝向方向 + 点一下 Alt
+            # 起跳前预对齐（跳板边缘保护）：按下 Alt 前先核对实际站位与规划
+            # 起跳点 from[0] 的偏差。
+            #   - 还没到起跳点且偏差超容差 → 先微调走过去、停住再跳
+            #     （用户要求：先微调几个步走到边缘不动，然后再起跳）；
+            #   - 已越过起跳点（朝跳的方向 = 边缘侧）→ 立刻原地起跳，绝不
+            #     继续走：dx 变小只会更稳，走下去就是掉下边缘（真机 2026-11-22
+            #     走过头掉落事故）。垂直跳（jdir=0）两侧都可能，超差就走过去。
             if not self.jumped:
+                sx = st["from"][0]
+                pdx = sx - x
+                jdir = 1 if dx > 0.5 else (-1 if dx < -0.5 else 0)
+                past = (jdir != 0 and pdx * jdir < 0)
+                if (self.jump_align > 0 and abs(pdx) > self.jump_align
+                        and not past):
+                    self.note = f"prewalk d={pdx:.0f}"
+                    return False, {_dir_key(pdx)}
                 self._pulse(JUMP)
                 self.jumped = True
                 self.last_jump_t = self.t

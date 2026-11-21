@@ -235,6 +235,14 @@
           <b>jump_lead = 跳跃空中提前松方向量</b>（默认 22）：空中离目标 x
           还剩这么多就松方向键，越大松得越早、落得越近；落不到就调小。
           同样<b>下一步立即生效</b>；垂直跳（JUMP^，不按方向键）不受它影响。
+          <b>起跳点贴平台边缘、人走过头直接掉下去</b>由两层防护兜住（默认开）：
+          ① 跳板接近步（下一步是 JUMP 的走路段）自动收紧到达容差并取消
+          45px 越线捷径，冲过起跳点会<b>立即反向走回</b>；
+          ② <b>jump_align = 起跳前预对齐</b>（默认 10px）：jump 步按下 Alt 前
+          先核对实际站位与规划起跳点，偏差超容差就<b>先微调走过去、停住再跳</b>；
+          已越过起跳点（朝边缘侧）则<b>立刻原地起跳、绝不继续走</b>。
+          起跳点特别贴边还掉就调小（5）；想回旧行为（到 jump 步立即起跳）
+          设 0。同样<b>下一步立即生效</b>。
           顶部「一格」显示 <b>step_len / +walk_lead</b>；两个旋钮分别管
           「规划认为一格多长」和「执行时提前多少松键」，按你看到的现象调对应的那个。
           <b>遇到「不可达」不用猜</b>：规划失败时后端会自动洪泛整张导航图 + 现场用
@@ -329,6 +337,9 @@
           </label>
           <label>跳跃提前松方向 jump_lead
             <input id="jumplead" type="number" step="1" value="22">
+          </label>
+          <label>起跳预对齐 jump_align（px，0=到点即跳）
+            <input id="jumpalign" type="number" step="1" value="10">
           </label>
           <label>爬绳代价 climb_cost（调小=少绕路）
             <input id="climbcost" type="number" step="0.1" value="1.9">
@@ -581,6 +592,7 @@ function render(d) {
     $('steplen').value = d.cfg.step_len;
     $('walklead').value = d.cfg.walk_lead;
     $('jumplead').value = d.cfg.jump_lead;
+    $('jumpalign').value = d.cfg.jump_align ?? 10;
     $('ropejumpdx').value = d.cfg.rope_jump_dx;
     $('dropdx').value = d.cfg.drop_dx;
     $('speedbrake').value = d.cfg.speed_brake;
@@ -660,6 +672,7 @@ function cfgPayload() {
     step_len: num('steplen', 'step_len', 40),
     walk_lead: num('walklead', 'walk_lead', 0),
     jump_lead: num('jumplead', 'jump_lead', 22),
+    jump_align: num('jumpalign', 'jump_align', 10),
     rope_jump_dx: num('ropejumpdx', 'rope_jump_dx', 100),
     drop_dx: num('dropdx', 'drop_dx', 90),
     speed_brake: num('speedbrake', 'speed_brake', 0.10),
@@ -727,7 +740,7 @@ $('showannot').onchange = () => {
   if (annotOn()) nextFrame();
 };
 ['jumpup', 'jumpupdx', 'jumpdx', 'anchor', 'minup', 'jumpsafety', 'inset', 'steplen', 'walklead',
- 'jumplead', 'climbcost', 'ropejumpdx', 'dropdx', 'speedbrake', 'stepgap',
+ 'jumplead', 'jumpalign', 'climbcost', 'ropejumpdx', 'dropdx', 'speedbrake', 'stepgap',
  'namedx', 'namedy']
   .forEach(id => { $(id).onchange = () => applyCfg(); });
 $('btnCfg').onclick = () => applyCfg();

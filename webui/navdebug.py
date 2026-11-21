@@ -116,7 +116,8 @@ CFG_FILE = apppaths.DATA_DIR / "navdbg.json"
 CFG_FLOATS = ("anchor_dy", "jump_up", "jump_up_dx", "jump_dx", "jump_min_up",
               "land_inset", "step_len", "walk_lead", "jump_lead",
               "climb_cost", "step_gap", "name_dx", "name_dy",
-              "rope_jump_dx", "speed_brake", "drop_dx", "jump_safety")
+              "rope_jump_dx", "speed_brake", "drop_dx", "jump_safety",
+              "jump_align")
 CFG_BOOLS = ("stab_on", "name_on", "show_frame", "show_annot",
              "rope_anchor", "cruise", "drop_through", "jump_shape")
 CFG_STRS = ("input", "port")
@@ -156,6 +157,11 @@ def _clamp_cfg(cfg):
     # 基本没空中修正了。默认 JUMP_ARRIVE_X。
     cfg["jump_lead"] = min(80.0, max(0.0, float(cfg.get("jump_lead",
                                                         JUMP_ARRIVE_X))))
+    # 起跳前预对齐容差：jump 步按下 Alt 前先核对实际站位与规划起跳点的
+    # 偏差，超过就先微调走过去、停住再跳（起跳点贴平台边缘，走过头=掉落）。
+    # 0 = 旧行为（到 jump 步立即起跳）；太大（>40）会在 jump 步里走太久。
+    # 默认 10。
+    cfg["jump_align"] = min(60.0, max(0.0, float(cfg.get("jump_align", 10.0))))
     # 规划层跳跃安全余量：连边时要求 |dx| <= LIM - 该值，从源头不把
     # 「余量 1~3px 的贴线跳」选进最短路。0 = 旧行为；太大（>60）会
     # 把楼梯跳边全砍掉、逼 A* 绕远路甚至不可达。默认 12。
@@ -233,6 +239,11 @@ class NavDebugger:
         # 在线测速，走路步长与它解耦，一般不用调。
         # walk_lead：额外人工提前松键量，正常留 0 让 speed_brake 自动算。
         # jump_lead：跳跃空中提前松方向量，落点总冲过头就调大（默认 22）。
+        # jump_align：起跳前预对齐容差（默认 10）——jump 步按下 Alt 前先核对
+        #   实际站位与规划起跳点的偏差，超过就先微调走过去、停住再跳；
+        #   已越过起跳点（朝边缘侧）立刻原地起跳绝不继续走。0 = 旧行为。
+        #   配套：跳板接近步（下一步是 jump 的 walk）自动收紧到达容差并
+        #   取消越线捷径，冲过起跳点会反向走回，不会走出平台边缘。
         # climb_cost：爬绳每像素代价，调小（0.5）路线就优先爬绳不绕圈（默认 1.9）。
         # step_gap：决策点（跳/爬/落/终点）前的精定位停顿（默认 0.45s）。
         # rope_jump_dx：斜跳上绳距离（默认 100）——离绳水平距离 ≤ 此值直接朝绳
@@ -252,7 +263,7 @@ class NavDebugger:
                     "jump_min_up": JUMP_MIN_UP if JUMP_MIN_UP > 0 else 30.0,
                     "land_inset": LAND_INSET if LAND_INSET > 0 else 20.0,
                     "step_len": SAMPLE, "walk_lead": 0.0,
-                    "jump_lead": JUMP_ARRIVE_X,
+                    "jump_lead": JUMP_ARRIVE_X, "jump_align": 10.0,
                     "climb_cost": CLIMB_COST, "step_gap": 0.45,
                     "rope_jump_dx": 100.0, "speed_brake": 0.10,
                     "cruise": True, "drop_dx": 90.0, "drop_through": True,
@@ -803,6 +814,7 @@ class NavDebugger:
             self.pilot = Pilot(self.sender,
                                tol={"walk_lead": self.cfg["walk_lead"],
                                     "jump_lead": self.cfg["jump_lead"],
+                                    "jump_align": self.cfg["jump_align"],
                                     "rope_jump_dx": self.cfg["rope_jump_dx"],
                                     "speed_brake": self.cfg["speed_brake"]})
             self.pilot.set_plan([st])
@@ -1206,6 +1218,7 @@ class NavDebugger:
             self.pilot = Pilot(self.sender,
                                tol={"walk_lead": self.cfg["walk_lead"],
                                     "jump_lead": self.cfg["jump_lead"],
+                                    "jump_align": self.cfg["jump_align"],
                                     "rope_jump_dx": self.cfg["rope_jump_dx"],
                                     "speed_brake": self.cfg["speed_brake"],
                                     "cruise": self._cruise_active})
@@ -1489,6 +1502,7 @@ class NavDebugger:
                f"+{self.cfg['jump_min_up']:.0f}  INS:{self.cfg['land_inset']:.0f}"
                f"  LEN:{self.cfg['step_len']:.0f} LEAD:{self.cfg['walk_lead']:.0f}"
                f"  JLEAD:{self.cfg['jump_lead']:.0f}"
+               f"  ALI:{self.cfg.get('jump_align', 0):.0f}"
                f"  RJ:{self.cfg.get('rope_jump_dx', 0):.0f}"
                f"  DD:{self.cfg.get('drop_dx', 0):.0f}"
                f"{'T' if self.cfg.get('drop_through') else '-'}"
@@ -1621,7 +1635,8 @@ async def config(request: Request):
         floats = ("anchor_dy", "jump_up", "jump_up_dx", "jump_dx", "jump_min_up",
                   "land_inset", "step_len", "walk_lead", "jump_lead",
                   "climb_cost", "step_gap", "name_dx", "name_dy",
-                  "rope_jump_dx", "speed_brake", "drop_dx", "jump_safety")
+                  "rope_jump_dx", "speed_brake", "drop_dx", "jump_safety",
+                  "jump_align")
         for k in floats + CFG_STRS + CFG_BOOLS:
             if k in d:
                 if k in floats:
@@ -1675,6 +1690,7 @@ async def config(request: Request):
                  f"inset={dbg.cfg['land_inset']} len={dbg.cfg['step_len']} "
                  f"lead={dbg.cfg['walk_lead']} "
                  f"jlead={dbg.cfg['jump_lead']} "
+                 f"jalign={dbg.cfg.get('jump_align', 0):g} "
                  f"名字牌={'开' if dbg.cfg['name_on'] else '关'} "
                  f"防抖={'开' if dbg.cfg.get('stab_on', True) else '关'}")
         # 每次应用参数都落盘：服务重启 / 电脑重启都不用重调（原子写）

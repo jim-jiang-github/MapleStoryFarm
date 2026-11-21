@@ -1128,6 +1128,71 @@ check("段265/266（斜窄台）上有锚点节点",
       and any(p[0] in (265, 266) for p in _g21._shape_land_pts),
       (len(_g21.by_fid.get(265, ())), len(_g21.by_fid.get(266, ()))))
 
+# ---------------------------------------------------------------- [N22]
+print("[N22] 跳板边缘保护：接近步收紧 + 起跳前预对齐（走过头=掉落）")
+# 真机 2026-11-22：人物走向贴边起跳点时总走过头直接掉下平台。
+# ① jump 步起跳前预对齐：人离规划起跳点 30px → 先按方向键走过去（prewalk），
+#    不许立刻点跳：
+_jst = {"action": "jump", "from": (100.0, 0.0), "to": (155.0, -55.0),
+        "dx": 55.0, "dy": -55.0, "dir": 1, "feasible": True}
+pj1 = Pilot(Rec())
+pj1.set_plan([_jst])
+pj1._begin_step((70.0, 0.0))
+done_j1, want_j1 = pj1._control(_jst, "jump", 70.0, 0.0, DT)
+check("jump 步人在起跳点前 30px（>默认 10）：先 prewalk 不点跳",
+      not done_j1 and want_j1 == {"right"} and not pj1.jumped
+      and pj1.note.startswith("prewalk"),
+      (done_j1, want_j1, pj1.note))
+# ② 走到起跳点 5px 内（≤ 容差）→ 立刻点跳：
+done_j2, _ = pj1._control(_jst, "jump", 96.0, 0.0, DT)
+check("prewalk 到起跳点 5px 内 → 点跳（jumped=True）",
+      not done_j2 and pj1.jumped, (done_j2, pj1.note))
+# ③ 已越过起跳点（朝边缘侧）→ 立刻原地起跳、绝不反向走（防冲下边缘）：
+pj3 = Pilot(Rec())
+pj3.set_plan([_jst])
+pj3._begin_step((115.0, 0.0))
+done_j3, want_j3 = pj3._control(_jst, "jump", 115.0, 0.0, DT)
+check("jump 步已越过起跳点 15px → 立刻点跳不 prewalk（不走回头路）",
+      not done_j3 and pj3.jumped and pj3._pulses.get("jump", 0) > 0,
+      (done_j3, want_j3, pj3.note))
+# ④ jump_align=0 = 旧行为（到 jump 步立即点跳）：
+pj4 = Pilot(Rec(), tol={"jump_align": 0.0})
+pj4.set_plan([_jst])
+pj4._begin_step((70.0, 0.0))
+done_j4, want_j4 = pj4._control(_jst, "jump", 70.0, 0.0, DT)
+check("jump_align=0 旧行为：人在 30px 外也立即点跳",
+      not done_j4 and pj4.jumped, (done_j4, want_j4, pj4.note))
+# ⑤ 跳板接近步收紧：下一步是 jump 的 walk 取消 45px 越线捷径 —— 冲过
+#    起跳点 20px 时旧行为直接判到达（人已经出边缘），现在必须反向走回：
+_wst = {"action": "walk", "from": (40.0, 0.0), "to": (100.0, 0.0),
+        "dx": 60.0, "dy": 0.0, "dir": 1}
+pw1 = Pilot(Rec())
+pw1.set_plan([_wst, _jst])          # 下一步是 jump → 收紧
+pw1._begin_step((120.0, 0.0))       # 已越过目标 20px
+done_w1, want_w1 = pw1._control(_wst, "walk", 120.0, 0.0, DT)
+check("跳板接近步越线 20px：不判到达、反向走回（旧行为 45px 捷径会掉下去）",
+      not done_w1 and want_w1 == {"left"} and " J" in pw1.note,
+      (done_w1, want_w1, pw1.note))
+# ⑥ 普通步（下一步不是 jump）保持 45px 越线捷径旧行为：
+pw2 = Pilot(Rec())
+pw2.set_plan([_wst])
+pw2._begin_step((120.0, 0.0))
+done_w2, _ = pw2._control(_wst, "walk", 120.0, 0.0, DT)
+check("普通步越线 20px 仍判到达（45px 捷径旧行为零回归）",
+      done_w2, (done_w2, pw2.note))
+# ⑦ 默认开启 + 可调 + 不允许负值；AutoRunner 透传：
+check("jump_align 默认 10 / tol 可调 / 负值钳 0",
+      Pilot(Rec()).jump_align == 10.0
+      and Pilot(Rec(), tol={"jump_align": 7}).jump_align == 7.0
+      and Pilot(Rec(), tol={"jump_align": -2}).jump_align == 0.0)
+_ar22 = AutoRunner(g, lambda: None, lambda n, d: None, goal=(0.0, 0.0),
+                   jump_align=12.0)
+check("AutoRunner 把 jump_align 透传进 Pilot",
+      abs(_ar22.pilot.jump_align - 12.0) < 1e-6)
+_ar22b = AutoRunner(g, lambda: None, lambda n, d: None, goal=(0.0, 0.0))
+check("不传 jump_align 时用 Pilot 默认 10（默认开启防护）",
+      abs(_ar22b.pilot.jump_align - 10.0) < 1e-6)
+
 # ---------------------------------------------------------------- 汇总
 print(f"\n{'=' * 52}\n自动寻路自测：{ok} ok / {fail} fail"
       + ("" if fail == 0 else f"  ← 有 {fail} 项没过！"))
