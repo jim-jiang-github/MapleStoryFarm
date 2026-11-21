@@ -163,3 +163,20 @@
   `nav.wincap` 扰动 S3/S4 后台线程按帧推进的时序 —— 放 S1 会偶发挂不同断言）。
   S4「朝左框」断言因后台线程覆写 `game_bot._status["face"]` 仍偶发，已加重采样
   加固（连跑 3 次全绿）。
+
+### 斜跳峰值上限 / 绳梯锚点（2026-11-21 收尾提交 `eb79b78`）
+- `NavGraph(md, jump_up_dx=, rope_anchor=)`：`jump_up_for(dx, up, up_dx)` 是
+  唯一判据，|dx|≤`VERTICAL_JUMP_DX`(12) 的垂直跳用 `jump_up`，斜跳用更低的
+  `jump_up_dx`（真机垂直跳峰值 ~76px，按住方向键的斜跳必然更低；
+  `None` = 旧行为，离线零回归）。连边/双向复核/`steps()`/`reach()`/`_validate`
+  全接入；单步页默认 58（夹紧 10..jump_up），CLI `--jump-up-dx`。
+- `rope_anchor`：绳梯底/顶端在地面的精确落点按 foothold 补进采样序列
+  （<6px 合并），路径正好走到绳子底下停住再爬，不受 `step_len` 网格偏移影响；
+  默认关、**单步页默认开**，CLI `--rope-anchor`。`inset` 改用弧长 t 算，语义不变。
+- 页面有 `jumpupdx` / `ropeanchor`、竖线橙色 `DXUP` 刻度；`config` 重建 keys
+  含两个新参数，`_diagnose` 会建议「放开 jump_up_dx 到垂直上限」。
+  **改 `config` 的 keys 元组务必搜一遍自测里的死字符串断言** —— 本次残留
+  `'"climb_cost")'` 挂了 1 条，已改成验证 keys/old/rebuild/replan 四处。
+- 自测最新基线：headless **248 ok / 0 fail**、nav_autopilot **149 ok / 0 fail**（N15）。
+- 改了 `webui/navdebug.py` + `navdbg.html` → 重启管理员服务（UAC 用户点）+
+  浏览器 **Ctrl+F5**；`navdbg.json` 缺的新键由 `_merge_saved` 补默认值。
