@@ -133,6 +133,11 @@ class Pilot:
         # 方向键（真机空中按键有持续推力，贴着目标才松会冲过落点）。默认
         # JUMP_ARRIVE_X=22 保持原行为；落点总是冲过头就调大，落不到就调小。
         self.jump_lead = max(0.0, float(self.tol.get("jump_lead", JUMP_ARRIVE_X)))
+        # jump_lead_trim = 落点自学习修正量：每次斜跳落地后量「实际落点
+        # 相对目标沿跳向偏了多少」，偏太多就加 trim（更早松方向）、
+        # 落不到就减。由上层（navdbg / AutoRunner）写回 tol，运行时收敛。
+        self.jump_lead_trim = float(self.tol.get("jump_lead_trim", 0.0))
+        self.jump_dev = None            # 最近一次斜跳的落点偏差（+ = 冲过头）
         # jump_align = 起跳前预对齐容差：jump 步按下 Alt 前先核对实际站位与
         # 规划起跳点 from[0] 的偏差，超过就先微调走过去、停住再跳；已越过
         # 起跳点（朝跳的方向=边缘侧）时立刻原地起跳，绝不继续走。0 = 旧行为
@@ -555,7 +560,8 @@ class Pilot:
             # 空中闭环打方向：还没接近目标 x 才按，接近就松（防冲过窄平台）。
             # 提前量随实测速度自适应：空中松键后仍按惯性漂移 JUMP_AIR_GLIDE
             # 秒（104px/s ≈ 12px），固定 lead=22 速度一快落窄平台就滑出去。
-            lead_eff = self.jump_lead + self.speed * JUMP_AIR_GLIDE
+            lead_eff = max(6.0, self.jump_lead + self.jump_lead_trim
+                           + self.speed * JUMP_AIR_GLIDE)
             if dirk and (tx - x) * (1 if dirk == RIGHT else -1) > lead_eff:
                 want.add(dirk)
             # 「完成」= 已经跳起来过、又落回地面（y 稳住）。不强求落在规划器给的
@@ -567,6 +573,10 @@ class Pilot:
             # 已经落到目标平台附近，或起跳后落地 → 都算这一步完成
             done = landed or (abs(x - tx) <= self.jump_lead + 18
                               and abs(y - ty) <= LAND_Y and jumped_up)
+            if done and dirk:
+                # 沿跳向的落点偏差：+ = 冲过目标（掉到平台另一侧），
+                # - = 落不到。上层据此调 jump_lead_trim。
+                self.jump_dev = (x - tx) * (1 if dirk == RIGHT else -1)
             return done, want
 
         if act == "climb":

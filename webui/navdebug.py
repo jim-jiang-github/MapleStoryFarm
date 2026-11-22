@@ -285,6 +285,7 @@ class NavDebugger:
                     "rope_jump_dx": 100.0, "speed_brake": 0.10,
                     "cruise": True, "drop_dx": 90.0, "drop_through": True,
                     "jump_safety": 12.0, "jump_shape": True,
+                    "jump_lead_trim": 0.0,
                     "name_dx": NAME_DX, "name_dy": NAME_DY, "name_on": True,
                     "input": "none", "port": "", "stab_on": True,
                     "show_frame": True, "show_annot": True,
@@ -1093,6 +1094,8 @@ class NavDebugger:
             self.pilot = Pilot(self.sender,
                                tol={"walk_lead": self.cfg["walk_lead"],
                                     "jump_lead": self.cfg["jump_lead"],
+                                    "jump_lead_trim":
+                                        self.cfg.get("jump_lead_trim", 0.0),
                                     "jump_align": self.cfg["jump_align"],
                                     "edge_slow": self.cfg["edge_slow"],
                                     "rope_jump_dx": self.cfg["rope_jump_dx"],
@@ -1282,6 +1285,26 @@ class NavDebugger:
                                 self._stuck_recover_ok(feet)
                             else:
                                 self._recover_reset()
+                        # 跳跃落点自学习：斜跳冲过头 → 加大提前松方向量，
+                        # 落不到 → 减小。每次 ±6px、总范围 [-20, 60]，只在
+                        # 自动寻路里收敛（单步调试不污染参数）。
+                        if (self.auto_run and res.get("action") == "jump"
+                                and getattr(self.pilot, "jump_dev", None)
+                                is not None):
+                            dev = float(self.pilot.jump_dev)
+                            trim = (float(self.cfg.get("jump_lead_trim", 0.0))
+                                    + max(-6.0, min(6.0, dev * 0.6)))
+                            trim = max(-20.0, min(60.0, trim))
+                            if abs(trim - self.cfg.get("jump_lead_trim", 0.0)) > 0.5:
+                                self._log(f"跳跃落点偏差 {dev:+.0f}px → "
+                                          f"提前松方向修正量 "
+                                          f"{self.cfg.get('jump_lead_trim', 0):.0f}"
+                                          f"→{trim:.0f}px")
+                            self.cfg["jump_lead_trim"] = trim
+                            try:
+                                _save_cfg(self._cfg_file, self.cfg)
+                            except OSError:                  # noqa: BLE001
+                                pass
                         # 自动寻路模式：完成一步**不立刻续跑**（那一帧坐标往往
                         # 还在惯性/空中/定位滞后里）。但也不是一刀切：平地
                         # walk→walk 同向且没走偏时直接续下一步，否则 52 步
