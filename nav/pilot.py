@@ -79,6 +79,8 @@ CLIMB_SETTLE_RISE = 60.0   # 允许"站稳即完成"的最小净上升
 CLIMB_SETTLE_SEC = 0.6     # 起步 0.6s 内不判站稳（避免爬绳中途短暂停顿误判）
 JUMP_TAP_SEC = 0.06      # Alt 点按时长
 ROPE_JUMP_RETRY = 0.55   # 抓绳够不到时，隔多久补一次跳
+JUMP_AIR_GLIDE = 0.12    # 空中松方向后的残余漂移时间（秒）：实测速度越快
+                         # 提前量越大，避免落窄平台时惯性滑出边缘。
 DROP_THRU_DELAY = 0.15   # 下穿软平台：先按住「下」这么久再点跳（下+跳落穿）
 DROP_THRU_RETRY = 0.55   # 点跳后没穿下去（没离地），隔多久补一次跳
 # 在线速度辨识 / 自动预测刹车：从连续帧位移测出人物真实水平速度，
@@ -238,6 +240,8 @@ class Pilot:
         self._rope_aligned = False      # 一旦对齐就锁住，不再因 x 噪声退回左右
         self._rope_y0 = None            # 进入爬绳时的 y，用来算净上升
         self._rope_best_y = None        # 爬绳过程中的最小 y（最高点）
+        self._rope_dir0 = 0             # 起跳时朝绳的方向（判断是否已越过绳心）
+        self._rope_passed = False       # 空中已越过绳心 → 松方向只按上
         self._grab_n = 0                # 本步跳抓绳的次数（诊断用）
         if player_world:
             self.hist.append((self.total_t, player_world[0], player_world[1]))
@@ -267,6 +271,8 @@ class Pilot:
         if self._rope_y0 is None:            # 进入抓绳模式的基准 y
             self._rope_y0 = y
             self._rope_best_y = y
+            self._rope_dir0 = 1 if delta > 0 else -1
+            self._rope_passed = False
         self._rope_best_y = min(self._rope_best_y, y)
         if self._rope_y0 - self._rope_best_y > ROPE_RISE_MIN:
             # 抓住了：以最高点为基准重新计净上升，方向键交给阶段 2 松开
@@ -275,7 +281,12 @@ class Pilot:
             return False, {UP}
         want = {UP}
         dirk = _dir_key(delta)
-        if dirk:
+        # 空中方向修正只按到"贴近绳子"为止：全程按住会整个人飞过绳子再
+        # 掉回来，只能反复补跳（真机 jumpgrab n=3~5 抓不到的主因）。
+        # 已越过绳心（delta 变号）或 |dx| 已很小都立刻松方向，只按上抓绳。
+        if not self._rope_passed and delta * self._rope_dir0 < 0:
+            self._rope_passed = True
+        if dirk and not self._rope_passed and abs(delta) > ROPE_GRAB_X + 3.0:
             want.add(dirk)
         if not self.jumped:
             self._pulse(JUMP)
@@ -505,8 +516,11 @@ class Pilot:
             # 的斜跳。垂直跳空中也不打方向，落点就是起跳点正上方。
             dirk = (_dir_key(dx) if abs(dx) >= VERTICAL_JUMP_DX else None)
             want = set()
-            # 空中闭环打方向：还没接近目标 x 才按，接近就松（防冲过窄平台）
-            if dirk and (tx - x) * (1 if dirk == RIGHT else -1) > self.jump_lead:
+            # 空中闭环打方向：还没接近目标 x 才按，接近就松（防冲过窄平台）。
+            # 提前量随实测速度自适应：空中松键后仍按惯性漂移 JUMP_AIR_GLIDE
+            # 秒（104px/s ≈ 12px），固定 lead=22 速度一快落窄平台就滑出去。
+            lead_eff = self.jump_lead + self.speed * JUMP_AIR_GLIDE
+            if dirk and (tx - x) * (1 if dirk == RIGHT else -1) > lead_eff:
                 want.add(dirk)
             # 「完成」= 已经跳起来过、又落回地面（y 稳住）。不强求落在规划器给的
             # 那个精确节点：真实游戏落点由物理决定，外层 AutoRunner 会从实际位置
