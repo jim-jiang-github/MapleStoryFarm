@@ -51,18 +51,23 @@
   trial1~4 轨迹在 `.image/nav/go_top/`（gitignore）留作重放基线**别删**；
   改控制逻辑前先用 `track.jsonl` 重放验证假设（曾凭猜测改动被重放证伪回退）。
 - 执行层：Pilot（cruise 连续巡航、在线测速 speed_brake、walk_lead/jump_lead、
-  **跳板边缘保护（2026-11-22，提交 4790ddf）**：下一步是 jump 的 walk 收紧
-  容差并取消 45px 越线捷径（冲过起跳点反向走回）；jump 步起跳前预对齐
-  `jump_align`（默认 10px，0=旧行为）——超差先 prewalk 走到 from[0] 再跳，
-  已越过起跳点（朝边缘侧）立刻起跳绝不走回头路，
+  **跳板边缘保护（提交 4790ddf + 0c3eb26）**：`NavGraph.steps()` 把
+  `edge_lo/edge_hi`（平台 x 范围）与 `to_jump` **写进 step 本身**——别再用
+  `plan[i+1]` 判断下一步动作，巡航分段/单步页会让它恒 False（踩过坑）；
+  跳板接近步紧容差 + 取消越线捷径；`edge_slow`（默认 60px）贴边改短脉冲
+  点按降速微调（note 标 S）；jump 步起跳前 `jump_align`（默认 10px）预对齐，
+  已越过起跳点立刻起跳绝不走回头路；`_cruise_span` 把跳板前最后一个
+  walk 拆出单独成段、先校对归零再微调，
   爬绳对齐锁存/绳底悬空补跳 0.7s、drop through/漂移）+ AutoRunner +
   navdebug（快续 CHAIN_ANY_DEV、`_plan_reusable`、振荡防护、微步活锁 3 层
   修复、卡死/落点跑偏自动纠错重规划、执行轨迹 pilot.trace）。**speed_brake
   离线必须 0**（SimWorld 无惯性）。
+- 「参数没效果/还是掉下去」先 `curl 127.0.0.1:8765/api/navdbg/state` 看
+  pilot_trace + log，确认事故发生在哪个 action，别急着调参数值。
 - 诚实边界：离线仿真只证明控制自洽，**不是像素级游戏物理**；真机参数必须真机
   试跑校准。绳底悬空排查：live state 看 keys/up + need_jump + rised。
-- 自测基线（2026-11-22）：headless **316 ok**、nav_autopilot **204 ok**（N22
-  跳板边缘保护全绿，0 fail）。
+- 自测基线（2026-11-22）：headless **317 ok**、nav_autopilot **213 ok**（N23
+  边缘降速全绿，0 fail）。
 
 ## 其他
 
