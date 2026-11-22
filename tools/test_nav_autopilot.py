@@ -673,16 +673,33 @@ check("jump_lead 可调且不允许为负",
 def _jump_air_keys(dx_left, lead):
     """斜跳空中：离目标 x 还剩 dx_left 时是否仍按住方向键（看 keys 状态）。"""
     p = Pilot(lambda n, d: None, tol={"jump_lead": lead})
-    p.set_plan([{"action": "jump", "from": [0.0, 0.0], "to": [100.0, -60.0],
-                 "dx": 100.0, "dy": -60.0, "dir": 1}])
+    p.set_plan([{"action": "jump", "from": [0.0, 0.0], "to": [100.0, 0.0],
+                 "dx": 100.0, "dy": 0.0, "dir": 1}])
     p.begin((0.0, 0.0))
     p.tick((0.0, 0.0), 0.05)              # 起跳帧
     r = p.tick((100.0 - dx_left, -30.0), 0.05)  # 空中帧：还剩 dx_left 到目标
     return "right" in r["keys"]
 
 
+def _jump_air_keys_up(dx_left):
+    """上跳空中：提前量收紧到滑行距离级别，与 jump_lead 无关。"""
+    return _jump_air_keys_dy(dx_left, -60.0)
+
+
+def _jump_air_keys_dy(dx_left, dy):
+    p = Pilot(lambda n, d: None)
+    p.set_plan([{"action": "jump", "from": [0.0, 0.0], "to": [100.0, dy],
+                 "dx": 100.0, "dy": dy, "dir": 1}])
+    p.begin((0.0, 0.0))
+    p.tick((0.0, 0.0), 0.05)              # 起跳帧
+    r = p.tick((100.0 - dx_left, dy / 2.0), 0.05)
+    return "right" in r["keys"]
+
+
 check("剩余 30px：默认 22 仍按方向修正 / 调到 50 则提前松键",
       _jump_air_keys(30.0, 22.0) and not _jump_air_keys(30.0, 50.0))
+check("上跳提前量收紧：剩 30px 仍按方向、剩 5px 松开（防落短掉缝）",
+      _jump_air_keys_up(30.0) and not _jump_air_keys_up(5.0))
 _ar = AutoRunner(g, lambda: None, lambda n, d: None, goal=(0.0, 0.0),
                  jump_lead=35.0)
 check("AutoRunner 把 jump_lead 透传进 Pilot",

@@ -567,9 +567,21 @@ class Pilot:
             # 空中闭环打方向：还没接近目标 x 才按，接近就松（防冲过窄平台）。
             # 提前量随实测速度自适应：空中松键后仍按惯性漂移 JUMP_AIR_GLIDE
             # 秒（104px/s ≈ 12px），固定 lead=22 速度一快落窄平台就滑出去。
-            lead_eff = max(6.0, self.jump_lead + self.jump_lead_trim
-                           + self.speed * JUMP_AIR_GLIDE)
-            if dirk and (tx - x) * (1 if dirk == RIGHT else -1) > lead_eff:
+            # 上跳（dy<-12）另用更紧的提前量：落短了会掉回起跳侧缝里，
+            # 落到目标 x±几 px 才稳（平台向跳向延伸，冲过头是安全的）。
+            rising = float(st.get("dy", 0.0)) < -12.0
+            lead_eff = (max(6.0, self.speed * JUMP_AIR_GLIDE
+                            + self.jump_lead_trim) if rising else
+                        max(6.0, self.jump_lead + self.jump_lead_trim
+                            + self.speed * JUMP_AIR_GLIDE))
+            # 已经掉到目标平台下方 → 松方向原地落，别带方向键走出更远。
+            # 但起跳瞬间人必然在目标下方，斜跳又必须先按方向再按跳 ——
+            # 只在起跳 0.3s（已过上升主力段）后才允许按 y 判定松键。
+            y_ok = (y - ty) <= LAND_Y
+            air_t = ((self.t - self.last_jump_t)
+                     if self.last_jump_t is not None else -1.0)
+            if (dirk and (air_t < 0.3 or y_ok)
+                    and (tx - x) * (1 if dirk == RIGHT else -1) > lead_eff):
                 want.add(dirk)
             # 「完成」= 已经跳起来过、又落回地面（y 稳住）。不强求落在规划器给的
             # 那个精确节点：真实游戏落点由物理决定，外层 AutoRunner 会从实际位置
@@ -577,9 +589,11 @@ class Pilot:
             jumped_up = self.rise > 18.0
             landed = self.t > 0.35 and jumped_up and self._y_stable(y, dt)
             self.note = f"rise={self.rise:.0f} land={int(landed)}"
-            # 已经落到目标平台附近，或起跳后落地 → 都算这一步完成
-            done = landed or (abs(x - tx) <= self.jump_lead + 18
-                              and abs(y - ty) <= LAND_Y and jumped_up)
+            # 已经落到目标平台附近，或起跳后落地 → 都算这一步完成；
+            # 但掉到目标平台下方不算（那是掉落事故，交给超时重规划）。
+            done = y_ok and (landed
+                             or (abs(x - tx) <= self.jump_lead + 18
+                                 and abs(y - ty) <= LAND_Y and jumped_up))
             if done and dirk:
                 # 沿跳向的落点偏差：+ = 冲过目标（掉到平台另一侧），
                 # - = 落不到。上层据此调 jump_lead_trim。
