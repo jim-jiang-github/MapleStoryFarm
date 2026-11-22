@@ -1031,6 +1031,7 @@ check("jump_shape_strict 严格两档：正垂直/正45° 合法，"
       and jump_shape_strict(34, -73) == "drift"
       and jump_shape_strict(74.5, -43) is None
       and jump_shape_strict(-12, -76) == "drift"
+      and jump_shape_strict(100, -13) == "hop"
       and jump_shape_strict(100, 0) == "flat")
 check("shape=True：包络内的陡斜跳被拒、45°/hop 放行、默认旧行为",
       jump_feasible(24, -50, up=76, dxmax=105, min_up=0)
@@ -1492,6 +1493,16 @@ for _s in _st24h:
 check("向下 >15° 斜坡禁止起跳（上坡不限），路线仍可达",
       bool(_st24h) and not _slope_bad,
       (len(_st24h), _slope_bad[:3]))
+_ids24r, _acts24r, _ = _g24j.path((2448.0, 1936.0), (2703.0, 1545.0))
+_st24r = _g24j.steps(_ids24r, _acts24r)
+_hop_right = next((s for s in _st24r
+                   if s["action"] == "jump" and s["to"][0] == 2700.0
+                   and abs(s["dy"] + 19.0) < 1.0), None)
+check("矮台阶跨缝 hop：左台→右台直接小跳，不再绕 104 步",
+      _hop_right is not None and len(_st24r) < 40
+      and _hop_right.get("feasible")
+      and not _hop_right.get("takeoff_edge"),
+      (len(_st24r), None if _hop_right is None else _hop_right["from"]))
 
 # ---------------------------------------------------------------- 汇总
 print(f"\n{'=' * 52}\n自动寻路自测：{ok} ok / {fail} fail"

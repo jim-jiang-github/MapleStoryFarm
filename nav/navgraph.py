@@ -98,10 +98,10 @@ def jump_shape_strict(dx, dy):
     """规划连边专用：只允许「正垂直」「正 45°」或「高抬升小漂移」。
 
     'vert' |dx|≤VERTICAL_STRICT_DX / 'diag' |dx|≈rise /
-    'drift' 高抬升小横漂（真机 2026-11-22：上台阶这类跳游戏里能跳过去，
-    但既不是正垂直也不是 45°，硬拦会把左台→右台整段路线切断）/
-    'flat' 平跳下跳 / None 不合法。与 jump_shape() 的区别：后者是执行
-    闸门的宽容差判据。
+    'drift' 高抬升小横漂（上台阶这类跳游戏里能跳过去，但不是 45°）/
+    'hop' 矮台阶跨缝小跳（rise≤40，真机 2026-11-22：左台→右台
+    dx≈100/rise≈13 能跳，硬拦会把路线绕成 104 步）/ 'flat' 平跳下跳 /
+    None 不合法。与 jump_shape() 的区别：后者是执行闸门的宽容差判据。
     """
     if dy >= 0:
         return "flat"
@@ -109,6 +109,8 @@ def jump_shape_strict(dx, dy):
         return "vert"
     if abs(abs(dx) - (-dy)) <= JUMP_45_TOL:
         return "diag"
+    if -dy <= JUMP_FLAT_RISE:
+        return "hop"
     if -dy >= SHAPE_DRIFT_MIN_RISE and abs(dx) <= SHAPE_DRIFT_MAX_DX:
         return "drift"
     return None
