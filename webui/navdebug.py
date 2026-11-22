@@ -752,7 +752,8 @@ class NavDebugger:
             # 只记录自动寻路里的重规划（手动按钮不算）：振荡防护的数据源
             d0 = self.steps[0].get("dx", 0.0)
             self._replan_hist.append(
-                (float(p[0]), 1 if d0 > 0.5 else (-1 if d0 < -0.5 else 0)))
+                (float(p[0]), float(p[1]),
+                 1 if d0 > 0.5 else (-1 if d0 < -0.5 else 0)))
         elif not self.auto_run:
             self._same_replans = 0
         self._log(f"重新规划：{len(self.steps)} 步，代价 {self.cost}，"
@@ -764,15 +765,17 @@ class NavDebugger:
 
         触发即停机（auto_run=False + err 提示），防人物在两个目的点之间
         原地踏步一整天。正常推进即使偶有折返也不会命中：方向交替 4 次
-        且 x 净位移 < OSC_NET_DX 同时成立非常罕见。
+        且 x/y 净位移都 < OSC_NET_DX 同时成立非常罕见。垂直上跳明明
+        向上推进了 80px，不能因为 x 在附近摆动就误判停机。
         """
         h = list(self._replan_hist)
         if len(h) < 4:
             return False
-        signs = [s for _, s in h[-4:]]
+        signs = [s for _, _, s in h[-4:]]
         if 0 in signs or any(signs[i] == signs[i + 1] for i in range(3)):
             return False
-        return abs(h[-1][0] - h[-4][0]) < OSC_NET_DX
+        return max(abs(h[-1][0] - h[-4][0]),
+                   abs(h[-1][1] - h[-4][1])) < OSC_NET_DX
 
     def _stuck_recover_ok(self, feet):
         """自动纠错守门：有净推进就允许继续试，原地反复失败才停机。

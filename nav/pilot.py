@@ -47,6 +47,9 @@ JUMP_ALIGN_X = 10.0      # 起跳前预对齐容差：jump 步按下 Alt 前先�
                          # 停住再跳。真机 2026-11-22：跳板起跳点贴平台边缘，
                          # walk 的到达余量+越线容忍+惯性会让人直接走出边缘
                          # 掉下去 —— 现在跳板接近步收紧 + 起跳前预对齐双保险。
+JUMP_SETTLE_FRAMES = 2   # 起跳前 x 连续静止帧数：别带着步行惯性起跳
+JUMP_SETTLE_MOVE = 3.0   # 单帧横移 > 此值算还在滑行（避开机位噪声）
+JUMP_PLATEAU_SEC = 0.5   # 跳到顶点就是平台面时，y 稳定这么久可判落地
 # ---- 边缘降速微调（真机 2026-11-22 用户要求） ----------------------------
 # 全速巡航冲到贴边起跳点，即使提前松键，惯性仍会滑 15~20px 直接出边缘。
 # 解法：跳板接近步进入「离平台边缘 EDGE_SLOW px」后，不再持续按住方向键，
@@ -248,6 +251,8 @@ class Pilot:
         self._ys = deque(maxlen=4)       # y 稳定窗口，必须每步清空
         self._peak_y = None
         self._y0 = None                  # 本步起始 y（判「离地又落地」）
+        self._jump_settle_n = JUMP_SETTLE_FRAMES
+        self._y_stable_t = 0.0
         self.rise = 0.0                 # 本步最大上升量
         self.fall = 0.0                 # 本步最大下落量
         # 爬绳专用：对齐锁存 + 抓绳失败检测（真机 45s 试跑暴露的问题）
@@ -367,6 +372,8 @@ class Pilot:
             self.status = {"state": "lost", "i": self.i, "n": len(self.plan)}
             return self.status
         x, y = float(player_world[0]), float(player_world[1])
+        self._prev_x = getattr(self, "_last_x", None)
+        self._last_x = x
 
         if self.step is None:
             self._apply(set())
@@ -567,6 +574,21 @@ class Pilot:
                     self.note = (f"prewalk-back d={pdx:.0f}"
                                  + (" S" if pslow else ""))
                     return False, self._slow_keys(_dir_key(pdx), pslow)
+                # 垂直跳前等残余横移停稳：快续/巡航上一步带着 ~100px/s
+                # 的惯性，垂直跳即使松了方向键也会沿惯性飞出去几十 px
+                # （真机 2026-11-22：(2430,1681) 垂直上跳落到了 2384）。
+                # 斜跳仍保持「先方向后跳」的既有按键时序不变。
+                prev_x = getattr(self, "_prev_x", None)
+                moving = (prev_x is not None
+                          and abs(x - prev_x) > JUMP_SETTLE_MOVE)
+                if abs(dx) < VERTICAL_JUMP_DX:
+                    settled = getattr(self, "_jump_settle_n",
+                                      JUMP_SETTLE_FRAMES)
+                    self._jump_settle_n = 0 if moving else settled + 1
+                    if self._jump_settle_n < JUMP_SETTLE_FRAMES:
+                        self.note = (f"pre-jump settle "
+                                     f"n={self._jump_settle_n}")
+                        return False, set()
                 self._pulse(JUMP)
                 self.jumped = True
                 self.last_jump_t = self.t
@@ -603,8 +625,16 @@ class Pilot:
             # 那个精确节点：真实游戏落点由物理决定，外层 AutoRunner 会从实际位置
             # 重新 A*（滚动时域），这样跳偏了也能继续往上，不会死等一个到不了的点。
             jumped_up = self.rise > 18.0
-            landed = (self.t > 0.35 and jumped_up and self._y_stable(y, dt)
-                      and y - self._peak_y >= 8.0)
+            stable = self._y_stable(y, dt)
+            if stable and (y - ty) <= LAND_Y:
+                self._y_stable_t += dt
+            else:
+                self._y_stable_t = 0.0
+            # 顶点恰好就是上层平台面时，游戏里不会再下降 8px；y 稳定
+            # 超过 JUMP_PLATEAU_SEC 就认作已落地，交给外层按实际位置续跑。
+            landed = (self.t > 0.35 and jumped_up and stable
+                      and (y - self._peak_y >= 8.0
+                           or self._y_stable_t >= JUMP_PLATEAU_SEC))
             self.note = f"rise={self.rise:.0f} land={int(landed)}"
             # 已经落到目标平台附近，或起跳后落地 → 都算这一步完成；
             # 但掉到目标平台下方不算（那是掉落事故，交给超时重规划）。

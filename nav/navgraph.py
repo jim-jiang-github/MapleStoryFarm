@@ -92,6 +92,8 @@ TAKEOFF_EDGE_COST = 45.0  # 端点起跳满额惩罚（≈多走 45px），越�
 JUMP_DOWN_SLOPE_MAX_DEG = 15.0
 JUMP_LONG_SOFT_DX = 90.0       # 超过这个横距的长跳开始额外计价
 JUMP_LONG_COST_PER_PX = 0.8    # 长跳加价：优先「先落中间平台再走过去」
+JUMP_SHORT_DX = 80.0           # 横距 ≤ 此值算「短跳」：可以更早、更靠内起跳
+JUMP_SHORT_INSET = 30.0        # 短跳起跳点离平台端点的目标余量（px）
 SHAPE_DRIFT_MIN_RISE = 40.0  # 高抬升小漂移档的最低抬升：再低就是平跳/小跳
 SHAPE_DRIFT_MAX_DX = 40.0    # 高抬升小漂移档的最大横漂：再大就是 45° 斜跳了
 
@@ -328,17 +330,31 @@ class NavGraph:
             need *= SHAPE_LAND_INSET
         return self.inset[j] >= need
 
-    def _takeoff_penalty(self, i):
+    def _takeoff_penalty(self, i, dx=None):
         """起跳点 i 贴平台端点的软代价（A* 避让用，不禁止连边）。
 
         端点起跳罚满 TAKEOFF_EDGE_COST，越往平台内侧线性递减，到
         takeoff_inset 处归零。**绝不返回「不可连」**：硬禁会把 13~23px
         窄台的爬升链整条切断、全图不可达（离线实测 ≥8px 即 inf）。
         """
-        if self.takeoff_inset <= 0:
+        want = self.takeoff_inset
+        if (want > 0 and dx is not None
+                and abs(dx) <= JUMP_SHORT_DX):
+            # 短跳不必贴边极限起跳：把软代价的归零点外推到
+            # JUMP_SHORT_INSET，A* 有内侧节点时会自然往前停。
+            want = max(want, JUMP_SHORT_INSET)
+        if want <= 0:
             return 0.0
-        d = min(self.inset[i], self.takeoff_inset)
-        return TAKEOFF_EDGE_COST * (1.0 - d / self.takeoff_inset)
+        d = min(self.inset[i], want)
+        if want > self.takeoff_inset:
+            # 短跳只在「超过原安全余量」的部分给奖励：12px 以内仍然罚满，
+            # 否则 A* 会觉得 6px 直接跳比多走 20px + 从 24px 处跳更便宜。
+            if d < self.takeoff_inset:
+                return (TAKEOFF_EDGE_COST
+                        * (2.0 - d / self.takeoff_inset))
+            span = want - self.takeoff_inset
+            return TAKEOFF_EDGE_COST * (want - d) / span
+        return TAKEOFF_EDGE_COST * (1.0 - d / want)
 
     def _long_jump_penalty(self, dx):
         """长跳加价：A* 有两段短跳+走路可选时别一口气贴着极限飞过去。
@@ -718,7 +734,7 @@ class NavGraph:
                 up = jump_up_for(dx, self.jump_up, self.jump_up_dx)
                 # 贴边起跳加软代价：A* 有内侧起跳点可替代时优先选，选不到
                 # 也仍保留该边（硬禁会切断窄台爬升链，见 TAKEOFF_EDGE_COST）。
-                pen = self._takeoff_penalty(i)
+                pen = self._takeoff_penalty(i, dx)
                 if dy < 0:                        # 往上跳：单向（低→高）
                     if self._jump_link_ok(dx, dy, up, mu):
                         self._link(i, j, math.hypot(dx, dy) + JUMP_COST
@@ -941,11 +957,16 @@ class NavGraph:
         # 前置 walk 的停稳点和 jump 的起跳点一起**沿 foothold 线段**向平台
         # 内侧挪到 takeoff_inset 安全余量；斜坡段同步插值 y，否则只改 x
         # 会把起跳点挪到半空、还生成「dx=0 但 dy≠0」的假 walk 步。
+        # 短跳（dx≤JUMP_SHORT_DX）额外把目标余量抬到 JUMP_SHORT_INSET：
+        # 平台间距离不远时不该贴边极限起跳，早点跳、稳一点（用户 2026-11-22）。
         for k, st in enumerate(out):
-            if st["action"] != "jump" or not st.get("takeoff_edge"):
+            if st["action"] != "jump":
                 continue
             jdir = st.get("dir", 0)
-            if jdir == 0 or self.takeoff_inset <= st.get("takeoff_inset", 0.0):
+            if jdir == 0 or abs(st.get("dx", 0.0)) > JUMP_SHORT_DX:
+                continue
+            want_inset = max(self.takeoff_inset, JUMP_SHORT_INSET)
+            if want_inset <= st.get("takeoff_inset", 0.0):
                 continue
             prev = out[k - 1] if k > 0 else None
             if (prev is None or prev.get("action") != "walk"
@@ -963,27 +984,48 @@ class NavGraph:
             if seg_len < 1.0:
                 continue
             ux, uy = (x1 - x0) / seg_len, (y1 - y0) / seg_len
-            shift = min(self.takeoff_inset - st["takeoff_inset"],
-                        seg_len - 1.0)
-            if shift <= 0:
+            # 想移到 JUMP_SHORT_INSET，但如果整段内移会让跳跃超能力上限，
+            # 就往回找“仍可行的最大内移”；不能像以前那样整段失败后完全
+            # 放弃，把角色留在端点上。
+            t_from = ((prev["from"][0] - x0) * ux
+                      + (prev["from"][1] - y0) * uy)
+            # 旧 takeoff_inset 兜底仍用执行器宽容差；只有往 30px 额外外推
+            # 的新候选才必须保持规划层的严格姿态。
+            relax_strict = st.get("takeoff_inset", 0.0) < self.takeoff_inset
+            want_t = (seg_len - want_inset if jdir > 0 else want_inset)
+            lo_t, hi_t = ((want_t, t_from - 0.5) if jdir > 0
+                          else (t_from + 0.5, want_t))
+            if (jdir > 0 and lo_t > hi_t) or (jdir < 0 and lo_t > hi_t):
                 continue
-            if jdir > 0:
-                nx, ny = x1 - shift * ux, y1 - shift * uy
-                t_new = seg_len - shift
-            else:
-                nx, ny = x0 + shift * ux, y0 + shift * uy
-                t_new = shift
+            t_step = 0.5 if jdir > 0 else -0.5
+            t_new = None
+            cand = lo_t
+            while ((cand <= hi_t + 1e-9) if jdir > 0
+                   else (cand >= hi_t - 1e-9)):
+                cx, cy = x0 + cand * ux, y0 + cand * uy
+                cd = st["to"][0] - cx
+                cyd = st["to"][1] - cy
+                cup = jump_up_for(cd, self.jump_up, self.jump_up_dx)
+                if ((relax_strict or jump_shape_strict(cd, cyd) is not None)
+                        and jump_feasible(cd, cyd, up=cup,
+                                          dxmax=self.jump_dx,
+                                          min_up=self.jump_min_up,
+                                          shape=self.jump_shape)):
+                    t_new = cand
+                    break
+                cand += t_step
+            if t_new is None:
+                continue
+            nx, ny = x0 + t_new * ux, y0 + t_new * uy
             pf = prev["from"]
-            t_from = (pf[0] - x0) * ux + (pf[1] - y0) * uy
-            if ((jdir > 0 and t_new - t_from < 0.5)
-                    or (jdir < 0 and t_from - t_new < 0.5)):
-                continue
             ndx = st["to"][0] - nx
             ndy = st["to"][1] - ny
             up = jump_up_for(ndx, self.jump_up, self.jump_up_dx)
-            if not jump_feasible(ndx, ndy, up=up, dxmax=self.jump_dx,
-                                 min_up=self.jump_min_up,
-                                 shape=self.jump_shape):
+            if ((not relax_strict and jump_shape_strict(ndx, ndy) is None)
+                    or not jump_feasible(ndx, ndy, up=up,
+                                         dxmax=self.jump_dx,
+                                         min_up=self.jump_min_up,
+                                         shape=self.jump_shape)):
                 continue
             st["from"] = [round(nx, 1), round(ny, 1)]
             st["dx"] = round(ndx, 1)
