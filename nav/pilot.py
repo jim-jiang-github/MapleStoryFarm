@@ -47,6 +47,16 @@ JUMP_ALIGN_X = 10.0      # 起跳前预对齐容差：jump 步按下 Alt 前先�
                          # 停住再跳。真机 2026-11-22：跳板起跳点贴平台边缘，
                          # walk 的到达余量+越线容忍+惯性会让人直接走出边缘
                          # 掉下去 —— 现在跳板接近步收紧 + 起跳前预对齐双保险。
+# ---- 边缘降速微调（真机 2026-11-22 用户要求） ----------------------------
+# 全速巡航冲到贴边起跳点，即使提前松键，惯性仍会滑 15~20px 直接出边缘。
+# 解法：跳板接近步进入「离平台边缘 EDGE_SLOW px」后，不再持续按住方向键，
+# 改成短脉冲点按（按 EDGE_TAP 秒、松 EDGE_PERIOD-EDGE_TAP 秒），人物低速
+# 挪到起跳点，松键时速度本来就低、过冲自然小 —— 这就是「到边缘自动降速
+# 微调」。EDGE_SLOW=0 关闭（旧行为）。边缘坐标由规划器写进 step 的
+# edge_lo/edge_hi（起点所在 foothold 的 x 范围），执行层不依赖地图。
+EDGE_SLOW = 60.0         # 离行走方向侧平台边缘多少 px 内开始降速（默认 60）
+EDGE_TAP = 0.05          # 慢速区每次点按方向键的时长（秒）
+EDGE_PERIOD = 0.16       # 点按周期（秒）；占空比 ≈31%，速度降到约 1/3
 LAND_Y = 26.0            # jump/drop 落地 y 容差
 LAND_STABLE = 4.0        # y 连续变化小于这个才算站稳（排除空中掠过目标高度）
 CLIMB_DONE_Y = 10.0      # 爬绳到达 rope 顶端/底端的容差（精确端点，仅作快速路径）
@@ -122,6 +132,11 @@ class Pilot:
         # （一到 jump 步立即起跳，站位全靠前面的 walk 步碰运气）。
         self.jump_align = max(0.0, float(self.tol.get("jump_align",
                                                       JUMP_ALIGN_X)))
+        # edge_slow = 边缘降速区半径（px）：跳板接近步里，人离行走方向侧
+        # 平台边缘 ≤ 该值时改用短脉冲点按降速微调，避免全速冲到边缘 +
+        # 松键惯性滑出去掉落。0 = 关闭（旧行为）。默认 60。
+        self.edge_slow = min(200.0, max(0.0,
+                            float(self.tol.get("edge_slow", EDGE_SLOW))))
         # rope_jump_dx = 斜跳上绳距离：向上爬绳时离绳水平距离在
         # (ROPE_ALIGN_X, 该值] 内就不走到正下方，朝绳方向跳起来按上直接抓
         # （玩家惯用操作，省掉精确对齐的走位与步间校对）。0 = 旧行为。
@@ -375,6 +390,34 @@ class Pilot:
         if v <= SPEED_MAX:
             self.speed = v
 
+    # ---- 边缘降速微调 -----------------------------------------------------
+    def _near_edge(self, st, x, delta):
+        """人是否已进入「行走方向侧平台边缘」的降速区。
+
+        edge_lo/edge_hi 由规划器写进 step（起点所在 foothold 的 x 范围）。
+        往右走看右端点 edge_hi，往左走看左端点 edge_lo；delta 决定方向。
+        没有边缘数据（旧 step / 手写测试步）时返回 False，行为零回归。
+        """
+        if self.edge_slow <= 0 or delta == 0:
+            return False
+        lo, hi = st.get("edge_lo"), st.get("edge_hi")
+        if lo is None or hi is None:
+            return False
+        ex = hi if delta > 0 else lo
+        return abs(ex - x) <= self.edge_slow
+
+    def _slow_keys(self, dirk, slow):
+        """慢速区用短脉冲点按代替持续按住：占空比 ≈ EDGE_TAP/EDGE_PERIOD。
+
+        人物低速挪动，松键时速度本来就低，惯性过冲随之变小 —— 这是
+        「到地形边缘自动降速微调」的核心。slow=False 时完全等同旧行为。
+        """
+        if not dirk:
+            return set()
+        if slow and (self.total_t % EDGE_PERIOD) >= EDGE_TAP:
+            return set()
+        return {dirk}
+
     # ---- 每种动作这一帧该按住的键 ---------------------------------------
     def _control(self, st, act, x, y, dt):
         tx, ty = st["to"]
@@ -392,23 +435,34 @@ class Pilot:
             # 注释）。这种步改用紧容差 + 惯性预测项，逼它真的按键走完，
             # 锚点才能站准；分类用计划步长（稳定），不用随速度变的 arrive_x。
             nudge = abs(dx) <= ARRIVE_X + self.walk_lead
-            # 跳板接近步：下一步是 jump 时收紧 —— 起跳点常贴平台边缘，
+            # 跳板接近步：**读 step 自带标记**（规划器在完整路线里写好）。
+            # 不能用 plan[i+1] 判断 —— 自动寻路的连续巡航把 jump 切到另一段、
+            # 单步页一次只塞一步，那个判断永远 False，正是 2026-11-22
+            # 「参数没效果、人还是掉下去」的根因。起跳点常贴平台边缘，
             # 普通到达余量（14+lead+brake 可达 50px）和 45px 越线容忍会让
-            # 人冲过边缘直接掉下去（真机 2026-11-22）。紧到达 + 取消越线
-            # 捷径（冲过起跳点立即反向走回），停稳交给 jump 步预对齐起跳。
-            nxt = (self.plan[self.i + 1]
-                   if self.i + 1 < len(self.plan) else None)
-            to_jump = bool(nxt and nxt.get("action") == "jump")
-            ax = (WALK_NUDGE_EPS + self.speed * self.brake_lag
-                  if (nudge or to_jump) else self.arrive_x)
+            # 人冲过边缘直接掉下去：紧到达 + 取消越线捷径 + 贴边降速。
+            to_jump = bool(st.get("to_jump"))
+            # 边缘降速区：跳板接近步 + 人已离行走方向侧平台边缘 ≤ edge_slow
+            # → 短脉冲点按低速微调，松键时速度本就低、惯性过冲自然小。
+            slow = to_jump and self._near_edge(st, x, delta)
+            if to_jump:
+                # 慢速区不加 brake 预测项：脉冲测速会失真，且低速本身
+                # 惯性就小；固定紧容差逼它真的走到起跳点再停。
+                ax = WALK_NUDGE_EPS + (0.0 if slow
+                                       else self.speed * self.brake_lag)
+            elif nudge:
+                ax = WALK_NUDGE_EPS + self.speed * self.brake_lag
+            else:
+                ax = self.arrive_x
             done = abs(delta) <= ax
             if not done and not to_jump:
                 done = (planned and delta * planned < 0
                         and abs(delta) < (WALK_NUDGE_CROSS if nudge else 45))
             self.note = (f"d={delta:.0f} ax={ax:.0f}"
-                         + (" N" if nudge else "") + (" J" if to_jump else ""))
+                         + (" N" if nudge else "") + (" J" if to_jump else "")
+                         + (" S" if slow else ""))
             if not done:
-                want = {RIGHT if delta > 0 else LEFT}
+                want = self._slow_keys(RIGHT if delta > 0 else LEFT, slow)
             elif (self.cruise and self.i + 1 < len(self.plan)
                   and self.plan[self.i + 1]["action"] == "walk"):
                 # 巡航段内换步：方向键保持按住，下一帧直接走向下一个节点，
@@ -434,8 +488,12 @@ class Pilot:
                 past = (jdir != 0 and pdx * jdir < 0)
                 if (self.jump_align > 0 and abs(pdx) > self.jump_align
                         and not past):
-                    self.note = f"prewalk d={pdx:.0f}"
-                    return False, {_dir_key(pdx)}
+                    # prewalk 就在贴边起跳点附近，同样走慢速脉冲微调，
+                    # 别让最后这几像素又全速冲出边缘。
+                    pslow = self._near_edge(st, x, pdx)
+                    self.note = (f"prewalk d={pdx:.0f}"
+                                 + (" S" if pslow else ""))
+                    return False, self._slow_keys(_dir_key(pdx), pslow)
                 self._pulse(JUMP)
                 self.jumped = True
                 self.last_jump_t = self.t

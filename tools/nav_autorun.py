@@ -233,7 +233,8 @@ def run_dry(args):
                         jump_lead=getattr(args, "jump_lead", None),
                         speed_brake=getattr(args, "speed_brake", 0.0),
                         cruise=getattr(args, "cruise", False),
-                        jump_align=getattr(args, "jump_align", None))
+                        jump_align=getattr(args, "jump_align", None),
+                        edge_slow=getattr(args, "edge_slow", None))
     res = runner.run(clock=clock, max_frames=args.frames)
     res["events"] = {k: events.count(k) for k in set(events)}
     res["final_feet"] = list(world.feet())
@@ -387,6 +388,7 @@ def _write_report(rec, res, args, graph, admin, desc):
         "walk_lead": getattr(args, "walk_lead", None),
         "jump_lead": getattr(args, "jump_lead", None),
         "jump_align": getattr(args, "jump_align", None),
+        "edge_slow": getattr(args, "edge_slow", None),
         "speed_brake": getattr(args, "speed_brake", 0.0),
         "cruise": getattr(args, "cruise", False),
     }
@@ -487,7 +489,8 @@ def run_live(args):
                         jump_lead=getattr(args, "jump_lead", None),
                         speed_brake=getattr(args, "speed_brake", 0.0),
                         cruise=getattr(args, "cruise", False),
-                        jump_align=getattr(args, "jump_align", None))
+                        jump_align=getattr(args, "jump_align", None),
+                        edge_slow=getattr(args, "edge_slow", None))
     if rec:
         rec["runner"] = runner
     print("[开始] Ctrl-C 可随时停机（会松开所有键）", flush=True)
@@ -590,6 +593,10 @@ def main(argv=None):
                     help="起跳前预对齐容差 px（默认 10）。jump 步按下跳前先核对"
                          "实际站位与规划起跳点，超差就先微调走过去、停住再跳，"
                          "防止跳板边缘走过头掉落；0 = 旧行为（到点立即起跳）")
+    ap.add_argument("--edge-slow", type=float, default=None,
+                    help="边缘降速微调区半径 px（默认 60）。跳板接近步里人贴到"
+                         "平台边缘该范围就改短脉冲点按低速挪动，松键惯性小、"
+                         "不会滑出边缘；0 = 不降速（旧行为）")
     ap.add_argument("--input", choices=("soft", "hid", "auto"), default="soft",
                     help="真机按键出口；默认 soft=SendInput(要管理员) hid=CH9329 auto=优先硬件")
     ap.add_argument("--port", default="", help="CH9329 串口，如 COM3（留空自动扫）")

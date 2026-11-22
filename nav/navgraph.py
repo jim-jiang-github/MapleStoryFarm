@@ -794,6 +794,15 @@ class NavGraph:
                   "to": [round(tx, 1), round(ty, 1)],
                   "dx": round(dx, 1), "dy": round(dy, 1),
                   "dir": 1 if dx > 0.5 else (-1 if dx < -0.5 else 0)}
+            # 平台边缘 x 范围（起点所在 foothold 段）：执行层据此判断
+            # 「人离行走方向侧边缘还有多远」，贴近边缘时自动降速微调，
+            # 别全速冲过去 + 松键惯性滑出边缘掉落（真机 2026-11-22）。
+            # 写进 step 本身而不是靠 Pilot 的 plan[i+1] —— 巡航分段会把
+            # jump 步切到另一段、单步页一次只塞一步，那种上下文判断全失效。
+            fid = a[2]
+            _xs = [self.nodes[j][0] for j in self.by_fid.get(fid, ())]
+            st["edge_lo"] = round(min(_xs), 1) if _xs else round(fx, 1)
+            st["edge_hi"] = round(max(_xs), 1) if _xs else round(fx, 1)
             if act == "climb":
                 info = self._climb_by_ids.get((ids[k], ids[k + 1]), {})
                 st.update({
@@ -823,6 +832,12 @@ class NavGraph:
                 st["land_inset"] = round(self.inset[ids[k + 1]], 1)
                 st["land_safe"] = self._safe_landing(ids[k + 1])
             out.append(st)
+        # 「跳板接近步」标记：完整路线里下一步是 jump 的 walk 步。写进 step
+        # 自身，执行层即使被巡航分段截断（seg 里只剩 walk）也能识别，
+        # 才知道这一步要收紧到达、贴边降速、绝不越线冲过去。
+        for k, st in enumerate(out):
+            st["to_jump"] = (k + 1 < len(out)
+                             and out[k + 1]["action"] == "jump")
         return out
 
     def describe(self, ids, acts):

@@ -51,7 +51,7 @@ class AutoRunner:
                  on_event=None, tick=DEFAULT_TICK, max_seconds=180.0,
                  replan_every=None, anchor_dy=0.0, walk_lead=0.0,
                  jump_lead=None, speed_brake=0.0, cruise=False,
-                 jump_align=None):
+                 jump_align=None, edge_slow=None):
         self.graph = graph
         self.observe = observe
         self.send = send
@@ -77,6 +77,9 @@ class AutoRunner:
         # jump_align：起跳前预对齐容差（None = 用 Pilot 默认 10px；0 = 关）
         if jump_align is not None:
             _tol["jump_align"] = jump_align
+        # edge_slow：贴平台边缘降速微调区半径（None = Pilot 默认 60px；0 = 关）
+        if edge_slow is not None:
+            _tol["edge_slow"] = edge_slow
         self.pilot = Pilot(send, tol=_tol)
         self.start = None
         self.replans = 0

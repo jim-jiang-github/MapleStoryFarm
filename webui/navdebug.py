@@ -117,7 +117,7 @@ CFG_FLOATS = ("anchor_dy", "jump_up", "jump_up_dx", "jump_dx", "jump_min_up",
               "land_inset", "step_len", "walk_lead", "jump_lead",
               "climb_cost", "step_gap", "name_dx", "name_dy",
               "rope_jump_dx", "speed_brake", "drop_dx", "jump_safety",
-              "jump_align")
+              "jump_align", "edge_slow")
 CFG_BOOLS = ("stab_on", "name_on", "show_frame", "show_annot",
              "rope_anchor", "cruise", "drop_through", "jump_shape")
 CFG_STRS = ("input", "port")
@@ -162,6 +162,11 @@ def _clamp_cfg(cfg):
     # 0 = 旧行为（到 jump 步立即起跳）；太大（>40）会在 jump 步里走太久。
     # 默认 10。
     cfg["jump_align"] = min(60.0, max(0.0, float(cfg.get("jump_align", 10.0))))
+    # 边缘降速微调区半径：跳板接近步里，人离行走方向侧平台边缘 ≤ 该值时
+    # 改用短脉冲点按（低速微调），松键惯性小，不会全速冲出边缘掉落。
+    # 0 = 关闭（旧行为）；太大（>200）会让整段平台都慢吞吞。默认 60。
+    cfg["edge_slow"] = min(200.0, max(0.0,
+                           float(cfg.get("edge_slow", 60.0))))
     # 规划层跳跃安全余量：连边时要求 |dx| <= LIM - 该值，从源头不把
     # 「余量 1~3px 的贴线跳」选进最短路。0 = 旧行为；太大（>60）会
     # 把楼梯跳边全砍掉、逼 A* 绕远路甚至不可达。默认 12。
@@ -244,6 +249,11 @@ class NavDebugger:
         #   已越过起跳点（朝边缘侧）立刻原地起跳绝不继续走。0 = 旧行为。
         #   配套：跳板接近步（下一步是 jump 的 walk）自动收紧到达容差并
         #   取消越线捷径，冲过起跳点会反向走回，不会走出平台边缘。
+        #   标记写在 step 里（规划器生成完整路线时标注），不受巡航分段影响。
+        # edge_slow：边缘降速微调区半径（默认 60px）——跳板接近步里人贴到
+        #   平台边缘该范围内就改用短脉冲点按、低速挪到起跳点，松键惯性
+        #   自然小（用户 2026-11-22 要求「到地形边缘自动把速度降下来微调」）；
+        #   0 = 旧行为（一路全速）。edge_lo/edge_hi 由规划器写进 step。
         # climb_cost：爬绳每像素代价，调小（0.5）路线就优先爬绳不绕圈（默认 1.9）。
         # step_gap：决策点（跳/爬/落/终点）前的精定位停顿（默认 0.45s）。
         # rope_jump_dx：斜跳上绳距离（默认 100）——离绳水平距离 ≤ 此值直接朝绳
@@ -264,6 +274,7 @@ class NavDebugger:
                     "land_inset": LAND_INSET if LAND_INSET > 0 else 20.0,
                     "step_len": SAMPLE, "walk_lead": 0.0,
                     "jump_lead": JUMP_ARRIVE_X, "jump_align": 10.0,
+                    "edge_slow": 60.0,
                     "climb_cost": CLIMB_COST, "step_gap": 0.45,
                     "rope_jump_dx": 100.0, "speed_brake": 0.10,
                     "cruise": True, "drop_dx": 90.0, "drop_through": True,
@@ -815,6 +826,7 @@ class NavDebugger:
                                tol={"walk_lead": self.cfg["walk_lead"],
                                     "jump_lead": self.cfg["jump_lead"],
                                     "jump_align": self.cfg["jump_align"],
+                                    "edge_slow": self.cfg["edge_slow"],
                                     "rope_jump_dx": self.cfg["rope_jump_dx"],
                                     "speed_brake": self.cfg["speed_brake"]})
             self.pilot.set_plan([st])
@@ -1148,6 +1160,10 @@ class NavDebugger:
         或路线终点；这些点前才值得停下来做精确定位。段内 Pilot 一直按住
         方向键、每帧读位置闭环推进，不松键、不重规划、不校对。
         step_len 因此只是 A* 的内部网格密度，不再是「走多远停一次」。
+        **跳板前最后一个 walk 单独成段**：它紧接 jump、起跳点又常贴平台
+        边缘，若并进全速巡航段，段内不松键 + 松键惯性 15~20px 会直接把人
+        送出边缘（真机 2026-11-22 掉落实测）。单独成段后段末先松键 +
+        步间校对（等坐标站稳），速度归零再由 Pilot 边缘降速微调挪到起跳点。
         """
         if i >= len(self.steps) or self.steps[i]["action"] != "walk":
             return i + 1
@@ -1160,6 +1176,9 @@ class NavDebugger:
             if s["action"] != "walk" or s["dir"] != d0:
                 break
             j += 1
+        if (j < len(self.steps) and self.steps[j]["action"] == "jump"
+                and j - 1 > i):
+            return j - 1
         return max(i + 1, j)
 
     def _continue_auto(self, feet):
@@ -1219,6 +1238,7 @@ class NavDebugger:
                                tol={"walk_lead": self.cfg["walk_lead"],
                                     "jump_lead": self.cfg["jump_lead"],
                                     "jump_align": self.cfg["jump_align"],
+                                    "edge_slow": self.cfg["edge_slow"],
                                     "rope_jump_dx": self.cfg["rope_jump_dx"],
                                     "speed_brake": self.cfg["speed_brake"],
                                     "cruise": self._cruise_active})
@@ -1503,6 +1523,7 @@ class NavDebugger:
                f"  LEN:{self.cfg['step_len']:.0f} LEAD:{self.cfg['walk_lead']:.0f}"
                f"  JLEAD:{self.cfg['jump_lead']:.0f}"
                f"  ALI:{self.cfg.get('jump_align', 0):.0f}"
+               f"  ES:{self.cfg.get('edge_slow', 0):.0f}"
                f"  RJ:{self.cfg.get('rope_jump_dx', 0):.0f}"
                f"  DD:{self.cfg.get('drop_dx', 0):.0f}"
                f"{'T' if self.cfg.get('drop_through') else '-'}"
@@ -1636,7 +1657,7 @@ async def config(request: Request):
                   "land_inset", "step_len", "walk_lead", "jump_lead",
                   "climb_cost", "step_gap", "name_dx", "name_dy",
                   "rope_jump_dx", "speed_brake", "drop_dx", "jump_safety",
-                  "jump_align")
+                  "jump_align", "edge_slow")
         for k in floats + CFG_STRS + CFG_BOOLS:
             if k in d:
                 if k in floats:
@@ -1691,6 +1712,7 @@ async def config(request: Request):
                  f"lead={dbg.cfg['walk_lead']} "
                  f"jlead={dbg.cfg['jump_lead']} "
                  f"jalign={dbg.cfg.get('jump_align', 0):g} "
+                 f"eslow={dbg.cfg.get('edge_slow', 0):g} "
                  f"名字牌={'开' if dbg.cfg['name_on'] else '关'} "
                  f"防抖={'开' if dbg.cfg.get('stab_on', True) else '关'}")
         # 每次应用参数都落盘：服务重启 / 电脑重启都不用重调（原子写）

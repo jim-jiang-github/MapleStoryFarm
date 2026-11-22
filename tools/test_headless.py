@@ -1586,7 +1586,24 @@ check("jump_align 起跳预对齐全链路：cfg 默认 10 / 夹紧 0~60 / 两�
       and b'id="jumpalign"' in _dh2
       and "jump_align: num('jumpalign', 'jump_align', 10)" in _dh2.decode("utf-8")
       and "起跳前预对齐".encode("utf-8") in _dh2
-      and 'nxt.get("action") == "jump"' in _np)
+      and 'bool(st.get("to_jump"))' in _np)
+
+check("edge_slow 边缘降速全链路：cfg 默认 60 / 夹紧 0~200 / 两处 Pilot tol / "
+      "config floats / 状态条 ES / 页面输入框 / 规划器 step 标注边缘 / "
+      "跳板前单独成段",
+      _d3.cfg["edge_slow"] == 60.0
+      and navdebug._clamp_cfg(dict(_base, edge_slow=999))["edge_slow"] == 200.0
+      and navdebug._clamp_cfg(dict(_base, edge_slow=-5))["edge_slow"] == 0.0
+      and '"edge_slow"' in _nd.split("CFG_FLOATS = ")[1].split(")")[0]
+      and _nd.count('"edge_slow": self.cfg["edge_slow"]') == 2
+      and '"edge_slow"' in _nd.split("floats = ")[1].split(")")[0]
+      and "ES:" in _nd
+      and 'st["edge_lo"] = ' in _ng and 'st["to_jump"] = ' in _ng
+      and "跳板前最后一个 walk 单独成段" in _nd
+      and b'id="edgeslow"' in _dh2
+      and "edge_slow: num('edgeslow', 'edge_slow', 60)" in _dh2.decode("utf-8")
+      and "边缘降速微调区".encode("utf-8") in _dh2
+      and "_slow_keys" in _np and "EDGE_TAP" in _np)
 
 check("jump_up_dx 斜跳上限全链路：默认 58 / 夹紧 ≤jump_up / 建图两处透传 / "
       "OUT OF REACH 分跳法 / 页面输入框与 DXUP 刻度",
@@ -2060,7 +2077,8 @@ def _jstep():
 _dcr = navdebug.NavDebugger()
 _dcr.steps = [_wstep(1), _wstep(1), _wstep(1), _jstep(),
               _wstep(-1), _wstep(-1)]
-check("巡航段：连续同向 walk 合并，jump 前断开", _dcr._cruise_span(0) == 3)
+check("巡航段：连续同向 walk 合并，跳板前最后一个 walk 单独成段（速度归零再微调）",
+      _dcr._cruise_span(0) == 2)
 check("巡航段：非 walk 单步 / 反向段独立成段",
       _dcr._cruise_span(3) == 4 and _dcr._cruise_span(4) == 6)
 _dcr.steps[4]["dir"] = 0
@@ -2072,9 +2090,9 @@ _dcr.sender = lambda n, d: None
 _dcr.release = lambda: None
 _dcr.step_i = 0
 _dcr._continue_auto((1000.0, 1900.0))
-check("cruise 开：整段一次交给 Pilot（连续跑不逐格停）",
-      _dcr._cruise_active and _dcr._cruise_n == 3
-      and len(_dcr.pilot.plan) == 3, _dcr._cruise_n)
+check("cruise 开：整段一次交给 Pilot（跳板前最后一步拆出单独执行）",
+      _dcr._cruise_active and _dcr._cruise_n == 2
+      and len(_dcr.pilot.plan) == 2, _dcr._cruise_n)
 _dcr.cfg["cruise"] = False
 _dcr._continue_auto((1000.0, 1900.0))
 check("cruise 关：一键回退为一次一步（旧行为）",

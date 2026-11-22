@@ -1166,10 +1166,12 @@ check("jump_align=0 旧行为：人在 30px 外也立即点跳",
 #    起跳点 20px 时旧行为直接判到达（人已经出边缘），现在必须反向走回：
 _wst = {"action": "walk", "from": (40.0, 0.0), "to": (100.0, 0.0),
         "dx": 60.0, "dy": 0.0, "dir": 1}
+# 标记由规划器写进 step 本身；分段/单步页都认得（不再看 plan[i+1]）
+_wst_j = dict(_wst, to_jump=True, edge_lo=40.0, edge_hi=100.0)
 pw1 = Pilot(Rec())
-pw1.set_plan([_wst, _jst])          # 下一步是 jump → 收紧
+pw1.set_plan([_wst_j, _jst])
 pw1._begin_step((120.0, 0.0))       # 已越过目标 20px
-done_w1, want_w1 = pw1._control(_wst, "walk", 120.0, 0.0, DT)
+done_w1, want_w1 = pw1._control(_wst_j, "walk", 120.0, 0.0, DT)
 check("跳板接近步越线 20px：不判到达、反向走回（旧行为 45px 捷径会掉下去）",
       not done_w1 and want_w1 == {"left"} and " J" in pw1.note,
       (done_w1, want_w1, pw1.note))
@@ -1192,6 +1194,90 @@ check("AutoRunner 把 jump_align 透传进 Pilot",
 _ar22b = AutoRunner(g, lambda: None, lambda n, d: None, goal=(0.0, 0.0))
 check("不传 jump_align 时用 Pilot 默认 10（默认开启防护）",
       abs(_ar22b.pilot.jump_align - 10.0) < 1e-6)
+
+# ---------------------------------------------------------------- [N23]
+print("[N23] 边缘降速微调：step 自带边缘/跳板标记 + 贴边短脉冲点按")
+# 真机 2026-11-22 复盘：巡航段只含 walk、jump 被切到另一段，导致旧
+# 「plan[i+1] 是 jump」判断恒 False；人全速冲到贴边起跳点，松键惯性
+# 15~20px 直接滑出边缘掉落，jump_align 根本没机会执行。
+# ① 规划器把平台边缘与 to_jump 写进 step 本身（不受分段影响）：
+_jidx23 = [k for k, s in enumerate(_st21) if s["action"] == "jump"]
+check("steps() 每个 step 都有 edge_lo/edge_hi，且 jump 前一步 to_jump=True",
+      bool(_jidx23)
+      and all("edge_lo" in s and "edge_hi" in s
+              and s["edge_lo"] <= s["edge_hi"] for s in _st21)
+      and all(k > 0 and _st21[k - 1].get("to_jump") is True
+              for k in _jidx23),
+      (len(_st21), _jidx23))
+# ② 单步 plan 也认标记：不再依赖 plan[i+1]（分段/单步页修复的关键）：
+_w23 = dict(_wst_j)
+pw23 = Pilot(Rec())
+pw23.set_plan([_w23])                    # 只有一步，后面没有 jump
+pw23._begin_step((120.0, 0.0))
+done23, want23 = pw23._control(_w23, "walk", 120.0, 0.0, DT)
+check("单步页 set_plan([walk]) 也收紧（to_jump 写在 step 里，不看 plan 后续）",
+      not done23 and want23 == {"left"} and " J" in pw23.note,
+      (done23, want23, pw23.note))
+# ③ 贴边降速：人离行走方向侧边缘 30px（≤ edge_slow 60）→ S 标记 + 慢速脉冲
+_we23 = {"action": "walk", "from": (100.0, 0.0), "to": (170.0, 0.0),
+         "dx": 70.0, "dy": 0.0, "dir": 1, "to_jump": True,
+         "edge_lo": 100.0, "edge_hi": 170.0}   # 目标=右边缘，人 140 → 30px
+pe23 = Pilot(Rec())
+pe23.set_plan([_we23])
+pe23._begin_step((140.0, 0.0))
+pe23.total_t = 0.10                      # 相位 ≥ EDGE_TAP → 松键帧
+done_e1, want_e1 = pe23._control(_we23, "walk", 140.0, 0.0, DT)
+check("贴边 30px 进降速区：note 标 S、脉冲松键帧不按住方向键",
+      not done_e1 and " S" in pe23.note and want_e1 == set(),
+      (done_e1, want_e1, pe23.note))
+pe23.total_t = 0.01                      # 相位 < EDGE_TAP → 按键帧
+done_e2, want_e2 = pe23._control(_we23, "walk", 140.0, 0.0, DT)
+check("慢速区脉冲按键帧仍朝目标按一下（间歇推进，不是原地不动）",
+      not done_e2 and want_e2 == {"right"}, (done_e2, want_e2))
+# ④ 离边缘远（100px > 60）不降速；edge_slow=0 关闭后也不降速：
+_far23 = dict(_we23, edge_hi=240.0)      # 人 140 距右边缘 100
+pf23 = Pilot(Rec())
+pf23.set_plan([_far23])
+pf23._begin_step((140.0, 0.0))
+pf23.total_t = 0.10
+_, want_f = pf23._control(_far23, "walk", 140.0, 0.0, DT)
+poff23 = Pilot(Rec(), tol={"edge_slow": 0.0})
+poff23.set_plan([_we23])
+poff23._begin_step((140.0, 0.0))
+poff23.total_t = 0.10
+_, want_off = poff23._control(_we23, "walk", 140.0, 0.0, DT)
+check("离边缘远 / edge_slow=0 都保持全速按住（旧行为零回归）",
+      want_f == {"right"} and want_off == {"right"}
+      and " S" not in pf23.note and " S" not in poff23.note,
+      (want_f, want_off, pf23.note, poff23.note))
+# ⑤ 方向侧选择：往左走看 edge_lo，往右走看 edge_hi：
+pl23 = Pilot(Rec())
+check("往右看 edge_hi / 往左看 edge_lo（不会误判平台另一头）",
+      pl23._near_edge(_we23, 140.0, 1.0)
+      and pl23._near_edge(_we23, 125.0, -1.0)
+      and not pl23._near_edge(_far23, 140.0, 1.0))
+# ⑥ 默认开启 + 可调 + 钳位 + AutoRunner 透传：
+check("edge_slow 默认 60 / tol 可调 / 负值钳 0 / 上限 200",
+      Pilot(Rec()).edge_slow == 60.0
+      and Pilot(Rec(), tol={"edge_slow": 90}).edge_slow == 90.0
+      and Pilot(Rec(), tol={"edge_slow": -3}).edge_slow == 0.0
+      and Pilot(Rec(), tol={"edge_slow": 999}).edge_slow == 200.0)
+_ar23 = AutoRunner(g, lambda: None, lambda n, d: None, goal=(0.0, 0.0),
+                   edge_slow=35.0)
+check("AutoRunner 把 edge_slow 透传进 Pilot",
+      abs(_ar23.pilot.edge_slow - 35.0) < 1e-6)
+# ⑦ jump 步 prewalk 在贴边时同样降速：
+_pj23 = {"action": "jump", "from": (170.0, 0.0), "to": (210.0, -40.0),
+         "dx": 40.0, "dy": -40.0, "dir": 1, "feasible": True,
+         "edge_lo": 100.0, "edge_hi": 170.0}
+pp23 = Pilot(Rec())
+pp23.set_plan([_pj23])
+pp23._begin_step((145.0, 0.0))
+pp23.total_t = 0.10
+_, want_pj = pp23._control(_pj23, "jump", 145.0, 0.0, DT)
+check("jump prewalk 贴边时走慢速脉冲（note 标 S、松键帧不冲）",
+      not pp23.jumped and " S" in pp23.note and want_pj == set(),
+      (pp23.jumped, want_pj, pp23.note))
 
 # ---------------------------------------------------------------- 汇总
 print(f"\n{'=' * 52}\n自动寻路自测：{ok} ok / {fail} fail"
