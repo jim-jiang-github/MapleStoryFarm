@@ -1239,6 +1239,21 @@ for _ in range(5):
     _air_done.append(pj8._control(_jst, "jump", 117.0, -58.0, DT)[0])
 check("弧线顶点 y 稳定但 x 还差 38px → 不算落地完成",
       not any(_air_done), (_air_done, pj8.note))
+pj8b = Pilot(Rec())
+pj8b.set_plan([_jst])
+pj8b._begin_step((0.0, 0.0))
+pj8b.jumped, pj8b._y0, pj8b.rise, pj8b.t, pj8b._peak_y = (
+    True, 0.0, 60.0, 0.5, -60.0)
+_air_near = []
+for _ in range(5):
+    _air_near.append(pj8b._control(_jst, "jump", 150.0, -58.0, DT)[0])
+check("x/y 都贴目标但半空没从顶点下降 → 仍不算完成",
+      not any(_air_near), (_air_near, pj8b.note))
+_near_land = []
+for _ in range(5):
+    _near_land.append(pj8b._control(_jst, "jump", 150.0, -50.0, DT)[0])
+check("从顶点下降 10px 且 x/y 贴目标 → 正常判完成",
+      any(_near_land), (_near_land, pj8b.note))
 _land_done = []
 for _ in range(5):
     _land_done.append(pj8._control(_jst, "jump", 97.0, -50.0, DT)[0])
@@ -1447,6 +1462,20 @@ check("真机掉落跳 (2363,1725)→(2403,1682.4)：起跳点内移 ≥12px 且
       _j2363 is not None and _j2363["from"][0] <= 2363.0 - 11.5
       and _j2363.get("feasible") and not _j2363.get("takeoff_edge"),
       None if _j2363 is None else _j2363["from"])
+_kw24j = dict(_kw24)
+_kw24j["jump_min_up"] = 78.0
+_g24j = NavGraph(_md24, takeoff_inset=12.0, **_kw24j)
+_ids24h, _acts24h, _c24h = _g24j.path((2448.0, 1936.0), (2743.0, 1545.0))
+_st24h = _g24j.steps(_ids24h, _acts24h)
+_hop = next((s for s in _st24h
+             if s["action"] == "jump" and abs(s["dy"] + 28.8) < 1.0), None)
+_hop_w = _st24h[_st24h.index(_hop) - 1] if _hop else None
+check("矮台阶小跳豁免 min_up：相邻平台不再绕 104 步",
+      len(_st24h) == 33 and _hop is not None and _hop.get("feasible")
+      and not _hop.get("takeoff_edge") and _hop_w is not None
+      and abs(_hop_w["to"][1] - _hop["from"][1]) < 0.2
+      and abs(_hop_w["dx"]) > 0.5,
+      (len(_st24h), None if _hop is None else _hop["from"]))
 
 # ---------------------------------------------------------------- 汇总
 print(f"\n{'=' * 52}\n自动寻路自测：{ok} ok / {fail} fail"

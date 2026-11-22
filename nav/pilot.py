@@ -612,7 +612,8 @@ class Pilot:
             # 会掠过目标高度，旧判据 x 容差 40px 会在 x 还差 38px 时
             # 宣布完成，接着下一步 WALK 的小碎步就把人带进缝里掉下去。
             near = (abs(x - tx) <= LAND_X and abs(y - ty) <= LAND_Y
-                    and jumped_up and self._y_stable(y, dt))
+                    and jumped_up and self._y_stable(y, dt)
+                    and y - self._peak_y >= 8.0)
             done = y_ok and (landed or near)
             if done and dirk:
                 # 沿跳向的落点偏差：+ = 冲过目标（掉到平台另一侧），

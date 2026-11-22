@@ -157,6 +157,13 @@ def jump_dx_limit(dy, up=JUMP_UP, dxmax=JUMP_DX, min_up=JUMP_MIN_UP, dx=None,
         min_up = 0.0
     if dy < 0:                              # 往上跳
         rise = -dy
+        # 矮台阶小跳（rise ≤ JUMP_FLAT_RISE）在 jump_shape 里已归为
+        # 'hop'、免 45° 姿态带；min_up 死区也只该管真正的爬升斜跳，
+        # 否则 20~40px 的跨缝浅上跳全被判不可行，A* 只能绕整张图
+        # （真机 2026-11-22：相邻平台点个目标直接规划出 104 步）。
+        if (shape and dx is not None and abs(dx) > VERTICAL_JUMP_DX
+                and rise <= JUMP_FLAT_RISE):
+            min_up = 0.0
         if rise > up or (min_up > 0 and rise < min_up):
             return -1.0
         lim = dxmax * math.sqrt(max(0.0, 1.0 - (rise / up) ** 2)) + JUMP_SLACK
@@ -829,6 +836,7 @@ class NavGraph:
             # jump 步切到另一段、单步页一次只塞一步，那种上下文判断全失效。
             fid = a[2]
             _xs = [self.nodes[j][0] for j in self.by_fid.get(fid, ())]
+            st["fid"] = fid
             st["edge_lo"] = round(min(_xs), 1) if _xs else round(fx, 1)
             st["edge_hi"] = round(max(_xs), 1) if _xs else round(fx, 1)
             if act == "climb":
@@ -874,47 +882,70 @@ class NavGraph:
         # 贴边跳起跳点内移（规划层，2026-11-22 第二次掉落事故）：执行层的
         # 10px 内移只改起跳判定，walk 步仍把人送到端点最后 1px 上「松键
         # 站稳」——站稳等待期间一点定位抖动/惯性就滑出边缘掉落。这里把
-        # 前置 walk 的停稳点和 jump 的起跳点一起向平台内侧挪到 takeoff_inset
-        # 安全余量，人从头到尾不再站上最后几 px。
+        # 前置 walk 的停稳点和 jump 的起跳点一起**沿 foothold 线段**向平台
+        # 内侧挪到 takeoff_inset 安全余量；斜坡段同步插值 y，否则只改 x
+        # 会把起跳点挪到半空、还生成「dx=0 但 dy≠0」的假 walk 步。
         for k, st in enumerate(out):
             if st["action"] != "jump" or not st.get("takeoff_edge"):
                 continue
             jdir = st.get("dir", 0)
-            shift = self.takeoff_inset - st.get("takeoff_inset", 0.0)
-            if jdir == 0 or shift <= 0:
+            if jdir == 0 or self.takeoff_inset <= st.get("takeoff_inset", 0.0):
                 continue
             prev = out[k - 1] if k > 0 else None
             if (prev is None or prev.get("action") != "walk"
                     or prev.get("to") != st["from"]):
                 continue
-            lo = prev.get("edge_lo", st["edge_lo"])
-            hi = prev.get("edge_hi", st["edge_hi"])
-            nx = min(max(st["from"][0] - jdir * shift, lo), hi)
-            wf = prev["from"][0]
-            if jdir > 0 and nx < wf:
-                nx = wf
-            elif jdir < 0 and nx > wf:
-                nx = wf
-            if abs(nx - st["from"][0]) < 0.5:
+            seg = self.by_fid.get(st.get("fid"), ())
+            if len(seg) < 2:
+                continue
+            e0, e1 = self.nodes[seg[0]], self.nodes[seg[-1]]
+            x0, y0 = e0[0], e0[1]
+            x1, y1 = e1[0], e1[1]
+            if x1 < x0:
+                x0, y0, x1, y1 = x1, y1, x0, y0
+            seg_len = math.hypot(x1 - x0, y1 - y0)
+            if seg_len < 1.0:
+                continue
+            ux, uy = (x1 - x0) / seg_len, (y1 - y0) / seg_len
+            shift = min(self.takeoff_inset - st["takeoff_inset"],
+                        seg_len - 1.0)
+            if shift <= 0:
+                continue
+            if jdir > 0:
+                nx, ny = x1 - shift * ux, y1 - shift * uy
+                t_new = seg_len - shift
+            else:
+                nx, ny = x0 + shift * ux, y0 + shift * uy
+                t_new = shift
+            pf = prev["from"]
+            t_from = (pf[0] - x0) * ux + (pf[1] - y0) * uy
+            if ((jdir > 0 and t_new - t_from < 0.5)
+                    or (jdir < 0 and t_from - t_new < 0.5)):
                 continue
             ndx = st["to"][0] - nx
+            ndy = st["to"][1] - ny
             up = jump_up_for(ndx, self.jump_up, self.jump_up_dx)
-            if not jump_feasible(ndx, st["dy"], up=up, dxmax=self.jump_dx,
+            if not jump_feasible(ndx, ndy, up=up, dxmax=self.jump_dx,
                                  min_up=self.jump_min_up,
                                  shape=self.jump_shape):
                 continue
-            st["from"] = [round(nx, 1), st["from"][1]]
+            st["from"] = [round(nx, 1), round(ny, 1)]
             st["dx"] = round(ndx, 1)
+            st["dy"] = round(ndy, 1)
             st["dir"] = 1 if ndx > 0.5 else (-1 if ndx < -0.5 else 0)
             st["feasible"] = True
-            st["dx_max"] = round(jump_dx_limit(st["dy"], up, self.jump_dx,
+            st["dx_max"] = round(jump_dx_limit(ndy, up, self.jump_dx,
                                                self.jump_min_up, dx=ndx,
                                                shape=self.jump_shape), 1)
-            new_inset = (hi - nx) if jdir > 0 else (nx - lo)
+            # 余量按「起跳方向那侧的平台端点」算：短斜坡另一端点很近
+            # 并不会让人从跳向那侧滑出去，误标贴边会触发执行层再内移
+            # 10px（又把起跳点挪离坡面）。
+            new_inset = ((seg_len - t_new) if jdir > 0 else t_new)
             st["takeoff_inset"] = round(new_inset, 1)
             st["takeoff_edge"] = bool(new_inset < self.takeoff_inset)
-            prev["to"] = [round(nx, 1), prev["to"][1]]
+            prev["to"] = [round(nx, 1), round(ny, 1)]
             prev["dx"] = round(nx - prev["from"][0], 1)
+            prev["dy"] = round(ny - prev["from"][1], 1)
             prev["dir"] = (1 if prev["dx"] > 0.5
                            else (-1 if prev["dx"] < -0.5 else 0))
         for k, st in enumerate(out):
