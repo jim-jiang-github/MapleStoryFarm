@@ -746,16 +746,30 @@ pg = Pilot(rec_g, tol={"rope_jump_dx": 80})
 pg.set_plan([grab_step])
 pg._begin_step((2145.0, 1900.0))       # 离绳 40px：> 对齐容差、≤ rope_jump_dx
 pg.tick((2145.0, 1900.0), DT)
+# 绳底就在脚边（yb=1922，脚底 1900，差 22 ≤ 站立抓取范围）：走路对齐，
+# 绝不提前跳 —— 真机 2026-11-22「还没到绳子就起跳」事故的根因。
 held_g = set(pg._held)
-check("离绳 40px 直接进入斜跳抓绳（按上+朝绳方向+跳脉冲），不走过去对齐",
-      "up" in held_g and ("left" in held_g or "right" in held_g)
-      and any(n == "jump" and down for n, down in rec_g.ev),
-      (held_g, rec_g.ev[:6]))
-st_g2 = pg.tick((2143.0, 1868.0), DT)  # 净上升 32px > ROPE_RISE_MIN → 判抓住
+check("离绳 40px 但绳底在脚边 → 走路对齐不跳（rope_anchor 常态）",
+      held_g <= {"right"} and pg._grab_n == 0
+      and not any(n == "jump" and down for n, down in rec_g.ev),
+      (held_g, pg._grab_n, rec_g.ev[:6]))
+# 绳底悬空（底端比脚底高 60px）才允许斜跳抓绳
+grab_high = dict(climb_step, rope=[1727.0, 1840.0])   # 底 1840，脚 1900 → 差 60
+rec_g2 = Rec()
+pg2 = Pilot(rec_g2, tol={"rope_jump_dx": 80})
+pg2.set_plan([grab_high])
+pg2._begin_step((2145.0, 1900.0))
+pg2.tick((2145.0, 1900.0), DT)
+held_g2 = set(pg2._held)
+check("绳底悬空够不着 → 离绳 40px 直接斜跳抓绳（上+方向+跳）",
+      "up" in held_g2 and ("left" in held_g2 or "right" in held_g2)
+      and any(n == "jump" and down for n, down in rec_g2.ev),
+      (held_g2, rec_g2.ev[:6]))
+st_g2 = pg2.tick((2143.0, 1868.0), DT)  # 净上升 32px > ROPE_RISE_MIN → 判抓住
 check("抓绳净上升足够 → 锁存对齐、松开方向只按 up",
-      pg._rope_aligned and "up" in pg._held
-      and "left" not in pg._held and "right" not in pg._held,
-      (pg._rope_aligned, pg._held))
+      pg2._rope_aligned and "up" in pg2._held
+      and "left" not in pg2._held and "right" not in pg2._held,
+      (pg2._rope_aligned, pg2._held))
 rec_o = Rec()
 po = Pilot(rec_o)                      # 不开 rope_jump_dx
 po.set_plan([grab_step])
@@ -767,7 +781,7 @@ check("默认不开 rope_jump_dx 仍是走路对齐（离线零回归）",
 # 新默认（rope_jump_dx=100）：离绳 ≤100px 一律跳抓，>100px 才走近
 rec_f = Rec()
 pf = Pilot(rec_f, tol={"rope_jump_dx": 100})
-far_step = dict(grab_step)
+far_step = dict(grab_step, rope=[1727.0, 1840.0])     # 绳底悬空，跳才有意义
 pf.set_plan([far_step])
 pf._begin_step((2095.0, 1900.0))       # 离绳 90px：新默认窗口内
 pf.tick((2095.0, 1900.0), DT)

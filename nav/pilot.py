@@ -79,6 +79,9 @@ CLIMB_SETTLE_RISE = 60.0   # 允许"站稳即完成"的最小净上升
 CLIMB_SETTLE_SEC = 0.6     # 起步 0.6s 内不判站稳（避免爬绳中途短暂停顿误判）
 JUMP_TAP_SEC = 0.06      # Alt 点按时长
 ROPE_JUMP_RETRY = 0.55   # 抓绳够不到时，隔多久补一次跳
+ROPE_STAND_REACH = 40.0  # 站在地上按"上"能直接抓住绳底的最大高度差。
+                         # 绳底在这个范围内就走路对齐，不跳（rope_anchor
+                         # 的锚点节点都在绳底地面，跳反而提前起跳脱手）。
 JUMP_AIR_GLIDE = 0.12    # 空中松方向后的残余漂移时间（秒）：实测速度越快
                          # 提前量越大，避免落窄平台时惯性滑出边缘。
 DROP_THRU_DELAY = 0.15   # 下穿软平台：先按住「下」这么久再点跳（下+跳落穿）
@@ -242,6 +245,7 @@ class Pilot:
         self._rope_best_y = None        # 爬绳过程中的最小 y（最高点）
         self._rope_dir0 = 0             # 起跳时朝绳的方向（判断是否已越过绳心）
         self._rope_passed = False       # 空中已越过绳心 → 松方向只按上
+        self._rope_backoff = False      # 主动后退过：说明本来就要跳抓
         self._grab_n = 0                # 本步跳抓绳的次数（诊断用）
         if player_world:
             self.hist.append((self.total_t, player_world[0], player_world[1]))
@@ -549,8 +553,14 @@ class Pilot:
                 # 按上直接抓——空中按住方向键自带对齐修正，成功率远高于
                 # 「先精确对齐再按上」。抓空回落由补跳续命（_grab_n 计次），
                 # 一直抓不到最终由 stuck/超时兜底交外层重规划。
+                # 前提：绳底悬空够不着（底端比脚底高 REACH 以上）。绳底就在
+                # 脚边时（rope_anchor 常态）走过去按上就行，跳只会「还没到
+                # 绳子就起跳」白白掉下来。
                 if (up and self.rope_jump_dx > 0
-                        and ROPE_ALIGN_X < ad <= self.rope_jump_dx):
+                        and ROPE_ALIGN_X < ad <= self.rope_jump_dx
+                        and ((y - yb) > ROPE_STAND_REACH
+                             or self._rope_backoff
+                             or self._rope_y0 is not None)):
                     return self._rope_jump_grab(delta, y)
                 if up and self.rope_jump_dx > 0 \
                         and ROPE_GRAB_X < ad <= ROPE_ALIGN_X:
@@ -560,6 +570,7 @@ class Pilot:
                     # 就落入上面的斜跳窗口，由 _rope_jump_grab 带方向跳抓。
                     # 远离绳方向必然朝人物所在侧的平台内部，不会踩空。
                     self.note = f"backoff d={ad:.0f}"
+                    self._rope_backoff = True
                     return False, {_dir_key(-delta)}
                 if abs(delta) > ROPE_ALIGN_X:
                     return False, {RIGHT if delta > 0 else LEFT}
