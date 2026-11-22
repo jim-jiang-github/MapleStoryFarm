@@ -35,8 +35,10 @@
 - `NavGraph` 判据：`jump_dx_limit`（椭圆包络 + min_up + 垂直豁免）、
   `jump_up_for`（垂直/斜跳双峰值上限）、`jump_shape`（姿态约束）、
   `jump_safety`（规划余量）、`land_inset`/`drop_dx`/`drop_through`/
-  `rope_jump_dx`/`rope_anchor`。**离线默认全旧行为零回归；单步页与
-  go_top.bat 用真机值 78/105/58/30/20/safety12/shape 开**。
+  `rope_jump_dx`/`rope_anchor`、`takeoff_inset`（起跳点离端点余量：
+  **只加软代价不硬禁**，硬禁 ≥8px 会让 13~23px 窄台整图不可达）。
+  **离线默认全旧行为零回归；单步页与 go_top.bat 用真机值
+  78/105/58/30/20/safety12/tinset12/shape 开**。
 - **跳跃姿态严格两档（2026-11-21，提交 060147c/afccdac）**：规划路线只走
   **正垂直(|dx|≤4) / 正45°(||dx|-rise|≤6)**，不要 30° 斜跳、歪 12px 伪垂直。
   `jump_shape_strict()` 管连边；`jump_shape()` 宽判据（vert12 / diag 斜率带
@@ -57,7 +59,9 @@
   跳板接近步紧容差 + 取消越线捷径；`edge_slow`（默认 60px）贴边改短脉冲
   点按降速微调（note 标 S）；jump 步起跳前 `jump_align`（默认 10px）预对齐，
   已越过起跳点立刻起跳绝不走回头路；`_cruise_span` 把跳板前最后一个
-  walk 拆出单独成段、先校对归零再微调，
+  walk 拆出单独成段、先校对归零再微调；`takeoff_inset`（默认 12）把
+  起跳点离端点 <12 的 jump 标 `takeoff_edge`，navdebug **禁止它快续**、
+  强制松键站稳再跳（真机「快续 2px 进 JUMP 滑出端点」事故），
   爬绳对齐锁存/绳底悬空补跳 0.7s、drop through/漂移）+ AutoRunner +
   navdebug（快续 CHAIN_ANY_DEV、`_plan_reusable`、振荡防护、微步活锁 3 层
   修复、卡死/落点跑偏自动纠错重规划、执行轨迹 pilot.trace）。**speed_brake
@@ -66,8 +70,9 @@
   pilot_trace + log，确认事故发生在哪个 action，别急着调参数值。
 - 诚实边界：离线仿真只证明控制自洽，**不是像素级游戏物理**；真机参数必须真机
   试跑校准。绳底悬空排查：live state 看 keys/up + need_jump + rised。
-- 自测基线（2026-11-22）：headless **317 ok**、nav_autopilot **213 ok**（N23
-  边缘降速全绿，0 fail）。
+- 自测基线（2026-11-22 末）：headless **318 ok**、nav_autopilot **218 ok**
+  （N24 takeoff_inset 全绿，0 fail）。「要参数不要那么贴边」先离线验证硬约束：
+  硬禁 ≥8px 会 inf，正解是软代价 + 执行兜底。
 
 ## 其他
 
