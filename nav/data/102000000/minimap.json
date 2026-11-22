@@ -1,31 +1,31 @@
 {
-  "map_id": 102000000,
-  "source": "WZ 原始 miniMap canvas（透明底合成到 HUD 深灰 #2d2d2d）",
-  "canvas_size": [
-    211,
-    196
-  ],
-  "cx": 289.0,
-  "cy": 746.0,
-  "scale": 16.0,
-  "hud_box": [
-    9,
-    104,
-    217,
-    214
-  ],
-  "hud_ref_size": [
-    1368,
-    800
-  ],
-  "player_rgb": {
-    "r_min": 230,
-    "g_min": 200,
-    "b_max": 110,
-    "area_min": 6
-  },
-  "player_screen_frac": [
-    0.485,
-    0.505
-  ]
+ "map_id": 102000000,
+ "source": "wztoolkit-pathdata v1 (minimap.png 还原到 scale=16)",
+ "canvas_size": [
+  211,
+  196
+ ],
+ "cx": 195.0,
+ "cy": 550.0,
+ "scale": 16.0,
+ "hud_box": [
+  9,
+  104,
+  217,
+  214
+ ],
+ "hud_ref_size": [
+  1368,
+  800
+ ],
+ "player_rgb": {
+  "r_min": 230,
+  "g_min": 200,
+  "b_max": 110,
+  "area_min": 6
+ },
+ "player_screen_frac": [
+  0.485,
+  0.505
+ ]
 }

@@ -33,6 +33,10 @@ if str(ROOT) not in sys.path:
 from nav import (MapData, NavGraph, jump_feasible, SimWorld,     # noqa: E402
                  sim_reachable, Pilot, AutoRunner, wincap)
 from nav import driver as drv                                    # noqa: E402
+# 场景用例的坐标/段 id 都标定在旧导出数据上；nav/data/102000000 已换成
+# wztoolkit 自洽的新 WZ 数据（世界坐标原点不同），测试固定用 legacy 夹具。
+from nav import mapdata as _mapdata                              # noqa: E402
+_mapdata.DATA_DIR = ROOT / "nav" / "data_legacy"
 
 MAP_ID = 102000000
 DT = 0.033
