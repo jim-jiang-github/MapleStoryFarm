@@ -58,6 +58,7 @@ EDGE_SLOW = 60.0         # 离行走方向侧平台边缘多少 px 内开始降�
 EDGE_TAP = 0.05          # 慢速区每次点按方向键的时长（秒）
 EDGE_PERIOD = 0.16       # 点按周期（秒）；占空比 ≈31%，速度降到约 1/3
 LAND_Y = 26.0            # jump/drop 落地 y 容差
+LAND_X = 16.0            # jump 提前完成判定的 x 容差（空中掠过目标高度不算）
 LAND_STABLE = 4.0        # y 连续变化小于这个才算站稳（排除空中掠过目标高度）
 CLIMB_DONE_Y = 10.0      # 爬绳到达 rope 顶端/底端的容差（精确端点，仅作快速路径）
 ROPE_ALIGN_X = 16.0      # 对齐绳梯 x 的容差（rope_jump_dx=0 时的旧行为阈值）
@@ -166,6 +167,7 @@ class Pilot:
         self._speed_hist = deque()    # (total_t, x)，只在平地行走时采
         self._held = set()
         self._pulses = {}          # name -> 剩余按住秒数（Alt 点按用）
+        self._peak_y = None        # 本步最高点（y 最小），判「已从顶点下降」
         self.plan = []
         self.i = 0
         self.step = None
@@ -244,6 +246,7 @@ class Pilot:
         self.note = ""
         self.hist.clear()
         self._ys = deque(maxlen=4)       # y 稳定窗口，必须每步清空
+        self._peak_y = None
         self._y0 = None                  # 本步起始 y（判「离地又落地」）
         self.rise = 0.0                 # 本步最大上升量
         self.fall = 0.0                 # 本步最大下落量
@@ -570,6 +573,8 @@ class Pilot:
             if self._y0 is None:
                 self._y0 = y
             self.rise = max(self.rise, self._y0 - y)   # 离地高度
+            self._peak_y = (y if self._peak_y is None
+                            else min(self._peak_y, y))
             # 两种跳分开执行：目标几乎在正上方（|dx| 很小，上楼梯那种）是
             # 垂直跳，按住方向键会斜着飞出去；只有水平分量够大才是按方向键
             # 的斜跳。垂直跳空中也不打方向，落点就是起跳点正上方。
@@ -598,13 +603,17 @@ class Pilot:
             # 那个精确节点：真实游戏落点由物理决定，外层 AutoRunner 会从实际位置
             # 重新 A*（滚动时域），这样跳偏了也能继续往上，不会死等一个到不了的点。
             jumped_up = self.rise > 18.0
-            landed = self.t > 0.35 and jumped_up and self._y_stable(y, dt)
+            landed = (self.t > 0.35 and jumped_up and self._y_stable(y, dt)
+                      and y - self._peak_y >= 8.0)
             self.note = f"rise={self.rise:.0f} land={int(landed)}"
             # 已经落到目标平台附近，或起跳后落地 → 都算这一步完成；
             # 但掉到目标平台下方不算（那是掉落事故，交给超时重规划）。
-            done = y_ok and (landed
-                             or (abs(x - tx) <= self.jump_lead + 18
-                                 and abs(y - ty) <= LAND_Y and jumped_up))
+            # 提前完成必须同时满足 x 贴目标 + y 站稳：上跳弧线在半空中
+            # 会掠过目标高度，旧判据 x 容差 40px 会在 x 还差 38px 时
+            # 宣布完成，接着下一步 WALK 的小碎步就把人带进缝里掉下去。
+            near = (abs(x - tx) <= LAND_X and abs(y - ty) <= LAND_Y
+                    and jumped_up and self._y_stable(y, dt))
+            done = y_ok and (landed or near)
             if done and dirk:
                 # 沿跳向的落点偏差：+ = 冲过目标（掉到平台另一侧），
                 # - = 落不到。上层据此调 jump_lead_trim。

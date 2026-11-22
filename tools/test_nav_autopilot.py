@@ -1228,6 +1228,22 @@ pj3c._begin_step((91.5, 0.0))
 done_j3c, _ = pj3c._control(_jst_edge, "jump", 91.5, 0.0, DT)
 check("贴边跳退到内移起跳点 1.5px 内 → 点跳", not done_j3c and pj3c.jumped,
       (done_j3c, pj3c.note))
+# ⑧ 上跳弧线半空掠过目标高度：x 还差 38px、顶点刚过 → 不许判完成
+#    （旧判据 x 容差 40px 会宣布完成，下一步 WALK 小碎步把人带下平台）
+pj8 = Pilot(Rec())
+pj8.set_plan([_jst])
+pj8._begin_step((0.0, 0.0))
+pj8.jumped, pj8._y0, pj8.rise, pj8.t, pj8._peak_y = True, 0.0, 60.0, 0.5, -60.0
+_air_done = []
+for _ in range(5):
+    _air_done.append(pj8._control(_jst, "jump", 117.0, -58.0, DT)[0])
+check("弧线顶点 y 稳定但 x 还差 38px → 不算落地完成",
+      not any(_air_done), (_air_done, pj8.note))
+_land_done = []
+for _ in range(5):
+    _land_done.append(pj8._control(_jst, "jump", 97.0, -50.0, DT)[0])
+check("从顶点下降 10px 且站稳 → 正常判完成", any(_land_done),
+      (_land_done, pj8.note))
 # ④ jump_align=0 = 旧行为（到 jump 步立即点跳）：
 pj4 = Pilot(Rec(), tol={"jump_align": 0.0})
 pj4.set_plan([_jst])
