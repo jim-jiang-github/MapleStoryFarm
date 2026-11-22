@@ -1486,10 +1486,10 @@ for _s in _st24h:
     import math as _math
     _jd = (1 if _s["dx"] > 0.5 else (-1 if _s["dx"] < -0.5 else 0))
     _down = (_gr > 0 and _jd > 0) or (_gr < 0 and _jd < 0) or _jd == 0
-    if _down and _math.degrees(_math.atan(abs(_gr))) > 20.0:
+    if _down and _math.degrees(_math.atan(abs(_gr))) > 15.0:
         _slope_bad.append((_s["from"], _s["to"],
                            round(_math.degrees(_math.atan(abs(_gr))), 1)))
-check("向下 >20° 斜坡禁止起跳（上坡不限），路线仍可达",
+check("向下 >15° 斜坡禁止起跳（上坡不限），路线仍可达",
       bool(_st24h) and not _slope_bad,
       (len(_st24h), _slope_bad[:3]))
 
