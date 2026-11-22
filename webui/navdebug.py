@@ -1556,9 +1556,13 @@ class NavDebugger:
                     return
             # 执行层参数：每步重建 Pilot 时都取最新值（cruise 决定段内是否
             # 保持按住方向键，speed_brake 决定自动提前松键量）
+            self._pilot_trace_prev = list(getattr(self.pilot, "trace", [])
+                                          if self.pilot else [])
             self.pilot = Pilot(self.sender,
                                tol={"walk_lead": self.cfg["walk_lead"],
                                     "jump_lead": self.cfg["jump_lead"],
+                                    "jump_lead_trim":
+                                        self.cfg.get("jump_lead_trim", 0.0),
                                     "jump_align": self.cfg["jump_align"],
                                     "edge_slow": self.cfg["edge_slow"],
                                     "rope_jump_dx": self.cfg["rope_jump_dx"],
@@ -1897,7 +1901,8 @@ class NavDebugger:
                 "steps": self.steps,
                 "step_i": self.step_i,
                 "reach": self._cur_reach(),
-                "pilot_trace": list(getattr(self.pilot, "trace", []))[-40:],
+                "pilot_trace": list(getattr(self.pilot, "trace", [])),
+                "pilot_trace_prev": list(getattr(self, "_pilot_trace_prev", [])),
                 "frame_no": self.frame_no,
                 "info": dict(self.info),
                 "log": list(self.log)[-40:],

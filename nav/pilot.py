@@ -553,6 +553,17 @@ class Pilot:
                     self.note = (f"prewalk d={pdx:.0f}"
                                  + (" S" if pslow else ""))
                     return False, self._slow_keys(_dir_key(pdx), pslow)
+                if (st.get("takeoff_edge") and jdir and past
+                        and abs(pdx) > 2.0):
+                    # 贴边跳且人已越过「内移起跳点」：先向平台内侧走回去
+                    # 再跳。内移量常被 jump_align 抵消（贴边对齐判「已到位」），
+                    # 不退回去就会站在最后几 px 上起跳 —— 弧线被边缘前方
+                    # 的斜坡/凸台嘴唇挡住，人物滑下去（真机 2026-11-22）。
+                    # 向平台内侧走绝不掉落，退到 sx 附近才点跳。
+                    pslow = self._near_edge(st, x, pdx)
+                    self.note = (f"prewalk-back d={pdx:.0f}"
+                                 + (" S" if pslow else ""))
+                    return False, self._slow_keys(_dir_key(pdx), pslow)
                 self._pulse(JUMP)
                 self.jumped = True
                 self.last_jump_t = self.t

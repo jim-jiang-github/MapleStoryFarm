@@ -1212,6 +1212,22 @@ done_j3, want_j3 = pj3._control(_jst, "jump", 115.0, 0.0, DT)
 check("jump 步已越过起跳点 15px → 立刻点跳不 prewalk（不走回头路）",
       not done_j3 and pj3.jumped and pj3._pulses.get("jump", 0) > 0,
       (done_j3, want_j3, pj3.note))
+# ③b 贴边跳（takeoff_edge）越过内移起跳点 → 先向平台内侧退回 sx 再跳：
+_jst_edge = dict(_jst, takeoff_edge=True)
+pj3b = Pilot(Rec())
+pj3b.set_plan([_jst_edge])
+pj3b._begin_step((107.0, 0.0))
+done_j3b, want_j3b = pj3b._control(_jst_edge, "jump", 107.0, 0.0, DT)
+check("贴边跳越过内移起跳点 7px → prewalk-back 向内侧退，不点跳",
+      not done_j3b and want_j3b == {"left"} and not pj3b.jumped
+      and pj3b.note.startswith("prewalk-back"),
+      (done_j3b, want_j3b, pj3b.note))
+pj3c = Pilot(Rec())
+pj3c.set_plan([_jst_edge])
+pj3c._begin_step((91.5, 0.0))
+done_j3c, _ = pj3c._control(_jst_edge, "jump", 91.5, 0.0, DT)
+check("贴边跳退到内移起跳点 1.5px 内 → 点跳", not done_j3c and pj3c.jumped,
+      (done_j3c, pj3c.note))
 # ④ jump_align=0 = 旧行为（到 jump 步立即点跳）：
 pj4 = Pilot(Rec(), tol={"jump_align": 0.0})
 pj4.set_plan([_jst])
