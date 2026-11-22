@@ -87,6 +87,7 @@ SHAPE_LAND_INSET = 0.8    # 姿态跳落点内缩系数：窄平台差 1~2px 会
 # 能起跳，硬禁会把爬升链全切断。改成给贴边跳加代价，A* 有内侧起跳点可选时
 # 优先避开（实测 159→154 步），选不到仍保留这条边。
 TAKEOFF_EDGE_COST = 45.0  # 端点起跳满额惩罚（≈多走 45px），越靠内惩罚越小
+JUMP_DOWN_SLOPE_MAX_DEG = 20.0  # 向下坡起跳上限（°）：真机 >20° 下坡起跳必滑出
 
 
 def jump_shape_strict(dx, dy):
@@ -343,6 +344,30 @@ class NavGraph:
         lim = jump_dx_limit(dy, up, self.jump_dx, mu, dx=dx,
                             shape=self.jump_shape)
         return abs(dx) <= lim - self.jump_safety
+
+    def _slope_takeoff_ok(self, fid, jdir):
+        """站在斜坡上能不能起跳（用户 2026-11-22 真机规则）。
+
+        向下的斜坡 > JUMP_DOWN_SLOPE_MAX_DEG 不许起跳——脚下坡面会让人
+        滑出去，跳了也是掉下去；向上的斜坡不受限。jdir=0（原地/垂直跳）
+        站在陡下坡上落回坡面同样危险，一并拦下。这不是软代价：连边层
+        直接不生成这条边，A* 必须找平地或上坡方向起跳。
+        """
+        ids = self.by_fid.get(fid) or ()
+        if len(ids) < 2:
+            return True
+        x0, y0, _ = self.nodes[ids[0]]
+        x1, y1, _ = self.nodes[ids[-1]]
+        if abs(x1 - x0) < 1e-6:
+            return True
+        grade = (y1 - y0) / (x1 - x0)      # >0 = 越往右越低（向下坡）
+        if math.degrees(math.atan(abs(grade))) <= JUMP_DOWN_SLOPE_MAX_DEG:
+            return True
+        if jdir > 0:
+            return grade <= 0
+        if jdir < 0:
+            return grade >= 0
+        return False
 
     def _link(self, i, j, cost, action, both=False):
         if i == j:
@@ -655,6 +680,10 @@ class NavGraph:
                     continue
                 dx, dy = x2 - x, y2 - y          # dy>0 = 目标更低
                 if dy < -self.jump_up or dy > DROP_MAX:
+                    continue
+                # 斜坡起跳限制：向下 >20° 的坡面不生成 jump 边（上坡不限）。
+                jdir0 = (1 if dx > 0.5 else (-1 if dx < -0.5 else 0))
+                if not self._slope_takeoff_ok(fid, jdir0):
                     continue
                 # 落点必须离平台端点有内缩，否则角色跳到最边缘容易没站稳就掉下去。
                 # 起跳点不受限（从平台边缘起跳是正常且必要的）。

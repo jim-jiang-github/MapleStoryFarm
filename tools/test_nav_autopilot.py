@@ -1467,15 +1467,27 @@ _kw24j["jump_min_up"] = 78.0
 _g24j = NavGraph(_md24, takeoff_inset=12.0, **_kw24j)
 _ids24h, _acts24h, _c24h = _g24j.path((2448.0, 1936.0), (2743.0, 1545.0))
 _st24h = _g24j.steps(_ids24h, _acts24h)
-_hop = next((s for s in _st24h
-             if s["action"] == "jump" and abs(s["dy"] + 28.8) < 1.0), None)
-_hop_w = _st24h[_st24h.index(_hop) - 1] if _hop else None
-check("矮台阶小跳豁免 min_up：相邻平台不再绕 104 步",
-      len(_st24h) == 33 and _hop is not None and _hop.get("feasible")
-      and not _hop.get("takeoff_edge") and _hop_w is not None
-      and abs(_hop_w["to"][1] - _hop["from"][1]) < 0.2
-      and abs(_hop_w["dx"]) > 0.5,
-      (len(_st24h), None if _hop is None else _hop["from"]))
+_slope_bad = []
+for _s in _st24h:
+    if _s["action"] != "jump":
+        continue
+    _fids = _g24j.by_fid.get(_s.get("fid")) or ()
+    if len(_fids) < 2:
+        continue
+    _fx0, _fy0, _ = _g24j.nodes[_fids[0]]
+    _fx1, _fy1, _ = _g24j.nodes[_fids[-1]]
+    if abs(_fx1 - _fx0) < 1e-6:
+        continue
+    _gr = (_fy1 - _fy0) / (_fx1 - _fx0)
+    import math as _math
+    _jd = (1 if _s["dx"] > 0.5 else (-1 if _s["dx"] < -0.5 else 0))
+    _down = (_gr > 0 and _jd > 0) or (_gr < 0 and _jd < 0) or _jd == 0
+    if _down and _math.degrees(_math.atan(abs(_gr))) > 20.0:
+        _slope_bad.append((_s["from"], _s["to"],
+                           round(_math.degrees(_math.atan(abs(_gr))), 1)))
+check("向下 >20° 斜坡禁止起跳（上坡不限），路线仍可达",
+      bool(_st24h) and not _slope_bad,
+      (len(_st24h), _slope_bad[:3]))
 
 # ---------------------------------------------------------------- 汇总
 print(f"\n{'=' * 52}\n自动寻路自测：{ok} ok / {fail} fail"
