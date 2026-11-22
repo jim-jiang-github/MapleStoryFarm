@@ -135,6 +135,7 @@ def run_once(args):
                      drop_dx=args.drop_dx,
                      drop_through=args.drop_through,
                      jump_safety=args.jump_safety,
+                     takeoff_inset=getattr(args, "takeoff_inset", 0.0),
                      jump_shape=args.jump_shape)
     goal = tuple(args.goal) if args.goal else graph.top_goal()
 
@@ -209,6 +210,7 @@ def run_dry(args):
                      drop_dx=args.drop_dx,
                      drop_through=args.drop_through,
                      jump_safety=args.jump_safety,
+                     takeoff_inset=getattr(args, "takeoff_inset", 0.0),
                      jump_shape=args.jump_shape)
     goal = tuple(args.goal) if args.goal else graph.top_goal()
     world = SimWorld(md, start=tuple(args.start), noise=args.noise,
@@ -382,6 +384,7 @@ def _write_report(rec, res, args, graph, admin, desc):
         "jump_dx": getattr(args, "jump_dx", None),
         "jump_min_up": getattr(args, "jump_min_up", None),
         "jump_safety": getattr(args, "jump_safety", None),
+        "takeoff_inset": getattr(args, "takeoff_inset", None),
         "jump_shape": getattr(args, "jump_shape", False),
         "land_inset": getattr(args, "land_inset", None),
         "step_len": getattr(args, "step_len", None),
@@ -447,6 +450,7 @@ def run_live(args):
                      drop_dx=args.drop_dx,
                      drop_through=args.drop_through,
                      jump_safety=args.jump_safety,
+                     takeoff_inset=getattr(args, "takeoff_inset", 0.0),
                      jump_shape=args.jump_shape)
     goal = tuple(args.goal) if args.goal else graph.top_goal()
     print(f"[地图] {graph.stats} | 目标 {tuple(round(v,1) for v in goal)}", flush=True)
@@ -559,6 +563,10 @@ def main(argv=None):
                          "疏密与可达性，不是「真机走一格多长」的标定项 —— "
                          "执行层已改为连续巡航 + 在线测速，行走步长与它解耦；"
                          "一般不用调，调太大节点变稀会断链；改了会重建导航图")
+    ap.add_argument("--takeoff-inset", type=float, default=0.0,
+                    help="起跳安全余量 px（默认 0=旧行为）。起跳点离平台端点"
+                         "小于该值的跳加软代价让 A* 避开、并标为危险贴边跳；"
+                         "只加代价不硬禁（硬禁会让窄台全图不可达）。真机建议 12")
     ap.add_argument("--jump-safety", type=float, default=0.0,
                     help="规划层跳跃安全余量 px（默认 0=旧行为）。连 jump 边时要求 "
                          "|dx| <= LIM-该值，从源头不把余量 1~3px 的贴线跳选进最短路；"

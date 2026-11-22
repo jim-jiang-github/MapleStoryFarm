@@ -1279,6 +1279,62 @@ check("jump prewalk 贴边时走慢速脉冲（note 标 S、松键帧不冲）",
       not pp23.jumped and " S" in pp23.note and want_pj == set(),
       (pp23.jumped, want_pj, pp23.note))
 
+# ---------------------------------------------------------------- [N24]
+print("[N24] takeoff_inset 起跳安全余量：软代价避让（不硬禁）+ step 标注危险贴边跳")
+# 真机 2026-11-22：起跳点 2363 正好是平台 [2317,2363] 右端点，脚下 0px
+# 余量；live 日志「快续 2px 不停顿 → 进 JUMP → 滑出端点掉到底层」。
+# 离线实测「硬禁起跳点离端点 ≥8px」会让整张地图不可达（13~23px 窄台
+# 只有端点能起跳），所以只加代价让 A* 能避就避，绝不砍边。
+_md24 = MapData(102000000)
+_kw24 = dict(jump_up=78.0, jump_up_dx=75.0, jump_dx=104.0,
+             jump_min_up=30.0, land_inset=20.0, step_len=40.0,
+             climb_cost=1.9, rope_anchor=True, rope_jump_dx=100.0,
+             drop_dx=90.0, drop_through=True, jump_safety=12.0,
+             jump_shape=True)
+_g24a = NavGraph(_md24, **_kw24)                    # 不传 = 旧行为
+_g24z = NavGraph(_md24, takeoff_inset=0.0, **_kw24)
+_g24b = NavGraph(_md24, takeoff_inset=12.0, **_kw24)
+_start24 = (2415.0, 1935.0)
+_goal24 = _g24a.top_goal()
+_ids0, _acts0, _c0 = _g24a.path(_start24, _goal24)
+_idsz, _actsz, _cz = _g24z.path(_start24, _goal24)
+_ids1, _acts1, _c1 = _g24b.path(_start24, _goal24)
+_st0 = _g24a.steps(_ids0, _acts0)
+_st1 = _g24b.steps(_ids1, _acts1)
+check("不传 / 传 0：图与最短路完全一致（离线零回归）",
+      _g24a.takeoff_inset == 0.0
+      and _g24a.stats["edges"] == _g24z.stats["edges"]
+      and abs(_c0 - _cz) < 1e-9 and _ids0 == _idsz)
+# 软代价：端点罚满、内侧归零、关闭时恒 0；边数不变（不砍边）
+_i_end24 = next(i for i in range(len(_g24b.nodes))
+                if _g24b.inset[i] == 0.0)
+_i_in24 = next(i for i in range(len(_g24b.nodes))
+               if _g24b.inset[i] >= 12.0)
+check("_takeoff_penalty：端点罚满 45 / 内侧归零 / 关闭恒 0（只加代价不砍边）",
+      abs(_g24b._takeoff_penalty(_i_end24) - 45.0) < 1e-9
+      and _g24b._takeoff_penalty(_i_in24) == 0.0
+      and _g24a._takeoff_penalty(_i_end24) == 0.0
+      and _g24b.stats["edges"] == _g24a.stats["edges"],
+      (_g24b._takeoff_penalty(_i_end24), _g24b.stats["edges"],
+       _g24a.stats["edges"]))
+_js0 = [s for s in _st0 if s["action"] == "jump"]
+_js1 = [s for s in _st1 if s["action"] == "jump"]
+_near0 = sum(1 for s in _js0 if s["takeoff_inset"] < 12.0)
+_near1 = sum(1 for s in _js1 if s["takeoff_inset"] < 12.0)
+check("软代价不硬禁：路线仍可达，且贴边起跳数减少（12→8）",
+      bool(_ids1) and len(_js1) > 0 and _near1 < _near0,
+      (_near0, _near1, len(_st0), len(_st1)))
+check("steps() 给 jump 步标注 takeoff_inset / takeoff_edge，且标记与阈值一致",
+      all("takeoff_inset" in s and isinstance(s.get("takeoff_edge"), bool)
+          for s in _js1)
+      and all("takeoff_inset" not in s
+              for s in _st1 if s["action"] != "jump")
+      and sum(1 for s in _js1 if s["takeoff_edge"]) == _near1
+      and all(not s["takeoff_edge"] for s in _js0))
+_g24c = NavGraph(_md24, takeoff_inset=20.0, **_kw24)
+_idsc, _, _ = _g24c.path(_start24, _goal24)
+check("调大到 20 仍可达（绝不像硬禁那样 inf）", bool(_idsc))
+
 # ---------------------------------------------------------------- 汇总
 print(f"\n{'=' * 52}\n自动寻路自测：{ok} ok / {fail} fail"
       + ("" if fail == 0 else f"  ← 有 {fail} 项没过！"))

@@ -117,7 +117,7 @@ CFG_FLOATS = ("anchor_dy", "jump_up", "jump_up_dx", "jump_dx", "jump_min_up",
               "land_inset", "step_len", "walk_lead", "jump_lead",
               "climb_cost", "step_gap", "name_dx", "name_dy",
               "rope_jump_dx", "speed_brake", "drop_dx", "jump_safety",
-              "jump_align", "edge_slow")
+              "jump_align", "edge_slow", "takeoff_inset")
 CFG_BOOLS = ("stab_on", "name_on", "show_frame", "show_annot",
              "rope_anchor", "cruise", "drop_through", "jump_shape")
 CFG_STRS = ("input", "port")
@@ -167,6 +167,12 @@ def _clamp_cfg(cfg):
     # 0 = 关闭（旧行为）；太大（>200）会让整段平台都慢吞吞。默认 60。
     cfg["edge_slow"] = min(200.0, max(0.0,
                            float(cfg.get("edge_slow", 60.0))))
+    # 起跳安全余量：起跳点离所在平台端点 < 该值 = 「危险贴边跳」。规划层给它
+    # 加软代价（A* 能避就避）、执行层禁止快续强制松键站稳再跳。**只加代价，
+    # 不硬禁**：离线实测硬禁「离端点 ≥8px」会把 13~23px 窄台的爬升链整条
+    # 切断、全图不可达。0 = 旧行为；太大(>60)惩罚过重会逼 A* 绕远路。默认 12。
+    cfg["takeoff_inset"] = min(60.0, max(0.0,
+                              float(cfg.get("takeoff_inset", 12.0))))
     # 规划层跳跃安全余量：连边时要求 |dx| <= LIM - 该值，从源头不把
     # 「余量 1~3px 的贴线跳」选进最短路。0 = 旧行为；太大（>60）会
     # 把楼梯跳边全砍掉、逼 A* 绕远路甚至不可达。默认 12。
@@ -274,7 +280,7 @@ class NavDebugger:
                     "land_inset": LAND_INSET if LAND_INSET > 0 else 20.0,
                     "step_len": SAMPLE, "walk_lead": 0.0,
                     "jump_lead": JUMP_ARRIVE_X, "jump_align": 10.0,
-                    "edge_slow": 60.0,
+                    "edge_slow": 60.0, "takeoff_inset": 12.0,
                     "climb_cost": CLIMB_COST, "step_gap": 0.45,
                     "rope_jump_dx": 100.0, "speed_brake": 0.10,
                     "cruise": True, "drop_dx": 90.0, "drop_through": True,
@@ -365,6 +371,7 @@ class NavDebugger:
                               drop_dx=(self.cfg["drop_dx"] or None),
                               drop_through=self.cfg["drop_through"],
                               jump_safety=self.cfg["jump_safety"],
+                              takeoff_inset=self.cfg["takeoff_inset"],
                               jump_shape=self.cfg["jump_shape"])
                 # 地形/路径/人物统一走「平滑后的相机」投影，单帧识别跳变不再
                 # 让整张标注跟着抖。稳定器只做显示/测量层滤波，不动 A*/Pilot。
@@ -657,7 +664,8 @@ class NavDebugger:
                 "jump_min_up": self.graph.jump_min_up_raw,
                 "land_inset": self.graph.land_inset,
                 "step_len": self.graph.step_len,
-                "jump_safety": self.graph.jump_safety}
+                "jump_safety": self.graph.jump_safety,
+                "takeoff_inset": self.graph.takeoff_inset}
         d = self.graph.reach(p)
         lines = [f"不可达：可达 {d['reachable']}/{d['total']} 节点"]
         if d["snap"] > base["step_len"]:
@@ -714,7 +722,8 @@ class NavDebugger:
                               jump_safety=kw.get("jump_safety",
                                                  base["jump_safety"]),
                               jump_shape=kw.get("jump_shape",
-                                                self.graph.jump_shape))
+                                                self.graph.jump_shape),
+                              takeoff_inset=self.graph.takeoff_inset)
                 if g2.path(p, self.goal)[0] is not None:
                     fixes.append(desc)
                     if len(fixes) >= 3:
@@ -1043,7 +1052,16 @@ class NavDebugger:
                             # jump 也走 ②：贴极限垂直跳的站位偏差本就由
                             # 垂直跳横向容差（_noise_vert_lim）兜住，别为
                             # 精确锚点把微步逼成「走不到又不许续」的死循环。
+                            # **例外：危险贴边跳绝不快续**。真机 2026-11-22
+                            # live 日志「快续 2px 不停顿 → 直接进 JUMP → 滑出
+                            # 端点掉到底层」：人带着 walk 残余速度进 jump 步，
+                            # 脚下 0px 余量时必然滑出去。强制松键 + 等站稳
+                            # 校对，速度归零、坐标收敛后再由 Pilot 预对齐起跳。
+                            danger_jump = bool(
+                                nxt and nxt["action"] == "jump"
+                                and nxt.get("takeoff_edge"))
                             if (nxt and ydev <= WALK_CHAIN_Y_DEV
+                                    and not danger_jump
                                     and (dev <= CHAIN_ANY_DEV
                                          or (prev["action"] == "walk"
                                              and nxt["action"] == "walk"
@@ -1061,8 +1079,13 @@ class NavDebugger:
                                 self.settle_jitter = 0.0
                                 self._settle_hist.clear()
                                 self.mode = "settling"
-                                self._log(f"步间校对：松键等 {gap:.2f}s "
-                                          f"+ 坐标站稳（≤{SETTLE_EPS:.0f}px）")
+                                self._log(
+                                    f"贴边起跳：松键等 {gap:.2f}s + 站稳再跳"
+                                    f"（起跳点余量 "
+                                    f"{nxt.get('takeoff_inset', 0):.0f}px）"
+                                    if danger_jump else
+                                    f"步间校对：松键等 {gap:.2f}s "
+                                    f"+ 坐标站稳（≤{SETTLE_EPS:.0f}px）")
 
             # 步间校对：坐标持续刷新，站稳且过了停顿才用**最新** feet 重规划续跑。
             # 不再用步完成那一帧的旧坐标，这正是延迟累积的根治点。
@@ -1524,6 +1547,7 @@ class NavDebugger:
                f"  JLEAD:{self.cfg['jump_lead']:.0f}"
                f"  ALI:{self.cfg.get('jump_align', 0):.0f}"
                f"  ES:{self.cfg.get('edge_slow', 0):.0f}"
+               f"  TI:{self.cfg.get('takeoff_inset', 0):.0f}"
                f"  RJ:{self.cfg.get('rope_jump_dx', 0):.0f}"
                f"  DD:{self.cfg.get('drop_dx', 0):.0f}"
                f"{'T' if self.cfg.get('drop_through') else '-'}"
@@ -1651,13 +1675,13 @@ async def config(request: Request):
         keys = ("jump_up", "jump_up_dx", "jump_dx", "jump_min_up",
                 "land_inset", "step_len", "climb_cost", "jump_safety",
                 "rope_jump_dx", "rope_anchor", "drop_dx", "drop_through",
-                "jump_shape")
+                "jump_shape", "takeoff_inset")
         old = {k: dbg.cfg[k] for k in keys}
         floats = ("anchor_dy", "jump_up", "jump_up_dx", "jump_dx", "jump_min_up",
                   "land_inset", "step_len", "walk_lead", "jump_lead",
                   "climb_cost", "step_gap", "name_dx", "name_dy",
                   "rope_jump_dx", "speed_brake", "drop_dx", "jump_safety",
-                  "jump_align", "edge_slow")
+                  "jump_align", "edge_slow", "takeoff_inset")
         for k in floats + CFG_STRS + CFG_BOOLS:
             if k in d:
                 if k in floats:
@@ -1693,6 +1717,7 @@ async def config(request: Request):
                                  drop_dx=(dbg.cfg["drop_dx"] or None),
                                  drop_through=dbg.cfg["drop_through"],
                                  jump_safety=dbg.cfg["jump_safety"],
+                                 takeoff_inset=dbg.cfg["takeoff_inset"],
                                  jump_shape=dbg.cfg["jump_shape"])
             dbg._log(f"跳跃/落点/格长/绳价改为 up={dbg.cfg['jump_up']} "
                      f"up_dx={dbg.cfg['jump_up_dx']} "
@@ -1703,6 +1728,7 @@ async def config(request: Request):
                      f"rjump={dbg.cfg['rope_jump_dx']} "
                      f"drop_dx={dbg.cfg['drop_dx']} "
                      f"thru={'开' if dbg.cfg['drop_through'] else '关'} "
+                     f"tinset={dbg.cfg['takeoff_inset']:g} "
                      f"45°={'开' if dbg.cfg['jump_shape'] else '关'}，重建导航图")
             dbg.replan()   # 立刻重规划：旧路径是按旧约束连的边，留着会骗人
         dbg._log(f"参数已应用：出口={dbg.cfg['input']} "
@@ -1713,6 +1739,7 @@ async def config(request: Request):
                  f"jlead={dbg.cfg['jump_lead']} "
                  f"jalign={dbg.cfg.get('jump_align', 0):g} "
                  f"eslow={dbg.cfg.get('edge_slow', 0):g} "
+                 f"tinset={dbg.cfg.get('takeoff_inset', 0):g} "
                  f"名字牌={'开' if dbg.cfg['name_on'] else '关'} "
                  f"防抖={'开' if dbg.cfg.get('stab_on', True) else '关'}")
         # 每次应用参数都落盘：服务重启 / 电脑重启都不用重调（原子写）

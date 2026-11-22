@@ -82,6 +82,11 @@ JUMP_FLAT_RISE = 40.0    # rise ≤ 此值的向上跳算「矮台阶/跨缝小�
 VERTICAL_STRICT_DX = 4.0  # 严格垂直：|dx| ≤ 4px（画面上就是一条正竖线）
 JUMP_45_TOL = 6.0         # 严格 45°：||dx| - rise| ≤ 6px（落点平台宽度的容差）
 SHAPE_LAND_INSET = 0.8    # 姿态跳落点内缩系数：窄平台差 1~2px 会卡断短路线
+# 起跳点贴边软代价（2026-11-22）：**只加代价，绝不硬禁**。离线实测「起跳点
+# 必须离端点 ≥8px」会让整张地图不可达 —— 大量 13~23px 的窄台几何上只有端点
+# 能起跳，硬禁会把爬升链全切断。改成给贴边跳加代价，A* 有内侧起跳点可选时
+# 优先避开（实测 159→154 步），选不到仍保留这条边。
+TAKEOFF_EDGE_COST = 45.0  # 端点起跳满额惩罚（≈多走 45px），越靠内惩罚越小
 
 
 def jump_shape_strict(dx, dy):
@@ -186,7 +191,7 @@ class NavGraph:
                  jump_min_up=None, land_inset=None, step_len=None,
                  climb_cost=None, jump_up_dx=None, rope_anchor=False,
                  rope_jump_dx=None, drop_dx=None, drop_through=False,
-                 jump_safety=None, jump_shape=False):
+                 jump_safety=None, jump_shape=False, takeoff_inset=None):
         self.md = md
         # A* 内部网格密度（地面采样间距）。只决定图的疏密与可达性：调太大
         # 节点变稀、链路会断。真机走路步长由执行层「连续巡航 + 在线测速」
@@ -252,6 +257,12 @@ class NavGraph:
         # 落点内缩：A* 为省代价爱挑平台端点当落点，角色容易没站稳就掉下去。
         # jump/drop 的落点必须离所在 foothold 端点 >= 该值；短平台放宽到中点。
         self.land_inset = LAND_INSET if land_inset is None else float(land_inset)
+        # 起跳安全余量：起跳点离所在平台端点 < 该值视为「危险贴边跳」。
+        # 0/None = 旧行为（起跳点完全不受限，离线自测零回归）。真机由
+        # navdebug cfg / --takeoff-inset 传 12 这类值：规划层加软代价、
+        # 执行层禁止快续强制停稳再跳。
+        self.takeoff_inset = (0.0 if takeoff_inset is None
+                              else max(0.0, float(takeoff_inset)))
         # 爬绳每像素代价（默认 1.9，比走路 1.0 贵）。A* 按总代价选路，
         # climb 太贵时它会宁可「绕平路 / 跳一大圈」也不直接爬眼前的绳梯，
         # 视觉上就是「明明能直接上去，却绕一大圈」。调小它（如 0.5）就会
@@ -292,6 +303,18 @@ class NavGraph:
         if j in self._shape_land_ids:       # 按 45°/垂直反推的精确落点
             need *= SHAPE_LAND_INSET
         return self.inset[j] >= need
+
+    def _takeoff_penalty(self, i):
+        """起跳点 i 贴平台端点的软代价（A* 避让用，不禁止连边）。
+
+        端点起跳罚满 TAKEOFF_EDGE_COST，越往平台内侧线性递减，到
+        takeoff_inset 处归零。**绝不返回「不可连」**：硬禁会把 13~23px
+        窄台的爬升链整条切断、全图不可达（离线实测 ≥8px 即 inf）。
+        """
+        if self.takeoff_inset <= 0:
+            return 0.0
+        d = min(self.inset[i], self.takeoff_inset)
+        return TAKEOFF_EDGE_COST * (1.0 - d / self.takeoff_inset)
 
     def _jump_link_ok(self, dx, dy, up, mu):
         """连 jump 边用的判据 = 基础可行性 + 跳跃姿态 + 规划层安全余量。
@@ -632,16 +655,20 @@ class NavGraph:
                     continue
                 mu = self.jump_min_up
                 up = jump_up_for(dx, self.jump_up, self.jump_up_dx)
+                # 贴边起跳加软代价：A* 有内侧起跳点可替代时优先选，选不到
+                # 也仍保留该边（硬禁会切断窄台爬升链，见 TAKEOFF_EDGE_COST）。
+                pen = self._takeoff_penalty(i)
                 if dy < 0:                        # 往上跳：单向（低→高）
                     if self._jump_link_ok(dx, dy, up, mu):
-                        self._link(i, j, math.hypot(dx, dy) + JUMP_COST, "jump")
+                        self._link(i, j, math.hypot(dx, dy) + JUMP_COST
+                                   + pen, "jump")
                 elif dy <= 40:                    # 齐平/微下跳：双向（跨小缝）
                     # 反向是「往上跳」，包络不对称（往下滞空更久、能跨更远），
                     # 必须两个方向都复核；否则降低 jump_up 校准时，A* 会选到
                     # 一条正向能跳、反向根本跳不回去的边（实测 dx=187,dy=32）。
                     if (self._jump_link_ok(dx, dy, up, mu)
                             and self._jump_link_ok(-dx, -dy, up, mu)):
-                        c = math.hypot(dx, dy) + JUMP_COST
+                        c = math.hypot(dx, dy) + JUMP_COST + pen
                         # 双向边的「反向」落点是 i，必须单独复核内缩；
                         # 用 both=True 会绕过上面只对 j 做的检查。
                         self._link(i, j, c, "jump")
@@ -671,6 +698,7 @@ class NavGraph:
             "jump_up": self.jump_up,
             "jump_up_dx": self.jump_up_dx,
             "jump_safety": self.jump_safety,
+            "takeoff_inset": self.takeoff_inset,
             "jump_shape": self.jump_shape,
             "rope_jump_dx": self.rope_jump_dx,
             "drop_dx": self.drop_dx,
@@ -823,6 +851,14 @@ class NavGraph:
                                                    self.jump_min_up,
                                                    dx=dx,
                                                    shape=self.jump_shape), 1)
+                # 起跳点离所在平台端点多远；< takeoff_inset = 「危险贴边跳」。
+                # 写进 step 本身，执行层（巡航分段/单步页）据此禁止快续、
+                # 强制松键站稳后再起跳 —— 脚下 0px 余量时带着惯性进 jump
+                # 步就会直接滑出边缘掉下去（真机 2026-11-22）。
+                st["takeoff_inset"] = round(self.inset[ids[k]], 1)
+                st["takeoff_edge"] = bool(self.takeoff_inset > 0
+                                          and self.inset[ids[k]]
+                                          < self.takeoff_inset)
             if act == "drop":
                 # 从非端点节点落下 = 下穿软平台（按住下+点跳），执行器据此
                 # 选「原地按住下再点跳」而不是「走出去」

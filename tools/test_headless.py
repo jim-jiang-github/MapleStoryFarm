@@ -1605,6 +1605,29 @@ check("edge_slow 边缘降速全链路：cfg 默认 60 / 夹紧 0~200 / 两处 P
       and "边缘降速微调区".encode("utf-8") in _dh2
       and "_slow_keys" in _np and "EDGE_TAP" in _np)
 
+check("takeoff_inset 起跳安全余量全链路：cfg 默认 12 / 夹紧 0~60 / 建图三处透传 / "
+      "重建 keys+floats / 状态条 TI / 页面输入框 / 规划器 step 标注 / "
+      "危险贴边跳禁止快续 / CLI / go_top.bat",
+      _d3.cfg["takeoff_inset"] == 12.0
+      and navdebug._clamp_cfg(dict(_base, takeoff_inset=999))["takeoff_inset"] == 60.0
+      and navdebug._clamp_cfg(dict(_base, takeoff_inset=-5))["takeoff_inset"] == 0.0
+      and '"takeoff_inset"' in _nd.split("CFG_FLOATS = ")[1].split(")")[0]
+      and '"takeoff_inset"' in _nd.split("floats = ")[1].split(")")[0]
+      and 'takeoff_inset=self.cfg["takeoff_inset"]' in _nd
+      and 'takeoff_inset=dbg.cfg["takeoff_inset"]' in _nd
+      and "takeoff_inset=self.graph.takeoff_inset" in _nd
+      and "TI:" in _nd and "tinset=" in _nd
+      and "danger_jump" in _nd and "贴边起跳：松键等" in _nd
+      and 'st["takeoff_inset"] = ' in _ng
+      and 'st["takeoff_edge"] = ' in _ng
+      and "TAKEOFF_EDGE_COST" in _ng and "_takeoff_penalty" in _ng
+      and b'id="takeoffinset"' in _dh2
+      and "takeoff_inset: num('takeoffinset', 'takeoff_inset', 12)" in _dh2.decode("utf-8")
+      and "起跳安全余量".encode("utf-8") in _dh2
+      and "--takeoff-inset" in _na
+      and '"takeoff_inset": getattr' in _na
+      and "--takeoff-inset 12" in (ROOT / "go_top.bat").read_text(encoding="utf-8"))
+
 check("jump_up_dx 斜跳上限全链路：默认 58 / 夹紧 ≤jump_up / 建图两处透传 / "
       "OUT OF REACH 分跳法 / 页面输入框与 DXUP 刻度",
       _d3.cfg["jump_up_dx"] == 58.0
@@ -2387,7 +2410,8 @@ check("jump_shape 全链路接线：cfg 默认开 / 建图两处透传 / 重建 
       _d3.cfg["jump_shape"] is True
       and 'jump_shape=self.cfg["jump_shape"]' in _nd
       and 'jump_shape=dbg.cfg["jump_shape"]' in _nd
-      and '"jump_shape")' in _nd.split("keys = ")[1].split("old = ")[0]
+      and '"jump_shape"' in _nd.split("keys = ")[1].split("old = ")[0]
+      and '"takeoff_inset"' in _nd.split("keys = ")[1].split("old = ")[0]
       and "jump_shape=kw.get" in _nd
       and "45:{'Y' if self.cfg.get('jump_shape'" in _nd
       and "jump_shape(ddx, ddy)" in _nd

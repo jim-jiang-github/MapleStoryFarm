@@ -49,7 +49,7 @@ echo.
 echo   Python : %PICKED%
 echo   Admin  : YES
 echo   Input  : software SendInput (no CH9329 board needed)
-echo   Jump   : up=78 dx=105 minup=30 inset=20 shape=vert/45deg (calibrated)
+echo   Jump   : up=78 dx=105 minup=30 inset=20 shape=vert/45deg tinset=12 (calibrated)
 echo   Grid   : step_len=40 walk_lead=0 (one walk step calibration)
 echo   Target : TOP of the map
 echo   Note   : keep the GAME window in front while running.
@@ -57,7 +57,7 @@ echo            Switching away releases all keys and pauses. Ctrl-C stops.
 echo   Args   : %EXTRA%
 echo.
 
-"%PICKED%" "tools\nav_autorun.py" --input soft --jump-up 78 --jump-dx 105 --jump-min-up 30 --land-inset 20 --step-len 40 --walk-lead 0 --jump-shape --cruise --speed-brake 0.10 --max-seconds 180 %EXTRA%
+"%PICKED%" "tools\nav_autorun.py" --input soft --jump-up 78 --jump-dx 105 --jump-min-up 30 --land-inset 20 --step-len 40 --walk-lead 0 --jump-shape --takeoff-inset 12 --cruise --speed-brake 0.10 --max-seconds 180 %EXTRA%
 
 echo.
 echo   Auto-run stopped. Results are under .image\nav\go_top\
