@@ -1503,6 +1503,19 @@ check("矮台阶跨缝 hop：左台→右台直接小跳，不再绕 104 步",
       and _hop_right.get("feasible")
       and not _hop_right.get("takeoff_edge"),
       (len(_st24r), None if _hop_right is None else _hop_right["from"]))
+_ids24p, _acts24p, _ = _g24j.path((2620.0, 1565.0), (2735.88, 1545.0))
+_st24p = _g24j.steps(_ids24p, _acts24p)
+check("长跳加价：优先先落到中间平台再走过去，不一口气跳 122px",
+      len(_st24p) >= 3 and _st24p[0]["action"] == "jump"
+      and _st24p[0]["to"][0] == 2700.0
+      and all(s["action"] == "walk" for s in _st24p[1:]),
+      [(s["action"], s["to"]) for s in _st24p[:3]])
+from nav.navgraph import jump_dx_limit                                # noqa: E402
+check("执行闸门同判据：hop 传 shape 后不再误报 LIM=-1",
+      jump_dx_limit(-25.0, 77.5, 124.0, 39.0, dx=101.0,
+                    shape=True) > 101.0
+      and jump_dx_limit(-25.0, 77.5, 124.0, 39.0, dx=101.0,
+                        shape=False) < 0.0)
 
 # ---------------------------------------------------------------- 汇总
 print(f"\n{'=' * 52}\n自动寻路自测：{ok} ok / {fail} fail"

@@ -842,7 +842,8 @@ class NavDebugger:
         up_eff = jump_up_for(ddx, self.cfg["jump_up"],
                              self.cfg.get("jump_up_dx", self.cfg["jump_up"]))
         lim = jump_dx_limit(ddy, up_eff, self.cfg["jump_dx"],
-                            self.graph.jump_min_up, dx=ddx)
+                            self.graph.jump_min_up, dx=ddx,
+                            shape=bool(self.cfg.get("jump_shape", True)))
         lim = _noise_vert_lim(lim, ddx, ddy, up_eff)
         # 姿态约束（垂直 或 45° 斜跳）：包络内但形状做不出来的跳（如
         # dx=-24/dy=-99 的 76° 陡斜跳）同样判不可及，闸门直接重规划。
@@ -873,7 +874,8 @@ class NavDebugger:
         up_eff = jump_up_for(ddx, self.cfg["jump_up"],
                              self.cfg.get("jump_up_dx", self.cfg["jump_up"]))
         lim = jump_dx_limit(ddy, up_eff, self.cfg["jump_dx"],
-                            self.graph.jump_min_up, dx=ddx)
+                            self.graph.jump_min_up, dx=ddx,
+                            shape=bool(self.cfg.get("jump_shape", True)))
         lim = _noise_vert_lim(lim, ddx, ddy, up_eff)
         shp = jump_shape(ddx, ddy)
         beyond = self._jump_reach(feet, st) is not None
@@ -1779,7 +1781,9 @@ class NavDebugger:
                 # 与规划器同一份判据（含垂直跳豁免 min_up + 45° 姿态约束），
                 # 判据不一致就会出现「规划器连了边、画面却标红跳不到」的错位。
                 lim = jump_dx_limit(ddy, up_eff, self.cfg["jump_dx"],
-                                    self.graph.jump_min_up, dx=ddx)
+                                    self.graph.jump_min_up, dx=ddx,
+                                    shape=bool(self.cfg.get("jump_shape",
+                                                            True)))
                 lim = _noise_vert_lim(lim, ddx, ddy, up_eff)
                 bad_shape = (bool(self.cfg.get("jump_shape", True))
                              and jump_shape(ddx, ddy) is None)

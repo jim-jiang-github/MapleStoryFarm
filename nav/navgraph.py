@@ -90,6 +90,8 @@ TAKEOFF_EDGE_COST = 45.0  # 端点起跳满额惩罚（≈多走 45px），越�
 # 向下坡站立分界线（°）：真机实测能站住的斜坡 fid268 = 14.6°，
 # 再陡一点朝下就站不住 → 取 15° 作为分界线。朝上坡不限。
 JUMP_DOWN_SLOPE_MAX_DEG = 15.0
+JUMP_LONG_SOFT_DX = 90.0       # 超过这个横距的长跳开始额外计价
+JUMP_LONG_COST_PER_PX = 0.8    # 长跳加价：优先「先落中间平台再走过去」
 SHAPE_DRIFT_MIN_RISE = 40.0  # 高抬升小漂移档的最低抬升：再低就是平跳/小跳
 SHAPE_DRIFT_MAX_DX = 40.0    # 高抬升小漂移档的最大横漂：再大就是 45° 斜跳了
 
@@ -337,6 +339,15 @@ class NavGraph:
             return 0.0
         d = min(self.inset[i], self.takeoff_inset)
         return TAKEOFF_EDGE_COST * (1.0 - d / self.takeoff_inset)
+
+    def _long_jump_penalty(self, dx):
+        """长跳加价：A* 有两段短跳+走路可选时别一口气贴着极限飞过去。
+
+        真机 2026-11-22：dx=122/rise=19 的一跳比「dx=77 落中间平台 +
+        45px 走路」便宜 1.8，规划器就选了长跳，执行时站偏几像素直接
+        标 OUT OF REACH。只加软代价、不硬禁长跳，地图断链时仍可直达。
+        """
+        return JUMP_LONG_COST_PER_PX * max(0.0, abs(dx) - JUMP_LONG_SOFT_DX)
 
     def _jump_link_ok(self, dx, dy, up, mu):
         """连 jump 边用的判据 = 基础可行性 + 跳跃姿态 + 规划层安全余量。
@@ -711,14 +722,16 @@ class NavGraph:
                 if dy < 0:                        # 往上跳：单向（低→高）
                     if self._jump_link_ok(dx, dy, up, mu):
                         self._link(i, j, math.hypot(dx, dy) + JUMP_COST
-                                   + pen, "jump")
+                                   + pen + self._long_jump_penalty(dx),
+                                   "jump")
                 elif dy <= 40:                    # 齐平/微下跳：双向（跨小缝）
                     # 反向是「往上跳」，包络不对称（往下滞空更久、能跨更远），
                     # 必须两个方向都复核；否则降低 jump_up 校准时，A* 会选到
                     # 一条正向能跳、反向根本跳不回去的边（实测 dx=187,dy=32）。
                     if (self._jump_link_ok(dx, dy, up, mu)
                             and self._jump_link_ok(-dx, -dy, up, mu)):
-                        c = math.hypot(dx, dy) + JUMP_COST + pen
+                        c = (math.hypot(dx, dy) + JUMP_COST + pen
+                             + self._long_jump_penalty(dx))
                         # 双向边的「反向」落点是 i，必须单独复核内缩；
                         # 用 both=True 会绕过上面只对 j 做的检查。
                         self._link(i, j, c, "jump")
