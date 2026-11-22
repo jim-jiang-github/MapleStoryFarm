@@ -253,6 +253,8 @@ class Pilot:
         self._rope_xerr_y0 = None       # 偏离窗口起点的 y（判断有没有净上升）
         self._rope_settle_x = None      # 后退停稳检测的基准 x
         self._rope_settle_n = 0         # 连续静止帧数
+        self._rope_jdir0 = 0            # 补跳起跳时朝绳的方向
+        self._rope_jpassed = False      # 补跳空中已越过绳心 → 松方向只按上
         self._climb_lastx = None        # 上一帧 x（判断爬绳时还在滑行）
         self._climb_moving = False      # 本帧是否仍在明显移动（>2px/帧）
         self._grab_n = 0                # 本步跳抓绳的次数（诊断用）
@@ -637,6 +639,8 @@ class Pilot:
                     self._rope_backoff = False
                     self._rope_passed = False
                     self._rope_settle_x = None
+                    self._rope_jdir0 = 0
+                    self._rope_jpassed = False
                     self._rope_xerr_t = 0.0
                     self.jumped = False
                     self.note = f"unlatch d={rx - x:.0f}"
@@ -665,17 +669,31 @@ class Pilot:
                         self._pulse(JUMP)
                         self.jumped = True
                         self.last_jump_t = self.t
+                        self._rope_jdir0 = (1 if (rx - x) > 0 else -1
+                                            if abs(rx - x) > 1.0 else 0)
+                        self._rope_jpassed = False
                     elif (self.t - self.last_jump_t > ROPE_JUMP_RETRY
                           and y > yb + ROPE_JUMP_GAP
                           and rised < ROPE_RISE_MIN):
                         self._pulse(JUMP)
                         self.last_jump_t = self.t
+                        self._rope_jdir0 = (1 if (rx - x) > 0 else -1
+                                            if abs(rx - x) > 1.0 else 0)
+                        self._rope_jpassed = False
                     # 空中朝绳方向推一把：人还离绳有水平距离时原地直上直下
                     # 永远蹭不到绳（抓绳时按住左右键不影响攀爬）。阈值用
                     # ROPE_GRAB_X：差 4px 以上就该空中修正，16px 太宽——
                     # 「看似对齐」的原地补跳正是抓空的主因（真机 2026-11-21）
+                    # 但只推到贴近绳心为止：全程按住会整个人飞过绳子再掉到
+                    # 平台外面（真机 2026-11-22 掉下去的主因）。越过绳心
+                    # （delta 变号）立刻松方向只按上。
                     dk = _dir_key(rx - x)
-                    if abs(rx - x) > ROPE_GRAB_X and dk:
+                    if (not self._rope_jpassed
+                            and self._rope_jdir0
+                            and (rx - x) * self._rope_jdir0 < 0):
+                        self._rope_jpassed = True
+                    if (dk and not self._rope_jpassed
+                            and abs(rx - x) > ROPE_GRAB_X):
                         want.add(dk)
             edge = ya if up else yb
             done = ((y <= edge + CLIMB_DONE_Y) if up
