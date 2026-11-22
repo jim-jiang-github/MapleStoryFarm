@@ -871,6 +871,52 @@ class NavGraph:
         # 「跳板接近步」标记：完整路线里下一步是 jump 的 walk 步。写进 step
         # 自身，执行层即使被巡航分段截断（seg 里只剩 walk）也能识别，
         # 才知道这一步要收紧到达、贴边降速、绝不越线冲过去。
+        # 贴边跳起跳点内移（规划层，2026-11-22 第二次掉落事故）：执行层的
+        # 10px 内移只改起跳判定，walk 步仍把人送到端点最后 1px 上「松键
+        # 站稳」——站稳等待期间一点定位抖动/惯性就滑出边缘掉落。这里把
+        # 前置 walk 的停稳点和 jump 的起跳点一起向平台内侧挪到 takeoff_inset
+        # 安全余量，人从头到尾不再站上最后几 px。
+        for k, st in enumerate(out):
+            if st["action"] != "jump" or not st.get("takeoff_edge"):
+                continue
+            jdir = st.get("dir", 0)
+            shift = self.takeoff_inset - st.get("takeoff_inset", 0.0)
+            if jdir == 0 or shift <= 0:
+                continue
+            prev = out[k - 1] if k > 0 else None
+            if (prev is None or prev.get("action") != "walk"
+                    or prev.get("to") != st["from"]):
+                continue
+            lo = prev.get("edge_lo", st["edge_lo"])
+            hi = prev.get("edge_hi", st["edge_hi"])
+            nx = min(max(st["from"][0] - jdir * shift, lo), hi)
+            wf = prev["from"][0]
+            if jdir > 0 and nx < wf:
+                nx = wf
+            elif jdir < 0 and nx > wf:
+                nx = wf
+            if abs(nx - st["from"][0]) < 0.5:
+                continue
+            ndx = st["to"][0] - nx
+            up = jump_up_for(ndx, self.jump_up, self.jump_up_dx)
+            if not jump_feasible(ndx, st["dy"], up=up, dxmax=self.jump_dx,
+                                 min_up=self.jump_min_up,
+                                 shape=self.jump_shape):
+                continue
+            st["from"] = [round(nx, 1), st["from"][1]]
+            st["dx"] = round(ndx, 1)
+            st["dir"] = 1 if ndx > 0.5 else (-1 if ndx < -0.5 else 0)
+            st["feasible"] = True
+            st["dx_max"] = round(jump_dx_limit(st["dy"], up, self.jump_dx,
+                                               self.jump_min_up, dx=ndx,
+                                               shape=self.jump_shape), 1)
+            new_inset = (hi - nx) if jdir > 0 else (nx - lo)
+            st["takeoff_inset"] = round(new_inset, 1)
+            st["takeoff_edge"] = bool(new_inset < self.takeoff_inset)
+            prev["to"] = [round(nx, 1), prev["to"][1]]
+            prev["dx"] = round(nx - prev["from"][0], 1)
+            prev["dir"] = (1 if prev["dx"] > 0.5
+                           else (-1 if prev["dx"] < -0.5 else 0))
         for k, st in enumerate(out):
             st["to_jump"] = (k + 1 < len(out)
                              and out[k + 1]["action"] == "jump")

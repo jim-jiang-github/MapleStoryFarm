@@ -1424,6 +1424,29 @@ check("steps() 给 jump 步标注 takeoff_inset / takeoff_edge，且标记与阈
 _g24c = NavGraph(_md24, takeoff_inset=20.0, **_kw24)
 _idsc, _, _ = _g24c.path(_start24, _goal24)
 check("调大到 20 仍可达（绝不像硬禁那样 inf）", bool(_idsc))
+_pair_ok = True
+_pair_dbg = []
+for _k in range(len(_st1) - 1):
+    _w, _j = _st1[_k], _st1[_k + 1]
+    if _w["action"] != "walk" or _j["action"] != "jump" \
+            or _j.get("dir", 0) == 0:
+        continue
+    _in = ((_j["edge_hi"] - _j["from"][0]) if _j["dir"] > 0
+           else (_j["from"][0] - _j["edge_lo"]))
+    if _in < 0.5 or not _j.get("feasible"):
+        _pair_ok = False
+        _pair_dbg.append((_k, _w["to"], _j["from"], _in))
+check("贴边内移：walk→jump 相邻步起跳点必在平台内侧且可行",
+      _pair_ok, _pair_dbg)
+_ids24j, _acts24j, _ = _g24b.path((2330.0, 1725.0), (2430.0, 1683.0))
+_st24j = _g24b.steps(_ids24j, _acts24j)
+_j2363 = next((s for s in _st24j
+               if s["action"] == "jump" and abs(s["dy"] + 42.6) < 1.0
+               and abs(s["to"][0] - 2403.0) < 1.0), None)
+check("真机掉落跳 (2363,1725)→(2403,1682.4)：起跳点内移 ≥12px 且可行",
+      _j2363 is not None and _j2363["from"][0] <= 2363.0 - 11.5
+      and _j2363.get("feasible") and not _j2363.get("takeoff_edge"),
+      None if _j2363 is None else _j2363["from"])
 
 # ---------------------------------------------------------------- 汇总
 print(f"\n{'=' * 52}\n自动寻路自测：{ok} ok / {fail} fail"
