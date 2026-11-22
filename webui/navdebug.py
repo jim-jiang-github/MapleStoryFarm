@@ -1394,6 +1394,23 @@ class NavDebugger:
                                           else 0)
                     if self.settle_stable == 0:
                         self._settle_hist.clear()
+                    # 落地闸门：脚底必须真的踩在某条地面线上（±40px）才允许
+                    # 重规划。跳失败下落途中定位偶尔会"冻"在半空（瀑布/前景
+                    # 遮挡），稳定 3 帧 0px 抖动但根本不在地上 —— 用那个位置
+                    # 规划出幽灵路线（原地 walk dy=-15 / dy=-254 的
+                    # OUT OF REACH 死循环）。没踩地就一直等到落地。
+                    grounded = False
+                    try:
+                        grounded = self.nav.md.ground_at(
+                            feet[0], feet[1], tol=40.0) is not None
+                    except Exception:                        # noqa: BLE001
+                        grounded = True      # 地面数据不可用时保持旧行为
+                    if not grounded:
+                        if now >= self.settle_deadline:
+                            self.mode = "idle"
+                            self._auto_next = False
+                            self._halt("下落中定位悬空，等不到落地，停机")
+                        return   # 本帧不推进，下一帧继续等落地
                     ready = (now >= self.settle_until
                              and self.settle_stable >= SETTLE_FRAMES)
                     if ready or now >= self.settle_deadline:

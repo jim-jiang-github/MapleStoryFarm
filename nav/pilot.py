@@ -535,8 +535,15 @@ class Pilot:
             #     走过头掉落事故）。垂直跳（jdir=0）两侧都可能，超差就走过去。
             if not self.jumped:
                 sx = st["from"][0]
+                jdir_pre = 1 if dx > 0.5 else (-1 if dx < -0.5 else 0)
+                if st.get("takeoff_edge") and jdir_pre:
+                    # 危险贴边跳（起跳点余量 0）：实际起跳点向平台内侧
+                    # 挪 10px，不再站在最后 1px 上跳。落点沿弧线也内移
+                    # 10px，仍在落点内缩区里（land_inset≥10），换来的是
+                    # 停稳/微调时不会滑出边缘。
+                    sx -= jdir_pre * 10.0
                 pdx = sx - x
-                jdir = 1 if dx > 0.5 else (-1 if dx < -0.5 else 0)
+                jdir = jdir_pre
                 past = (jdir != 0 and pdx * jdir < 0)
                 if (self.jump_align > 0 and abs(pdx) > self.jump_align
                         and not past):
