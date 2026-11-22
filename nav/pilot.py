@@ -249,6 +249,8 @@ class Pilot:
         self._rope_backoff = False      # 主动后退过：说明本来就要跳抓
         self._rope_xerr_t = 0.0         # 锁存后 x 持续偏离绳心的累计时长
         self._rope_xerr_y0 = None       # 偏离窗口起点的 y（判断有没有净上升）
+        self._rope_settle_x = None      # 后退停稳检测的基准 x
+        self._rope_settle_n = 0         # 连续静止帧数
         self._grab_n = 0                # 本步跳抓绳的次数（诊断用）
         if player_world:
             self.hist.append((self.total_t, player_world[0], player_world[1]))
@@ -266,7 +268,7 @@ class Pilot:
         return False
 
     # ---- 斜跳抓绳 ---------------------------------------------------------
-    def _rope_jump_grab(self, delta, y):
+    def _rope_jump_grab(self, x, delta, y, dt):
         """向上爬绳且离绳不远时的替代对齐：朝绳方向跳起来按上直接抓。
 
         净上升超过 ROPE_RISE_MIN 就认为抓到了（锁存对齐，交给正常爬绳阶段）；
@@ -280,6 +282,7 @@ class Pilot:
             self._rope_best_y = y
             self._rope_dir0 = 1 if delta > 0 else -1
             self._rope_passed = False
+            self._rope_settle_x = None
         self._rope_best_y = min(self._rope_best_y, y)
         if self._rope_y0 - self._rope_best_y > ROPE_RISE_MIN:
             # 抓住了：以最高点为基准重新计净上升，方向键交给阶段 2 松开
@@ -295,6 +298,21 @@ class Pilot:
             self._rope_passed = True
         if dirk and not self._rope_passed and abs(delta) > ROPE_GRAB_X + 3.0:
             want.add(dirk)
+        # 后退停稳：带着后退惯性直接起跳 = 人还在向远离绳方向滑，
+        # 跳跃方向错、直接飞出平台（真机 2026-11-22）。先松键等 x
+        # 连续 3 帧不动（≈0.15s），再按住朝绳方向点跳。
+        if self._rope_backoff and not self.jumped:
+            if self._rope_settle_x is None:
+                self._rope_settle_x, self._rope_settle_n = x, 0
+            elif abs(x - self._rope_settle_x) > 1.5:
+                self._rope_settle_x, self._rope_settle_n = x, 0
+            else:
+                self._rope_settle_n += 1
+            if self._rope_settle_n < 3:
+                self.note = (f"settle n={self._rope_settle_n} "
+                             f"d={abs(delta):.0f}")
+                return False, set()
+            self._rope_settle_x = None
         if not self.jumped:
             self._pulse(JUMP)
             self.jumped = True
@@ -564,7 +582,7 @@ class Pilot:
                         and ((y - yb) > ROPE_STAND_REACH
                              or self._rope_backoff
                              or self._rope_y0 is not None)):
-                    return self._rope_jump_grab(delta, y)
+                    return self._rope_jump_grab(x, delta, y, dt)
                 if up and self.rope_jump_dx > 0 \
                         and ROPE_GRAB_X < ad <= ROPE_ALIGN_X:
                     # 差几像素"看似对齐"：直接判对齐按上，手够不着绳只会
@@ -599,6 +617,7 @@ class Pilot:
                     self._rope_best_y = None
                     self._rope_backoff = False
                     self._rope_passed = False
+                    self._rope_settle_x = None
                     self._rope_xerr_t = 0.0
                     self.jumped = False
                     self.note = f"unlatch d={rx - x:.0f}"

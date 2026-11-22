@@ -1067,7 +1067,16 @@ check("离绳 10px 不判对齐：朝远离绳方向后退（right）",
 rec_b.ev.clear()
 done_b, want_b = pb._control(climb_step, "climb", 2210.0, 1900.0, DT)
 pb._apply(want_b)
-check("退过 16px 后进入斜跳抓绳（朝绳方向 + 上 + 跳）",
+check("退过 16px 后先停稳（松键等惯性归零，不立刻跳）",
+      want_b == set() and "settle" in pb.note
+      and not any(n == "jump" and d for n, d in rec_b.ev),
+      (want_b, rec_b.ev, pb.note))
+_settle_k = 0
+while _settle_k < 12 and not any(n == "jump" and d for n, d in rec_b.ev):
+    _settle_k += 1
+    done_b, want_b = pb._control(climb_step, "climb", 2210.0, 1900.0, DT)
+    pb._apply(want_b)
+check("停稳后进入斜跳抓绳（朝绳方向 + 上 + 跳）",
       want_b == {"up", "left"}
       and any(n == "jump" and d for n, d in rec_b.ev)
       and "jumpgrab" in pb.note, (want_b, rec_b.ev, pb.note))
