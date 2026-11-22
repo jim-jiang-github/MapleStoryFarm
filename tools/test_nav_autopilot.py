@@ -1063,9 +1063,9 @@ pb._apply(want_b)
 check("离绳 10px 不判对齐：朝远离绳方向后退（right）",
       "right" in want_b and "right" in pb._held and pb.note.startswith("backoff"),
       (want_b, pb.note))
-# ② 退过 16px（人物 2210，delta=-25）→ 落入斜跳窗口，跳抓：
+# ② 退过 26px（人物 2222，delta=-37）→ 落入斜跳窗口，先停稳再跳：
 rec_b.ev.clear()
-done_b, want_b = pb._control(climb_step, "climb", 2210.0, 1900.0, DT)
+done_b, want_b = pb._control(climb_step, "climb", 2222.0, 1900.0, DT)
 pb._apply(want_b)
 check("退过 16px 后先停稳（松键等惯性归零，不立刻跳）",
       want_b == set() and "settle" in pb.note
@@ -1074,7 +1074,7 @@ check("退过 16px 后先停稳（松键等惯性归零，不立刻跳）",
 _settle_k = 0
 while _settle_k < 12 and not any(n == "jump" and d for n, d in rec_b.ev):
     _settle_k += 1
-    done_b, want_b = pb._control(climb_step, "climb", 2210.0, 1900.0, DT)
+    done_b, want_b = pb._control(climb_step, "climb", 2222.0, 1900.0, DT)
     pb._apply(want_b)
 check("停稳后进入斜跳抓绳（朝绳方向 + 上 + 跳）",
       want_b == {"up", "left"}
@@ -1202,8 +1202,9 @@ pj4._begin_step((70.0, 0.0))
 done_j4, want_j4 = pj4._control(_jst, "jump", 70.0, 0.0, DT)
 check("jump_align=0 旧行为：人在 30px 外也立即点跳",
       not done_j4 and pj4.jumped, (done_j4, want_j4, pj4.note))
-# ⑤ 跳板接近步收紧：下一步是 jump 的 walk 取消 45px 越线捷径 —— 冲过
-#    起跳点 20px 时旧行为直接判到达（人已经出边缘），现在必须反向走回：
+# ⑤ 跳板接近步收紧：越过起跳点立即判到达松键停下 —— 反向走回会带着
+#    惯性多走几步，贴边时还是可能滑出平台（真机 2026-11-22 用户反馈
+#    「边缘微调会把自己走掉下去」）。停下交给 jump 步 prewalk/越线即跳。
 _wst = {"action": "walk", "from": (40.0, 0.0), "to": (100.0, 0.0),
         "dx": 60.0, "dy": 0.0, "dir": 1}
 # 标记由规划器写进 step 本身；分段/单步页都认得（不再看 plan[i+1]）
@@ -1212,8 +1213,8 @@ pw1 = Pilot(Rec())
 pw1.set_plan([_wst_j, _jst])
 pw1._begin_step((120.0, 0.0))       # 已越过目标 20px
 done_w1, want_w1 = pw1._control(_wst_j, "walk", 120.0, 0.0, DT)
-check("跳板接近步越线 20px：不判到达、反向走回（旧行为 45px 捷径会掉下去）",
-      not done_w1 and want_w1 == {"left"} and " J" in pw1.note,
+check("跳板接近步越线 20px：立即判到达松键停住（绝不带惯性走出边缘）",
+      done_w1 and want_w1 == set() and " J" in pw1.note,
       (done_w1, want_w1, pw1.note))
 # ⑥ 普通步（下一步不是 jump）保持 45px 越线捷径旧行为：
 pw2 = Pilot(Rec())
@@ -1256,7 +1257,7 @@ pw23.set_plan([_w23])                    # 只有一步，后面没有 jump
 pw23._begin_step((120.0, 0.0))
 done23, want23 = pw23._control(_w23, "walk", 120.0, 0.0, DT)
 check("单步页 set_plan([walk]) 也收紧（to_jump 写在 step 里，不看 plan 后续）",
-      not done23 and want23 == {"left"} and " J" in pw23.note,
+      done23 and want23 == set() and " J" in pw23.note,
       (done23, want23, pw23.note))
 # ③ 贴边降速：人离行走方向侧边缘 30px（≤ edge_slow 60）→ S 标记 + 慢速脉冲
 _we23 = {"action": "walk", "from": (100.0, 0.0), "to": (170.0, 0.0),

@@ -71,6 +71,8 @@ ROPE_STALL_SEC = 0.7     # 按住上却这么久没净上升 -> 判定够不到�
 #   必须 < 卡住检测的 0.9s 窗口（STUCK_WINDOW*0.75），否则「干按上不动」的
 #   停顿会被 stuck 先判死，补跳永远等不到（真机绳底悬空 23px 实测死锁）。
 ROPE_JUMP_GAP = 6.0      # 绳底比脚底高出这个数 → 站着肯定够不到，立刻起跳抓
+ROPE_BACKOFF_X = 26.0    # 后退对齐的目标距离：退到离绳这么远就停稳起跳
+                         # （真机 2026-11-22 反馈退太多、起跳弧线向后掉）。
 ROPE_RISE_MIN = 20.0     # 视为"真的在往上爬"的最小净上升像素
 # 真机试跑暴露：角色爬到绳顶会站上旁边平台，脚底 y 往往比 rope 端点低 40~50px，
 # 硬等 y<=端点 永远不成立 -> 顶着 up 到 stuck -> 跳回底层 -> 死循环。
@@ -494,6 +496,11 @@ class Pilot:
             if not done and not to_jump:
                 done = (planned and delta * planned < 0
                         and abs(delta) < (WALK_NUDGE_CROSS if nudge else 45))
+            if not done and to_jump:
+                # 跳板接近步：一旦越过起跳点立即判「到达」松键停下，
+                # 绝不带惯性继续朝平台边缘走（走过去 = 直接掉下去）。
+                # 停下后由 jump 步的 prewalk / 越线即跳兜底。
+                done = bool(planned and delta * planned < 0)
             self.note = (f"d={delta:.0f} ax={ax:.0f}"
                          + (" N" if nudge else "") + (" J" if to_jump else "")
                          + (" S" if slow else ""))
@@ -578,13 +585,13 @@ class Pilot:
                 # 脚边时（rope_anchor 常态）走过去按上就行，跳只会「还没到
                 # 绳子就起跳」白白掉下来。
                 if (up and self.rope_jump_dx > 0
-                        and ROPE_ALIGN_X < ad <= self.rope_jump_dx
+                        and ROPE_BACKOFF_X < ad <= self.rope_jump_dx
                         and ((y - yb) > ROPE_STAND_REACH
                              or self._rope_backoff
                              or self._rope_y0 is not None)):
                     return self._rope_jump_grab(x, delta, y, dt)
                 if up and self.rope_jump_dx > 0 \
-                        and ROPE_GRAB_X < ad <= ROPE_ALIGN_X:
+                        and ROPE_GRAB_X < ad <= ROPE_BACKOFF_X:
                     # 差几像素"看似对齐"：直接判对齐按上，手够不着绳只会
                     # 原地干跳（空中推方向的条件 |dx|>16 此时不满足）。
                     # 朝**远离绳**方向退出去——后退几帧越过 ROPE_ALIGN_X
