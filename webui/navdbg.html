@@ -321,68 +321,14 @@
       </div>
 
       <div class="card">
+        <h2>一键标定 <span id="calibLbl" style="font-size:11px;color:#8fa3b8"></span></h2>
+        <button class="full" id="btnCalib" style="margin-top:8px">自动测走路速度 / 跳高 / 跳远</button>
+        <div class="note" id="calibNote" style="display:none;margin-top:6px"></div>
+      </div>
+
+      <div class="card">
         <h2>参数 <span id="speedlbl" style="font-size:11px;color:#8fa3b8"></span></h2>
         <div class="cfg" style="margin-top:8px">
-          <label>中心→脚底 anchor_dy
-            <input id="anchor" type="number" step="1" value="96">
-          </label>
-          <label>跳跃上限 jump_up
-            <input id="jumpup" type="number" step="1" value="78">
-          </label>
-          <label>斜跳上限 jump_up_dx
-            <input id="jumpupdx" type="number" step="1" value="58">
-          </label>
-          <label>水平跳距 jump_dx
-            <input id="jumpdx" type="number" step="1" value="105">
-          </label>
-          <label>最小起跳高度 min_up
-            <input id="minup" type="number" step="1" value="30">
-          </label>
-          <label>规划安全余量 jump_safety（px，0=旧行为）
-            <input id="jumpsafety" type="number" step="2" value="12">
-          </label>
-          <label>落点内缩 land_inset
-            <input id="inset" type="number" step="1" value="20">
-          </label>
-          <label>内部网格密度 step_len（一般不用调）
-            <input id="steplen" type="number" step="1" value="40">
-          </label>
-          <label>提前松键量 walk_lead（额外微调，正常留 0）
-            <input id="walklead" type="number" step="1" value="0">
-          </label>
-          <label>跳跃提前松方向 jump_lead
-            <input id="jumplead" type="number" step="1" value="22">
-          </label>
-          <label>起跳预对齐 jump_align（px，0=到点即跳）
-            <input id="jumpalign" type="number" step="1" value="10">
-          </label>
-          <label>边缘降速区 edge_slow（px，0=不降速）
-            <input id="edgeslow" type="number" step="5" value="60">
-          </label>
-          <label>起跳安全余量 takeoff_inset（px，0=不避让）
-            <input id="takeoffinset" type="number" step="1" value="12">
-          </label>
-          <label>爬绳代价 climb_cost（调小=少绕路）
-            <input id="climbcost" type="number" step="0.1" value="1.9">
-          </label>
-          <label>斜跳上绳距离 rope_jump_dx（默认方式；0=走到绳底精确对齐）
-            <input id="ropejumpdx" type="number" step="5" value="100">
-          </label>
-          <label>下落漂移 drop_dx（下落120px高漂移的px；0=恒定90）
-            <input id="dropdx" type="number" step="10" value="90">
-          </label>
-          <label>步间校对 step_gap（秒，决策点前精定位）
-            <input id="stepgap" type="number" step="0.05" value="0.45">
-          </label>
-          <label>松键响应 speed_brake（秒，0=关自动刹车）
-            <input id="speedbrake" type="number" step="0.02" value="0.10">
-          </label>
-          <label>名字牌→人物 dx
-            <input id="namedx" type="number" step="1" value="26">
-          </label>
-          <label>名字牌→人物 dy
-            <input id="namedy" type="number" step="1" value="-75">
-          </label>
           <label>按键出口
             <select id="input">
               <option value="none">只读（不发真键）</option>
@@ -481,6 +427,19 @@ function render(d) {
   const adm = d.admin === true;
   $('admin').textContent = adm ? '管理员' : (d.admin === false ? '普通（注入会被拦）' : '未知');
   $('admin').style.color = adm ? '#35d07f' : '#ff9aa5';
+  if (d.calib && d.calib.stage) {
+    const note = $('calibNote');
+    note.style.display = 'block';
+    if (d.calib.running) {
+      note.textContent = '标定中：' + d.calib.stage
+        + (d.calib.progress ? ' · ' + d.calib.progress : '');
+      $('calibLbl').textContent = '运行中…';
+    } else {
+      note.textContent = d.calib.progress
+        ? '上次结果：' + d.calib.progress : '';
+      $('calibLbl').textContent = '上次' + d.calib.stage;
+    }
+  }
   const ro = !d.cfg || d.cfg.input === 'none';
   $('sender').textContent = d.cfg ? (INPUT_LABEL[d.cfg.input] || d.cfg.input)
                                   : (d.sender || '—');
@@ -603,26 +562,6 @@ function render(d) {
     + (d.cruise ? ' · 巡航 ' + d.cruise_n + ' 步' : '');
 
   if (!cfgLoaded) {
-    $('anchor').value = d.cfg.anchor_dy;
-    $('jumpup').value = d.cfg.jump_up;
-    $('jumpupdx').value = d.cfg.jump_up_dx;
-    $('jumpdx').value = d.cfg.jump_dx;
-    $('minup').value = d.cfg.jump_min_up;
-    $('jumpsafety').value = d.cfg.jump_safety ?? 12;
-    $('inset').value = d.cfg.land_inset;
-    $('steplen').value = d.cfg.step_len;
-    $('walklead').value = d.cfg.walk_lead;
-    $('jumplead').value = d.cfg.jump_lead;
-    $('jumpalign').value = d.cfg.jump_align ?? 10;
-    $('edgeslow').value = d.cfg.edge_slow ?? 60;
-    $('takeoffinset').value = d.cfg.takeoff_inset ?? 12;
-    $('ropejumpdx').value = d.cfg.rope_jump_dx;
-    $('dropdx').value = d.cfg.drop_dx;
-    $('speedbrake').value = d.cfg.speed_brake;
-    $('climbcost').value = d.cfg.climb_cost;
-    $('stepgap').value = d.cfg.step_gap;
-    $('namedx').value = d.cfg.name_dx;
-    $('namedy').value = d.cfg.name_dy;
     $('input').value = d.cfg.input;
     $('port').value = d.cfg.port || '';
     $('stabon').checked = d.cfg.stab_on !== false;
@@ -680,31 +619,7 @@ async function post(path, body) {
 }
 
 function cfgPayload() {
-  const num = (id, key, def) => {
-    const v = parseFloat($(id).value);
-    return Number.isFinite(v) ? v : (lastCfg ? lastCfg[key] : def);
-  };
   return {
-    anchor_dy: num('anchor', 'anchor_dy', 96),
-    jump_up: num('jumpup', 'jump_up', 78),
-    jump_up_dx: num('jumpupdx', 'jump_up_dx', 58),
-    jump_dx: num('jumpdx', 'jump_dx', 105),
-    jump_min_up: num('minup', 'jump_min_up', 30),
-    jump_safety: num('jumpsafety', 'jump_safety', 12),
-    land_inset: num('inset', 'land_inset', 20),
-    step_len: num('steplen', 'step_len', 40),
-    walk_lead: num('walklead', 'walk_lead', 0),
-    jump_lead: num('jumplead', 'jump_lead', 22),
-    jump_align: num('jumpalign', 'jump_align', 10),
-    edge_slow: num('edgeslow', 'edge_slow', 60),
-    takeoff_inset: num('takeoffinset', 'takeoff_inset', 12),
-    rope_jump_dx: num('ropejumpdx', 'rope_jump_dx', 100),
-    drop_dx: num('dropdx', 'drop_dx', 90),
-    speed_brake: num('speedbrake', 'speed_brake', 0.10),
-    climb_cost: num('climbcost', 'climb_cost', 1.9),
-    step_gap: num('stepgap', 'step_gap', 0.45),
-    name_dx: num('namedx', 'name_dx', 26),
-    name_dy: num('namedy', 'name_dy', -75),
     input: $('input').value,
     port: $('port').value.trim(),
     stab_on: $('stabon').checked,
@@ -733,6 +648,13 @@ $('btnTop').onclick = () => post('/api/navdbg/goal_top');
 $('btnReplan').onclick = () => post('/api/navdbg/replan');
 $('btnSkip').onclick = () => post('/api/navdbg/skip');
 $('btnStop').onclick = () => post('/api/navdbg/stop');
+$('btnCalib').onclick = async () => {
+  if (!lastCfg || $('input').value !== lastCfg.input) await applyCfg();
+  const r = await post('/api/navdbg/calibrate');
+  const note = $('calibNote');
+  note.style.display = 'block';
+  note.textContent = r.msg || (r.ok ? '标定已开始' : '标定失败');
+};
 // 点图选目标：点击坐标换算到编码图像素（宽 1100），后端转世界坐标并规划
 $('shot').onclick = async (e) => {
   if (!showFrame && !annotOn()) return;   // 没画面可点
@@ -764,10 +686,7 @@ $('showannot').onchange = () => {
   applyCfg();
   if (annotOn()) nextFrame();
 };
-['jumpup', 'jumpupdx', 'jumpdx', 'anchor', 'minup', 'jumpsafety', 'inset', 'steplen', 'walklead',
- 'jumplead', 'jumpalign', 'edgeslow', 'takeoffinset', 'climbcost', 'ropejumpdx', 'dropdx', 'speedbrake', 'stepgap',
- 'namedx', 'namedy']
-  .forEach(id => { $(id).onchange = () => applyCfg(); });
+// 数值参数已全部自动化（一键标定 / 默认值），页面不再提供输入框。
 $('btnCfg').onclick = () => applyCfg();
 
 poll();

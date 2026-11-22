@@ -343,6 +343,8 @@ class NavDebugger:
         self.stop_evt = threading.Event()
         self._prev_t = None
         self._auto_plan_done = False     # 首次定位成功时自动出一次计划
+        self.calib = {"running": False, "stage": "", "progress": "",
+                      "results": {}}
 
     # ---- 由 server.py 注入，避免循环导入 ---------------------------------
     def bind(self, grabber, encode_fn, bring_fn=None):
@@ -435,6 +437,263 @@ class NavDebugger:
 
     def touch(self):
         self.last_beat = time.monotonic()
+
+    # ---- 一键标定：真机测走路速度 / 跳高 / 跳远 ---------------------------
+    # 主动让角色动几下（右走一段 → 原地跳 → 平跳），从定位轨迹反算
+    # speed_brake / jump_up / jump_dx 并写回 cfg。anchor_dy、jump_up_dx
+    # 这类依赖"绝对地面基准"或"斜跳姿态"的参数测不了，仍由页面手填。
+    def calibrate(self):
+        with self.lock:
+            if self.calib["running"]:
+                return False, "标定已经在跑了，等它结束"
+            if self.mode == "running":
+                return False, "正在执行路线，先「停止」再标定"
+            if self.cfg["input"] == "none":
+                return False, ("当前出口是「只读」，标定要真实按键："
+                               "切到软件注入（或 HID）再试")
+            if not self.ensure():
+                return False, self.err or "初始化失败"
+            if self.cfg["input"] == "soft" and wincap.is_admin() is not True:
+                return False, ("软件注入需要管理员权限（UIPI 会拦普通进程的"
+                               "SendInput），请用 navdbg_admin.bat 重启服务")
+            if not wincap.is_foreground(self.hwnd):
+                if self._bring is not None:
+                    try:
+                        self._bring()
+                    except Exception:                        # noqa: BLE001
+                        pass
+                    for _ in range(12):
+                        if wincap.is_foreground(self.hwnd):
+                            break
+                        time.sleep(0.05)
+                if not wincap.is_foreground(self.hwnd):
+                    return False, ("游戏窗口前置失败，手动点一下任务栏里的"
+                                   "游戏窗口再点标定")
+            try:
+                sender, release, desc, _ = self._make_sender()
+            except Exception as e:                           # noqa: BLE001
+                return False, f"按键出口起不来：{e}"
+            self.calib.update({"running": True, "stage": "准备",
+                               "progress": "", "results": {}})
+            # 暂停后台 _loop：标定线程自己抓帧喂 nav.update，两条线程同时
+            # 跑会互相污染稳定器和定位结果。
+            self.stop_evt.set()
+            if self.thread is not None:
+                self.thread.join(timeout=0.5)
+            self.sender_desc = desc
+            threading.Thread(target=self._calibrate_run,
+                             args=(sender, release, desc),
+                             daemon=True, name="navdbg-calib").start()
+            self._log(f"一键标定开始（{desc}）：角色会向右走一段并原地/平跳各一次")
+            return True, f"标定开始（{desc}），请别动鼠标键盘、别切窗口"
+
+    def _calib_set(self, stage, progress=""):
+        with self.lock:
+            self.calib["stage"] = stage
+            if progress:
+                self.calib["progress"] = progress
+            self._log(f"[标定] {stage}" + (f"：{progress}" if progress else ""))
+
+    def _calibrate_run(self, sender, release, desc):
+        try:
+            def snap_feet():
+                frame = self.grabber.snapshot()
+                if frame is None:
+                    return None
+                st = self.nav.update(frame)
+                pw = st.get("player_world")
+                if not pw:
+                    return None
+                return (float(pw[0]), float(pw[1]) + self.cfg["anchor_dy"])
+
+            def wait_still(sec=0.8):
+                """等到 y 连续 sec 秒变化 <3px（角色站稳、画面不抖）。"""
+                last_y, t_ok = None, None
+                t0 = time.monotonic()
+                while time.monotonic() - t0 < sec + 3.0:
+                    f = snap_feet()
+                    if f is not None:
+                        now = time.monotonic()
+                        if last_y is not None and abs(f[1] - last_y) < 3.0:
+                            if t_ok is None:
+                                t_ok = now
+                            elif now - t_ok >= sec:
+                                return f
+                        else:
+                            t_ok = None
+                        last_y = f[1]
+                    time.sleep(TICK)
+                raise RuntimeError("角色位置一直不稳定（画面没认到人 / 地面在动）")
+
+            def land_track(y0, hold_right=False):
+                """跟踪一次跳跃，直到 y 回到起点高度并站稳。返回 (峰值y, 落地x)。"""
+                ymin, stable = y0, 0
+                t0 = time.monotonic()
+                xland = None
+                while time.monotonic() - t0 < 2.6:
+                    f = snap_feet()
+                    if f is not None:
+                        ymin = min(ymin, f[1])
+                        xland = f[0]
+                        if f[1] >= y0 - 4.0:
+                            stable += TICK
+                            if stable >= 0.3:
+                                return ymin, xland
+                        else:
+                            stable = 0
+                    time.sleep(TICK)
+                return ymin, xland
+
+            self._calib_set("站稳检测", "等角色静止…")
+            f0 = wait_still()
+            results = {}
+
+            # 0) anchor_dy：脚底 = pw + anchor_dy，站平地时应正好落在
+            #    foothold 地面线上；差多少就把 anchor_dy 补多少。
+            try:
+                hit = self.nav.md.ground_at(f0[0], f0[1], tol=60.0)
+                if hit is not None:
+                    resid = hit[1] - f0[1]
+                    if abs(resid) > 2.0:
+                        new_anchor = round(min(300.0, max(
+                            0.0, self.cfg["anchor_dy"] + resid)), 1)
+                        results["anchor_dy"] = new_anchor
+                        self._calib_set("anchor_dy",
+                                        f"地面残差 {resid:+.0f}px → "
+                                        f"anchor_dy={new_anchor}")
+                    else:
+                        self._calib_set("anchor_dy",
+                                        f"残差 {resid:+.0f}px，不用改")
+                else:
+                    self._calib_set("anchor_dy",
+                                    "脚下 60px 内没找到地面线，跳过")
+            except Exception as e:                           # noqa: BLE001
+                self._calib_set("anchor_dy", f"测量失败跳过：{e}")
+
+            # 1) 走路速度 + 松键惯性：按住右 0.9s → 松开，看还能滑多远。
+            self._calib_set("走路测速", "按住 → 右 …")
+            x0, _ = f0
+            sender("right", True)
+            samples = []
+            t0 = time.perf_counter()
+            while time.perf_counter() - t0 < 0.9:
+                f = snap_feet()
+                if f is not None:
+                    samples.append((time.perf_counter(), f[0]))
+                time.sleep(TICK)
+            sender("right", False)
+            if len(samples) >= 2 and samples[-1][0] - samples[0][0] > 0.3:
+                dt = samples[-1][0] - samples[0][0]
+                v = abs(samples[-1][1] - samples[0][1]) / max(dt, 1e-3)
+                # 松键后的惯性滑行：继续跟踪 0.5s 里的最大额外位移
+                x_end, over, t0 = samples[-1][1], 0.0, time.monotonic()
+                while time.monotonic() - t0 < 0.5:
+                    f = snap_feet()
+                    if f is not None:
+                        over = max(over, abs(f[0] - x_end))
+                    time.sleep(TICK)
+                brake = round(min(0.30, max(0.0, over / max(v, 1.0))), 3)
+                results["speed"] = round(v, 1)
+                results["speed_brake"] = brake
+                self._calib_set("走路测速", f"v={v:.0f}px/s 惯性={over:.0f}px"
+                                f" → speed_brake={brake}")
+            else:
+                self._calib_set("走路测速", "没采到足够位移（按键没生效？），跳过")
+
+            # 2) 原地跳：峰值高度 = jump_up
+            self._calib_set("原地跳", "点一下跳…")
+            f0 = wait_still()
+            sender("jump", True)
+            time.sleep(0.06)
+            sender("jump", False)
+            ymin, _ = land_track(f0[1])
+            jump_up = round(min(200.0, max(20.0, f0[1] - ymin)), 1)
+            results["jump_up"] = jump_up
+            # 点一下跳的峰值就是「最小腾空高度」：低于它的落差斜跳必过冲。
+            results["min_up"] = round(min(120.0, max(0.0, jump_up)), 1)
+            self._calib_set("原地跳", f"峰值 {jump_up}px → jump_up={jump_up}")
+
+            # 3) 平跳：按住右起跳，落回同一高度，水平位移 = jump_dx
+            self._calib_set("平跳", "按住 → 起跳…")
+            f0 = wait_still()
+            x0, y0 = f0
+            sender("right", True)
+            time.sleep(0.08)
+            sender("jump", True)
+            time.sleep(0.06)
+            sender("jump", False)
+            ymin_h, xland = land_track(y0)
+            sender("right", False)
+            if xland is None:
+                self._calib_set("平跳", "没跟踪到落地，保留原 jump_dx")
+            else:
+                jump_dx = round(min(250.0, max(30.0, abs(xland - x0))), 1)
+                results["jump_dx"] = jump_dx
+                # 按住方向的斜跳峰值必然低于原地跳 → jump_up_dx 的物理实测。
+                if ymin_h is not None:
+                    results["jump_up_dx"] = round(
+                        min(200.0, max(10.0, y0 - ymin_h)), 1)
+                self._calib_set("平跳", f"位移 {abs(xland - x0):.0f}px → "
+                                f"jump_dx={jump_dx}" +
+                                (f"，斜跳峰值 → jump_up_dx={results['jump_up_dx']}"
+                                 if "jump_up_dx" in results else ""))
+
+            with self.lock:
+                if "speed_brake" in results:
+                    self.cfg["speed_brake"] = results["speed_brake"]
+                if "anchor_dy" in results:
+                    self.cfg["anchor_dy"] = results["anchor_dy"]
+                if "jump_up" in results:
+                    self.cfg["jump_up"] = results["jump_up"]
+                if "min_up" in results:
+                    self.cfg["jump_min_up"] = results["min_up"]
+                if "jump_up_dx" in results:
+                    self.cfg["jump_up_dx"] = results["jump_up_dx"]
+                if "jump_dx" in results:
+                    self.cfg["jump_dx"] = results["jump_dx"]
+                try:
+                    _save_cfg(self._cfg_file, self.cfg)
+                except OSError as e:                         # noqa: BLE001
+                    self._log(f"标定结果保存失败：{e}")
+                # jump_up / jump_dx 变了要重建导航图（与 /config 同一套参数）
+                if self.nav is not None:
+                    self.graph = NavGraph(self.nav.md,
+                                          jump_up=self.cfg["jump_up"],
+                                          jump_up_dx=self.cfg["jump_up_dx"],
+                                          jump_dx=self.cfg["jump_dx"],
+                                          jump_min_up=self.cfg["jump_min_up"],
+                                          land_inset=self.cfg["land_inset"],
+                                          step_len=self.cfg["step_len"],
+                                          climb_cost=self.cfg["climb_cost"],
+                                          rope_anchor=self.cfg["rope_anchor"],
+                                          rope_jump_dx=self.cfg["rope_jump_dx"],
+                                          drop_dx=(self.cfg["drop_dx"] or None),
+                                          drop_through=self.cfg["drop_through"],
+                                          jump_safety=self.cfg["jump_safety"],
+                                          takeoff_inset=self.cfg["takeoff_inset"],
+                                          jump_shape=self.cfg["jump_shape"])
+                    self.replan()
+            self.calib["results"] = results
+            self.calib["stage"] = "完成"
+            self.calib["progress"] = "、".join(
+                f"{k}={v}" for k, v in results.items()) or "无有效结果"
+            self._log(f"一键标定完成：{self.calib['progress']}（已写入参数）")
+        except Exception as e:                               # noqa: BLE001
+            with self.lock:
+                self.calib["stage"] = "失败"
+                self.calib["progress"] = f"{type(e).__name__}: {e}"
+            self._log(f"[标定] 失败：{type(e).__name__}: {e}")
+        finally:
+            try:
+                sender("right", False)
+                sender("jump", False)
+            except Exception:                                # noqa: BLE001
+                pass
+            release()
+            with self.lock:
+                self.calib["running"] = False
+                self.stop_evt.clear()
+            self.ensure()   # 恢复后台取帧循环
 
     # ---- 帧间稳定（防抖） ------------------------------------------------
     def _stabilize(self, st):
@@ -1569,6 +1828,7 @@ class NavDebugger:
                 "mode": self.mode, "err": self.err,
                 "sender": self.sender_desc,
                 "admin": wincap.is_admin(),
+                "calib": dict(self.calib),
                 "sender_err": (getattr(self.sender, "err", "")
                                if self.sender is not None else ""),
                 "cfg": dict(self.cfg),
@@ -1859,3 +2119,11 @@ async def focus():
     dbg.touch()
     ok, msg = (dbg._bring() if dbg._bring else (False, "服务没注入窗口前置函数"))
     return JSONResponse({"ok": bool(ok), "msg": msg})
+
+
+@router.post("/api/navdbg/calibrate")
+async def calibrate():
+    dbg.touch()
+    ok, msg = dbg.calibrate()
+    return JSONResponse({"ok": bool(ok), "msg": msg,
+                         "calib": dict(dbg.calib)})
