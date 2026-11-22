@@ -246,6 +246,8 @@ class Pilot:
         self._rope_dir0 = 0             # 起跳时朝绳的方向（判断是否已越过绳心）
         self._rope_passed = False       # 空中已越过绳心 → 松方向只按上
         self._rope_backoff = False      # 主动后退过：说明本来就要跳抓
+        self._rope_xerr_t = 0.0         # 锁存后 x 持续偏离绳心的累计时长
+        self._rope_xerr_y0 = None       # 偏离窗口起点的 y（判断有没有净上升）
         self._grab_n = 0                # 本步跳抓绳的次数（诊断用）
         if player_world:
             self.hist.append((self.total_t, player_world[0], player_world[1]))
@@ -580,6 +582,30 @@ class Pilot:
 
             # 阶段 2：按上/下爬
             want = {UP if up else DOWN}
+            # 锁存纠错：真在绳上时 x 会一直贴着绳心；锁存后却持续偏离
+            # 超过对齐容差（噪声是抖动的，不会 0.5s 一直偏在同侧），
+            # 说明其实没抓到绳（抓空落地/定位漂移），解除锁存重新对齐。
+            # 真机 2026-11-22：锁存后按住上干等 → STUCK 1.2s 才兜底重规划。
+            if abs(rx - x) > ROPE_ALIGN_X:
+                self._rope_xerr_t += dt
+                if self._rope_xerr_t == dt:      # 偏离窗口起点，记基准 y
+                    self._rope_xerr_y0 = y
+                if self._rope_xerr_t > 0.5 and self._rope_xerr_y0 - y < ROPE_RISE_MIN:
+                    # x 持续偏离且 y 没有净上升 = 真没抓到绳（抓空/漂移），
+                    # 解锁重新对齐；y 还在升就是定位噪声，保持锁存。
+                    self._rope_aligned = False
+                    self._rope_y0 = None
+                    self._rope_best_y = None
+                    self._rope_backoff = False
+                    self._rope_passed = False
+                    self._rope_xerr_t = 0.0
+                    self.jumped = False
+                    self.note = f"unlatch d={rx - x:.0f}"
+                    return False, set()
+                elif self._rope_xerr_t > 0.5:
+                    self._rope_xerr_t = 0.0      # 有净上升：当作噪声放过
+            else:
+                self._rope_xerr_t = 0.0
             if up:
                 self._rope_best_y = min(self._rope_best_y, y)
                 rised = self._rope_y0 - self._rope_best_y

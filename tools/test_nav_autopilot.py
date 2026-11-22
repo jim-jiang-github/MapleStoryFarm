@@ -296,6 +296,23 @@ check("x 噪声抖动时不再退回左右键",
       "left" not in held_ever and "right" not in held_ever, held_ever)
 check("锁存后持续按住 up", "up" in held_ever, held_ever)
 
+# 锁存纠错：x 持续偏离绳心且 y 没有净上升 = 根本没抓到绳 → 解锁重新对齐
+# （真机 2026-11-22：锁存后按住上干等到 STUCK 1.2s 才兜底）。
+rec_ul = Rec()
+pul = Pilot(rec_ul)
+pul.set_plan([climb_step])
+pul._begin_step((2185.0, 1900.0))
+pul._rope_aligned, pul._rope_y0, pul._rope_best_y = True, 1900.0, 1891.0
+_xul, _yul, _unlatched = 2157.0, 1937.0, False      # 在绳左 28px、y 冻住
+for _k in range(20):                                 # 0.66s > 0.5s 门限
+    st_ul = pul.tick((_xul, _yul), DT)
+    if not pul._rope_aligned:
+        _unlatched = True
+        break
+check("锁存后 x 持续偏离且 y 不升 → 解锁重新对齐（不干等到 STUCK）",
+      _unlatched and "unlatch" in (pul.note or ""),
+      (_unlatched, pul.note))
+
 # 够不到绳（按住上却没净上升）-> 运行时补跳，不依赖规划器 need_jump
 rec_j = Rec()
 pj = Pilot(rec_j)
