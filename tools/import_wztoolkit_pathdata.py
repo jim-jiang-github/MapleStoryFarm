@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
-"""把 wztoolkit-pathdata v1 导出目录转换成 nav/data/<map_id> 运行时数据。
+"""把 wztoolkit-pathdata v1 导出目录转换成 nav/data_wzt/<map_id> 试验数据。
 
 用法：
     python tools/import_wztoolkit_pathdata.py C:\\path\\to\\export [map_id]
 
 生成：map.json / minimap.json / minimap_canvas.png / panorama.jpg / valid_mask.png
-不会覆盖已有目录（先删除或移走旧数据）。
+不改运行时 nav/data/<map_id>；已有目录不会被覆盖。
 """
 import json
 import shutil
@@ -25,7 +25,7 @@ def main():
     src = Path(sys.argv[1]).resolve()
     ann = json.loads((src / "annotations.json").read_text(encoding="utf-8"))
     map_id = sys.argv[2] if len(sys.argv) > 2 else ann["map_id"]
-    dst = Path(__file__).resolve().parents[1] / "nav" / "data" / map_id
+    dst = Path(__file__).resolve().parents[1] / "nav" / "data_wzt" / map_id
     if dst.exists():
         raise SystemExit(f"{dst} 已存在，先手动备份/删除")
 

@@ -145,6 +145,8 @@ class Locator:
         if M is None or inl is None or int(inl.sum()) < 6:
             return False
         scale = float(np.hypot(M[0, 0], M[1, 0]))
+        if not np.isfinite(scale) or not 0.5 <= scale <= 2.0:
+            return False
         self._scale_frame = scale
         if abs(scale - 1.0) > 0.02:
             # 画面被缩放过：把帧重采样成 1:1，之后跟踪逻辑统一
