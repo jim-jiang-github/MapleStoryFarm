@@ -1063,9 +1063,9 @@ pb._apply(want_b)
 check("离绳 10px 不判对齐：朝远离绳方向后退（right）",
       "right" in want_b and "right" in pb._held and pb.note.startswith("backoff"),
       (want_b, pb.note))
-# ② 退过 26px（人物 2222，delta=-37）→ 落入斜跳窗口，先停稳再跳：
+# ② 退过 20px（人物 2216，delta=-31）→ 落入斜跳窗口，先停稳再跳：
 rec_b.ev.clear()
-done_b, want_b = pb._control(climb_step, "climb", 2222.0, 1900.0, DT)
+done_b, want_b = pb._control(climb_step, "climb", 2216.0, 1900.0, DT)
 pb._apply(want_b)
 check("退过 16px 后先停稳（松键等惯性归零，不立刻跳）",
       want_b == set() and "settle" in pb.note
@@ -1074,7 +1074,7 @@ check("退过 16px 后先停稳（松键等惯性归零，不立刻跳）",
 _settle_k = 0
 while _settle_k < 12 and not any(n == "jump" and d for n, d in rec_b.ev):
     _settle_k += 1
-    done_b, want_b = pb._control(climb_step, "climb", 2222.0, 1900.0, DT)
+    done_b, want_b = pb._control(climb_step, "climb", 2216.0, 1900.0, DT)
     pb._apply(want_b)
 check("停稳后进入斜跳抓绳（朝绳方向 + 上 + 跳）",
       want_b == {"up", "left"}

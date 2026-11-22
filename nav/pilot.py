@@ -71,8 +71,8 @@ ROPE_STALL_SEC = 0.7     # 按住上却这么久没净上升 -> 判定够不到�
 #   必须 < 卡住检测的 0.9s 窗口（STUCK_WINDOW*0.75），否则「干按上不动」的
 #   停顿会被 stuck 先判死，补跳永远等不到（真机绳底悬空 23px 实测死锁）。
 ROPE_JUMP_GAP = 6.0      # 绳底比脚底高出这个数 → 站着肯定够不到，立刻起跳抓
-ROPE_BACKOFF_X = 26.0    # 后退对齐的目标距离：退到离绳这么远就停稳起跳
-                         # （真机 2026-11-22 反馈退太多、起跳弧线向后掉）。
+ROPE_BACKOFF_X = 20.0    # 后退对齐的目标距离：退到离绳这么远就停稳起跳。
+                         # 26 太远（起跳点离绳更远了），20 = 退一点点刚好。
 ROPE_RISE_MIN = 20.0     # 视为"真的在往上爬"的最小净上升像素
 # 真机试跑暴露：角色爬到绳顶会站上旁边平台，脚底 y 往往比 rope 端点低 40~50px，
 # 硬等 y<=端点 永远不成立 -> 顶着 up 到 stuck -> 跳回底层 -> 死循环。
@@ -253,6 +253,8 @@ class Pilot:
         self._rope_xerr_y0 = None       # 偏离窗口起点的 y（判断有没有净上升）
         self._rope_settle_x = None      # 后退停稳检测的基准 x
         self._rope_settle_n = 0         # 连续静止帧数
+        self._climb_lastx = None        # 上一帧 x（判断爬绳时还在滑行）
+        self._climb_moving = False      # 本帧是否仍在明显移动（>2px/帧）
         self._grab_n = 0                # 本步跳抓绳的次数（诊断用）
         if player_world:
             self.hist.append((self.total_t, player_world[0], player_world[1]))
@@ -569,6 +571,12 @@ class Pilot:
             rx = st["rope_x"]
             ya, yb = st["rope"]
             up = st["climb_dir"] == "up"
+            # 滑行检测：快续/巡航冲进爬绳步时人还带着水平惯性，
+            # 此时锁存对齐或起跳 = 朝着惯性方向飞出去（真机 2026-11-22
+            # 「在绳子下面往外跳」）。位移 >2px/帧 视为仍在滑行。
+            self._climb_moving = (self._climb_lastx is not None
+                                  and abs(x - self._climb_lastx) > 2.0)
+            self._climb_lastx = x
             # 阶段 1：对齐绳梯 x —— **带锁存**。真机小地图黄点定位有 ±16~32px
             # 噪声，x 会反复穿越 ROPE_ALIGN_X；若每次都退回按左右，就会松开 up
             # 让角色脱绳下滑，实测 8 秒里 step 卡在 10/55、y 上下震荡。
@@ -602,6 +610,10 @@ class Pilot:
                     return False, {_dir_key(-delta)}
                 if abs(delta) > ROPE_ALIGN_X:
                     return False, {RIGHT if delta > 0 else LEFT}
+                if self._climb_moving:
+                    # 还在滑行：先不锁存不按上，松键等惯性归零再对齐
+                    self.note = f"slide d={delta:.0f}"
+                    return False, set()
                 self._rope_aligned = True
                 self._rope_y0 = y
                 self._rope_best_y = y
@@ -647,8 +659,8 @@ class Pilot:
                                 and y > yb + ROPE_JUMP_GAP)
                 stalled = (self.t > ROPE_STALL_SEC
                            and rised < ROPE_RISE_MIN)
-                if stalled or (st.get("need_jump") and not on_rope) \
-                        or out_of_reach:
+                if (stalled or (st.get("need_jump") and not on_rope)
+                        or out_of_reach) and not self._climb_moving:
                     if not self.jumped:
                         self._pulse(JUMP)
                         self.jumped = True
