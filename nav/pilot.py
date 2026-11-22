@@ -185,15 +185,16 @@ class Pilot:
                 target.add(name)
         for name in sorted(self._held - target):
             self.sender(name, False)
-        for name in sorted(target - self._held):
+        # 按键顺序硬约束：斜跳必须「先按住方向键，再按跳」——按下顺序
+        # 里 jump 永远排最后（_pulse 曾在这里抢先发跳，导致先跳后按方向，
+        # 人物朝反方向飞出平台；真机 2026-11-22）。
+        for name in sorted(target - self._held, key=lambda k: (k == "jump", k)):
             self.sender(name, True)
         self._held = target
 
     def _pulse(self, name, sec=JUMP_TAP_SEC):
-        """点一下键：立即按下，sec 秒后随 _apply 自动抬起。"""
+        """预约一次点按：本帧由 _apply 按正确顺序按下，sec 秒后自动抬起。"""
         self._pulses[name] = sec
-        self.sender(name, True)
-        self._held.add(name)
 
     def _tick_pulses(self, dt):
         for name in list(self._pulses):
