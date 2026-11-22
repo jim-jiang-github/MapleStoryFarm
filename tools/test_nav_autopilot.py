@@ -1019,20 +1019,23 @@ from nav.navgraph import (jump_shape, jump_shape_strict,                # noqa: 
 check("jump_shape 分类：vert/diag/hop/flat/陡斜跳 None",
       jump_shape(0, -50) == "vert" and jump_shape(45, -45) == "diag"
       and jump_shape(13, -35) == "hop" and jump_shape(0, 10) == "flat"
-      and jump_shape(-24, -99) is None and jump_shape(24, -60) is None)
+      and jump_shape(-24, -99) == "drift" and jump_shape(24, -60) == "drift"
+      and jump_shape(130, -60) is None)
 check("jump_shape_strict 严格两档：正垂直/正45° 合法，"
       "30°斜跳与歪12px伪垂直都不合法",
       jump_shape_strict(0, -50) == "vert"
       and jump_shape_strict(3, -76) == "vert"
       and jump_shape_strict(43, -43) == "diag"
       and jump_shape_strict(40, -42.6) == "diag"
+      and jump_shape_strict(24, -60) == "drift"
+      and jump_shape_strict(34, -73) == "drift"
       and jump_shape_strict(74.5, -43) is None
-      and jump_shape_strict(-12, -76) is None
+      and jump_shape_strict(-12, -76) == "drift"
       and jump_shape_strict(100, 0) == "flat")
 check("shape=True：包络内的陡斜跳被拒、45°/hop 放行、默认旧行为",
       jump_feasible(24, -50, up=76, dxmax=105, min_up=0)
-      and not jump_feasible(24, -50, up=76, dxmax=105, min_up=0, shape=True)
       and jump_feasible(45, -45, up=76, dxmax=105, min_up=0, shape=True)
+      and jump_feasible(24, -50, up=76, dxmax=105, min_up=0, shape=True)
       and jump_feasible(24, -35, up=76, dxmax=105, min_up=0, shape=True))
 _gshp = NavGraph(md, jump_up=76, jump_up_dx=50, jump_shape=True)
 def _count_bad_shape(g):
@@ -1045,7 +1048,8 @@ def _count_bad_shape(g):
             x2, y2, _ = g.nodes[j]
             dx, dy = g.nodes[j][0] - x1, g.nodes[j][1] - y1
             if dy < 0 and abs(dx) > 12 and -dy > 40 \
-                    and not (JUMP_DIAG_LO <= -dy / abs(dx) <= JUMP_DIAG_HI):
+                    and not (JUMP_DIAG_LO <= -dy / abs(dx) <= JUMP_DIAG_HI) \
+                    and not (-dy >= 40 and abs(dx) <= 40):
                 bad += 1
             if jump_shape_strict(dx, dy) is None:
                 bad += 1

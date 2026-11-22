@@ -88,13 +88,18 @@ SHAPE_LAND_INSET = 0.8    # 姿态跳落点内缩系数：窄平台差 1~2px 会
 # 优先避开（实测 159→154 步），选不到仍保留这条边。
 TAKEOFF_EDGE_COST = 45.0  # 端点起跳满额惩罚（≈多走 45px），越靠内惩罚越小
 JUMP_DOWN_SLOPE_MAX_DEG = 20.0  # 向下坡起跳上限（°）：真机 >20° 下坡起跳必滑出
+SHAPE_DRIFT_MIN_RISE = 40.0  # 高抬升小漂移档的最低抬升：再低就是平跳/小跳
+SHAPE_DRIFT_MAX_DX = 40.0    # 高抬升小漂移档的最大横漂：再大就是 45° 斜跳了
 
 
 def jump_shape_strict(dx, dy):
-    """规划连边专用：只允许「正垂直」或「正 45°」两种跳。
+    """规划连边专用：只允许「正垂直」「正 45°」或「高抬升小漂移」。
 
-    'vert' |dx|≤VERTICAL_STRICT_DX / 'diag' |dx|≈rise / 'flat' 平跳下跳 /
-    None 不合法。与 jump_shape() 的区别：后者是执行闸门的宽容差判据。
+    'vert' |dx|≤VERTICAL_STRICT_DX / 'diag' |dx|≈rise /
+    'drift' 高抬升小横漂（真机 2026-11-22：上台阶这类跳游戏里能跳过去，
+    但既不是正垂直也不是 45°，硬拦会把左台→右台整段路线切断）/
+    'flat' 平跳下跳 / None 不合法。与 jump_shape() 的区别：后者是执行
+    闸门的宽容差判据。
     """
     if dy >= 0:
         return "flat"
@@ -102,6 +107,8 @@ def jump_shape_strict(dx, dy):
         return "vert"
     if abs(abs(dx) - (-dy)) <= JUMP_45_TOL:
         return "diag"
+    if -dy >= SHAPE_DRIFT_MIN_RISE and abs(dx) <= SHAPE_DRIFT_MAX_DX:
+        return "drift"
     return None
 
 
@@ -109,7 +116,8 @@ def jump_shape(dx, dy):
     """向上跳（dy<0）的合法姿态分类；None = 不合法（开启约束时不许连）。
 
     'vert' 垂直跳（|dx|≤12）/ 'diag' ≈45° 斜跳（rise>40 且斜率带内）/
-    'hop' 矮台阶小跳（rise≤40，仍受椭圆与 min_up 管辖）/ 'flat' 平跳下跳。
+    'drift' 高抬升小横漂（rise>40 且 |dx|≤40）/ 'hop' 矮台阶小跳
+    （rise≤40，仍受椭圆与 min_up 管辖）/ 'flat' 平跳下跳。
     """
     if dy >= 0:
         return "flat"
@@ -118,6 +126,8 @@ def jump_shape(dx, dy):
     rise = -dy
     if rise <= JUMP_FLAT_RISE:
         return "hop"
+    if rise >= SHAPE_DRIFT_MIN_RISE and abs(dx) <= SHAPE_DRIFT_MAX_DX:
+        return "drift"
     s = rise / abs(dx)
     return "diag" if JUMP_DIAG_LO <= s <= JUMP_DIAG_HI else None
 
