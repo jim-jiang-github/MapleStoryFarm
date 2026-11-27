@@ -869,12 +869,12 @@
     <label class="dbgrow" title="开着 = 用人物名牌做精定位；关掉 = 只用小地图黄点定位">
       <input type="checkbox" id="dbgName"> 名牌精定位
     </label>
-    <label class="dbgrow" title="剔除单帧识别跳变 + 帧间平滑。关掉可看原始定位效果">
+    <label class="dbgrow" title="死区 + 自适应 EMA。关掉可看原始定位效果">
       <input type="checkbox" id="dbgStab"> 画面防抖
     </label>
     <div style="margin-top:6px; font-size:11px; color:var(--muted);">防跳变 / 平滑</div>
-    <label class="dbgrow" title="取消勾选后，下面这些阈值都不参与判定，回到内置默认逻辑">
-      <input type="checkbox" id="dbgLimits"> 参数生效
+    <label class="dbgrow" title="只控制下面四项跳变上限；EMA / 死区由画面防抖单独控制">
+      <input type="checkbox" id="dbgLimits"> 跳变上限生效
     </label>
     <label class="dbgnum">小黄点单帧跳变上限
       <input type="number" id="dbgMiniJump" min="10" max="800" step="5">
@@ -893,6 +893,9 @@
     </label>
     <label class="dbgnum">EMA 平滑系数
       <input type="number" id="dbgEma" min="0" max="1" step="0.05">
+    </label>
+    <label class="dbgnum">相机死区（px）
+      <input type="number" id="dbgCamDeadZone" min="0" max="20" step="0.5">
     </label>
     <div style="margin-top:6px; font-size:11px; color:var(--muted);">小地图边界约束</div>
     <label class="dbgrow" title="勾选后，相机贴到地图边界时强制对齐。数值=四边边界向内收缩的世界像素">
@@ -4076,14 +4079,18 @@
     const miniCamera = $("dbgMiniCamera");
     const modelCam = $("dbgModelCam");
     const terrainLogOn = $("dbgTerrainLog");
-    const nums = {
+    const limitNums = {
       mini_jump: $("dbgMiniJump"),
       stab_player_jump: $("dbgPlayerJump"),
       stab_cam_jump: $("dbgCamJump"),
       stab_switch_frames: $("dbgSwitchFrames"),
-      stab_cand_tol: $("dbgCandTol"),
-      stab_ema: $("dbgEma")
+      stab_cand_tol: $("dbgCandTol")
     };
+    const smoothNums = {
+      stab_ema: $("dbgEma"),
+      cam_dead_zone: $("dbgCamDeadZone")
+    };
+    const nums = { ...limitNums, ...smoothNums };
     const edgeNums = { mini_edge: $("dbgMiniEdge") };
     let saving = false;
     async function load() {
@@ -4107,6 +4114,7 @@
         const pos = Array.isArray(pw) ? `${Math.round(pw[0])}, ${Math.round(pw[1])}` : "—";
         stat.textContent = `来源 ${info.source || "—"} · 位置 ${pos}`
           + ` · 黄点置信 ${info.mini_conf ?? "—"}`;
+        syncLimitsUi();
       } catch (e) { stat.textContent = "读取状态失败"; }
     }
     async function save() {
@@ -4140,15 +4148,16 @@
       finally { saving = false; }
     }
     function syncLimitsUi() {
-      for (const el of Object.values(nums)) el.disabled = !limits.checked;
+      for (const el of Object.values(limitNums)) el.disabled = !limits.checked;
+      for (const el of Object.values(smoothNums)) el.disabled = !stab.checked;
     }
     btn.addEventListener("click", async () => {
       dock.classList.toggle("open");
       if (dock.classList.contains("open")) await load();
     });
     name.addEventListener("change", save);
-    stab.addEventListener("change", save);
-    limits.addEventListener("change", saveNums);
+    stab.addEventListener("change", async () => { syncLimitsUi(); await save(); });
+    limits.addEventListener("change", () => { syncLimitsUi(); saveNums(); });
     miniEdgeOn.addEventListener("change", saveNums);
     terrainLogOn.addEventListener("change", saveNums);
     syncLimitsUi();

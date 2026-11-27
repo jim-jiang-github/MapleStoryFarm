@@ -12,7 +12,8 @@
 策略（两级，只对「异常跳变」动手，不糊正常移动）：
     1. 门控：与本帧稳定值差距超过 MAX_*_JUMP，或名牌/小地图一致性不合格，
        判为坏帧 -> 保持上一帧的稳定值，不追加轨迹，不刷新相机。
-    2. 平滑：通过门控的帧做 EMA（alpha=0.35），滤掉 ±1~3px 的高频抖动。
+    2. 平滑：通过门控的帧做速度自适应 EMA；微小变化落进死区保持不动，
+       连续行走时自动提高跟随系数，滤抖但不拖慢正常移动。
     3. 传送判定：坏帧若连续多帧都指向同一个「新位置」，说明不是噪声而是
        真的瞬移/相机切换/重定位，此时才切换基准并通知调用方清空轨迹。
        单帧尖峰永远不会被接受 —— 这正是「一帧识别不准不应该抖动画面」。
@@ -30,18 +31,22 @@ MIN_MINI_CONF = 0.55        # 小地图置信度低于此判坏帧
 SWITCH_FRAMES = 6           # 连续几帧指向同一新位置才判定为传送
 CAND_TOL = 30.0             # 候选新位置之间的容许偏差
 EMA = 0.35                  # 好帧的平滑系数（0=完全不动，1=完全跟随原始值）
+CAM_DEAD_ZONE = 2.0         # 相机平移小于此值视为模板匹配噪声，保持上一帧
+CAM_FOLLOW_SPEED = 6.0      # 相机位移达到此值时完全跟随，避免走路拖影
 
 
 class ViewStabilizer:
     def __init__(self, enabled=True, player_jump=MAX_PLAYER_JUMP,
                  cam_jump=MAX_CAM_JUMP, switch_frames=SWITCH_FRAMES,
-                 cand_tol=CAND_TOL, ema=EMA):
+                 cand_tol=CAND_TOL, ema=EMA,
+                 cam_dead_zone=CAM_DEAD_ZONE):
         self.enabled = bool(enabled)
         self.player_jump = float(player_jump)
         self.cam_jump = float(cam_jump)
         self.switch_frames = int(switch_frames)
         self.cand_tol = float(cand_tol)
         self.ema = float(ema)
+        self.cam_dead_zone = float(cam_dead_zone)
         self.limits_on = True
         self.pw = None          # 平滑后的人物世界坐标 np(2,)
         self.M = None           # 平滑后的 screen->world 2x3
@@ -151,11 +156,17 @@ class ViewStabilizer:
         self.cand, self.cand_n = None, 0
         if self.pw is None:
             self.pw, self.M = rp.copy(), rm.copy()
-        elif not self.limits_on:
-            self.pw, self.M = rp.copy(), rm.copy()
         else:
-            self.pw = (1 - self.ema) * self.pw + self.ema * rp
-            self.M = (1 - self.ema) * self.M + self.ema * rm
+            cam_step = float(np.hypot(rm[0, 2] - self.M[0, 2],
+                                      rm[1, 2] - self.M[1, 2]))
+            player_step = float(np.hypot(rp[0] - self.pw[0],
+                                         rp[1] - self.pw[1]))
+            if cam_step < self.cam_dead_zone:
+                rm = self.M.copy()
+            motion = max(cam_step, player_step)
+            alpha = max(self.ema, min(1.0, motion / CAM_FOLLOW_SPEED))
+            self.pw = (1 - alpha) * self.pw + alpha * rp
+            self.M = (1 - alpha) * self.M + alpha * rm
         return self._out()
 
 

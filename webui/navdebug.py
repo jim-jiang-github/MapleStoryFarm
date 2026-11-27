@@ -52,7 +52,8 @@ from nav.pipeline import MINI_JUMP_MAX                               # noqa: E40
 from nav.pilot import VERTICAL_JUMP_DX, JUMP_ARRIVE_X               # noqa: E402
 from nav.stabilizer import (ViewStabilizer, StableLocator,          # noqa: E402
                             MAX_PLAYER_JUMP, MAX_CAM_JUMP,
-                            SWITCH_FRAMES, CAND_TOL, EMA)
+                            SWITCH_FRAMES, CAND_TOL, EMA,
+                            CAM_DEAD_ZONE)
 from nav.hud import is_dark_transition                             # noqa: E402
 
 MAP_ID = 102000000
@@ -124,7 +125,8 @@ CFG_FLOATS = ("anchor_dy", "jump_up", "jump_up_dx", "jump_dx", "jump_min_up",
               "rope_jump_dx", "speed_brake", "drop_dx", "jump_safety",
               "jump_align", "edge_slow", "takeoff_inset",
               "mini_jump", "mini_edge", "stab_player_jump", "stab_cam_jump",
-              "stab_switch_frames", "stab_cand_tol", "stab_ema")
+              "stab_switch_frames", "stab_cand_tol", "stab_ema",
+              "cam_dead_zone")
 CFG_BOOLS = ("stab_on", "name_on", "show_frame", "show_annot",
              "rope_anchor", "cruise", "drop_through", "jump_shape",
              "mini_edge_on",
@@ -192,6 +194,8 @@ def _clamp_cfg(cfg):
     cfg["stab_cand_tol"] = min(200.0, max(0.0,
                                 float(cfg.get("stab_cand_tol", CAND_TOL))))
     cfg["stab_ema"] = min(1.0, max(0.0, float(cfg.get("stab_ema", EMA))))
+    cfg["cam_dead_zone"] = min(20.0, max(0.0,
+                              float(cfg.get("cam_dead_zone", CAM_DEAD_ZONE))))
     # 起跳安全余量：起跳点离所在平台端点 < 该值 = 「危险贴边跳」。规划层给它
     # 加软代价（A* 能避就避）、执行层禁止快续强制松键站稳再跳。**只加代价，
     # 不硬禁**：离线实测硬禁「离端点 ≥8px」会把 13~23px 窄台的爬升链整条
@@ -209,6 +213,24 @@ def _clamp_cfg(cfg):
     # 步间校对：每步完成后松键、等坐标站稳这么久再重规划下一步（0 = 立即续跑）
     cfg["step_gap"] = min(3.0, max(0.0, float(cfg.get("step_gap", 0.45))))
     return cfg
+
+
+def _sync_stab(stab, cfg):
+    """跳变阈值可整体关掉，但 EMA / 死区始终跟随画面防抖开关。"""
+    if stab is None:
+        return
+    limits_on = bool(cfg["stab_limits_on"])
+    stab.limits_on = limits_on
+    stab.player_jump = float(cfg["stab_player_jump"]
+                             if limits_on else MAX_PLAYER_JUMP)
+    stab.cam_jump = float(cfg["stab_cam_jump"]
+                          if limits_on else MAX_CAM_JUMP)
+    stab.switch_frames = int(cfg["stab_switch_frames"]
+                             if limits_on else SWITCH_FRAMES)
+    stab.cand_tol = float(cfg["stab_cand_tol"]
+                          if limits_on else CAND_TOL)
+    stab.ema = float(cfg["stab_ema"])
+    stab.cam_dead_zone = float(cfg["cam_dead_zone"])
 
 
 def _merge_saved(cfg, raw):
@@ -334,6 +356,7 @@ class NavDebugger:
                     "stab_switch_frames": SWITCH_FRAMES,
                     "stab_cand_tol": CAND_TOL,
                     "stab_ema": EMA,
+                    "cam_dead_zone": CAM_DEAD_ZONE,
                     "show_frame": True, "show_annot": True,
                     "rope_anchor": True,
                     "hud_box_manual": None,  # manual minimap region [x0,y0,x1,y1]
@@ -448,18 +471,8 @@ class NavDebugger:
                               jump_safety=self.cfg["jump_safety"],
                               takeoff_inset=self.cfg["takeoff_inset"],
                               jump_shape=self.cfg["jump_shape"])
-        self.stab = ViewStabilizer(
-            player_jump=(self.cfg["stab_player_jump"]
-                         if self.cfg["stab_limits_on"] else MAX_PLAYER_JUMP),
-            cam_jump=(self.cfg["stab_cam_jump"]
-                      if self.cfg["stab_limits_on"] else MAX_CAM_JUMP),
-            switch_frames=(self.cfg["stab_switch_frames"]
-                           if self.cfg["stab_limits_on"] else SWITCH_FRAMES),
-            cand_tol=(self.cfg["stab_cand_tol"]
-                      if self.cfg["stab_limits_on"] else CAND_TOL),
-            ema=(self.cfg["stab_ema"]
-                 if self.cfg["stab_limits_on"] else EMA))
-        self.stab.limits_on = bool(self.cfg["stab_limits_on"])
+        self.stab = ViewStabilizer()
+        _sync_stab(self.stab, self.cfg)
         self.ov = Overlay(StableLocator(self.nav.loc))
         self.goal = self.graph.top_goal()
 
@@ -2479,7 +2492,8 @@ async def config(request: Request):
                   "rope_jump_dx", "speed_brake", "drop_dx", "jump_safety",
                   "jump_align", "edge_slow", "takeoff_inset",
                   "mini_jump", "mini_edge", "stab_player_jump", "stab_cam_jump",
-                  "stab_switch_frames", "stab_cand_tol", "stab_ema")
+                  "stab_switch_frames", "stab_cand_tol", "stab_ema",
+                  "cam_dead_zone")
         for k in floats + CFG_STRS + CFG_BOOLS:
             if k in d:
                 if k in floats:
@@ -2508,7 +2522,7 @@ async def config(request: Request):
             dbg.nav.use_mini_camera = bool(dbg.cfg["use_mini_camera"])
             dbg.nav.model_cam = bool(dbg.cfg["model_cam"])
         if dbg.stab is not None:
-            dbg.stab.limits_on = bool(dbg.cfg["stab_limits_on"])
+            _sync_stab(dbg.stab, dbg.cfg)
         rebuild = any(abs(dbg.cfg[k] - old[k]) > 1e-6 for k in keys)
         if rebuild and dbg.nav is not None:
             dbg.graph = NavGraph(dbg.nav.md,

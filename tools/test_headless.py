@@ -382,6 +382,15 @@ _vs2 = ViewStabilizer()
 _po, _ = _vs2.update(_st_frame((100.0, 200.0)), enabled=False)
 check("防抖关闭时直接透传原始帧（可 A/B 对比）",
       abs(_po[0] - 100) < 1, _po)
+_vs3 = ViewStabilizer(ema=0.25, cam_dead_zone=2.0)
+_vs3.limits_on = False
+_vs3.update(_st_frame((100.0, 200.0)))
+_, _mj = _vs3.update(_st_frame((101.0, 200.0)))
+check("关掉跳变上限仍保留小位移死区",
+      abs(_mj[0, 2] + 400.0) < 0.01, _mj)
+_, _mm = _vs3.update(_st_frame((108.0, 200.0)))
+check("行走大位移快速跟随，不因平滑拖慢",
+      abs(_mm[0, 2] + 392.0) < 0.01, _mm)
 _ndsrc2 = (ROOT / "webui" / "navdebug.py").read_bytes()
 check("地形/路径改走平滑相机投影（StableLocator 代理）",
       b"StableLocator" in _ndsrc2 and b"set_M(M)" in _ndsrc2)

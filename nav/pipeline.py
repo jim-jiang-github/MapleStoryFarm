@@ -33,7 +33,7 @@ from .minilocator import MinimapLocator
 from .nameplate import NamePlate, NAME_DX, NAME_DY
 
 # 名牌世界坐标与小地图粗坐标的容许偏差（超过则判定某一级跟丢）
-CONSISTENCY_TOL = 90.0
+CONSISTENCY_TOL = 48.0
 # 外部人物锚点（provider）的连续性闸门：人物/相机正常跟随都是平滑移动，
 # 锚点屏幕位置单帧瞬移超过此值 = 全画面模板把别的相似名牌认成人物了，
 # 本帧不采信。不能用小地图粗 M 反投影来筛 —— 那个 M 带「人物在画面
@@ -208,25 +208,20 @@ class NavPipeline:
         #    人物居中假设。
         hint = None
         if mini["ok"]:
-            anchor0 = (name["screen"] if name["ok"] else
-                       plate["screen"] if plate["ok"] else None)
-            if anchor0 is not None:
-                hint = dict(mini)
-                wx, wy = mini["world"]
-                ax, ay = anchor0
-                hint["camera_M"] = [[1.0, 0.0, wx - ax],
-                                    [0.0, 1.0, wy - ay]]
+            hint = mini
+            wx, wy = mini["world"]
+            if name["ok"] and name.get("screen") is not None:
+                ax, ay = name["screen"]
+                hint["camera_M"] = [[1.0, 0.0, round(wx - float(ax), 2)],
+                                    [0.0, 1.0, round(wy - float(ay), 2)]]
             else:
-                hint = mini
-                wx, wy = mini["world"]
                 gy = (self._ground_world[1] if self._ground_world is not None
                       else wy)
-                (left, top), (cx, cy) = self._clamped_camera(wx, gy, frame.shape)
+                (left, top), (cx, cy) = self._clamped_camera(wx, gy,
+                                                             frame.shape)
                 if cx or cy:
                     hint["camera_M"] = [[1.0, 0.0, left],
                                         [0.0, 1.0, top]]
-                if teleport:
-                    hint["force_reseed"] = True
             if teleport:
                 hint = dict(hint)
                 hint["force_reseed"] = True
@@ -297,21 +292,6 @@ class NavPipeline:
                 cam["M"] = np.round(M, 3).tolist()
                 h, w = frame.shape[:2]
                 cam["view"] = self.loc.view_rect(w, h)
-
-        # 名牌精定位：名牌屏幕坐标已经校准到人物脚底/黄点位置。只要它识别
-        # 成功，就直接用「黄点世界坐标 - 名牌屏幕坐标」反推相机平移，让
-        # 标注和十字都压在名牌上。这比按屏幕中心假设更稳，尤其人物不在
-        # 画面正中时也能保持对齐。
-        if name.get("ok") and mini.get("ok") and cam.get("M") is not None:
-            wx, wy = mini["world"]
-            sx, sy = name["screen"]
-            M = np.array(cam["M"], float)
-            M[0, 2] = wx - sx
-            M[1, 2] = wy - sy
-            self.loc.M = M
-            cam["M"] = np.round(M, 3).tolist()
-            h, w = frame.shape[:2]
-            cam["view"] = self.loc.view_rect(w, h)
 
         # 人物世界坐标：名牌屏幕坐标 + 精确 M（优先），否则退回小地图粗坐标
         player_world = None
