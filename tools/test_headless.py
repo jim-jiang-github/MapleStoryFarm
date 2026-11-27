@@ -388,8 +388,9 @@ check("地形/路径改走平滑相机投影（StableLocator 代理）",
 check("轨迹异常点断开，不再画放射状长线",
       b"TRAIL_BREAK" in _ndsrc2 and "跨度过大就断开".encode("utf-8") in _ndsrc2)
 check("页面提供画面防抖开关与状态显示",
-      b'id="stabon"' in dh and b'id="stab"' in dh
-      and "STAB:OK".encode("utf-8") in dh)
+      b'id="stabon"' in dh and b'id="stab"' in dh)
+check("画面不再叠黑色调试状态条",
+      b"cv2.rectangle(out, (0, 0), (w, 26)" not in _ndsrc2)
 check("state 暴露防抖状态（默认开）",
       isinstance(ds, dict) and isinstance(ds.get("stab"), dict)
       and ds["stab"].get("on") is True,

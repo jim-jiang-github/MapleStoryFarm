@@ -12,8 +12,8 @@
   1. MinimapLocator 读 HUD 小地图，0.3ms 得到玩家世界坐标（粗，±16px 量化）。
   2. 用粗 M 作为 Locator 的 seed：冷启动跳过 ORB 全局搜索，一次局部模板匹配
      （~3ms）就收敛到 0 误差；稳态每帧只做多模板投票（2~4ms）。
-  3. CharPlate 找蓝色称号牌，给出人物屏幕坐标；配合精确定位后的 M 换算成
-     精确世界坐标（小地图黄点的 1/16 量化误差被消掉）。
+  3. 人物锚点给出屏幕坐标；配合精确定位后的 M 换算成精确世界坐标
+     （小地图黄点的 1/16 量化误差被消掉）。
   4. 每帧用小地图世界坐标与名牌换算的世界坐标做一致性检查，偏差过大说明
      某一级跟丢了，下一帧自动重新 seed。
 
@@ -24,62 +24,294 @@ from __future__ import annotations
 import math
 import time
 
+import cv2
+
 import numpy as np
 
-from .charplate import CharPlate
 from .locator import Locator
 from .minilocator import MinimapLocator
 from .nameplate import NamePlate, NAME_DX, NAME_DY
 
 # 名牌世界坐标与小地图粗坐标的容许偏差（超过则判定某一级跟丢）
 CONSISTENCY_TOL = 90.0
+# 外部人物锚点（provider）的连续性闸门：人物/相机正常跟随都是平滑移动，
+# 锚点屏幕位置单帧瞬移超过此值 = 全画面模板把别的相似名牌认成人物了，
+# 本帧不采信。不能用小地图粗 M 反投影来筛 —— 那个 M 带「人物在画面
+# 48.5%」的粗假设（本图实测偏 ~177px），会把站在屏幕边缘的正确锚点误杀。
+ANCHOR_JUMP_MAX = 240.0
+# 黄点世界坐标单帧最大合理位移：人物移动/相机平移都远小于此值。黄点偶尔
+# 会锁到画面里别的黄色物体（掉落物/特效），世界坐标瞬间跳一大截 —— 超限
+# 直接判这帧黄点误识别，不采信、不喂给 hint，也不作为回退坐标。
+MINI_JUMP_MAX = 120.0
+# 黄点单帧位移超过这个值视为传送：强制用黄点坐标重置全景相机。正常移动/
+# 大幅掉落都到不了这个量级，误识别黄点的乱跳多数被 MINI_JUMP_MAX 拦住。
+TELEPORT_JUMP_MIN = 400.0
+# 边界钳制修正的容差：只有当相机已经贴近真实钳制位置时才允许强制改写。
+# 人物刚跨过居中区边界的一瞬间，全景跟踪给出的相机仍应是连续的；若钳制值
+# 和当前相机相差过大，说明这帧黄点/钳制假设有误，硬改写反而会造成标注瞬
+# 间大幅错位。小幅误差才做最终校正。
+CLAMP_APPLY_MAX = 48.0
+# 相机竖直方向的离地闸门：冒险岛相机不跟跳跃/下落的瞬时 y，只跟落脚的
+# 地面高度。黄点 y 偏离最近落地面超过该值视为在空中，期间相机竖直分量
+# 不更新；回到地面附近才恢复跟随。
+MINI_Y_AIR = 10.0
 # 连续多少帧不一致才重新 seed（避免抖动）
 RESEED_AFTER = 3
 
-
 class NavPipeline:
     def __init__(self, map_id=102000000, quiet=False,
-                 name_dx=NAME_DX, name_dy=NAME_DY, use_nameplate=True):
+                 name_dx=NAME_DX, name_dy=NAME_DY, use_nameplate=True,
+                 char_provider=None, teleport_callback=None):
         self.mini = MinimapLocator(map_id, quiet=quiet)
         self.loc = Locator(map_id, quiet=quiet)
-        self.plate = CharPlate()
         # 用户自己的名字牌模板：固定文字、全画面唯一，比蓝色称号牌精准得多。
         # 偏移可校准（set_name_offset），模板文件缺失时自动回退。
         self.nameplate = NamePlate(name_dx=name_dx, name_dy=name_dy)
         self.use_nameplate = bool(use_nameplate)
+        self.mini_jump_max = MINI_JUMP_MAX
+        # 地图边界相机钳制：默认用 WZ 地图边界；mini_edge 可以整体内缩，
+        # 适配真实可行动边界比全图边界更靠内的地图。0 = 原始边界。
+        self.mini_edge_on = True
+        self.mini_edge = 0.0
+        # 纯小地图相机：跳过全景精定位，相机 M 直接用小黄点推出的粗值，
+        # 用于对比「纯小地图」和「全景精定位」的标注效果。
+        self.use_mini_camera = False
+        # 注入外部人物框来源（挂机那套名字牌识别）。给了 provider 就不再
+        # 本地跑 NamePlate，两边共用同一份识别结果，省一份重复计算。
+        self.char_provider = char_provider
+        self.teleport_callback = teleport_callback
         self.md = self.loc.md
         self.frames = 0
         self._bad = 0
+        self._prev_mini_world = None
+        self._prev_anchor = None
+        self._ground_world = None
+        self._air_frames = 0
+        self._bias = None             # 小地图相机 -> 真实相机的固定偏差（在线学习）
+        self._bias_n = 0
+        self._mini_cam0 = None        # 本帧未被钳制改写的小地图相机 M
+        # 相机模型：直接按游戏相机规则由人物位置推相机，不做图像匹配。
+        self.model_cam = False
+        self._mcam = None             # 模型相机当前 (tx, ty)
+        self._model_bias = None       # 模型相机 vs 真实相机的残差（后台自校准）
+        self._model_cal_n = 0
         self.last = {}
 
     def set_name_offset(self, dx=None, dy=None):
         """页面调 name_dx/name_dy 时实时生效。"""
         self.nameplate.set_offset(dx, dy)
 
+    def set_hud_box(self, box):
+        """手动框选的 HUD 内容区（标注工具写入），None = 清除框选。"""
+        if box is None:
+            self.mini.clear_hud_box()
+            return True, ""
+        return self.mini.set_hud_box(box)
+
+    def _clamped_camera(self, wx, wy, shape):
+        """人物贴到地图边界时，相机在该轴上被钳住、位置是确定的。
+
+        返回 ((left, top), (clamp_x, clamp_y))。未被钳住的轴返回 None，
+        不能用中心假设去猜。
+        """
+        if not self.mini_edge_on:
+            return ((0.0, 0.0), (False, False))
+        edge = float(self.mini_edge)
+        h, w = shape[:2]
+        minx, miny = self.md.minx, self.md.miny
+        maxx, maxy = (minx + self.md.size[0] - edge,
+                      miny + self.md.size[1] - edge)
+        minx, miny = minx + edge, miny + edge
+        raw_left, raw_top = wx - w / 2.0, wy - h / 2.0
+        left = min(max(raw_left, minx), maxx - w)
+        top = min(max(raw_top, miny), maxy - h)
+        return ((left, top), (left != raw_left, top != raw_top))
+
+    def _model_camera_target(self, wx, gy, shape):
+        """相机模型目标位置：水平跟人物，竖直跟落地面，边界钳制。"""
+        h, w = shape[:2]
+        fx, fy = self.mini.player_frac
+        edge = float(self.mini_edge) if self.mini_edge_on else 0.0
+        minx, miny = self.md.minx + edge, self.md.miny + edge
+        maxx, maxy = (self.md.minx + self.md.size[0] - edge - w,
+                      self.md.miny + self.md.size[1] - edge - h)
+        tx = min(max(wx - fx * w, minx), maxx)
+        ty = min(max(gy - fy * h, miny), maxy)
+        return tx, ty
+
     def update(self, frame):
         """跑一帧，返回完整状态 dict。"""
         t0 = time.perf_counter()
         # 1) 小地图粗定位
         mini = self.mini.locate(frame)
-        # 2) 全景图精定位（把粗结果当 hint）
-        cam = self.loc.locate(frame, hint=mini if mini["ok"] else None)
-        # 3) 名牌精定位：用小地图粗世界坐标换算出的预期屏幕位置来挑牌子
-        expect = None
-        if mini["ok"] and cam["M"] is not None:
-            M = np.array(cam["M"], float)
-            # 粗世界坐标 -> 屏幕（M 的逆）
-            import cv2
-            Minv = cv2.invertAffineTransform(M)
+        # 黄点连续性闸门：世界坐标瞬移超限 = 这帧黄点认错了，整帧不采信。
+        mini_ok = bool(mini.get("ok"))
+        if mini_ok and mini.get("camera_M"):
+            mm = mini["camera_M"]
+            self._mini_cam0 = (float(mm[0][2]), float(mm[1][2]))
+        teleport = False
+        if mini_ok:
+            w = mini["world"]
+            if self._prev_mini_world is not None:
+                d = math.hypot(w[0] - self._prev_mini_world[0],
+                               w[1] - self._prev_mini_world[1])
+                if d >= TELEPORT_JUMP_MIN:
+                    teleport = True
+                elif d > MINI_JUMP_MAX:
+                    teleport = True
+            if teleport and self.teleport_callback:
+                self.teleport_callback()
+            if mini_ok or teleport:
+                self._prev_mini_world = (float(w[0]), float(w[1]))
+                wx, wy = float(w[0]), float(w[1])
+                if teleport or self._ground_world is None:
+                    self._ground_world = (wx, wy)
+                    self._air_frames = 0
+                elif abs(wy - self._ground_world[1]) > MINI_Y_AIR:
+                    self._air_frames += 1
+                    if self._air_frames >= 12:
+                        # 落到了另一层平台：旧落地点永久追不回来会把竖直
+                        # 相机冻结，这里用当前 y 重新锚定落地面。
+                        self._ground_world = (wx, wy)
+                        self._air_frames = 0
+                else:
+                    self._air_frames = 0
+                    self._ground_world = (wx, wy)
+            if not mini_ok:
+                mini["ok"] = False
+        # 2) 名牌先定位：它给出的人物屏幕坐标，能把小地图粗 M 里「人物固定
+        #    在画面 48.5% 处」的假设修正成真实位置。人物实际不在那个分位时
+        #    （当前地图实测偏 ~177px），不修正会让标注整体横移。
+        _no_name = {"ok": False, "conf": 0.0, "box": None, "screen": None,
+                    "scale": None, "ms": 0.0, "tpl": False}
+        name = _no_name
+        if self.use_nameplate:
+            if self.char_provider is not None:
+                name = self.char_provider() or _no_name
+            else:
+                name = self.nameplate.locate(frame)
+            if name.get("ok"):
+                a = (float(name["screen"][0]), float(name["screen"][1]))
+                if self._prev_anchor is not None and not teleport:
+                    if (math.hypot(a[0] - self._prev_anchor[0],
+                                   a[1] - self._prev_anchor[1])
+                            > ANCHOR_JUMP_MAX):
+                        name = dict(_no_name, ms=name.get("ms", 0.0))
+                        a = None
+                if a is not None:
+                    self._prev_anchor = a
+        plate = {"ok": False, "conf": 0.0, "box": None, "screen": None,
+                 "ms": 0.0}
+
+        # 3) 全景图精定位。有真实人物锚点时，把小地图粗 M 的平移量修成
+        #    「小地图世界坐标 - 人物屏幕坐标」，Locator 的 seed 不再依赖
+        #    人物居中假设。
+        hint = None
+        if mini["ok"]:
+            anchor0 = (name["screen"] if name["ok"] else
+                       plate["screen"] if plate["ok"] else None)
+            if anchor0 is not None:
+                hint = dict(mini)
+                wx, wy = mini["world"]
+                ax, ay = anchor0
+                hint["camera_M"] = [[1.0, 0.0, wx - ax],
+                                    [0.0, 1.0, wy - ay]]
+            else:
+                hint = mini
+                wx, wy = mini["world"]
+                gy = (self._ground_world[1] if self._ground_world is not None
+                      else wy)
+                (left, top), (cx, cy) = self._clamped_camera(wx, gy, frame.shape)
+                if cx or cy:
+                    hint["camera_M"] = [[1.0, 0.0, left],
+                                        [0.0, 1.0, top]]
+                if teleport:
+                    hint["force_reseed"] = True
+            if teleport:
+                hint = dict(hint)
+                hint["force_reseed"] = True
+        if self.use_mini_camera and mini["ok"]:
+            h, w = frame.shape[:2]
+            M = np.array(hint["camera_M"], float).reshape(2, 3)
+            self.loc.M = M
+            cam = {"ok": True, "conf": mini.get("conf", 0.0), "ms": 0.0,
+                   "mode": "mini", "M": np.round(M, 3).tolist(),
+                   "view": self.loc.view_rect(w, h),
+                   "relocations": self.loc.relocations,
+                   "seeds": self.loc.seeds, "lost": 0}
+        elif self.model_cam and mini["ok"]:
+            h, w = frame.shape[:2]
             wx, wy = mini["world"]
-            expect = (Minv[0, 0] * wx + Minv[0, 1] * wy + Minv[0, 2],
-                      Minv[1, 0] * wx + Minv[1, 1] * wy + Minv[1, 2])
-        plate = self.plate.locate(frame, expect_screen=expect)
-        # 名字牌优先级最高：固定文字模板，不会认错别人，也不会被蓝色 UI 干扰。
-        # 失败（被遮挡/换名字/模板缺失）才回退称号牌，再回退小地图粗坐标。
-        name = (self.nameplate.locate(frame, expect_screen=expect)
-                if self.use_nameplate else
-                {"ok": False, "conf": 0.0, "box": None, "screen": None,
-                 "scale": None, "ms": 0.0, "tpl": False})
+            gy = (self._ground_world[1] if self._ground_world is not None
+                  else wy)
+            tx_t, ty_t = self._model_camera_target(wx, gy, frame.shape)
+            if self._mcam is None or teleport:
+                self._mcam = [tx_t, ty_t]
+            else:
+                self._mcam[0] += (tx_t - self._mcam[0]) * 0.35
+                if self._air_frames == 0:
+                    self._mcam[1] += (ty_t - self._mcam[1]) * 0.5
+            M = np.array([[1.0, 0.0, self._mcam[0]],
+                          [0.0, 1.0, self._mcam[1]]], float)
+            self.loc.M = M
+            cam = {"ok": True, "conf": mini.get("conf", 0.0), "ms": 0.0,
+                   "mode": "model", "M": np.round(M, 3).tolist(),
+                   "view": self.loc.view_rect(w, h),
+                   "relocations": self.loc.relocations,
+                   "seeds": self.loc.seeds, "lost": 0}
+        else:
+            cam = self.loc.locate(frame, hint=hint)
+        if cam.get("M") is not None and mini_ok and self._mini_cam0 is not None:
+            M = np.array(cam["M"], float)
+            if cam.get("mode") == "track" and cam.get("locked") \
+                    and self._air_frames == 0:
+                bt = (M[0, 2] - self._mini_cam0[0],
+                      M[1, 2] - self._mini_cam0[1])
+                if abs(bt[0]) < 160 and abs(bt[1]) < 160:
+                    self._bias = (bt if self._bias is None else
+                                  (0.9 * self._bias[0] + 0.1 * bt[0],
+                                   0.9 * self._bias[1] + 0.1 * bt[1]))
+                    self._bias_n += 1
+            elif cam.get("mode") == "seed" and self._bias_n >= 8:
+                M[0, 2] += self._bias[0]
+                M[1, 2] += self._bias[1]
+                self.loc.M = M
+                cam["M"] = np.round(M, 3).tolist()
+                h, w = frame.shape[:2]
+                cam["view"] = self.loc.view_rect(w, h)
+        # 相机被地图边界钳住时，该轴的相机位置是唯一的，不依赖人物屏幕
+        # 分位。即使全景跟踪"成功"（重复地形可能贴着旧相机继续匹配），
+        # 也要把被钳住的轴强制修正回真实边界，否则贴边后标注会持续错位。
+        if mini["ok"] and cam["M"] is not None:
+            wx, wy = mini["world"]
+            gy = (self._ground_world[1] if self._ground_world is not None
+                  else wy)
+            (left, top), (cx, cy) = self._clamped_camera(wx, gy, frame.shape)
+            if cx or cy:
+                M = np.array(cam["M"], float)
+                if cx:
+                    M[0, 2] = left
+                if cy:
+                    M[1, 2] = top
+                self.loc.M = M
+                cam["M"] = np.round(M, 3).tolist()
+                h, w = frame.shape[:2]
+                cam["view"] = self.loc.view_rect(w, h)
+
+        # 名牌精定位：名牌屏幕坐标已经校准到人物脚底/黄点位置。只要它识别
+        # 成功，就直接用「黄点世界坐标 - 名牌屏幕坐标」反推相机平移，让
+        # 标注和十字都压在名牌上。这比按屏幕中心假设更稳，尤其人物不在
+        # 画面正中时也能保持对齐。
+        if name.get("ok") and mini.get("ok") and cam.get("M") is not None:
+            wx, wy = mini["world"]
+            sx, sy = name["screen"]
+            M = np.array(cam["M"], float)
+            M[0, 2] = wx - sx
+            M[1, 2] = wy - sy
+            self.loc.M = M
+            cam["M"] = np.round(M, 3).tolist()
+            h, w = frame.shape[:2]
+            cam["view"] = self.loc.view_rect(w, h)
 
         # 人物世界坐标：名牌屏幕坐标 + 精确 M（优先），否则退回小地图粗坐标
         player_world = None
@@ -106,7 +338,12 @@ class NavPipeline:
             consistent = d <= CONSISTENCY_TOL
             if not consistent:
                 self._bad += 1
-                if self._bad >= RESEED_AFTER and mini["ok"]:
+                # 名牌锚点与黄点对不上：黄点这一级是连续、相机无关的，直接
+                # 放弃本帧名牌改用黄点坐标；连续多帧不一致则把相机重置回
+                # 小地图粗 M —— 不能再用可疑锚点去重置（错名牌会一直错下去）。
+                player_world = list(mini["world"])
+                source = "minimap"
+                if self._bad >= RESEED_AFTER:
                     self.loc.seed(mini["camera_M"])
                     self._bad = 0
             else:
@@ -124,6 +361,8 @@ class NavPipeline:
             "player_source": source,
             "consistent": consistent,
             "mode": cam["mode"],
+            "ground": None if self._ground_world is None else list(self._ground_world),
+            "air": self._air_frames,
         }
         if cam["ok"]:
             st["visible"] = self.md.visible(cam["view"])

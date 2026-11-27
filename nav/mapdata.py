@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 
 DATA_DIR = Path(__file__).with_name("data")
+DATA_DIR_WZ = Path(__file__).with_name("data")
 
 
 class MapData:
@@ -18,7 +19,30 @@ class MapData:
     def __init__(self, map_id=102000000):
         self.map_id = int(map_id)
         d = DATA_DIR / str(self.map_id)
-        raw = json.loads((d / "map.json").read_text(encoding="utf-8"))
+        dw = DATA_DIR_WZ / str(self.map_id)
+        if (dw / "annotations.json").is_file():
+            ann = json.loads((dw / "annotations.json").read_text(encoding="utf-8"))
+            fm = ann["fullmap"]
+            raw = {
+                "map_name": ann.get("name", ""),
+                "street_name": ann.get("street_name", ""),
+                "minx": fm["minx"], "miny": fm["miny"], "scale": fm["s"],
+                "size": [fm["w"], fm["h"]],
+                "foothold": [
+                    {"id": f["id"], "x1": f["world"][0], "y1": f["world"][1],
+                     "x2": f["world"][2], "y2": f["world"][3],
+                     "prev": f["prev"], "next": f["next"], "layer": f["layer"]}
+                    for f in ann["footholds"]
+                ],
+                "rope": [], "ladder": [],
+            }
+            for r in ann["ladders_ropes"]:
+                x, y1, y2 = r["world"]
+                (raw["rope"] if r["type"] == "rope" else raw["ladder"]).append(
+                    {"x": x, "y1": y1, "y2": y2, "l": 0})
+            d = dw
+        else:
+            raw = json.loads((d / "map.json").read_text(encoding="utf-8"))
         self.dir = d
         self.name = raw.get("map_name", "")
         self.street = raw.get("street_name", "")

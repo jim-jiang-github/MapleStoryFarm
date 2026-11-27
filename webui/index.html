@@ -60,9 +60,10 @@
     position: relative;
   }
   .tile img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  /* 地形标注由 /stream 的 nav=1 直接画进 YOLO 图层，不再用独立标注帧盖预览 */
   .masklay {
     position: absolute; left: 0; top: 0;
-    cursor: crosshair;
+    cursor: default;
     touch-action: none;
   }
   /* 四周留出 PAD 的余量给遮罩层（贴边选区的把手在画面边界上，需要多一圈命中区）。
@@ -73,17 +74,8 @@
     margin: 0 -10px;
     padding: 10px;
   }
-  .tileWrap.editing .tile { outline: 1px solid #2563eb; outline-offset: 2px; }
-  .tileWrap.editing .tile::after {
-    content: "编辑模式 · 双击空白或 Esc 退出";
-    position: absolute; left: 50%; top: 8px; transform: translateX(-50%);
-    padding: 2px 9px; border-radius: 999px;
-    font-size: 11px; color: #fff; white-space: nowrap;
-    background: rgba(37,99,235,.92);
-  }
   .badge {
-    position: absolute; left: 8px; top: 8px;
-    display: flex; align-items: center; gap: 5px;
+    position: absolute; left: 8px; top: 8px; display: none;
     padding: 3px 7px; border-radius: 999px;
     background: rgba(12,10,9,.62);
     font-size: 11px; color: #f5f5f4;
@@ -92,11 +84,48 @@
   .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--hint); }
   .dot.on { background: #22c55e; box-shadow: 0 0 0 3px rgba(34,197,94,.22); }
   .dot.off { background: #ef4444; }
+  /* 识别设置入口：左上角一枚按钮，点击/悬停展开完整识别设置 */
+  #detDock { position:absolute; left:8px; top:34px; z-index:46; }
+  #detDockBtn {
+    border:0; border-radius:999px; padding:5px 12px; cursor:pointer;
+    background:rgba(12,10,9,.72); color:#f5f5f4; font-size:12px; font-weight:700;
+    backdrop-filter:blur(2px); box-shadow:0 2px 10px rgba(0,0,0,.25);
+  }
+  #detDockBtn:hover { background:rgba(30,25,22,.85); }
+  #detDockPanel {
+    display:none; margin-top:6px; width:300px; padding:10px 12px;
+    background:rgba(255,255,255,.92); border-radius:12px;
+    box-shadow:0 8px 24px rgba(0,0,0,.18); backdrop-filter:blur(6px);
+  }
+  #detDock.open #detDockPanel { display:block; }
+  #detDockPanel details.group { border:0; margin:0; }
+  #detDockPanel details.group > summary { display:none; }
+  #detDockPanel .gbody { padding:0; }
+  #dbgDock { position:fixed; left:14px; bottom:14px; z-index:50; }
+  #dbgBtn {
+    border:0; border-radius:999px; padding:8px 13px; cursor:pointer;
+    background:#1c1917; color:#f5f5f4; font-size:12px; font-weight:600;
+    box-shadow:0 4px 14px rgba(0,0,0,.22); opacity:.85;
+  }
+  #dbgBtn:hover { background:#2c2420; opacity:1; }
+  #dbgPanel {
+    display:none; margin-top:6px; width:270px; padding:10px 12px;
+    background:rgba(255,255,255,.94); border-radius:12px;
+    box-shadow:0 8px 24px rgba(0,0,0,.18); backdrop-filter:blur(6px);
+  }
+  #dbgDock.open #dbgPanel { display:block; }
+  #dbgPanel .dbgrow { display:flex; align-items:center; gap:8px; font-size:12px; color:var(--text); line-height:1.9; }
+  #dbgPanel .dbgrow input { width:auto; }
+  #dbgPanel .dbgnum { display:grid; grid-template-columns:1fr auto; align-items:center; gap:6px; font-size:12px; color:var(--text); margin-top:4px; }
+  #dbgPanel .dbgnum input { width:80px; }
+  #dbgPanel .dbgsave { margin-top:8px; width:100%; padding:5px 0; font-size:12px; }
+  #dbgPanel .dbgstat { font-size:11px; color:var(--muted); border-top:1px solid var(--border); padding-top:8px; margin-top:8px; line-height:1.7; }
   /* 游戏窗口被最小化时角标可点，点了直接还原窗口 */
   #badge.clickable { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 2px; }
   /* 指标直接叠在画面右上角：半透明黑底白字，不再占面板空间 */
   .hudstats {
     position: absolute; right: 8px; top: 8px;
+    display: none;
     padding: 5px 10px; border-radius: 8px;
     background: rgba(0,0,0,.55);
     backdrop-filter: blur(2px);
@@ -630,20 +659,297 @@
     .charpot { position: static; margin-bottom: 6px; }
     .rows { padding-left: 0; border-left: 0; padding-top: 8px; border-top: 1px solid var(--border); }
   }
+
+  /* 导航先决条件引导：只给方向箭头，不假设每张图的小地图尺寸 */
+  #navGuide { position:absolute; inset:0; z-index:35; pointer-events:none; display:none; }
+  #navGuide.ng-show { display:block; }
+  #navGuide .ng-card {
+    position:absolute; left:23%; top:29%; width:min(350px,44%);
+    background:linear-gradient(145deg, rgba(16,23,33,.96), rgba(9,13,20,.96));
+    color:#e5eef8; border:1px solid rgba(255,210,74,.24);
+    border-radius:14px; padding:14px 15px; pointer-events:auto; backdrop-filter:blur(10px);
+    box-shadow:0 18px 48px rgba(0,0,0,.42); isolation:isolate;
+  }
+  #navGuide .ng-arrow {
+    position:absolute; left:-9%; top:-30%; right:auto;
+    width:24%; min-width:72px; max-width:104px; height:auto;
+    object-fit:contain; opacity:.94; pointer-events:none; z-index:3;
+    filter:drop-shadow(0 5px 12px rgba(0,0,0,.35));
+  }
+  #navGuide .ng-card > :not(.ng-arrow) { position:relative; z-index:2; }
+  #navGuide h3 { margin:0; font-size:15px; color:#ffd24a; display:flex; gap:8px; align-items:center; padding-left:30%; }
+  #navGuide .ng-step { display:flex; gap:9px; margin-top:10px; font-size:12px; line-height:1.55; }
+  #navGuide .ng-dot { width:20px; height:20px; border-radius:50%; flex:0 0 auto; display:grid; place-items:center;
+    background:#26313e; color:#8fa3b8; font-size:11px; font-weight:800; }
+  #navGuide .ng-ok .ng-dot { background:#17a56d; color:#fff; }
+  #navGuide .ng-actions { display:flex; gap:8px; justify-content:flex-end; margin-top:14px; }
+  #navGuide button { border:0; border-radius:8px; padding:7px 11px; font-size:12px; cursor:pointer; font-weight:700; }
+  #navGuide .ng-primary { background:#ffd24a; color:#1b1405; }
+  #navGuide .ng-ghost { background:#243141; color:#dbe6f0; border:1px solid #37506b; }
+  #navGuide .ng-foot { margin-top:10px; font-size:11px; color:#8fa3b8; }
+  .navlocked { opacity:.45 !important; filter:saturate(.35); cursor:not-allowed !important; }
+  #navGuide .ng-arrow { animation:ngFloat 2.1s ease-in-out infinite; }
+
+  /* 识别排除区引导：没有排除区时提示右键添加 */
+  #maskGuide { position:absolute; inset:0; z-index:36; pointer-events:none; display:none; }
+  #maskGuide.mg-show { display:block; }
+  #maskGuide .mg-card {
+    position:absolute; left:50%; top:50%; transform:translate(-50%,-50%);
+    max-width:330px; pointer-events:auto;
+    background:rgba(14,22,32,.94); border:1px solid #37506b; border-radius:12px;
+    padding:12px 14px; color:#dbe6f0; box-shadow:0 6px 20px rgba(0,0,0,.35);
+  }
+  #maskGuide .mg-arrow {
+    position:absolute; width:9%; min-width:70px; max-width:96px; height:auto;
+    object-fit:contain; opacity:.92; pointer-events:none;
+    filter:drop-shadow(0 5px 12px rgba(0,0,0,.35));
+  }
+  #maskGuide .mg-a1 { left:72%; top:22%; transform:rotate(90deg); }
+  #maskGuide .mg-a2 { left:72%; top:62%; transform:rotate(180deg); }
+  #maskGuide .mg-a3 { left:45%; top:68%; transform:rotate(225deg); }
+  #maskGuide .mg-a1 { animation:mgFloat1 2.1s ease-in-out infinite; }
+  #maskGuide .mg-a2 { animation:mgFloat2 2.1s ease-in-out infinite; }
+  #maskGuide .mg-a3 { animation:mgFloat3 2.1s ease-in-out infinite; }
+  @keyframes mgFloat1 { 0%,100% { transform:rotate(90deg) translate(0,0) } 50% { transform:rotate(90deg) translate(2%,5%) } }
+  @keyframes mgFloat2 { 0%,100% { transform:rotate(180deg) translate(0,0) } 50% { transform:rotate(180deg) translate(2%,5%) } }
+  @keyframes mgFloat3 { 0%,100% { transform:rotate(225deg) translate(0,0) } 50% { transform:rotate(225deg) translate(2%,5%) } }
+  #maskGuide h3 { margin:0 0 8px; font-size:14px; color:#ffd24a; }
+  #maskGuide .mg-step { font-size:12px; line-height:1.6; margin-top:4px; }
+  #maskGuide .mg-actions { display:flex; justify-content:flex-end; margin-top:10px; }
+  #maskGuide button {
+    border:0; border-radius:8px; padding:6px 10px; font-size:12px;
+    cursor:pointer; font-weight:700; background:#243141; color:#dbe6f0;
+    border:1px solid #37506b;
+  }
+  @keyframes ngFloat { 0%,100% { transform:translate(0,0) } 50% { transform:translate(3%,6%) } }
+  /* 已保存的小地图框选遮罩：常驻显示区域和当前匹配地图 */
+  #navHudMask { position:absolute; inset:0; z-index:30; pointer-events:none; display:none; }
+  #navHudMask.ng-on { display:block; }
+  #navHudMask .nh-box {
+    position:absolute; border:2px solid #35d07f; border-radius:8px;
+    background:rgba(53,208,127,.12); box-shadow:0 0 0 2px rgba(53,208,127,.18);
+  }
+  #navHudMask .nh-dot {
+    position:absolute; width:22px; height:22px; margin:-11px 0 0 -11px;
+    display:none !important;
+    border:2px solid rgba(255,0,255,.95); border-radius:50%;
+    box-shadow:0 0 0 2px rgba(255,0,255,.18);
+    display:none;
+  }
+  #navHudMask .nh-tag {
+    position:absolute; display:none; align-items:center; gap:6px;
+    background:linear-gradient(135deg, rgba(9,14,20,.95), rgba(17,28,35,.95));
+    border:1px solid rgba(53,208,127,.45); border-radius:9px;
+    padding:3px 8px; color:#e5eef8; font-size:10px; font-weight:600;
+    box-shadow:0 8px 22px rgba(0,0,0,.38); pointer-events:auto; white-space:nowrap;
+  }
+  #navHudMask .nh-name { color:#8ef0bd; max-width:180px; overflow:hidden; text-overflow:ellipsis; }
+  /* 内嵌地图匹配弹层：不再跳独立标注工具 */
+  #mapMatchBox {
+    position:fixed; inset:0; z-index:80; display:none; place-items:center;
+    background:rgba(2,6,12,.72); backdrop-filter:blur(6px);
+  }
+  #mapMatchBox.open { display:grid; }
+  #mapMatchBox .mmc {
+    width:min(920px,94vw); max-height:92vh; overflow:auto; border-radius:16px;
+    background:linear-gradient(150deg,#111827,#0b111a); border:1px solid #334155;
+    color:#dbe6f0; box-shadow:0 24px 70px rgba(0,0,0,.55);
+  }
+  #mapMatchBox header { display:flex; justify-content:space-between; align-items:center; padding:14px 16px; border-bottom:1px solid #293548; }
+  #mapMatchBox h2 { margin:0; font-size:17px; }
+  #mapMatchBox .body { display:grid; grid-template-columns:minmax(0,1fr) 330px; gap:14px; padding:14px 16px; }
+  #mapMatchBox canvas { display:block; width:100%; border-radius:10px; background:#000; }
+  #mapMatchBox .side { display:flex; flex-direction:column; gap:9px; }
+  #mapMatchBox .btns { display:flex; gap:8px; }
+  #mapMatchBox button {
+    border:0; border-radius:8px; padding:8px 10px; font-size:12px; cursor:pointer;
+    background:#243141; color:#dbe6f0; border:1px solid #37506b;
+  }
+  #mapMatchBox .primary { background:#35d07f; color:#052015; border-color:#22a563; font-weight:700; }
+  #mapMatchBox .close { background:#1b2431; }
+  #mapMatchBox .cands { display:flex; flex-direction:column; gap:7px; max-height:310px; overflow:auto; }
+  #mapMatchBox .cand { display:flex; justify-content:space-between; align-items:center; text-align:left; }
+  #mapMatchBox .score { color:#ffd24a; font-weight:700; }
+  #mapMatchBox .hint { color:#8fa3b8; font-size:11px; line-height:1.55; }
+  #mapMatchBox .status { min-height:20px; color:#9fb3c8; font-size:12px; }
+  #mapMatchBox .status.bad { color:#ff9aa5; }
+  @media (max-width:760px) { #mapMatchBox .body { grid-template-columns:1fr; } }
+
+  /* 右下角技能入口：白色半透明背景压在画面上，五个槽位直达技能配置 */
+  #skillDock {
+    position:absolute; right:0; bottom:0; width:clamp(300px,36%,420px);
+    display:grid; grid-template-columns:repeat(5,1fr); gap:5px;
+    padding:8px; z-index:45;
+    background:rgba(255,255,255,.8); border-radius:12px;
+    box-shadow:0 8px 24px rgba(0,0,0,.16); backdrop-filter:blur(6px);
+  }
+  #skillDock button {
+    border:0; border-radius:9px; min-height:38px; cursor:grab;
+    background:rgba(255,255,255,.78); color:#111827;
+    font-size:12px; font-weight:700; line-height:1.25;
+    padding:4px 3px; box-shadow:0 1px 4px rgba(0,0,0,.12);
+    user-select:none; touch-action:none; -webkit-user-drag:none;
+  }
+  #skillDock button:hover { background:#fff; transform:translateY(-1px); }
+  #skillDock button.dragging { position:relative; z-index:2; opacity:.65; transform:none; }
+  #skillDock button.dragover { outline:2px solid #38bdf8; outline-offset:-2px; background:rgba(219,234,254,.95); }
+  #skillDock button small { display:block; font-size:9px; font-weight:600; color:#64748b; margin-top:2px;
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+
+  #skillModal {
+    position:fixed; z-index:90; display:none;
+    width:min(440px, calc(100vw - 24px));
+    max-height:min(72vh, 620px); overflow:auto;
+    color-scheme:dark;
+    --surface:#111827; --border:#334155; --text:#e2e8f0;
+    --muted:#94a3b8; --hint:#64748b; --bg:#0b1220;
+    background:var(--bg); color:var(--text); border:1px solid var(--border);
+    border-radius:12px; box-shadow:0 14px 40px rgba(0,0,0,.42);
+  }
+  #skillModal.open { display:block; }
+  #skillModal .sm-card {
+    width:100%; max-height:none; overflow:visible;
+    background:transparent; color:inherit; border:0; border-radius:0; box-shadow:none;
+  }
+  #skillModal header {
+    display:flex; align-items:center; justify-content:flex-start;
+    gap:12px; padding:12px 48px 12px 16px; border-bottom:1px solid #293548;
+    position:sticky; top:0; background:#111827; z-index:2;
+  }
+  #skillModal h2 { margin:0; font-size:17px; }
+  #skillModal .sm-close {
+    position:absolute; right:12px; top:50%; transform:translateY(-50%);
+    flex:0 0 26px; width:26px; height:26px; min-width:26px; padding:0;
+    border:1px solid #ef4444; border-radius:6px; cursor:pointer;
+    background:#dc2626; color:#fff; font-size:18px; line-height:1;
+    display:grid; place-items:center; z-index:3;
+  }
+  #skillModal .sm-close:hover { background:#b91c1c; border-color:#f87171; }
+  #skillModal .sm-host { padding:10px 12px 14px; }
+  #skillModal .sm-hint {
+    margin-bottom:10px; padding:8px 10px; border:1px solid #334155;
+    border-radius:8px; background:#111827; color:#94a3b8; font-size:11.5px;
+  }
+  #skillModal details.group { border:1px solid var(--border); margin:0; background:var(--surface); }
+  #skillModal details.group > summary { display:none; border-radius:8px; color:var(--muted); }
+  #skillModal details.group .gbody,
+  #skillModal .skcard,
+  #skillModal .skaxis output,
+  #skillModal .k, #skillModal .v, #skillModal .sub { color:var(--text); }
+  #skillModal .skcard { background:#172033; border-color:var(--border); }
+  #skillModal .skcard.on { border-color:#22c55e; }
+  #skillModal button:not(.sm-close) { background:#1e293b; color:var(--text); border-color:#475569; }
+  #skillModal button:not(.sm-close):hover { background:#334155; border-color:#64748b; }
+  #skillModal button:disabled:not(.sm-close) { opacity:.45; cursor:not-allowed; }
+  #skillModal .skdel { background:transparent; border:0; color:var(--muted); }
+  #skillModal .skdel:hover { background:transparent; color:#f87171; }
+  #skillModal .slot.rec { background:rgba(220,38,38,.16); color:#fca5a5; border-color:#dc2626; }
+  #skillModal .skcard.on .skpick { background:rgba(34,197,94,.16); color:#4ade80; border-color:#22c55e; }
+  #skillModal .skcd input,
+  #skillModal .skhead select,
+  #skillModal input:not([type="range"]):not([type="checkbox"]),
+  #skillModal select { background:#0f172a; color:var(--text); border-color:#475569; }
+  #skillModal .skjbox { background:#0f172a; border-color:#475569; }
+  #skillModal .skhint, #skillModal .skjnote, #skillModal .skrow,
+  #skillModal .skjump, #skillModal .skcd, #skillModal .sktag,
+  #skillModal .sksum, #skillModal .gsum, #skillModal .skhnd { color:var(--muted); }
+  #skillModal .skhnd { cursor:default; }
 </style>
 </head>
 <body>
 <!-- 主页面按约定不设页头/导航，调试页入口用右下角一枚低调的悬浮按钮 -->
-<a href="/navdbg" title="自动寻路单步调试：看画面标注、逐步执行"
-   style="position:fixed;right:14px;bottom:14px;z-index:50;padding:8px 13px;border-radius:99px;
-          background:#1c1917;color:#fff;text-decoration:none;font-size:12px;font-weight:600;
-          box-shadow:0 4px 14px rgba(0,0,0,.22);opacity:.82">寻路单步调试</a>
+<button id="navToggle" type="button"
+     title="展开/收起自动寻路控制面板"
+     style="position:fixed;right:14px;bottom:14px;z-index:50;padding:8px 13px;border-radius:99px;
+          background:#1c1917;color:#fff;border:0;text-decoration:none;font-size:12px;font-weight:600;
+          box-shadow:0 4px 14px rgba(0,0,0,.22);opacity:.85;cursor:pointer">寻路控制</button>
+<div id="dbgDock">
+  <button id="dbgBtn" type="button">定位调试</button>
+  <div id="dbgPanel">
+    <label class="dbgrow" title="开着 = 用人物名牌做精定位；关掉 = 只用小地图黄点定位">
+      <input type="checkbox" id="dbgName"> 名牌精定位
+    </label>
+    <label class="dbgrow" title="剔除单帧识别跳变 + 帧间平滑。关掉可看原始定位效果">
+      <input type="checkbox" id="dbgStab"> 画面防抖
+    </label>
+    <div style="margin-top:6px; font-size:11px; color:var(--muted);">防跳变 / 平滑</div>
+    <label class="dbgrow" title="取消勾选后，下面这些阈值都不参与判定，回到内置默认逻辑">
+      <input type="checkbox" id="dbgLimits"> 参数生效
+    </label>
+    <label class="dbgnum">小黄点单帧跳变上限
+      <input type="number" id="dbgMiniJump" min="10" max="800" step="5">
+    </label>
+    <label class="dbgnum">人物单帧跳变上限
+      <input type="number" id="dbgPlayerJump" min="10" max="800" step="5">
+    </label>
+    <label class="dbgnum">相机单帧跳变上限
+      <input type="number" id="dbgCamJump" min="10" max="800" step="5">
+    </label>
+    <label class="dbgnum">传送确认帧数
+      <input type="number" id="dbgSwitchFrames" min="0" max="60" step="1">
+    </label>
+    <label class="dbgnum">传送候选容差
+      <input type="number" id="dbgCandTol" min="0" max="200" step="1">
+    </label>
+    <label class="dbgnum">EMA 平滑系数
+      <input type="number" id="dbgEma" min="0" max="1" step="0.05">
+    </label>
+    <div style="margin-top:6px; font-size:11px; color:var(--muted);">小地图边界约束</div>
+    <label class="dbgrow" title="勾选后，相机贴到地图边界时强制对齐。数值=四边边界向内收缩的世界像素">
+      <input type="checkbox" id="dbgMiniEdgeOn"> 边界约束生效
+    </label>
+    <label class="dbgnum">地图边缘内缩
+      <input type="number" id="dbgMiniEdge" min="-500" max="500" step="5">
+    </label>
+    <label class="dbgrow">
+      <input type="checkbox" id="dbgModelCam"> Camera Model
+    </label>
+    <label class="dbgrow" title="记录定位/地形层绘制相关数据，方便排查抖动">
+      <input type="checkbox" id="dbgMiniCamera"> 只用小地图相机
+    </label>
+    <label class="dbgrow">
+      <input type="checkbox" id="dbgTerrainLog"> 地形绘制日志
+    </label>
+    <button class="dbgsave" id="dbgSaveNums" type="button">应用参数</button>
+    <div class="dbgstat" id="dbgStat">—</div>
+  </div>
+</div>
 <div class="wrap">
   <div class="card">
     <div class="tileWrap" id="tileWrap">
       <div class="tile" id="tile">
         <img id="view" alt="游戏画面预览" />
         <div class="badge"><span class="dot" id="dot"></span><span id="badge">等待画面</span></div>
+        <div id="detDock">
+          <button id="detDockBtn" type="button" title="点击或悬停展开识别设置">⚙ 识别</button>
+          <div id="detDockPanel">
+            <details class="group" data-cap="识别" open>
+              <summary><b>识别</b><span class="gsum" id="sumDet">—</span></summary>
+              <div class="gbody">
+              <div class="row conf">
+                <span class="k">识别开关</span>
+                <span class="v"><button id="detect" title="开关怪物识别。第一次打开要加载模型（冷启动 10 秒上下，按钮上有进度条），预热完成后秒开">识别: 关</button></span>
+              </div>
+              <div class="row conf">
+                <span class="k">识别阈值</span>
+                <span class="v"><input id="confRange" class="rng" type="range" min="0.05" max="0.95" step="0.05" value="0.8" title="低于这个置信度的框不算识别到（不画框、不计数）。拖动即时生效"><b id="confVal">0.80</b></span>
+              </div>
+              <div class="row conf">
+                <span class="k">稳定帧数</span>
+                <span class="v"><input id="hitRange" class="rng" type="range" min="1" max="12" step="1" value="6" title="累计命中这么多帧才允许第一次出现。调大更干净，调小更快但容易闪出假框"><b id="hitVal">6</b></span>
+              </div>
+              <div class="row conf">
+                <span class="k">检测频率</span>
+                <span class="v"><select id="fpsSel" title="每秒最多推理几次。YOLO 的单帧耗时是固定的（速度模式约 66ms），调低只省 CPU 占用，不会让单帧变快——画面上的框本来就只在每次推理后刷新一次"><option value="0">不限（跑满）</option><option value="20">20 帧/秒</option><option value="15">15 帧/秒</option><option value="12">12 帧/秒</option><option value="10">10 帧/秒</option><option value="8">8 帧/秒</option></select></span>
+              </div>
+              <div class="row conf">
+                <span class="k">识别模式</span>
+                <span class="v"><button id="modeBtn" title="速度：小模型（384×672），单帧约 44ms，日常挂机够用；精度：大模型（544×960），单帧约 96ms，小怪、被特效挡住时更稳。切换要现场编译模型，几秒内按钮上会显示进度">速度</button></span>
+              </div>
+              </div>
+            </details>
+          </div>
+        </div>
         <div class="hudstats">
           <div class="r"><span class="k">采集</span><span class="v" id="cfps">—</span></div>
           <div class="r"><span class="k">推送</span><span class="v" id="sfps">—</span></div>
@@ -653,6 +959,41 @@
         </div>
         <!-- 小地图限位编辑层：盖在预览上直接拖矩形（编辑时屏蔽区隐藏） -->
         <div id="mmLayer"><div id="mmSel"></div></div>
+        <div id="navHudMask">
+          <div class="nh-box"></div>
+          <div class="nh-dot"></div>
+          <div class="nh-tag">
+            <span class="nh-name">未匹配地图</span>
+          </div>
+        </div>
+        <div id="navGuide">
+          <div class="ng-card">
+            <img class="ng-arrow" src="/nav-arrow.png" alt="">
+            <h3>🎯 先完成小地图设置</h3>
+            <div class="ng-step" id="ngStepClick"><span class="ng-dot">1</span><span>在游戏画面上 <b>点击右键</b>，选择「框选小地图区域」。</span></div>
+            <div class="ng-step" id="ngStepBox"><span class="ng-dot">2</span><span>拖拽圈出小地图深色内容区。</span></div>
+            <div class="ng-step" id="ngStepMap"><span class="ng-dot">3</span><span>框选完成后会自动匹配并应用大地图。</span></div>
+            <div class="ng-foot" id="ngStatus">正在检查准备状态…</div>
+          </div>
+        </div>
+        <div id="maskGuide">
+          <img class="mg-arrow mg-a1" src="/nav-arrow.png" alt="">
+          <img class="mg-arrow mg-a2" src="/nav-arrow.png" alt="">
+          <img class="mg-arrow mg-a3" src="/nav-arrow.png" alt="">
+          <div class="mg-card">
+            <h3>💡 建议添加识别排除区</h3>
+            <div class="mg-step">右键游戏画面，选择「添加排除区域」，把小地图、聊天栏、指标面板等固定 UI 框起来。</div>
+            <div class="mg-step">框出的区域不再参与识别，可减少误识别并提升性能。</div>
+            <div class="mg-actions"><button id="mgLater">稍后再说</button></div>
+          </div>
+        </div>
+        <div id="skillDock" aria-label="技能配置">
+          <button class="skdock-btn" data-slot="0" type="button" draggable="false">技能 1<small>未配置</small></button>
+          <button class="skdock-btn" data-slot="1" type="button" draggable="false">技能 2<small>未配置</small></button>
+          <button class="skdock-btn" data-slot="2" type="button" draggable="false">技能 3<small>未配置</small></button>
+          <button class="skdock-btn" data-slot="3" type="button" draggable="false">技能 4<small>未配置</small></button>
+          <button class="skdock-btn" data-slot="4" type="button" draggable="false">技能 5<small>未配置</small></button>
+        </div>
       </div>
       <!-- 遮罩层放在 tile 外面：tile 有 overflow:hidden 会把贴边的把手裁掉 -->
       <canvas id="maskLayer" class="masklay"></canvas>
@@ -699,31 +1040,6 @@
           <div class="rows">
             <!-- 设置全部收进可折叠分组：默认收起，点标题展开；
                  收起时标题右侧的状态摘要（.gsum）由轮询刷新，关键值不开也能看 -->
-            <details class="group" data-cap="识别">
-              <summary><b>识别</b><span class="gsum" id="sumDet">—</span></summary>
-              <div class="gbody">
-              <div class="row conf">
-                <span class="k">识别开关</span>
-                <span class="v"><button id="detect" title="开关怪物识别。第一次打开要加载模型（冷启动 10 秒上下，按钮上有进度条），预热完成后秒开">识别: 关</button></span>
-              </div>
-              <div class="row conf">
-                <span class="k">识别阈值</span>
-                <span class="v"><input id="confRange" class="rng" type="range" min="0.05" max="0.95" step="0.05" value="0.8" title="低于这个置信度的框不算识别到（不画框、不计数）。拖动即时生效"><b id="confVal">0.80</b></span>
-              </div>
-              <div class="row conf">
-                <span class="k">稳定帧数</span>
-                <span class="v"><input id="hitRange" class="rng" type="range" min="1" max="12" step="1" value="6" title="累计命中这么多帧才允许第一次出现。调大更干净，调小更快但容易闪出假框"><b id="hitVal">6</b></span>
-              </div>
-              <div class="row conf">
-                <span class="k">检测频率</span>
-                <span class="v"><select id="fpsSel" title="每秒最多推理几次。YOLO 的单帧耗时是固定的（速度模式约 66ms），调低只省 CPU 占用，不会让单帧变快——画面上的框本来就只在每次推理后刷新一次"><option value="0">不限（跑满）</option><option value="20">20 帧/秒</option><option value="15">15 帧/秒</option><option value="12">12 帧/秒</option><option value="10">10 帧/秒</option><option value="8">8 帧/秒</option></select></span>
-              </div>
-              <div class="row conf">
-                <span class="k">识别模式</span>
-                <span class="v"><button id="modeBtn" title="速度：小模型（384×672），单帧约 44ms，日常挂机够用；精度：大模型（544×960），单帧约 96ms，小怪、被特效挡住时更稳。切换要现场编译模型，几秒内按钮上会显示进度">速度</button></span>
-              </div>
-              </div>
-            </details>
             <details class="group" data-cap="挂机">
               <summary><b>挂机</b></summary>
               <div class="gbody">
@@ -761,16 +1077,6 @@
             </div>
               </div>
             </details>
-            <details class="group" data-cap="技能">
-              <summary><b>技能</b><span class="gsum" id="sumSkills">—</span></summary>
-              <div class="gbody">
-            <div id="skillList"></div>
-            <div class="row conf">
-              <span class="k"></span>
-              <span class="v" style="justify-content:flex-start"><button id="addSkillBtn" class="mini" title="加一个技能：录快捷键 → 选群攻/单体 → 在卡片里填左/右/上/下（相对人物身体中心的像素）">+ 添加技能</button><b class="sub">⠿ 拖动换顺序 · ▾ 折叠 · ◎ 只看这张的范围</b></span>
-            </div>
-              </div>
-            </details>
           </div>
         </div>
       </div>
@@ -798,10 +1104,61 @@
     </div>
   </div>
 
-  <p class="note">双击选区进入编辑（拖动移动 · 拉角缩放 · 右上角 ✕ 删除）· 右键画面可添加排除区 · 改动即时保存到 webui/masks.json · 三条状态条由后台自动定位，换客户端/换分辨率会自己重定位；画面上始终画出定位框（白框=判定区，洋红框=整条槽，黄线=填充终点）。技能攻击范围在「技能」分组里直接填数字（左/右/上/下 = 离人物身体中心多少像素），卡片下面的小图实时显示框的形状；画面上那条橙框只用来对照，不能拖。坐标真要手动框时，在地址后面加 <code>?cal=1</code> 放出「标定条」按钮</p>
+  <p class="note">双击选区进入编辑（拖动移动 · 拉角缩放 · 右上角 ✕ 删除）· 右键画面可添加排除区 · 改动即时保存到 webui/masks.json · 三条状态条由后台自动定位，换客户端/换分辨率会自己重定位；画面上始终画出定位框（白框=判定区，洋红框=整条槽，黄线=填充终点）。技能入口在画面右下角，最多配置 5 个技能，点击只编辑当前技能，拖动按钮调整优先触发顺序；画面上那条橙框只用来对照，不能拖。坐标真要手动框时，在地址后面加 <code>?cal=1</code> 放出「标定条」按钮</p>
+</div>
+
+<div class="wrap" id="navPanel" hidden>
+  <div style="background:#111827;border:1px solid #334155;border-radius:12px;overflow:hidden">
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:10px 14px;border-bottom:1px solid #334155">
+      <b style="color:#dbe6f0">自动寻路 · 已整合</b>
+      <button id="navClose" type="button" style="background:#243141;border:1px solid #37506b;color:#dbe6f0;border-radius:7px;padding:6px 10px;cursor:pointer">收起</button>
+    </div>
+    <iframe id="navFrame" title="自动寻路" style="display:block;width:100%;height:min(78vh,900px);border:0"></iframe>
+  </div>
 </div>
 
 <div class="ctx" id="ctxMenu"></div>
+
+<div id="mapMatchBox">
+  <div class="mmc">
+    <header>
+      <h2>匹配大地图</h2>
+      <button class="close" id="mmatchClose" type="button">关闭</button>
+    </header>
+    <div class="body">
+      <div>
+        <canvas id="mmatchCanvas" width="640" height="360"></canvas>
+        <div class="hint">绿色框就是主页右键保存的小地图区域。确认地图名后点候选右侧「应用」。</div>
+      </div>
+      <div class="side">
+        <div class="btns">
+          <button class="primary" id="mmatchRun" type="button">开始匹配</button>
+          <button id="mmatchClose2" type="button">关闭</button>
+        </div>
+        <div class="status" id="mmatchStatus">等待操作…</div>
+        <div class="cands" id="mmatchCands"><div class="hint">点击「开始匹配」后显示候选地图。</div></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="skillModal" role="dialog" aria-modal="false" aria-labelledby="skillModalTitle">
+  <div class="sm-card">
+    <header>
+      <h2 id="skillModalTitle">技能配置</h2>
+      <button class="sm-close" id="skillModalClose" type="button" aria-label="关闭技能配置" title="关闭">×</button>
+    </header>
+    <div class="sm-host" id="skillModalHost">
+      <div class="sm-hint" id="skillModalHint">点击技能按钮弹出对应配置；按住并拖动按钮可调整优先触发顺序，最多配置 5 个技能。</div>
+      <details class="group" data-cap="技能" open>
+        <summary hidden><b>技能</b><span class="gsum" id="sumSkills">—</span></summary>
+        <div class="gbody">
+          <div id="skillList"></div>
+        </div>
+      </details>
+    </div>
+  </div>
+</div>
 
 <div class="cbox" id="confirmBox">
   <div class="cbox-card">
@@ -863,7 +1220,11 @@
   function streamURL() {
     if (paused) return "";
     curStreamW = wantStreamW();
-    return "/stream?w=" + curStreamW + "&q=85&t=" + Date.now() + (overlayOn ? "&bars=1" : "");
+    // 用 window.navAnnotReady 而不是 lastNavStreamReady：初始 refresh() 比导航
+    // 区块的 let 声明先执行，直接引用局部变量会抛 TDZ 错误，整个流就没图了。
+    const navQ = ((window.navAnnotReady || window.navHudBoxNorm)
+      && !(typeof mmCal !== "undefined" && Boolean(mmCal)) ? "&nav=1" : "");
+    return "/stream?w=" + curStreamW + "&q=85&t=" + Date.now() + (overlayOn ? "&bars=1" : "") + navQ;
   }
 
   /* 只有一条路：MJPEG。别再往「逐帧轮询」上兜底 —— 曾经加过一个看门狗，
@@ -890,14 +1251,17 @@
 
   let masks = [];                 // [{id,x1,y1,x2,y2}] 归一化
   let maskOn = true;              // 与后端 det_state["mask"] 同步
+  let maskGuideDismissed = false;
   let editMode = false;           // 编辑模式：可拖动 / 缩放 / 删除选区
   let mmCal = null;               // 小地图限位编辑中："zone" / "box" / null
   let selId = null;               // 当前选中的区域
   let drag = null;                // {mode:"new"|"move"|"resize", ...}
   let addArmed = false;           // 右键"添加"后置位：下一次拖拽强制画新框
   let ctxHitId = null;            // 右键菜单针对的区域
+  let lastCtxPoint = null;        // 最近一次右键的归一化坐标
   let confirmId = null;           // 等待确认删除的区域
   let lastNW = 0, lastNH = 0;     // 缓存画面原始尺寸（暂停时 naturalWidth 会变 0）
+  window.lastFrameSize = () => [lastNW, lastNH];
 
   /* ========== 状态条（HP / MP / EXP）==========
      三条是固定 UI，后端按色相逐列扫描算百分比；前端只负责显示 + 标定。
@@ -1230,7 +1594,33 @@
   function updateMaskUI() {
     tileWrap.classList.toggle("editing", maskOn && editMode);
     drawMasks();
+    paintMaskGuide();
   }
+
+  function paintMaskGuide() {
+    const mg = document.getElementById("maskGuide");
+    if (mg) mg.classList.toggle("mg-show",
+                                !maskGuideDismissed && maskOn && masks.length === 0
+                                && window.navSetupReady === true);
+  }
+  window.paintMaskGuide = paintMaskGuide;
+
+  document.getElementById("mgLater").addEventListener("click", () => {
+    maskGuideDismissed = true;
+    document.getElementById("maskGuide").classList.remove("mg-show");
+  });
+
+  /* 识别设置入口：悬停展开，点击固定/收起 */
+  const detDock = document.getElementById("detDock");
+  detDock.addEventListener("mouseenter", () => detDock.classList.add("open"));
+  detDock.addEventListener("mouseleave", () => {
+    if (!detDock.classList.contains("pinned")) detDock.classList.remove("open");
+  });
+  document.getElementById("detDockBtn").addEventListener("click", () => {
+    detDock.classList.toggle("pinned");
+    if (!detDock.classList.contains("pinned")) detDock.classList.remove("open");
+    else detDock.classList.add("open");
+  });
 
   async function setMaskOn(on) {
     try {
@@ -1264,7 +1654,7 @@
     } catch (err) {
       toast(err.message || "删除失败", true);
     }
-    drawMasks();
+    updateMaskUI();
   }
 
   async function commitAdd(r) {
@@ -1456,7 +1846,7 @@
     roiCal = false;
     $("roiBtn").textContent = "人物识别区";
     $("roiBtn").classList.remove("on");
-    maskLayer.style.cursor = "crosshair";
+    maskLayer.style.cursor = "default";
     const back = revert && roiOrig ? { ...roiOrig } : null;
     roiOrig = null;
     if (back) { roi = back; await saveRoi(); }   // Esc：撤回并写回后端
@@ -1923,16 +2313,21 @@
 
   function openCtx(x, y, hitId) {
     ctxHitId = hitId;
-    const items = [
-      { act: "add", label: "添加排除区域" },
-      ...(hitId ? [
-        { act: "edit", label: "编辑此选区" },
-        { act: "del", label: "删除此选区", danger: true },
-      ] : []),
-      { sep: true },
-      { act: "toggle", label: `排除检测：${maskOn ? "开" : "关"}` },
-      { act: "reset", label: "恢复默认区域" },
-    ];
+    const overHud = lastCtxPoint && window.navHudBoxNorm
+      && lastCtxPoint.x >= window.navHudBoxNorm[0] && lastCtxPoint.x <= window.navHudBoxNorm[2]
+      && lastCtxPoint.y >= window.navHudBoxNorm[1] && lastCtxPoint.y <= window.navHudBoxNorm[3];
+    const items = overHud && window.navHudHasBox
+      ? [{ act: "navdel", label: "删除小地图匹配和框选", danger: true }]
+      : [
+          ...(window.navHudHasBox ? [] : [{ act: "navhud", label: "框选小地图区域" }]),
+          { act: "add", label: "添加排除区域" },
+          ...(hitId ? [
+            { act: "edit", label: "编辑此选区" },
+            { act: "del", label: "删除此选区", danger: true },
+          ] : []),
+          { sep: true },
+          { act: "toggle", label: `排除检测：${maskOn ? "开" : "关"}` },
+        ];
     ctxMenu.innerHTML = items.map((it) => it.sep ? "<hr/>"
       : `<button data-act="${it.act}"${it.danger ? ' class="danger"' : ""}>${it.label}</button>`).join("");
     ctxMenu.classList.add("open");
@@ -1946,7 +2341,12 @@
     if (!btn) return;
     const act = btn.dataset.act, hitId = ctxHitId;
     closeCtx();
-    if (act === "add") {
+    if (act === "navhud") {
+      window.dispatchEvent(new Event("nav-guide-step1"));
+      startMmCal("navbox");
+    } else if (act === "navdel") {
+      window.dispatchEvent(new Event("nav-del-map"));
+    } else if (act === "add") {
       addArmed = true;
       if (!maskOn) await setMaskOn(true);
       if (!editMode) { editMode = true; updateMaskUI(); }
@@ -1958,16 +2358,6 @@
     } else if (act === "toggle") {
       await setMaskOn(!maskOn);
       toast(maskOn ? "排除检测已开启" : "排除检测已关闭（全画面识别）");
-    } else if (act === "reset") {
-      try {
-        await postJSON("/api/masks/reset");
-        selId = null;
-        editMode = false;
-        toast("已恢复默认区域");
-      } catch (err) {
-        toast(err.message || "恢复失败", true);
-      }
-      updateMaskUI();
     }
   });
 
@@ -1979,9 +2369,10 @@
   /* ---------- 画布交互 ---------- */
   maskLayer.addEventListener("contextmenu", (e) => {
     e.preventDefault();
-    if (!maskOn || roiCal) return;
+    if (roiCal || mmCal) return;
     const p = toNorm(e);
     const hit = masks.slice().reverse().find((m) => inside(m, p));
+    lastCtxPoint = p;
     openCtx(e.clientX, e.clientY, hit ? hit.id : null);
   });
 
@@ -2078,12 +2469,12 @@
     }
     if (!drag) {
       const sel = masks.find((m) => m.id === selId);
-      let cur = "crosshair";
+      let cur = "default";
       if (editMode && sel && hitDelBtn(sel, p)) cur = "pointer";
       else if (editMode && sel) {
         const h = hitHandle(sel, p);
         cur = h >= 0 ? HANDLE_CURSORS[h]
-          : inside(sel, p) ? "move" : "crosshair";
+          : inside(sel, p) ? "move" : "default";
       }
       if (cur === "crosshair" && masks.some((m) => inside(m, p))) {
         cur = editMode ? "move" : "pointer";
@@ -2197,6 +2588,7 @@
   view.addEventListener("load", () => {
     const [fw, fh] = frameSize();
     if (fw && (fw !== lastNW || fh !== lastNH)) layoutLayer();
+    window.dispatchEvent(new Event("nav-frame-size"));
   });
 
   $("toggle").addEventListener("click", () => {
@@ -2369,8 +2761,9 @@
   /* 技能列表的状态（模块实现在后面「技能列表」一段）。提前声明：
      paintGroupSums 在脚本加载时就跑第一次，得让它读得到。 */
   let skillsNow = [];            // 当前技能配置（和后端 cfg.skills 同步）
+  const SK_MAX = 5;              // 最多 5 个技能；卡片顺序就是优先触发顺序
+  let activeSkillIndex = -1;     // 弹窗当前只展示这一个技能槽位
   let skillLockUntil = 0;        // 本地刚改过技能：这段时间别让轮询覆盖
-  let skillDragEl = null;        // 正在拖动排序的卡片
   let skillSnap = "";            // 上次同步的 skills JSON（没变不重画）
   let skillK = 1;                // 当前画面 / 技能基准宽度的比例（数值上限要跟着缩放）
   let lastFrameW = 0, lastFrameH = 0;
@@ -2384,7 +2777,7 @@
       key("confVal"), key("hitVal") + "帧", opt("fpsSel").replace("（跑满）", ""),
     ].join(" · "));
     set("sumSkills", skillsNow.length
-      ? skillsNow.length + " 个 · " + skillsNow.map((s) => potKeyLabel(s.key) || "?").join(" ")
+      ? `${skillsNow.length}/${SK_MAX} 个 · 按列表顺序优先 · ` + skillsNow.map((s) => potKeyLabel(s.key) || "?").join(" ")
       : "未设置");
   }
   paintGroupSums();
@@ -2781,7 +3174,7 @@
 
   /* ================= 技能列表 =================
      键位分组整个换成了技能：每个技能一张卡（快捷键 / 群攻单体 / 方向 / 可跳放），
-     卡片顺序 = 释放优先级（⠿ 拖动换位）。
+     最多 5 个；卡片顺序 = 严格优先触发顺序（⠿ 拖动换位）。
      范围只填 宽 / 上 / 下（单位是画面像素，以人物身体中心为基准、按「朝右」量）。
      左/右不再单独填：以人物为中心 = 宽两边各一半，正前方 = 从人物中心往前量宽。
      选项里的 left/right 是旧值，clamp 会归类，这里不用管。
@@ -2789,7 +3182,7 @@
      以前在画面上拖框那套已经删掉。 */
   const skillList = $("skillList");
   const SK_DFLT = { key: "", type: "aoe", dir: "center", ground: [150, 150, 50, 40],
-                    jump: false, jrect: [210, 210, 120, 40] };
+                    jump: false, jrect: [210, 210, 120, 40], cd_ms: 0 };
 
   /* 折叠 / 选中：都是**面板状态**，不进 botconf（那不是挂机参数）。
      - 折叠只收起「范围」那几行，键位/类型/方向留在头部照旧能改；
@@ -2859,7 +3252,7 @@
     for (let i = 0; i < a.length; i++) {
       const x = a[i], y = b[i];
       if (x.key !== y.key || x.type !== y.type || (x.dir || "center") !== (y.dir || "center")
-          || !!x.jump !== !!y.jump) return false;
+          || !!x.jump !== !!y.jump || Number(x.cd_ms || 0) !== Number(y.cd_ms || 0)) return false;
       if (!x.ground.every((v, j) => near(v, y.ground[j]))) return false;
       if (!!x.jump && !x.jrect.every((v, j) => near(v, y.jrect[j]))) return false;
     }
@@ -2868,7 +3261,6 @@
 
   function syncSkills(cfg) {
     if (!Array.isArray(cfg.skills)) return;
-    if (skillDragEl) return;                    // 正在拖动排序：别动
     if (rec && rec.skSkill) return;             // 正在录快捷键
     if (Date.now() < skillLockUntil) return;    // 本地刚改过，等回包
     // 后端存的是「基准画面宽度 base_w」下的像素。换算到当前画面再显示，
@@ -2877,13 +3269,14 @@
     const k = (bw > 0 && lastFrameW) ? lastFrameW / bw : 1;
     skillK = k;
     const sc = (r) => r.map((v) => Math.round(Number(v) * k));
-    const next = cfg.skills.map((s) => {
+    const next = cfg.skills.slice(0, SK_MAX).map((s) => {
       // 方向只有 center / front（旧配置的 both、left、right 后端已经归类过）
       const dir = s.dir === "front" ? "front" : "center";
       return {
         key: s.key || "", type: s.type || "aoe", dir,
         ground: sc(normSkillRect(s.ground || SK_DFLT.ground, dir)),
         jump: !!s.jump, jrect: sc(normSkillRect(s.jrect || SK_DFLT.jrect, dir)),
+        cd_ms: Number(s.cd_ms) || 0,
       };
     });
     if (sameSkills(next, skillsNow)) {          // 只是回显：不重画，别打断输入
@@ -2908,7 +3301,8 @@
     if (!skillList) return;
     if (rec && rec.skSkill) return;             // 录键期间别把格子重建了
     skillList.textContent = "";
-    skillsNow.forEach((s, i) => {
+    skillsNow.slice(0, SK_MAX).forEach((s, i) => {
+      if (i !== activeSkillIndex) return;       // 弹窗只画当前点击的那个槽位
       const card = document.createElement("div");
       // 三条滑块：宽 / 上 / 下（拖动时画面上那条框会跟着变）
       const numRow = (w) => `
@@ -2933,12 +3327,12 @@
       card.dataset.i = i;
       card.innerHTML = `
         <div class="skhead">
-          <span class="skhnd" title="按住拖动，调整释放顺序（排前面的先匹配）">⠿</span>
+          <span class="skhnd" title="按住拖动，调整优先触发顺序（排前面的先触发）">⠿</span>
           <button class="skfold" type="button" title="折叠 / 展开这张卡：只收起「范围」那几行，键位、类型、方向留在头部照旧能改">▾</button>
           <button class="slot skkey" type="button" data-hint="按键" title="这个技能的快捷键，跟游戏里的技能键位对应。点格子 → 按一个键即设置；Del 清空、Esc 取消"></button>
-          <select class="sktype" title="群攻：范围内怪 ≥2 时优先用；单体：只有 1 只时优先用。同类型里排前面的先用"><option value="aoe">群攻</option><option value="single">单体</option></select>
+          <select class="sktype" title="技能类型标记；实际触发顺序严格按卡片排列，拖动 ⠿ 调整"><option value="aoe">群攻</option><option value="single">单体</option></select>
           <select class="skdir" title="以人物为中心：框左右对称，人物两侧都打，出手前不用转身；正前方：框从人物身体中心往前伸，只打面前那半边，出手前会先转身对正。两种都跟着人物朝向翻（画面上那条框 = 这一下真正能够着的区域）。"><option value="center">以人物为中心</option><option value="front">正前方</option></select>
-          <button class="skpick" type="button" title="只看这个技能的范围">◎</button><span class="sktag">SK${i + 1}</span>
+          <button class="skpick" type="button" title="只看这个技能的范围">◎</button><span class="sktag" title="优先触发顺序">优先 ${i + 1}</span>
           <button class="skdel" type="button" title="删除这个技能">✕</button>
         </div>
         <div class="sksum"></div>
@@ -2946,7 +3340,7 @@
           <div class="skrow"><span>范围</span>${numRow("g")}</div>
           <span class="skhint"></span>
           <label class="skjump"><input type="checkbox" class="skjp"> 可跳放（空中施放：跳 → 100ms → 技能键）</label>
-          <label class="skcd" title="这个技能自己的冷却（毫秒），照游戏里的 CD 填。没转好就不出它；首选技能全在 CD 时会用别的转好了的技能补位。0 = 不单独限（只有 150ms 的按键防抖底线）">
+          <label class="skcd" title="这个技能自己的冷却（毫秒），照游戏里的 CD 填。没转好就顺延到列表里的下一个技能。0 = 不单独限（只有 150ms 的按键防抖底线）">
             技能CD <input type="number" class="skcdv" min="0" max="30000" step="50"> ms
           </label>
           <div class="skjbox">
@@ -3115,61 +3509,240 @@
         if (skFocus !== -1) {
           setFocus(skFocus === i ? -1 : (skFocus > i ? skFocus - 1 : skFocus));
         }
-        commitSkills(); renderSkills();
-      });
-
-      // ⠿ 拖动排序：按住把手才允许拖整卡（下拉/格子不受影响）
-      const hnd = card.querySelector(".skhnd");
-      hnd.addEventListener("mousedown", () => { card.draggable = true; });
-      card.addEventListener("dragstart", (e) => {
-        skillDragEl = card;
-        card.classList.add("dragging");
-        e.dataTransfer.effectAllowed = "move";
-        try { e.dataTransfer.setData("text/plain", String(i)); } catch (_) {}
-      });
-      card.addEventListener("dragend", () => {
-        card.classList.remove("dragging");
-        card.draggable = false;
-        skillDragEl = null;
-        if (rec && rec.skSkill) return;         // 录键期间排序作废（下次渲染会摆回去）
-        const old = skillsNow.slice();
-        const cards = [...skillList.querySelectorAll(".skcard")];
-        const order = cards.map((c) => +c.dataset.i);   // 新位置 j 的内容来自旧下标 order[j]
-        skillsNow = order.map((o) => old[o]);
-        // 折叠状态、选中项都是按下标记的：跟着技能一起挪，别拖一下就换了张卡
-        const nf = new Set();
-        order.forEach((o, j) => { if (folded.has(o)) nf.add(j); });
-        folded = nf; saveFold();
-        if (skFocus >= 0) setFocus(order.indexOf(skFocus));
+        if (activeSkillIndex === i) closeSkillConfig();  // 删的就是当前弹窗这张，直接关
         commitSkills(); renderSkills();
       });
       skillList.appendChild(card);
     });
     paintFocus();               // 重建完把「选中的那张」标回去（卡片是新建的）
+    paintSkillDock();
   }
 
   // 面板是折叠的：展开时画布才有宽度，那时候再画一次示意图
   const skillPanel = skillList && skillList.closest("details");
   if (skillPanel) skillPanel.addEventListener("toggle", () => { if (skillPanel.open) renderSkills(); });
 
-  skillList.addEventListener("dragover", (e) => {
-    if (!skillDragEl) return;
-    e.preventDefault();
-    for (const c of skillList.querySelectorAll(".skcard")) {
-      if (c === skillDragEl) continue;
-      const r = c.getBoundingClientRect();
-      if (e.clientY < r.top + r.height / 2) {
-        skillList.insertBefore(skillDragEl, c);
-        return;
-      }
-    }
-    skillList.appendChild(skillDragEl);
-  });
+  /* 右下角五个技能槽：点击弹出当前页面内的轻量配置窗；按住按钮拖动排序。 */
+  const skillDock = $("skillDock");
+  const skillModal = $("skillModal");
+  const skillBtns = () => [...skillDock.querySelectorAll(".skdock-btn")];
+  const freshSkill = () => ({ ...SK_DFLT, ground: [...SK_DFLT.ground], jrect: [...SK_DFLT.jrect] });
+  let skillDrag = null;
+  let suppressSkillClick = false;
 
-  $("addSkillBtn").addEventListener("click", () => {
-    skillsNow.push({ ...SK_DFLT, ground: [...SK_DFLT.ground], jrect: [...SK_DFLT.jrect] });
-    commitSkills(); renderSkills();
+  function paintSkillDock() {
+    const buttons = skillBtns();
+    buttons.forEach((btn, priorityIndex) => {
+      const slotIndex = Number(btn.dataset.slot);
+      const skill = skillsNow[slotIndex];
+      const key = skill && skill.key ? potKeyLabel(skill.key) : "";
+      const label = key || "未配置";
+      const name = btn.firstChild.textContent.trim();
+      btn.querySelector("small").textContent = key ? `快捷键：${key}` : label;
+      btn.title = `点击配置${name}（${key ? `快捷键：${key}` : label}；当前优先 ${priorityIndex + 1}）；按住拖动按钮调整优先触发顺序`;
+    });
+    paintGroupSums();
+  }
+
+  function positionSkillPopup() {
+    if (!skillModal.classList.contains("open")) return;
+    const dockRect = skillDock.getBoundingClientRect();
+    const viewportWidth = window.innerWidth, viewportHeight = window.innerHeight;
+    const popupWidth = Math.min(440, viewportWidth - 24);
+    skillModal.style.width = `${popupWidth}px`;
+    const roomAbove = Math.max(160, dockRect.top - 18);
+    const popupMaxHeight = Math.max(160, Math.min(620, Math.round(viewportHeight * .72), roomAbove));
+    skillModal.style.maxHeight = `${popupMaxHeight}px`;
+    const popupHeight = skillModal.offsetHeight;
+    const left = Math.max(12, Math.min(viewportWidth - popupWidth - 12, dockRect.right - popupWidth));
+    let top = dockRect.top - popupHeight - 10;
+    if (top < 8) top = Math.min(dockRect.bottom + 10, viewportHeight - popupHeight - 8);
+    skillModal.style.left = `${left}px`;
+    skillModal.style.top = `${Math.max(8, Math.min(top, viewportHeight - popupHeight - 8))}px`;
+  }
+
+  function openSkillConfig(slotIndex, name) {
+    if (!skillPanel || !skillModal || !Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex >= SK_MAX) return;
+    const missing = slotIndex + 1 - skillsNow.length;
+    if (missing > 0) {
+      for (let count = 0; count < missing; count++) skillsNow.push(freshSkill());
+      commitSkills();
+    }
+    activeSkillIndex = slotIndex;
+    const displayName = name || `技能 ${slotIndex + 1}`;
+    const titleEl = $("skillModalTitle");
+    const hintEl = $("skillModalHint");
+    if (titleEl) titleEl.textContent = `${displayName} 配置`;
+    if (hintEl) hintEl.textContent = `只显示${displayName}的配置；按住拖动右下角技能按钮可调整优先触发顺序。`;
+    renderSkills();
+    setFocus(slotIndex);
+    skillPanel.open = true;
+    skillModal.classList.add("open");
+    positionSkillPopup();
+  }
+
+  function closeSkillConfig() {
+    if (!skillModal || !skillModal.classList.contains("open") || !skillPanel) return;
+    skillModal.classList.remove("open");
+    activeSkillIndex = -1;
+    const titleEl = $("skillModalTitle");
+    const hintEl = $("skillModalHint");
+    if (titleEl) titleEl.textContent = "技能配置";
+    if (hintEl) hintEl.textContent = "点击技能按钮弹出对应配置；按住并拖动按钮可调整优先触发顺序，最多配置 5 个技能。";
+    paintSkillDock();
+  }
+
+  function skillDropIndexAt(clientX, clientY) {
+    const hit = document.elementFromPoint(clientX, clientY);
+    const hitButton = hit && hit.closest ? hit.closest(".skdock-btn") : null;
+    if (hitButton && skillDock.contains(hitButton)) return skillBtns().indexOf(hitButton);
+    const dockRect = skillDock.getBoundingClientRect();
+    if (clientX < dockRect.left - 12 || clientX > dockRect.right + 12
+        || clientY < dockRect.top - 12 || clientY > dockRect.bottom + 12) return -1;
+    let bestIndex = -1, bestDistance = Infinity;
+    skillBtns().forEach((button, buttonIndex) => {
+      const rect = button.getBoundingClientRect();
+      const centerX = rect.left + rect.width / 2;
+      const centerY = rect.top + rect.height / 2;
+      const distance = Math.hypot(clientX - centerX, clientY - centerY);
+      if (distance < bestDistance) { bestDistance = distance; bestIndex = buttonIndex; }
+    });
+    return bestIndex;
+  }
+
+  function addSkillDragListeners() {
+    document.addEventListener("pointermove", onSkillPointerMove, { passive: false });
+    document.addEventListener("pointerup", onSkillPointerUp);
+    document.addEventListener("pointercancel", onSkillPointerCancel);
+  }
+
+  function removeSkillDragListeners() {
+    document.removeEventListener("pointermove", onSkillPointerMove);
+    document.removeEventListener("pointerup", onSkillPointerUp);
+    document.removeEventListener("pointercancel", onSkillPointerCancel);
+  }
+
+  function clearSkillDragVisual(drag) {
+    removeSkillDragListeners();
+    drag.button.classList.remove("dragging");
+    drag.button.style.position = "";
+    drag.button.style.zIndex = "";
+    drag.button.style.pointerEvents = "";
+    drag.button.style.transform = "";
+    drag.button.style.willChange = "";
+    drag.button.querySelectorAll("*").forEach((child) => { child.style.pointerEvents = ""; });
+    skillBtns().forEach((button) => button.classList.remove("dragover"));
+    skillDrag = null;
+  }
+
+  function applySkillOrder(fromIndex, toIndex) {
+    if (!Number.isInteger(fromIndex) || !Number.isInteger(toIndex) || fromIndex < 0 || toIndex < 0
+        || fromIndex >= SK_MAX || toIndex >= SK_MAX || fromIndex === toIndex) return;
+    while (skillsNow.length <= Math.max(fromIndex, toIndex)) skillsNow.push(freshSkill());
+    const buttons = skillBtns();
+    const targetButton = buttons[toIndex];
+    const draggedButton = buttons[fromIndex];
+    if (!targetButton || !draggedButton) return;
+    if (fromIndex < toIndex) skillDock.insertBefore(draggedButton, targetButton.nextSibling);
+    else skillDock.insertBefore(draggedButton, targetButton);
+    const movedSkill = skillsNow[fromIndex];
+    skillsNow.splice(fromIndex, 1);
+    skillsNow.splice(toIndex, 0, movedSkill);
+    skillBtns().forEach((button, buttonIndex) => { button.dataset.slot = String(buttonIndex); });
+    const remap = (oldIndex) => {
+      if (oldIndex === fromIndex) return toIndex;
+      if (fromIndex < toIndex) return (oldIndex > fromIndex && oldIndex <= toIndex) ? oldIndex - 1 : oldIndex;
+      return (oldIndex < fromIndex && oldIndex >= toIndex) ? oldIndex + 1 : oldIndex;
+    };
+    const nextFolded = new Set();
+    folded.forEach((oldIndex) => nextFolded.add(remap(oldIndex)));
+    folded = nextFolded; saveFold();
+    if (skFocus >= 0) setFocus(remap(skFocus));
+    if (activeSkillIndex >= 0) activeSkillIndex = remap(activeSkillIndex);
+    commitSkills();
+    renderSkills();
+    toast("已按新顺序优先触发");
+  }
+
+  function onSkillPointerMove(event) {
+    const drag = skillDrag;
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    const deltaX = event.clientX - drag.startX;
+    const deltaY = event.clientY - drag.startY;
+    if (!drag.moved) {
+      if (Math.hypot(deltaX, deltaY) < 6) return;
+      drag.moved = true;
+      if (skillModal.classList.contains("open")) closeSkillConfig();
+      drag.button.classList.add("dragging");
+      drag.button.style.position = "relative";
+      drag.button.style.zIndex = "2";
+      drag.button.style.pointerEvents = "none";
+      drag.button.style.willChange = "transform";
+      drag.button.querySelectorAll("*").forEach((child) => { child.style.pointerEvents = "none"; });
+    }
+    event.preventDefault();
+    drag.button.style.transform = `translate(${deltaX}px, ${deltaY}px)`;
+    const dropIndex = skillDropIndexAt(event.clientX, event.clientY);
+    drag.dropIndex = dropIndex;
+    skillBtns().forEach((button, buttonIndex) =>
+      button.classList.toggle("dragover", buttonIndex === dropIndex && buttonIndex !== drag.fromIndex));
+  }
+
+  function onSkillPointerUp(event) {
+    const drag = skillDrag;
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    const dropIndex = drag.moved ? skillDropIndexAt(event.clientX, event.clientY) : -1;
+    const wasMoved = drag.moved;
+    clearSkillDragVisual(drag);
+    if (wasMoved) {
+      suppressSkillClick = true;
+      setTimeout(() => { suppressSkillClick = false; }, 0);
+      if (dropIndex >= 0) applySkillOrder(drag.fromIndex, dropIndex);
+    }
+  }
+
+  function onSkillPointerCancel(event) {
+    const drag = skillDrag;
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    const wasMoved = drag.moved;
+    clearSkillDragVisual(drag);
+    if (wasMoved) {
+      suppressSkillClick = true;
+      setTimeout(() => { suppressSkillClick = false; }, 0);
+    }
+  }
+
+  skillBtns().forEach((button) => {
+    button.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0 || skillDrag) return;
+      const fromIndex = skillBtns().indexOf(button);
+      if (fromIndex < 0 || fromIndex >= skillsNow.length) return;
+      skillDrag = {
+        button, fromIndex, pointerId: event.pointerId,
+        startX: event.clientX, startY: event.clientY, moved: false, dropIndex: -1,
+      };
+      addSkillDragListeners();
+    });
+    button.addEventListener("click", (event) => {
+      if (suppressSkillClick) { event.preventDefault(); event.stopPropagation(); return; }
+      openSkillConfig(Number(button.dataset.slot), button.firstChild.textContent.trim());
+    });
   });
+  $("skillModalClose").addEventListener("click", closeSkillConfig);
+  document.addEventListener("pointerdown", (event) => {
+    if (!skillModal.classList.contains("open")) return;
+    if (skillModal.contains(event.target) || (event.target.closest && event.target.closest(".skdock-btn"))) return;
+    closeSkillConfig();
+  }, true);
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && skillModal.classList.contains("open")) {
+      event.stopPropagation();
+      closeSkillConfig();
+    }
+  }, true);
+  window.addEventListener("resize", positionSkillPopup);
+  window.addEventListener("scroll", positionSkillPopup, { passive: true });
+  paintSkillDock();
 
 
   async function pollBot() {
@@ -3292,6 +3865,11 @@
       if (s.client_size && s.client_size[0]) {
         lastFrameW = s.client_size[0];
         lastFrameH = s.client_size[1];
+        const prevClientSize = window.lastClientSize || [];
+        if (prevClientSize[0] !== lastFrameW || prevClientSize[1] !== lastFrameH) {
+          window.lastClientSize = [lastFrameW, lastFrameH];
+          window.dispatchEvent(new Event("nav-frame-size"));
+        }
       }
       $("modeBtn").textContent = s.mode_label;
       $("modeBtn").className = s.mode === "accurate" ? "on" : "";
@@ -3386,15 +3964,19 @@
   function startMmCal(mode) {
     if (mmCal) stopMmCal(false);
     mmCal = mode;
-    mmRectNorm = mode === "box"
+    mmRectNorm = mode === "navbox" ? null : mode === "box"
       ? ((mmCfgNow && mmCfgNow.box && mmCfgNow.box.length === 4) ? mmCfgNow.box.slice() : null)
       : ((mmCfgNow && mmCfgNow.zone && mmCfgNow.zone.length === 4) ? mmFrameOfZone(mmCfgNow.zone) : null);
     maskLayer.style.pointerEvents = "none";    // 屏蔽区不接收事件也不再显示
     drawMasks();                               // mmCal 早退 → 叠加全清掉
     mmLayer.style.display = "block";
+    if (mode === "navbox") $("navHudMask").classList.remove("ng-on");
     mmBtnPaint();
+    syncNavStream();
     paintMmSel();
-    toast(mode === "box"
+    toast(mode === "navbox"
+      ? "在预览上拖一个框，只圈小地图深色内容区；松手后自动保存"
+      : mode === "box"
       ? "在预览上拖一个框把小地图圈进去；再点「完成」保存，Esc 取消"
       : "在预览上拖一个框（圈小地图上允许活动的那块）；再点「完成」保存，Esc 取消");
   }
@@ -3406,6 +3988,7 @@
     mmLayer.style.display = "none";
     maskLayer.style.pointerEvents = "";
     mmBtnPaint();
+    syncNavStream();
     drawMasks();                               // 恢复屏蔽区显示
     if (!save) { mmRectNorm = null; return; }
     if (!mmRectNorm || mmRectNorm[2] - mmRectNorm[0] < 0.02) {
@@ -3414,6 +3997,22 @@
     }
     const r = mmRectNorm.slice();
     mmRectNorm = null;
+    if (mode === "navbox") {
+      const box = [Math.round(r[0] * lastNW), Math.round(r[1] * lastNH),
+                   Math.round(r[2] * lastNW), Math.round(r[3] * lastNH)];
+      postJSON("/api/navdbg/hud_box", { box })
+        .then((res) => {
+          if (!res || !res.ok) throw new Error(res && res.msg || "保存失败");
+          const panel = document.getElementById("navPanel");
+          const frame = document.getElementById("navFrame");
+          if (panel && !panel.hidden && frame && frame.src) frame.src = "/navdbg";
+          toast("小地图区域已保存；正在自动匹配大地图…");
+          if (window.mmAutoMatch) window.mmAutoMatch().catch(() => {});
+          refreshNavSetup();
+        })
+        .catch((e) => toast(e.message || "保存失败", true));
+      return;
+    }
     const body = mode === "box" ? { box: r } : { zone: mmZoneOfFrame(r) || r };
     postJSON(mode === "box" ? "/api/mm/box" : "/api/mm/zone", body)
       .then((res) => {
@@ -3444,7 +4043,16 @@
                   Math.max(mmDragFrom[0], p[0]), Math.max(mmDragFrom[1], p[1])];
     paintMmSel();
   });
-  window.addEventListener("mouseup", () => { mmDragFrom = null; });
+  window.addEventListener("mouseup", () => {
+    if (mmCal === "navbox" && mmDragFrom) stopMmCal(true);
+    mmDragFrom = null;
+  });
+  async function refreshNavSetup() {
+    try {
+      const d = await (await fetch("/api/navdbg/state", { cache: "no-store" })).json();
+      if (window.paintNavSetup) window.paintNavSetup(d);
+    } catch (e) { /* 忽略临时失败 */ }
+  }
 
   $("mmBtn").addEventListener("click", () => mmCal === "zone" ? stopMmCal(true) : startMmCal("zone"));
   $("mmBoxBtn").addEventListener("click", () => mmCal === "box" ? stopMmCal(true) : startMmCal("box"));
@@ -3458,6 +4066,106 @@
 
   tick();
   setInterval(tick, 1000);
+
+  /* 定位调试开关：左下角快速切「只用小黄点 / 名牌精定位」和防抖 */
+  (() => {
+    const dock = $("dbgDock"), btn = $("dbgBtn"), stat = $("dbgStat");
+    const name = $("dbgName"), stab = $("dbgStab");
+    const limits = $("dbgLimits");
+    const miniEdgeOn = $("dbgMiniEdgeOn");
+    const miniCamera = $("dbgMiniCamera");
+    const modelCam = $("dbgModelCam");
+    const terrainLogOn = $("dbgTerrainLog");
+    const nums = {
+      mini_jump: $("dbgMiniJump"),
+      stab_player_jump: $("dbgPlayerJump"),
+      stab_cam_jump: $("dbgCamJump"),
+      stab_switch_frames: $("dbgSwitchFrames"),
+      stab_cand_tol: $("dbgCandTol"),
+      stab_ema: $("dbgEma")
+    };
+    const edgeNums = { mini_edge: $("dbgMiniEdge") };
+    let saving = false;
+    async function load() {
+      try {
+        const r = await fetch("/api/navdbg/state", { cache: "no-store" });
+        const d = await r.json();
+        if (!d || !d.cfg) return;
+        name.checked = d.cfg.name_on !== false;
+        stab.checked = d.cfg.stab_on !== false;
+        limits.checked = d.cfg.stab_limits_on !== false;
+        miniEdgeOn.checked = d.cfg.mini_edge_on !== false;
+        miniCamera.checked = d.cfg.use_mini_camera === true;
+        modelCam.checked = d.cfg.model_cam === true;
+        terrainLogOn.checked = d.cfg.terrain_log_on === true;
+        for (const [key, el] of Object.entries(nums))
+          if (d.cfg[key] != null) el.value = d.cfg[key];
+        for (const [key, el] of Object.entries(edgeNums))
+          if (d.cfg[key] != null) el.value = d.cfg[key];
+        const info = d.info || {};
+        const pw = info.player_world;
+        const pos = Array.isArray(pw) ? `${Math.round(pw[0])}, ${Math.round(pw[1])}` : "—";
+        stat.textContent = `来源 ${info.source || "—"} · 位置 ${pos}`
+          + ` · 黄点置信 ${info.mini_conf ?? "—"}`;
+      } catch (e) { stat.textContent = "读取状态失败"; }
+    }
+    async function save() {
+      if (saving) return;
+      saving = true;
+      try {
+        await postJSON("/api/navdbg/config", {
+          name_on: name.checked,
+          stab_on: stab.checked
+        });
+        await load();
+      } catch (e) { toast(e.message || "保存失败", true); }
+      finally { saving = false; }
+    }
+    async function saveNums() {
+      if (saving) return;
+      saving = true;
+      try {
+        const body = {};
+        body.stab_limits_on = limits.checked;
+        body.mini_edge_on = miniEdgeOn.checked;
+        body.use_mini_camera = miniCamera.checked;
+        body.model_cam = modelCam.checked;
+        body.terrain_log_on = terrainLogOn.checked;
+        for (const [key, el] of Object.entries({...nums, ...edgeNums}))
+          body[key] = Number(el.value);
+        await postJSON("/api/navdbg/config", body);
+        await load();
+        toast("定位参数已应用");
+      } catch (e) { toast(e.message || "保存失败", true); }
+      finally { saving = false; }
+    }
+    function syncLimitsUi() {
+      for (const el of Object.values(nums)) el.disabled = !limits.checked;
+    }
+    btn.addEventListener("click", async () => {
+      dock.classList.toggle("open");
+      if (dock.classList.contains("open")) await load();
+    });
+    name.addEventListener("change", save);
+    stab.addEventListener("change", save);
+    limits.addEventListener("change", saveNums);
+    miniEdgeOn.addEventListener("change", saveNums);
+    terrainLogOn.addEventListener("change", saveNums);
+    syncLimitsUi();
+    $("dbgSaveNums").addEventListener("click", saveNums);
+    load();
+  })();
+
+  /* 标注就绪状态变化（含框选编辑开始/结束）时重连一次 /stream：
+     服务端按 nav=1 把地形画进 YOLO 图层，不就绪时 nav=0，零开销。 */
+  let lastNavStreamReady = null;
+  function syncNavStream() {
+    const ready = Boolean(window.navAnnotReady)
+      && !(typeof mmCal !== "undefined" && Boolean(mmCal));
+    if (lastNavStreamReady === ready) return;
+    lastNavStreamReady = ready;
+    if (!paused) refresh();
+  }
 
   pollBars();                       // 血蓝经验条读数：独立轮询，比统计信息快一档
   loadExpHistory();                 // EXP 走势：先把服务端存的历史拉进来画
@@ -3497,5 +4205,338 @@
   watchVersion();
   setInterval(watchVersion, 1500);
 </script>
+<script>
+(() => {
+  const guide = document.getElementById("navGuide");
+  const panel = document.getElementById("navPanel");
+  const frame = document.getElementById("navFrame");
+  const toggle = document.getElementById("navToggle");
+  const close = document.getElementById("navClose");
+  const lockIds = ["navToggle", "toggle", "botBtn", "focusBtn", "wanBtn", "wanStop"];
+  function setStep(id, done, num) {
+    const el = document.getElementById(id);
+    el.classList.toggle("ng-ok", done);
+    el.querySelector(".ng-dot").textContent = done ? "✓" : String(num);
+  }
+  const hudMask = document.getElementById("navHudMask");
+  const hudBox = hudMask.querySelector(".nh-box");
+  const hudDot = hudMask.querySelector(".nh-dot");
+  const hudName = hudMask.querySelector(".nh-name");
+  let lastNavState = null;
+  let guideRightClicked = false;
+  let hudMaskRetryTimer = null;
+  let hudMaskRetryCount = 0;
+  function paintHudMask(cfg, info) {
+    if (hudMaskRetryTimer) {
+      clearTimeout(hudMaskRetryTimer);
+      hudMaskRetryTimer = null;
+    }
+    const box = Array.isArray(cfg.hud_box_manual) ? cfg.hud_box_manual : null;
+    const editing = typeof mmCal !== "undefined" && mmCal === "navbox";
+    if (!box || box.length !== 4 || editing) {
+      window.navHudBoxNorm = null;
+      hudMask.classList.remove("ng-on");
+      hudDot.style.display = "none";
+      hudMaskRetryCount = 0;
+      return;
+    }
+    // 框选坐标按原始游戏帧保存；流会被网页宽度压缩，不能拿流尺寸算比例
+    const clientSize = (window.lastClientSize && window.lastClientSize[0]) ? window.lastClientSize : frameSize();
+    const fw = clientSize[0], fh = clientSize[1];
+    if (!fw || !fh) {
+      if (hudMaskRetryCount < 20) {
+        hudMaskRetryCount += 1;
+        hudMaskRetryTimer = setTimeout(() => paintHudMask(cfg, info), 150);
+      }
+      return;
+    }
+    hudMaskRetryCount = 0;
+    const [nx0, ny0, nx1, ny1] = box.map((v, i) => v / (i % 2 ? fh : fw));
+    const [x0, y0, x1, y1] = [nx0, ny0, nx1, ny1];
+    hudBox.style.left = (x0 * 100) + "%";
+    hudBox.style.top = (y0 * 100) + "%";
+    hudBox.style.width = ((x1 - x0) * 100) + "%";
+    hudBox.style.height = ((y1 - y0) * 100) + "%";
+    const tag = hudMask.querySelector(".nh-tag");
+    tag.style.display = "flex";
+    tag.style.left = "auto";
+    tag.style.right = Math.max(1, (1 - x1) * 100) + "%";
+    tag.style.top = (y0 * 100) + "%";
+    tag.style.transform = "translateY(-100%)";
+    const dot = info?.mini_dot_norm;
+    if (Array.isArray(dot) && dot.length === 2) {
+      hudDot.style.left = (dot[0] * 100) + "%";
+      hudDot.style.top = (dot[1] * 100) + "%";
+      hudDot.style.display = "block";
+    } else {
+      hudDot.style.display = "none";
+    }
+    const parts = [info?.map_street, info?.map_name].filter(Boolean);
+    hudName.textContent = cfg.map_id
+      ? (parts.length ? parts.join(" · ") : "已匹配地图")
+      : "未匹配地图";
+    window.navHudBoxNorm = [x0, y0, x1, y1];
+    hudMask.classList.add("ng-on");
+  }
+  async function pollMiniDot() {
+    try {
+      const d = await (await fetch("/api/navdbg/mini_dot", { cache: "no-store" })).json();
+      if (d.ok && Array.isArray(d.dot) && d.dot.length === 2) {
+        hudDot.style.left = (d.dot[0] * 100) + "%";
+        hudDot.style.top = (d.dot[1] * 100) + "%";
+        hudDot.style.display = "block";
+      } else {
+        hudDot.style.display = "none";
+      }
+    } catch (e) {
+      hudDot.style.display = "none";
+    }
+  }
+  const show = on => {
+    panel.hidden = !on;
+    if (on && !frame.src) frame.src = "/navdbg";
+    if (on) panel.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+  function paintSetup(d) {
+    const cfg = d?.cfg || {};
+    lastNavState = d;
+    const hasBox = Array.isArray(cfg.hud_box_manual) && cfg.hud_box_manual.length === 4;
+    const hasMap = Boolean(cfg.map_id);
+    window.navHudHasBox = hasBox;
+    const step1 = guideRightClicked || hasBox;
+    const ready = step1 && hasBox && hasMap;
+    window.navSetupReady = ready;
+    window.navAnnotReady = ready && d?.setup?.ready !== false &&
+                           cfg.show_annot !== false && cfg.show_frame !== false;
+    syncNavStream();
+    if (window.paintMaskGuide) window.paintMaskGuide();
+    setStep("ngStepClick", step1, 1);
+    setStep("ngStepBox", hasBox, 2);
+    setStep("ngStepMap", hasMap, 3);
+    document.getElementById("ngStatus").textContent = !step1
+      ? "右键打开菜单；选择「框选小地图区域」。"
+      : (ready ? "三项都已完成，小地图设置已就绪。"
+               : (hasBox ? "小地图框选已完成；正在自动匹配大地图。"
+                         : "已选择框选；拖拽圈出小地图深色内容区。"));
+    guide.classList.toggle("ng-show", !ready);
+    paintHudMask(cfg, d?.info || {});
+    for (const id of lockIds) {
+      const b = document.getElementById(id);
+      if (!b) continue;
+      b.disabled = !ready;
+      b.classList.toggle("navlocked", !ready);
+      b.title = ready ? b.dataset.title || "" : "先右键框选小地图区域并匹配大地图";
+    }
+    return ready;
+  }
+  async function refreshSetup() {
+    try {
+      const d = await (await fetch("/api/navdbg/state", { cache: "no-store" })).json();
+      paintSetup(d);
+    } catch (e) { /* 服务重启中，保留当前状态 */ }
+  }
+  for (const id of lockIds) {
+    const b = document.getElementById(id);
+    if (b) b.dataset.title = b.title || "";
+  }
+  toggle.addEventListener("click", () => { if (!toggle.disabled) show(panel.hidden); });
+  close.addEventListener("click", () => show(false));
+  window.addEventListener("nav-guide-step1", () => {
+    guideRightClicked = true;
+    refreshSetup();
+  });
+  window.addEventListener("nav-frame-size", () => {
+    if (lastNavState) paintHudMask(lastNavState.cfg || {}, lastNavState.info || {});
+  });
+  const guideArrow = document.querySelector("#navGuide .ng-arrow");
+  if (guideArrow) guideArrow.src = "/nav-arrow.png?v=" + Date.now();
+  window.addEventListener("nav-del-map", async () => {
+    try {
+      guideRightClicked = false;
+      let r = await fetch("/api/navdbg/clear_map", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: "{}", cache: "no-store"
+      });
+      let d = r.ok ? await r.json().catch(() => ({})) : null;
+      if (r.status === 404 || !d || !d.ok) {
+        const box = lastNavState && lastNavState.cfg && lastNavState.cfg.hud_box_manual;
+        if (Array.isArray(box) && box.length === 4) {
+          r = await fetch("/api/navdbg/hud_box", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ box }), cache: "no-store"
+          });
+          d = await r.json().catch(() => ({}));
+        }
+        if (!r.ok || !d.ok) {
+          r = await fetch("/api/navdbg/config", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ map_id: "" }), cache: "no-store"
+          });
+          d = await r.json().catch(() => ({}));
+        }
+      }
+      await fetch("/api/navdbg/hud_box", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ box: null }), cache: "no-store"
+      });
+      if (!r.ok || !d.ok) throw new Error(d.msg || "删除失败");
+      await refreshSetup();
+      if (window.toast) window.toast(d.msg || "已删除地图匹配，请重新匹配");
+    } catch (e) {
+      if (window.toast) window.toast(e.message || "删除失败", true);
+    }
+  });
+  refreshSetup();
+  setInterval(refreshSetup, 5000);
+  setInterval(pollMiniDot, 500);
+  window.paintNavSetup = paintSetup;
+})();
+</script>
+
+<script>
+(() => {
+  const box = document.getElementById("mapMatchBox");
+  const canvas = document.getElementById("mmatchCanvas");
+  const status = document.getElementById("mmatchStatus");
+  const cands = document.getElementById("mmatchCands");
+  const runBtn = document.getElementById("mmatchRun");
+  let hudBox = null;
+  let frameImg = null;
+
+  const setBusy = on => {
+    runBtn.disabled = on;
+    runBtn.textContent = on ? "匹配中…" : "开始匹配";
+  };
+  const say = (text, bad) => {
+    status.textContent = text;
+    status.classList.toggle("bad", Boolean(bad));
+  };
+  const esc = s => String(s ?? "").replace(/[<>&"]/g, c =>
+    ({"<":"&lt;",">":"&gt;","&":"&amp;",'"':"&quot;"}[c]));
+
+  function draw() {
+    if (!frameImg) return;
+    canvas.width = frameImg.naturalWidth || 640;
+    canvas.height = frameImg.naturalHeight || 360;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(frameImg, 0, 0);
+    if (!hudBox || hudBox.length !== 4) return;
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "#35d07f";
+    ctx.strokeRect(hudBox[0] + 1, hudBox[1] + 1,
+                   hudBox[2] - hudBox[0] - 2, hudBox[3] - hudBox[1] - 2);
+  }
+
+  async function loadState() {
+    const d = await (await fetch("/api/navdbg/state", { cache: "no-store" })).json();
+    const b = d?.cfg?.hud_box_manual;
+    hudBox = Array.isArray(b) && b.length === 4 ? b.slice() : null;
+    if (!hudBox) say("还没有保存小地图框选；请先在主页预览上右键框选。", true);
+  }
+
+  async function loadFrame() {
+    const r = await fetch("/api/maptool/frame", { cache: "no-store" });
+    if (!r.ok) {
+      const j = await r.json().catch(() => null);
+      throw new Error(j?.msg || "抓帧失败");
+    }
+    const blob = await r.blob();
+    frameImg = await new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error("帧解码失败"));
+      img.src = URL.createObjectURL(blob);
+    });
+    draw();
+  }
+
+  async function match() {
+    if (!hudBox) { say("请先框选小地图区域。", true); return; }
+    setBusy(true);
+    cands.innerHTML = '<div class="hint">正在比对 nav/data 指纹…</div>';
+    say("正在比对地图指纹…");
+    try {
+      await loadFrame();
+      const r = await fetch("/api/maptool/match", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ box: hudBox })
+      });
+      const d = await r.json();
+      if (!r.ok || !d.ok) throw new Error(d.msg || d.result?.msg || "匹配失败");
+      const cs = d.result?.candidates || [];
+      if (!cs.length) { say("没有候选；确认框里只有小地图内容区。", true); cands.innerHTML = ""; return; }
+      cands.innerHTML = cs.map((c, i) =>
+        `<div class="cand"><span><b>${esc(c.map_id)}</b>` +
+        `${c.name ? " · " + esc(c.name) : ""}` +
+        `<br><span class="score">${(c.conf * 100).toFixed(1)}%</span></span>` +
+        `<button data-i="${i}" type="button">应用</button></div>`).join("");
+      say(d.result?.msg || "匹配完成；确认地图名后点「应用」。");
+      for (const b of cands.querySelectorAll("button"))
+        b.addEventListener("click", () => apply(cs[Number(b.dataset.i)]));
+    } catch (e) {
+      say(e.message || String(e), true);
+      cands.innerHTML = "";
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function apply(c) {
+    say(`正在应用 ${c.map_id}…`);
+    try {
+      const r = await fetch("/api/maptool/apply", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ map_id: c.map_id })
+      });
+      const d = await r.json();
+      if (!r.ok || !d.ok) throw new Error(d.msg || "应用失败");
+      say(d.msg || "已应用；小地图设置已就绪。");
+      if (window.paintNavSetup) {
+        const d2 = await (await fetch("/api/navdbg/state", { cache: "no-store" })).json();
+        window.paintNavSetup(d2);
+      }
+    } catch (e) {
+      say(e.message || String(e), true);
+    }
+  }
+
+  window.mmAutoMatch = async () => {
+    await loadState();
+    if (!hudBox) throw new Error("小地图框选丢失");
+    await loadFrame();
+    const r = await fetch("/api/maptool/match", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ box: hudBox })
+    });
+    const d = await r.json();
+    if (!r.ok || !d.ok) throw new Error(d.msg || d.result?.msg || "匹配失败");
+    const cs = (d.result?.candidates || []).slice()
+      .sort((a, b) => (b.conf || 0) - (a.conf || 0));
+    if (!cs.length) throw new Error("没有匹配到候选地图，请重新框选");
+    const best = cs[0];
+    await apply(best);
+    if (window.toast) window.toast(`已自动匹配：${best.name || best.map_id}`);
+  };
+
+  async function open() {
+    box.classList.add("open");
+    say("正在加载画面…");
+    cands.innerHTML = '<div class="hint">点击「开始匹配」后显示候选地图。</div>';
+    try {
+      await Promise.all([loadState(), loadFrame()]);
+      if (hudBox) say("画面和框选区域已加载，点「开始匹配」。");
+    } catch (e) {
+      say(e.message || String(e), true);
+    }
+  }
+  const close = () => box.classList.remove("open");
+
+  runBtn.addEventListener("click", match);
+  document.getElementById("mmatchClose").addEventListener("click", close);
+  document.getElementById("mmatchClose2").addEventListener("click", close);
+  window.mmOpenTool = open;
+})();
+</script>
+
 </body>
 </html>

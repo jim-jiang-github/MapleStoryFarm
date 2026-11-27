@@ -1,10 +1,9 @@
 # -*- coding: utf-8 -*-
 """小地图两级定位可视化验收。
 
-    python tools/nav_minimap_demo.py [截图路径]
+    python tools/nav_minimap_demo.py [截图路径] x0,y0,x1,y1
 
-在真实截图上画出：
-  - 粉框：自适应探测到的 HUD 小地图面板
+小地图内容区必须由手动框选给出，不再自动探测。在真实截图上画出：
   - 黄圈：小地图里识别到的玩家黄点
   - 蓝框：蓝色称号牌（名牌精定位）
   - 红十字：名牌换算出的精确人物世界坐标（反投到屏幕）
@@ -35,10 +34,22 @@ def main():
     if not shot_path.exists():
         print(f"找不到截图 {shot_path}")
         return 1
+    if len(sys.argv) <= 2:
+        print("用法：python tools/nav_minimap_demo.py <截图> x0,y0,x1,y1")
+        return 1
+    try:
+        box = [int(v) for v in sys.argv[2].split(",")]
+    except ValueError:
+        print("框选格式应为 x0,y0,x1,y1")
+        return 1
     frame = cv2.imread(str(shot_path))
     print(f"截图 {frame.shape[1]}x{frame.shape[0]}  <- {shot_path}")
 
     nav = NavPipeline(102000000)
+    ok, why = nav.set_hud_box(box)
+    if not ok:
+        print(f"手动框选无效：{why}")
+        return 2
     t0 = time.perf_counter()
     st = nav.update(frame)
     print(f"首帧 {st['ms']:.1f}ms  mode={st['mode']}")
@@ -64,13 +75,7 @@ def main():
     vis = frame.copy()
     mini, plate, cam = st["mini"], st["plate"], st["cam"]
 
-    # 1) HUD 面板框（粉）
-    if mini["hud"]:
-        x0, y0, x1, y1 = mini["hud"]
-        cv2.rectangle(vis, (x0, y0), (x1, y1), (200, 100, 255), 2)
-        cv2.putText(vis, "HUD minimap", (x0, max(12, y0 - 6)),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.45, (200, 100, 255), 1, cv2.LINE_AA)
-    # 2) 玩家黄点（在 HUD 内容区里的位置）
+    # 1) 玩家黄点（在手动框选的 HUD 内容区里的位置）
     if mini["hud"] and mini["dot"]:
         x0, y0 = mini["hud"][0], mini["hud"][1]
         u, v = mini["dot"]
@@ -81,13 +86,13 @@ def main():
         cv2.circle(vis, (px, py), 9, (0, 235, 255), 2)
         cv2.putText(vis, "player dot", (px + 12, py + 4),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 235, 255), 1, cv2.LINE_AA)
-    # 3) 名牌框（蓝）
+    # 2) 名牌框（蓝）
     if plate["box"]:
         bx, by, bw, bh = plate["box"]
         cv2.rectangle(vis, (bx, by), (bx + bw, by + bh), (255, 160, 0), 2)
         cv2.putText(vis, "name plate", (bx, max(12, by - 6)),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 160, 0), 1, cv2.LINE_AA)
-    # 4) 精确人物世界坐标反投到屏幕（红十字）
+    # 3) 精确人物世界坐标反投到屏幕（红十字）
     if st["player_world"]:
         p = nav.to_screen(*st["player_world"])
         if p:
@@ -97,7 +102,7 @@ def main():
                         (px + 14, py - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.45,
                         (0, 0, 255), 1, cv2.LINE_AA)
 
-    # 5) 地形投影
+    # 4) 地形投影
     ov = Overlay(nav.loc)
     vis = ov.draw(vis, geo=st.get("visible"), alpha=0.85)
     cv2.putText(vis, "green=foothold  cyan=rope  orange=ladder",

@@ -9,9 +9,9 @@
 优先级（每 20ms 一轮）：
   1) 血低于门限 → 喝药（有独立冷却，默认 3 秒）
   2) 全程按拾取键（默认 130ms 一次，无脑一直按）
-  3) 技能选择：按列表顺序（= 优先级）逐个算判定框（skill_rects，画面上画的
-     就是它们，与怪物框有交集才算罩到）。怪 ≥2 优先群攻、只有 1 只优先单体；
-     技能自己的 CD 没转好不出它，首选类型的全在 CD 里就用别的转好了的补位。
+  3) 技能选择：按列表顺序（= 严格优先级）逐个算判定框（skill_rects，画面上画的
+     就是它们，与怪物框有交集才算罩到）。从第一个罩到怪且自身 CD 已转好的技能
+     开始触发；前面技能没转好就顺延到下一个，全部没转好则等第一个。
      地面框罩到 → 转向 + 按技能键（150ms 防抖底线，节奏由各技能 CD 管）；只在跳放框里 →
      跳（Alt）→ 100ms → 技能键。范围只盖一边的技能每刀前重新点一次方向键
      对正——朝向读不到，宁可按一下也不空放
@@ -351,10 +351,9 @@ DEFAULTS = {
     # ↑ 备用蓝药键 1~4：主键按了蓝量没回到线以上就按这个顺序换着喝
     "jump_key": "AltLeft",      # 跳跃键（跳放连招用）
     "pick_key": "KeyZ",         # 拾取键
-    # 技能列表：顺序 = 释放优先级（面板上 ⠿ 拖动排序）。
+    # 技能列表：最多 5 个，顺序 = 严格优先触发顺序（面板上 ⠿ 拖动排序）。
     #   key    快捷键（KeyboardEvent.code 名，空 = 还没录，决策时跳过）
-    #   type   aoe 群攻 / single 单体：范围内怪 ≥2 优先群攻，只有 1 只优先单体，
-    #          同类型里排前面的先用
+    #   type   aoe 群攻 / single 单体：保留为技能类型标记，不再抢列表顺序
     #   dir    方向，只有两种：center 以人物为中心（左右对称，人物两侧都打，
     #          出手前不用转身）/ front 正前方（从人物身体中心往前伸，只打面前
     #          那半边，出手前先转身对正）。两种都跟着人物朝向翻。
@@ -365,8 +364,8 @@ DEFAULTS = {
     #   jump   可跳放（空中施放）；jrect 跳放范围：怪在 jrect 内、ground 外
     #          就按「跳 → 100ms → 技能键」的连招打
     #   cd_ms  这个技能自己的冷却（毫秒），照游戏里的技能 CD 填。0 = 不单独
-    #          限（只吃 150ms 的按键防抖底线）。没转好的技能不出；首选类型的
-    #          技能全在 CD 里时，用别的转好了的技能补位，不干站着挨打。
+    #          限（只吃 150ms 的按键防抖底线）。没转好的技能顺延到列表里
+    #          下一个转好了的技能，不干站着挨打。
     "skills": [
         {"key": "ControlLeft", "type": "aoe", "dir": "center",
          "ground": [100, 100, 60, 60],
@@ -465,11 +464,11 @@ def _skill_dir(raw_dir, rect):
 
 
 def _clamp_skills(v, dflt):
-    """技能列表：逐项校验，最多 8 个（再多人也按不过来，画面也画不下）。"""
+    """技能列表：逐项校验，最多 5 个；保留顺序作为优先触发顺序。"""
     base = dflt[0]
     out = []
     if isinstance(v, list):
-        for s in v[:8]:
+        for s in v[:5]:
             if not isinstance(s, dict):
                 continue
             key = s.get("key")
@@ -1188,8 +1187,8 @@ class Bot:
         self._watch_face(char)    # 朝向跟实际位移走：手动走两步也能翻框
 
         # 3) 技能选择：逐个技能算判定框（skill_rects），数框里的怪。
-        #    列表顺序 = 优先级；某个技能框里怪 ≥2 → 优先群攻，只有 1 只 → 优先
-        #    单体；同类型里排前面的先用。地面框罩到 = 直接放；只在跳放框里 =
+        #    列表顺序 = 严格优先触发顺序；从第一个罩到怪且 CD 已转好的技能开始，
+        #    前面的技能在 CD 里就顺延到下一个。地面框罩到 = 直接放；只在跳放框里 =
         #    跳 → 100ms → 技能键。全部技能都罩不到 → 走路 / 巡逻。
         monsters = st.get("monsters") or []
         k = skill_scale(cfg, size)   # 换分辨率/换 DPI 后技能范围等比换算
@@ -1270,22 +1269,9 @@ class Bot:
                 self._set_status(act=why or "守株待兔")
             return
 
-        # 站放优先：只要还有任何技能的「地面框」罩到怪，就绝不跳。跳一次要
-        # 跳→100ms→技能键，能站着打就别浪费，何况两个框重叠时站放本来也打得到。
-        # 所有地面框都空了，才轮到跳放框。
-        def _n(gm, jm):
-            seen = {id(m) for m in gm}
-            return len(gm) + sum(1 for m in jm if id(m) not in seen)
-        pool0 = ([c for c in cands if c[3]] or    # c[3] = 地面框里的怪
-                 [c for c in cands if c[4]] or    # c[4] = 只在跳放框里的怪
-                 cands)
-        # 怪多优先群攻、单只优先单体（按技能自己的框数怪，跳放框里的也算）；
-        # 想要的类型里没有能用的，就退回这一池里任意可用技能
-        want = "aoe" if any(_n(gm, jm) >= 2 for _, _, _, gm, jm in pool0) else "single"
-        pool = [c for c in pool0 if c[0]["type"] == want] or pool0
-        # 技能自己的 CD（游戏里的技能冷却）：没转好的不选；首选类型的技能全在
-        # CD 里 → 用池子里其它转好了的技能补位。冷却里干站着挨打，不如先把
-        # 够得着的技能甩出去。全都没转好就仍按类型选，状态栏报「等CD」。
+        # 严格按配置顺序优先触发：cands 已按 cfg["skills"] 顺序排列，选第一个
+        # 罩到怪且自身 CD 已转好的技能；前面的技能没转好就顺延到下一个，
+        # 全部没转好时仍盯第一个，状态栏报「等CD」。
         def _sk_ready(s):
             return (now - self._t_sk.get(s["key"], 0.0)) * 1000.0 >= (s.get("cd_ms") or 0)
 
@@ -1293,9 +1279,8 @@ class Bot:
             return ((s.get("cd_ms") or 0)
                     - (now - self._t_sk.get(s["key"], 0.0)) * 1000.0) / 1000.0
 
-        ready = [c for c in pool if _sk_ready(c[0])] \
-            or [c for c in pool0 if _sk_ready(c[0])]
-        sk, g, j, gm, jm = (ready or pool)[0]
+        ready = [c for c in cands if _sk_ready(c[0])]
+        sk, g, j, gm, jm = (ready or cands)[0]
 
         mb = _nearest_box(gm or jm, _cx(char))
         dx = _cx(mb) - _cx(char)

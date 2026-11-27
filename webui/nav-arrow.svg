@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240">
+  <defs>
+    <linearGradient id="amber" x1="1" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#fbbf24"/>
+      <stop offset=".55" stop-color="#f59e0b"/>
+      <stop offset="1" stop-color="#fff3c4"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="9" stdDeviation="10" flood-color="#000" flood-opacity=".45"/>
+    </filter>
+  </defs>
+  <g filter="url(#shadow)">
+    <path d="M216 204C164 167 120 129 92 78" fill="none" stroke="#111827" stroke-width="44" stroke-linecap="round"/>
+    <path d="M83 99L67 32L134 48" fill="#111827" stroke="#111827" stroke-width="16" stroke-linejoin="round"/>
+    <path d="M216 204C164 167 120 129 92 78" fill="none" stroke="url(#amber)" stroke-width="26" stroke-linecap="round"/>
+    <path d="M83 99L67 32L134 48" fill="url(#amber)" stroke="url(#amber)" stroke-width="8" stroke-linejoin="round"/>
+    <path d="M203 191C159 160 124 129 102 92" fill="none" stroke="#fff8dc" stroke-opacity=".28" stroke-width="7" stroke-linecap="round"/>
+    <path d="M88 85L78 50L110 58" fill="none" stroke="#fff8dc" stroke-opacity=".34" stroke-width="6" stroke-linejoin="round"/>
+  </g>
+</svg>

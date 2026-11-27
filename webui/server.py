@@ -1558,6 +1558,7 @@ char_state = {
     "misses": 0,
     "pending": None,      # 嫌疑跳变候选 (box, hits)：攒够帧数才切过去
     "guard": 0,           # 当前 pending 的命中帧数（0 = 正常跟踪）
+    "force_switch": False,  # 传送后下一帧直接接受新框，不等 4 帧确认
     "frame_size": None,   # 标定/上次重标时的画面尺寸 (W, H)：只有它变了才允许改尺度
     "sweep_fails": 0,     # 连扫几次都没结果就停手，别每 4 秒全尺度空扫
     "roi": CHAR_ROI_DEFAULT,   # 搜索范围的归一化矩形 (x1, y1, x2, y2)；默认整宽、上下 8%~90%
@@ -2304,8 +2305,12 @@ def char_loop():
             # 但位置没动）：判分口径在 find_char 里，这里别再拿原门限二次卡一遍，
             # 否则那个「松一点」等于没生效。
             if box is not None and score >= char_state["thresh"] - CHAR_TRACK_DROP:
-                shown, pend, ev = chase_char_box(
-                    char_state["box"], box, char_state["pending"])
+                if char_state.get("force_switch"):
+                    shown, pend, ev = _bbox_int(box), None, "switch"
+                    char_state["force_switch"] = False
+                else:
+                    shown, pend, ev = chase_char_box(
+                        char_state["box"], box, char_state["pending"])
                 char_state["box"] = shown
                 char_state["pending"] = pend
                 char_state["guard"] = pend[1] if pend else 0
@@ -3030,7 +3035,9 @@ def detect_loop():
 # 这样用户点「识别」时不用先干等十几秒——等待被挪到了启动阶段，而那个阶段本来
 # 就在等窗口/等页面打开。失败没关系，点开时检测线程会再试一次并显示报错。
 # MAPLE_HEADLESS=1（无头自测）时跳过：测试会注入假 YOLO，不碰真模型。
-if os.environ.get("MAPLE_HEADLESS") != "1":
+# MAPLE_NO_ADMIN=1（仅识别调试）同样跳过：不起 YOLO，也就不需要管理员。
+if (os.environ.get("MAPLE_HEADLESS") != "1"
+        and os.environ.get("MAPLE_NO_ADMIN") != "1"):
     threading.Thread(target=preload_det, daemon=True, name="det-preload").start()
 
 
@@ -3042,6 +3049,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 INDEX = apppaths.res_file("index.html")
+NAV_ARROW = apppaths.res_file("nav-arrow.svg")
+NAV_ARROW_PNG = apppaths.res_file("nav-arrow.png")
 
 # 外网访问时的口令门（可选）：设了环境变量 PREVIEW_TOKEN 才生效。本机和局域网
 # （手机/平板连家里 WiFi 直连）永远免口令——口令只拦「绕过路由器直接从公网进来」
@@ -3237,8 +3246,59 @@ try:
     from . import navdebug as _navdbg
 except ImportError:
     import navdebug as _navdbg
-_navdbg.dbg.bind(grabber, encode, bring_to_front)
+try:
+    from .nav.nameplate import REF_SCALE
+except ImportError:
+    from nav.nameplate import REF_SCALE
+try:
+    from . import maptool as _maptool
+except ImportError:
+    import maptool as _maptool
+
+
+def _nav_force_char_reacquire():
+    with char_lock:
+        char_state["pending"] = None
+        char_state["guard"] = 0
+        char_state["misses"] = CHAR_REACQ_MISS + 1
+        char_state["ts"] = time.time()
+        char_state["force_switch"] = True
+
+
+def _nav_char_provider():
+    """把挂机那套名字牌识别结果转成寻路 NavPipeline 要的人物锚点。
+
+    挂机 char_state["box"] 是名字牌框（全分辨率）；寻路原来自己跑
+    NamePlate 模板匹配再套 name_dx/name_dy 偏移。现在直接复用这个框，
+    偏移按牌高同比缩放（名牌像素尺寸 ∝ 牌高），不重复跑一次模板匹配。
+    """
+    with char_lock:
+        box = char_state.get("box")
+        score = char_state.get("score") or 0.0
+        enabled = char_state.get("enabled", True)
+    name = getattr(_navdbg.dbg.nav, "nameplate", None) if _navdbg.dbg.nav else None
+    if (not enabled or box is None or name is None or name.tpl is None):
+        return {"ok": False, "conf": 0.0, "box": None, "screen": None,
+                "scale": None, "ms": 0.0, "tpl": bool(name and name.tpl is not None)}
+    x1, y1, x2, y2 = (float(v) for v in box)
+    cx, cy = (x1 + x2) / 2.0, (y1 + y2) / 2.0
+    # nav 模板高度在 REF_SCALE 尺度下对应实际牌高，据此推出当前缩放比
+    plate_h = max(8.0, y2 - y1)
+    ref_h = max(1.0, name.tpl.shape[0] * REF_SCALE)
+    k = plate_h / ref_h
+    return {"ok": True, "conf": round(float(score), 3),
+            "box": [int(x1), int(y1), int(x2), int(y2)],
+            "center": [round(cx, 1), round(cy, 1)],
+            "screen": [round(cx + name.name_dx * k, 1),
+                       round(cy + name.name_dy * k, 1)],
+            "scale": round(REF_SCALE * k, 3), "ms": 0.0, "tpl": True}
+
+
+_navdbg.dbg.bind(grabber, encode, bring_to_front,
+                 char_provider=_nav_char_provider)
+_navdbg.dbg.teleport_callback = _nav_force_char_reacquire
 app.include_router(_navdbg.router)
+app.include_router(_maptool.router)
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -3247,6 +3307,18 @@ async def index():
         INDEX.read_text(encoding="utf-8"),
         headers={"Cache-Control": "no-store, max-age=0"},
     )
+
+
+@app.get("/nav-arrow.svg")
+async def nav_arrow():
+    return Response(NAV_ARROW.read_bytes(), media_type="image/svg+xml",
+                    headers={"Cache-Control": "no-store, max-age=0"})
+
+
+@app.get("/nav-arrow.png")
+async def nav_arrow_png():
+    return Response(NAV_ARROW_PNG.read_bytes(), media_type="image/png",
+                    headers={"Cache-Control": "no-store, max-age=0"})
 
 
 # 手机监控页：只取 640px 缩略图 + 几十字节状态，2 秒一次约 50 kbps。
@@ -3278,11 +3350,13 @@ async def api_motion():
 
 @app.get("/api/ver")
 async def html_ver():
-    """index.html 的版本号（mtime+size）。前端轮询它，改完页面自动刷新，
-    免得对着浏览器的旧缓存以为改动没生效。"""
+    """主页和引导图片的版本号；任一文件变化都让前端自动刷新。"""
     try:
-        st = INDEX.stat()
-        return JSONResponse({"ver": f"{int(st.st_mtime)}-{st.st_size}"})
+        parts = []
+        for path in (INDEX, NAV_ARROW_PNG, NAV_ARROW):
+            st = path.stat()
+            parts.append(f"{int(st.st_mtime)}-{st.st_size}")
+        return JSONResponse({"ver": "|".join(parts)})
     except OSError as e:
         return JSONResponse({"ver": "", "error": str(e)})
 
@@ -4000,7 +4074,6 @@ async def snapshot(focus: int = 0, fresh: int = 1, bars: int = 0,
     if bars:
         frame = await asyncio.to_thread(bars_overlay_frame, frame)
     frame = overlay_char(frame)         # 人物标记跟识别开关无关，始终画（有模板才画）
-    frame = overlay_minimap(frame)      # 小地图限位（圈了范围才画）
     jpg = encode(frame, width=(w or None), quality=(q or 92))
     # 响应头只能是 latin-1，所以这里放英文状态；中文说明走 /api/window/focus 的 JSON
     state = "skip" if not focus else ("ok" if focus_ok else "fail")
@@ -4010,7 +4083,7 @@ async def snapshot(focus: int = 0, fresh: int = 1, bars: int = 0,
 
 
 @app.get("/stream")
-async def stream(bars: int = 0, w: int = 0, q: int = 0):
+async def stream(bars: int = 0, w: int = 0, q: int = 0, nav: int = 0):
     """MJPEG 实时画面（本地 / 局域网用）。
 
     w / q 由前端按"实际显示尺寸"给：原始画面 1366x768 每帧 200KB 以上，
@@ -4033,9 +4106,10 @@ async def stream(bars: int = 0, w: int = 0, q: int = 0):
             else:
                 src = grabber.snapshot()      # 已经是副本
             src = overlay_char(src)
-            src = overlay_minimap(src)   # 小地图限位（圈了范围才画）
             if bars:
                 src = await asyncio.to_thread(bars_overlay_frame, src)
+            if nav:
+                src = await asyncio.to_thread(_navdbg.nav_terrain_overlay, src)
             # 编解码放线程：cv2 会释放 GIL，别把事件循环堵住（否则血条/统计请求排队）
             jpg = await asyncio.to_thread(encode, src, width, quality)
             yield (b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
@@ -4069,6 +4143,8 @@ def need_elevation(argv=None, env=None):
     if "--elevated" in argv:
         return False
     if env.get("MAPLE_HEADLESS") == "1":
+        return False
+    if env.get("MAPLE_NO_ADMIN") == "1":
         return False
     if not sys.platform.startswith("win"):
         return False

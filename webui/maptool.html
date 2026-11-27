@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>手动地图标注工具</title>
+<style>
+:root{color-scheme:dark}
+body{margin:0;background:#111827;color:#dbe6f0;font:14px/1.5 system-ui,sans-serif}
+.wrap{max-width:1180px;margin:18px auto;padding:0 16px}
+h1{font-size:20px;margin:0 0 12px}
+.card{background:#17202b;border:1px solid #2a3644;border-radius:10px;padding:14px;margin-bottom:14px}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+button,input,select{background:#243141;border:1px solid #37506b;color:#dbe6f0;border-radius:7px;padding:7px 10px}
+button{cursor:pointer}button:hover{filter:brightness(1.12)}
+.note{color:#8fa3b8;font-size:12px}
+#stage{position:relative;display:inline-block;background:#000}
+#cv{display:block;max-width:100%;cursor:crosshair}
+#overlay{position:absolute;inset:0}
+#boxrect{position:absolute;border:2px solid #ffd24a;background:rgba(255,210,74,.16);pointer-events:none;display:none}
+pre{white-space:pre-wrap;background:#0d131b;border-radius:8px;padding:10px;max-height:180px;overflow:auto}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>手动地图标注工具（不自动识别 HUD）</h1>
+  <div class="card">
+    <div class="row">
+      <button id="btnGet">抓取游戏画面</button>
+      <button id="btnSave">保存框选区域</button>
+      <button id="btnMatch">用框选区域匹配大地图</button>
+      <button id="btnClear">清除框选</button>
+      <span id="msg" class="note"></span>
+    </div>
+    <div class="note" style="margin-top:8px">
+      步骤：抓取画面 → 在左上角小地图<b>深色内容区</b>拖拽框选（不含标题和外框）→ 保存 → 匹配 → 点候选应用。<br>
+      匹配成功并应用后，去导航工具（8765）使用；换图后重新框选/匹配一次。
+    </div>
+  </div>
+
+  <div class="card">
+    <div id="stage"><canvas id="cv" width="16" height="9"></canvas><div id="boxrect"></div></div>
+    <div id="coord" class="note" style="margin-top:6px">框选坐标：未设置</div>
+  </div>
+
+  <div class="card">
+    <h2 style="font-size:16px;margin:0 0 8px">匹配候选</h2>
+    <div id="cands" class="row">尚未匹配</div>
+    <div class="note" style="margin-top:8px">匹配结果只是候选；确认地图名对得上再点「应用」。</div>
+  </div>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const cv=$('cv'),ctx=cv.getContext('2d');
+let frameW=0,frameH=0,drag=null,box=null,img=null;
+function note(t){$('msg').textContent=t}
+function draw(){if(img)ctx.drawImage(img,0,0,cv.width,cv.height);const r=$('boxrect');if(!box){r.style.display='none';return}const sx=cv.width/frameW,sy=cv.height/frameH;r.style.display='block';r.style.left=(box[0]*sx)+'px';r.style.top=(box[1]*sy)+'px';r.style.width=((box[2]-box[0])*sx)+'px';r.style.height=((box[3]-box[1])*sy)+'px'}
+function setBox(b){box=b;$('coord').textContent='框选坐标：'+(b?b.map(v=>Math.round(v)).join(', '):'未设置');draw()}
+cv.addEventListener('mousedown',e=>{if(!img)return;const x=e.offsetX*frameW/cv.width,y=e.offsetY*frameH/cv.height;drag=[x,y];setBox([x,y,x,y])});
+cv.addEventListener('mousemove',e=>{if(!drag)return;const x=e.offsetX*frameW/cv.width,y=e.offsetY*frameH/cv.height;setBox([drag[0],drag[1],x,y])});
+window.addEventListener('mouseup',()=>{if(drag){drag=null;setBox([Math.min(box[0],box[2]),Math.min(box[1],box[3]),Math.max(box[0],box[2]),Math.max(box[1],box[3])])}});
+async function jpost(u,d){const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d||{})});return await r.json()}
+$('btnGet').onclick=async()=>{try{const r=await fetch('/api/maptool/frame');if(!r.ok){const j=await r.json().catch(()=>({}));note(j.msg||'抓帧失败');return}const b=await r.blob();img=await createImageBitmap(b);frameW=+r.headers.get('X-Frame-W');frameH=+r.headers.get('X-Frame-H');cv.width=Math.min(1100,frameW);cv.height=Math.round(cv.width*frameH/frameW);draw();note('已抓取 '+frameW+'x'+frameH)}catch(e){note(e.message)}};
+$('btnSave').onclick=async()=>{if(!box||box[2]-box[0]<40||box[3]-box[1]<30){note('请先框选一个像样的小地图区域');return}const j=await jpost('/api/maptool/hud_box',{box});note(j.ok?'框选区域已保存':'保存失败：'+(j.msg||''))};
+$('btnClear').onclick=async()=>{const j=await jpost('/api/maptool/hud_box',{box:null});if(j.ok){setBox(null);note('已清除')}};
+$('btnMatch').onclick=async()=>{if(!box){note('请先框选小地图区域');return}note('匹配中...');const j=await jpost('/api/maptool/match',{box});$('cands').innerHTML='';if(!j.ok){note(j.msg||'匹配失败');return}const r=j.result;note('匹配完成 '+r.ms+'ms，置信 '+r.conf);for(const c of r.candidates||[]){const b=document.createElement('button');b.textContent=`${c.map_id} ${c.name||''} (${c.conf})`;b.onclick=async()=>{const a=await jpost('/api/maptool/apply',{map_id:c.map_id});note(a.msg||a.ok?'已应用 '+c.map_id:'应用失败')};$('cands').append(b)}};
+(async()=>{try{const r=await fetch('/api/maptool/maps');const j=await r.json();if(j.hud_box)setBox(j.hud_box);if(j.map_id)note('当前地图：'+j.map_id)}catch(e){}})();
+</script>
+</body>
+</html>

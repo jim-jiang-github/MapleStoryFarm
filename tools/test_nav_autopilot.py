@@ -14,7 +14,7 @@
   [N5] 7 组闭环鲁棒性：中心偏移/噪声/不同起点都要 reached（爬到顶端带）
   [N6] 真机入口冒烟：--dry-run / --once --shot 子进程 + wincap 导入安全
   [N7] observe 返回值拆分（消除裸坐标 tuple 歧义）
-  [N8] 小地图 HUD 自适应（窗口高度/UI 换肤使面板漂移）
+  [N8] 小地图 HUD 只认手动框选（删除自动探测）
   [N9] 过程录制：track.jsonl / 叠图 / report.json（合成帧，不碰真机）
 """
 from __future__ import annotations
@@ -459,9 +459,8 @@ check("直接返回 None", S(None) == (None, None))
 check("((x,y), None) 二元组", S(((10.0, 20.0), None)) == ((10.0, 20.0), None))
 
 # ---------------------------------------------------------------- [N8]
-print("[N8] 小地图 HUD 自适应（窗口高度/UI 换肤使面板漂移）")
-# 用入库的 canvas 合成一张 HUD 面板上移 31px 的帧：不依赖 .image 里的截图，
-# 复现真机 1366x768 窗口「粉红边框探测失败 → 参考框框到主画面」的场景。
+print("[N8] 小地图 HUD 只认手动框选（不再自动探测）")
+# 用入库的 canvas 合成一张小地图上移 31px 的帧；不依赖 .image 里的截图。
 import cv2                                                     # noqa: E402
 import numpy as np                                             # noqa: E402
 from nav.minilocator import MinimapLocator                      # noqa: E402
@@ -474,22 +473,25 @@ win = cv2.cvtColor(mini.canvas[86:86 + 110, 2:2 + 208], cv2.COLOR_GRAY2BGR)
 cv2.circle(win, (100, 60), 3, (0, 255, 255), -1)
 y0 = 104 - shift
 fake[y0:y0 + 110, 9:9 + 208] = win
-check("合成帧里粉红边框探测确实失败（触发回退）", mini._find_hud(fake) is None)
-approx = [9, 104, 217, 214]
-hit = mini._auto_hud(fake, approx)
-check("自适应滑窗找回上移后的 HUD 内容区",
-      hit is not None and abs(hit[1] - y0) <= 3, hit)
+check("未框选时不定位小地图", mini.locate(fake)["ok"] is False)
+check("未框选时不返回猜测的 HUD 框", mini.locate(fake)["hud"] is None)
+ok, why = mini.set_hud_box([9, y0, 217, y0 + 110])
+check("手动框选被接受", ok is True, why)
 o = mini.locate(fake)
-check("漂移帧 mini_ok 恢复为 True", o["ok"] is True, o["conf"])
-check("漂移帧置信高于 0.6", o["conf"] >= 0.60, o["conf"])
-check("漂移帧仍解出世界坐标/相机初值",
+check("手动框选后 mini_ok 为 True", o["ok"] is True, o["conf"])
+check("手动框选后置信高于 0.6", o["conf"] >= 0.60, o["conf"])
+check("手动框选后仍解出世界坐标/相机初值",
       o["world"] is not None and o["camera_M"] is not None)
-# 稳态缓存：第 2 帧起不再重扫，耗时应与常规量级相当
+check("返回的就是手动框选区域", o["hud"] == [9, y0, 217, y0 + 110], o["hud"])
+mini.clear_hud_box()
+check("清除框选后再次不定位", mini.locate(fake)["ok"] is False)
+mini.set_hud_box([9, y0, 217, y0 + 110])
+# 手动框选没有缓存重扫，稳态耗时应与常规量级相当
 t0 = __import__("time").perf_counter()
 for _ in range(10):
     mini.locate(fake)
 dt_ms = (__import__("time").perf_counter() - t0) * 1000 / 10
-check("命中后缓存生效，稳态 < 5ms/帧", dt_ms < 5.0, f"{dt_ms:.2f}ms")
+check("手动框选稳态 < 5ms/帧", dt_ms < 5.0, f"{dt_ms:.2f}ms")
 
 # ---------------------------------------------------------------- [N9]
 print("[N9] 过程录制（合成帧，不碰真机/不发键）")

@@ -33,8 +33,16 @@ EMA = 0.35                  # 好帧的平滑系数（0=完全不动，1=完全�
 
 
 class ViewStabilizer:
-    def __init__(self, enabled=True):
+    def __init__(self, enabled=True, player_jump=MAX_PLAYER_JUMP,
+                 cam_jump=MAX_CAM_JUMP, switch_frames=SWITCH_FRAMES,
+                 cand_tol=CAND_TOL, ema=EMA):
         self.enabled = bool(enabled)
+        self.player_jump = float(player_jump)
+        self.cam_jump = float(cam_jump)
+        self.switch_frames = int(switch_frames)
+        self.cand_tol = float(cand_tol)
+        self.ema = float(ema)
+        self.limits_on = True
         self.pw = None          # 平滑后的人物世界坐标 np(2,)
         self.M = None           # 平滑后的 screen->world 2x3
         self.hold = 0           # 连续坏帧数
@@ -66,10 +74,12 @@ class ViewStabilizer:
             return True
         if self.pw is None:
             return False
-        if float(np.hypot(rp[0] - self.pw[0], rp[1] - self.pw[1])) > MAX_PLAYER_JUMP:
+        if not self.limits_on:
+            return False
+        if float(np.hypot(rp[0] - self.pw[0], rp[1] - self.pw[1])) > self.player_jump:
             return True
         if float(np.hypot(rm[0, 2] - self.M[0, 2],
-                          rm[1, 2] - self.M[1, 2])) > MAX_CAM_JUMP:
+                          rm[1, 2] - self.M[1, 2])) > self.cam_jump:
             return True
         return False
 
@@ -94,17 +104,17 @@ class ViewStabilizer:
 
         if (self.cand is not None
                 and float(np.hypot(rp[0] - self.cand[0][0],
-                                  rp[1] - self.cand[0][1])) < CAND_TOL
+                                  rp[1] - self.cand[0][1])) < self.cand_tol
                 and float(np.hypot(rm[0, 2] - self.cand[1][0, 2],
                                   rm[1, 2] - self.cand[1][1, 2])) < CAND_TOL):
             self.cand_n += 1
             # 候选也做轻微平滑，避免传送落点抖
-            self.cand = ((1 - EMA) * self.cand[0] + EMA * rp,
-                         (1 - EMA) * self.cand[1] + EMA * rm)
+            self.cand = ((1 - self.ema) * self.cand[0] + self.ema * rp,
+                         (1 - self.ema) * self.cand[1] + self.ema * rm)
         else:
             self.cand, self.cand_n = (rp.copy(), rm.copy()), 1
 
-        if self.cand_n >= SWITCH_FRAMES:
+        if self.cand_n >= self.switch_frames:
             self.pw, self.M = self.cand[0].copy(), self.cand[1].copy()
             self.cand, self.cand_n = None, 0
             self.hold = 0
@@ -136,15 +146,16 @@ class ViewStabilizer:
         rm = np.asarray(rm_raw, dtype=float).reshape(2, 3)
         if self._bad(st, rp, rm):
             return self._reject(rp, rm)
-
         # 好帧：清掉传送候选，做 EMA 平滑
         self.hold = 0
         self.cand, self.cand_n = None, 0
         if self.pw is None:
             self.pw, self.M = rp.copy(), rm.copy()
+        elif not self.limits_on:
+            self.pw, self.M = rp.copy(), rm.copy()
         else:
-            self.pw = (1 - EMA) * self.pw + EMA * rp
-            self.M = (1 - EMA) * self.M + EMA * rm
+            self.pw = (1 - self.ema) * self.pw + self.ema * rp
+            self.M = (1 - self.ema) * self.M + self.ema * rm
         return self._out()
 
 
@@ -182,6 +193,17 @@ class StableLocator:
             return object.__getattribute__(self, "_real").to_screen(wx, wy)
         return (mi[0, 0] * wx + mi[0, 1] * wy + mi[0, 2],
                 mi[1, 0] * wx + mi[1, 1] * wy + mi[1, 2])
+
+    def view_rect(self, w, h):
+        import cv2
+        import numpy as np
+        m = object.__getattribute__(self, "_M")
+        if m is None:
+            return object.__getattribute__(self, "_real").view_rect(w, h)
+        pts = np.array([[0, 0], [w, 0], [0, h], [w, h]], np.float32)
+        p = cv2.transform(pts[None, :, :], m.astype(np.float32))[0]
+        return (float(p[:, 0].min()), float(p[:, 1].min()),
+                float(p[:, 0].max()), float(p[:, 1].max()))
 
     def __getattr__(self, name):
         return getattr(object.__getattribute__(self, "_real"), name)

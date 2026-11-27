@@ -12,8 +12,7 @@
      实测与 ORB 全局重定位的真值只差 3px（1/5 个小地图像素）。
   5. 由「玩家大致在画面中心」反推出相机 M 的初值，交给 Locator 做局部精确跟踪。
 
-HUD 小地图面板位置不写死：优先用 UI 自带的那圈粉红边框自适应探测，
-探测不到才回退到 minimap.json 里的参考坐标（按分辨率比例缩放）。
+HUD 小地图内容区只使用页面手动框选的区域；没有框选时不做定位。
 """
 from __future__ import annotations
 
@@ -25,6 +24,10 @@ import cv2
 import numpy as np
 
 DATA_DIR = Path(__file__).with_name("data")
+DATA_DIR_WZ = Path(__file__).with_name("data")
+# 窗口偏移先验搜索半径（canvas px）。窗口移动速度 = 人物速度/小地图缩放，
+# 24px 半径 ≈ 384 世界像素/帧，正常移动/跳跃足够；超出就退回全图搜。
+MINI_PRIOR_PAD = 24
 
 
 class MinimapLocator:
@@ -32,8 +35,31 @@ class MinimapLocator:
 
     def __init__(self, map_id=102000000, quiet=False):
         d = DATA_DIR / str(map_id)
-        cfg = json.loads((d / "minimap.json").read_text(encoding="utf-8"))
-        canvas = cv2.imread(str(d / "minimap_canvas.png"), cv2.IMREAD_GRAYSCALE)
+        dw = DATA_DIR_WZ / str(map_id)
+        ann_path = dw / "annotations.json"
+        if ann_path.is_file():
+            ann = json.loads(ann_path.read_text(encoding="utf-8"))
+            mm = ann["minimap"]
+            cw = round(mm["w"] / mm["sx"])
+            ch = round(mm["h"] / mm["sy"])
+            src = cv2.imread(str(dw / mm["file"]), cv2.IMREAD_UNCHANGED)
+            if src is None:
+                raise FileNotFoundError(f"缺少小地图数据：{dw / mm['file']}")
+            if src.ndim == 3 and src.shape[2] == 4:
+                alpha = src[:, :, 3:4] / 255.0
+                src = (src[:, :, :3] * alpha + 45 * (1 - alpha)).astype(np.uint8)
+            canvas = cv2.cvtColor(cv2.resize(src, (cw, ch),
+                                             interpolation=cv2.INTER_AREA),
+                                  cv2.COLOR_BGR2GRAY)
+            cfg = {"cx": float(mm["center_x"]), "cy": float(mm["center_y"]),
+                   "scale": float(mm["scale"]), "hud_box": [9, 104, 217, 214],
+                   "hud_ref_size": [1368, 800],
+                   "player_rgb": {"r_min": 230, "g_min": 200, "b_max": 110,
+                                  "area_min": 6},
+                   "player_screen_frac": [0.485, 0.505]}
+        else:
+            cfg = json.loads((d / "minimap.json").read_text(encoding="utf-8"))
+            canvas = cv2.imread(str(d / "minimap_canvas.png"), cv2.IMREAD_GRAYSCALE)
         if canvas is None:
             raise FileNotFoundError(f"缺少小地图数据：{d}")
         self.canvas = canvas
@@ -49,174 +75,108 @@ class MinimapLocator:
         self.player_frac = tuple(cfg["player_screen_frac"])
         self.map_id = int(map_id)
         self.last = {}
-        self._hud_cache = None        # HUD 面板位置固定，探测一次后复用
-        self._hud_miss = 0
-        self._auto_fail_until = 0.0  # 自适应滑窗失败后的冷却时间戳
+        self._canvas_b = None         # canvas 模糊缓存（canvas 永不变化）
+        self._last_win = None         # 上一帧窗口偏移（先验）
+        self._manual_box = None      # 用户手动框选的 HUD 内容区
         if not quiet:
             print(f"[nav] 小地图 canvas {self.cw}x{self.ch}，scale={self.scale:g}")
 
-    # 自适应滑窗命中的最低置信：明显高于主逻辑的 0.55，避免采纳错位框
-    AUTO_HUD_CONF = 0.60
-    # 面板相对参考框的漂移搜索范围（窗口高度/UI 换肤会让 HUD 上下移动几十像素）
-    AUTO_DY_UP, AUTO_DY_DOWN, AUTO_DX = 40, 12, 6
-
-    def _match_conf(self, crop):
-        """给定 HUD 内容区裁剪，返回它与 canvas 的 1:1 匹配置信（归一化到参考尺寸）。"""
-        c = crop
-        if c.shape[1] != self.ref_cw or c.shape[0] != self.ref_ch:
-            c = cv2.resize(c, (self.ref_cw, self.ref_ch),
-                           interpolation=cv2.INTER_AREA)
-        hg = cv2.cvtColor(c, cv2.COLOR_BGR2GRAY)
-        if hg.shape[1] > self.cw or hg.shape[0] > self.ch:
-            return -1.0
-        res = cv2.matchTemplate(self.canvas, hg, cv2.TM_CCOEFF_NORMED)
-        return float(cv2.minMaxLoc(res)[1])
-
-    def _box_conf(self, frame, box):
-        """复核一个已缓存的内容区框在当前帧里是否仍然对（一次 matchTemplate）。"""
-        h, w = frame.shape[:2]
-        x0, y0, x1, y1 = [max(0, v) for v in box]
-        x1, y1 = min(x1, w), min(y1, h)
+    def set_hud_box(self, box):
+        """设置手动框选的小地图内容区。"""
+        try:
+            x0, y0, x1, y1 = [int(round(float(v))) for v in box]
+        except (TypeError, ValueError):
+            return False, "框选坐标无效"
         if x1 - x0 < 40 or y1 - y0 < 30:
-            return -1.0
-        return self._match_conf(frame[y0:y1, x0:x1])
+            return False, "框选区域太小（至少 40x30）"
+        self._manual_box = [x0, y0, x1, y1]
+        return True, ""
 
-    def _auto_hud(self, frame, approx):
-        """粉红边框探测失败时的第二级：在参考框附近滑窗，用「小地图内容 1:1
-        matchTemplate 置信」反推真正的内容区位置。
+    def clear_hud_box(self):
+        """清除手动框选；之后不再定位小地图。"""
+        self._manual_box = None
 
-        为什么需要：窗口客户区高度变化、或 UI 换肤（粉红边框→蓝白边框）时，
-        HUD 面板会在窗口里整体上移/下移几十像素。写死参考框会框到游戏主画面，
-        matchTemplate 置信从 0.95 掉到 0.16，`mini_ok` 直接变 False，流水线只能
-        退化到 ORB 全局重定位。这里以固定内容区尺寸 (ref_cw×ref_ch) 在
-        ±40px 内扫一遍、再局部细化到 1px，取置信最高的位置；只有拿到高置信
-        才采纳并缓存，失败则进入短冷却，避免每帧全扫。
+    def _target_size(self, crop):
+        """HUD 归一化尺寸：至少参考窗口大小，但任何一维都不能超过 canvas。
+
+        UI 换肤/缩放后红框可能比旧参考框大；若硬拉回 208x110 会把本来
+        1:1 的小地图像素压扁，置信骤降。反之 canvas 比参考窗口还小时，
+        必须按 canvas 上限裁剪/缩放，否则 matchTemplate 模板比搜索图大。
         """
-        h, w = frame.shape[:2]
-        cw, ch = self.ref_cw, self.ref_ch
-        bx, by = approx[0], approx[1]
+        return (min(max(crop.shape[1], self.ref_cw), self.cw),
+                min(max(crop.shape[0], self.ref_ch), self.ch))
 
-        def score(x0, y0):
-            if x0 < 0 or y0 < 0 or x0 + cw > w or y0 + ch > h:
-                return -1.0
-            return self._match_conf(frame[y0:y0 + ch, x0:x0 + cw])
+    def _prepare_hud(self, crop):
+        """按 canvas 上限裁掉多出的边框，必要时再缩放到参考窗口大小。"""
+        tw, th = self._target_size(crop)
+        oh, ow = crop.shape[:2]
+        ox, oy = max(0, (ow - tw) // 2), max(0, (oh - th) // 2)
+        c = crop[oy:oy + th, ox:ox + tw]
+        if c.shape[1] != tw or c.shape[0] != th:
+            c = cv2.resize(c, (tw, th), interpolation=cv2.INTER_AREA)
+        sx = 1.0 if ow >= tw else ow / tw
+        sy = 1.0 if oh >= th else oh / th
+        return c, sx, sy
 
-        # 阶段 1：粗扫（步长 3），覆盖面板上下漂移
-        best_conf, best = -1.0, (bx, by)
-        for y0 in range(max(0, by - self.AUTO_DY_UP),
-                        min(h - ch, by + self.AUTO_DY_DOWN) + 1, 3):
-            for x0 in range(max(0, bx - self.AUTO_DX),
-                            min(w - cw, bx + self.AUTO_DX + 2) + 1, 3):
-                c = score(x0, y0)
-                if c > best_conf:
-                    best_conf, best = c, (x0, y0)
-        # 阶段 2：最优点周围 ±3 细化到 1px
-        cx0, cy0 = best
-        for y0 in range(max(0, cy0 - 3), min(h - ch, cy0 + 3) + 1):
-            for x0 in range(max(0, cx0 - 3), min(w - cw, cx0 + 3) + 1):
-                c = score(x0, y0)
-                if c > best_conf:
-                    best_conf, best = c, (x0, y0)
-        if best_conf >= self.AUTO_HUD_CONF:
-            x0, y0 = best
-            return [x0, y0, x0 + cw, y0 + ch]
-        return None
+    @staticmethod
+    def _blur(img):
+        k = min(7, min(img.shape[:2]))
+        if k % 2 == 0:
+            k -= 1
+        return cv2.GaussianBlur(img, (k, k), 0) if k >= 3 else img
 
-    # ---- HUD 面板定位 ---------------------------------------------------
-    def _find_hud(self, frame):
-        """找小地图 UI 的粉红边框，返回内容区 [x0,y0,x1,y1]；失败返回 None。"""
-        h, w = frame.shape[:2]
-        # 只在左上角找，避免血条 / 技能特效干扰
-        roi = frame[:int(h * 0.55), :int(w * 0.42)]
-        b, g, r = cv2.split(roi.astype(np.int16))
-        red = ((r > 150) & ((r - g) > 60) & ((r - b) > 40)).astype(np.uint8) * 255
+    def _match_window(self, hud_b):
+        """窗口匹配：优先用上一帧偏移做先验在小邻域搜，失败退回全图。
 
-        def long_runs(vec, minlen):
-            idx = np.flatnonzero(vec)
-            if idx.size == 0:
-                return []
-            out, s, p = [], idx[0], idx[0]
-            for q in idx[1:]:
-                if q > p + 2:
-                    if p - s + 1 >= minlen:
-                        out.append((int(s), int(p)))
-                    s = q
-                p = q
-            if p - s + 1 >= minlen:
-                out.append((int(s), int(p)))
-            return out
-
-        # 水平长线（上下边框），长度阈值取内容区宽度的 70%
-        hl = cv2.morphologyEx(red, cv2.MORPH_OPEN,
-                              cv2.getStructuringElement(cv2.MORPH_RECT, (25, 1)))
-        vl = cv2.morphologyEx(red, cv2.MORPH_OPEN,
-                              cv2.getStructuringElement(cv2.MORPH_RECT, (1, 20)))
-        minw = int(self.ref_cw * 0.70)
-        hlines = [(y, rr) for y, row in enumerate(hl)
-                  if (rr := long_runs(row, minw))]
-        vlines = [(x, rr) for x, col in enumerate(vl.T)
-                  if (rr := long_runs(col, int(self.ref_ch * 0.6)))]
-        if len(hlines) < 2 or len(vlines) < 2:
-            return None
-        ys = sorted(y for y, _ in hlines)
-        xs = sorted(x for x, _ in vlines)
-        # 取最上/最下两条水平线、最左/最右两条垂直线，要求跨度合理
-        y0, y1 = ys[0], ys[-1]
-        x0, x1 = xs[0], xs[-1]
-        if not (60 <= y1 - y0 <= 260 and 120 <= x1 - x0 <= 400):
-            return None
-        # 边框有 3~4px 厚度，内缩到内容区
-        pad = 4
-        return [x0 + pad, y0 + pad + 1, x1 - pad, y1 - pad]
-
-    def _hud_crop(self, frame, reprobe=False):
-        """裁出 HUD 小地图内容区，并归一化到参考尺寸。返回 (crop, box, sx, sy)。
-
-        HUD 面板位置在一局游戏里固定，首次探测后缓存；只有模板匹配置信掉下去
-        （说明窗口被拖动/折叠/换分辨率）才重新探测，省掉每帧的形态学开销。
+        返回 (conf, (ox, oy))。窗口在大地图上连续滑动，相邻帧位移远小于
+        先验半径，命中时搜索面积缩小一个数量级；黄点检测每帧照跑，世界
+        坐标精度与独立一致性校验都不受影响。
         """
+        if self._canvas_b is None:
+            self._canvas_b = self._blur(self.canvas)
+        canvas_b, hud_blur = self._canvas_b, self._blur(hud_b)
+        th, tw = hud_blur.shape[:2]
+        res = base = None
+        if self._last_win is not None:
+            px, py = self._last_win
+            x0, y0 = max(0, px - MINI_PRIOR_PAD), max(0, py - MINI_PRIOR_PAD)
+            x1 = min(self.cw, px + tw + MINI_PRIOR_PAD)
+            y1 = min(self.ch, py + th + MINI_PRIOR_PAD)
+            if x1 - x0 >= tw and y1 - y0 >= th \
+                    and (x1 - x0) * (y1 - y0) < self.cw * self.ch * 0.6:
+                res = cv2.matchTemplate(canvas_b[y0:y1, x0:x1], hud_blur,
+                                        cv2.TM_CCOEFF_NORMED)
+                base = (x0, y0)
+        if res is None:
+            _, conf, _, loc = cv2.minMaxLoc(
+                cv2.matchTemplate(canvas_b, hud_blur, cv2.TM_CCOEFF_NORMED))
+            return conf, (int(loc[0]), int(loc[1]))
+        _, conf, _, loc = cv2.minMaxLoc(res)
+        win = (int(loc[0] + base[0]), int(loc[1] + base[1]))
+        if conf < 0.55:                       # 先验搜飞了（大位移/遮挡）
+            _, conf, _, loc = cv2.minMaxLoc(
+                cv2.matchTemplate(canvas_b, hud_blur, cv2.TM_CCOEFF_NORMED))
+            win = (int(loc[0]), int(loc[1]))
+        return conf, win
+
+    def _hud_crop(self, frame, normalize=True):
+        """按手动框选裁出小地图内容区；normalize=True 时归一化到参考尺寸。
+
+        返回 (crop, box, sx, sy)。没有手动框选时不猜测位置，直接返回空裁剪。
+        """
+        if self._manual_box is None:
+            return None, None, 1.0, 1.0
         h, w = frame.shape[:2]
-        if self._hud_cache is not None and not reprobe:
-            box = self._hud_cache
-            sx = sy = 1.0
-        elif (self._hud_cache is not None and reprobe
-              and self._box_conf(frame, self._hud_cache) >= self.AUTO_HUD_CONF):
-            # reprobe 常由「黄点被短暂遮挡」触发，并不代表 HUD 面板移动了。
-            # 先花一次 matchTemplate 复核缓存框：仍高置信就沿用，别每帧全量滑窗。
-            box = self._hud_cache
-            sx = sy = 1.0
-        else:
-            box = self._find_hud(frame)
-            if box is None:
-                # 回退 1：参考坐标按分辨率比例缩放（HUD 未漂移时的快路径）
-                sx, sy = w / self.ref_w, h / self.ref_h
-                approx = [int(self.hud_box[0] * sx), int(self.hud_box[1] * sy),
-                          int(self.hud_box[2] * sx), int(self.hud_box[3] * sy)]
-                box = approx
-                # 回退 2：粉红边框没探到 → 用「小地图像素 1:1 匹配」滑窗自适应。
-                # 命中就缓存复用；失败设 1s 冷却，避免窗口最小化时每帧全扫。
-                if time.time() >= self._auto_fail_until:
-                    hit = self._auto_hud(frame, approx)
-                    if hit is not None:
-                        box = hit
-                        self._hud_cache = box
-                    else:
-                        self._auto_fail_until = time.time() + 1.0
-            else:
-                sx = sy = 1.0
-                self._hud_cache = box
+        box = list(self._manual_box)
         x0, y0, x1, y1 = [max(0, v) for v in box]
         x1, y1 = min(x1, w), min(y1, h)
         if x1 - x0 < 40 or y1 - y0 < 30:
             return None, box, 1.0, 1.0
         crop = frame[y0:y1, x0:x1]
-        # 无条件归一化到参考尺寸：红框探测有 ±4px 厚度偏差、或 UI 被 DPI 缩放时，
-        # 都必须还原成 208x110 才能和 1:1 的 canvas 对齐（也保证模板不比搜索图大）。
-        if crop.shape[1] != self.ref_cw or crop.shape[0] != self.ref_ch:
-            crop = cv2.resize(crop, (self.ref_cw, self.ref_ch),
-                              interpolation=cv2.INTER_AREA)
-        rsx = (x1 - x0) / self.ref_cw
-        rsy = (y1 - y0) / self.ref_ch
+        if normalize:
+            crop, rsx, rsy = self._prepare_hud(crop)
+        else:
+            rsx = rsy = 1.0
         return crop, box, rsx, rsy
 
     # ---- 玩家黄点 -------------------------------------------------------
@@ -244,10 +204,9 @@ class MinimapLocator:
         out = {"ok": False, "conf": 0.0, "ms": 0.0, "world": None,
                "camera_M": None, "hud": None, "win": None, "dot": None,
                "canvas": None, "source": "minimap"}
-        hud, box, sx, sy = self._hud_crop(frame, reprobe=(self._hud_miss >= 2))
+        hud, box, sx, sy = self._hud_crop(frame)
         out["hud"] = box
         if hud is None:
-            self._hud_miss += 1
             out["ms"] = (time.perf_counter() - t0) * 1000
             self.last = out
             return out
@@ -256,25 +215,23 @@ class MinimapLocator:
             out["ms"] = (time.perf_counter() - t0) * 1000
             self.last = out
             return out
-        res = cv2.matchTemplate(self.canvas, hg, cv2.TM_CCOEFF_NORMED)
-        _, conf, _, loc = cv2.minMaxLoc(res)
+        conf, win = self._match_window(hg)
         out["conf"] = round(float(conf), 3)
-        out["win"] = [int(loc[0]), int(loc[1])]
+        out["win"] = list(win)
         if conf < 0.55:                       # 窗口被遮挡 / 小地图收起
-            self._hud_miss += 1
             out["ms"] = (time.perf_counter() - t0) * 1000
             self.last = out
             return out
+        self._last_win = win
         dot = self._player_dot(hud)
         if dot is None:
-            self._hud_miss += 1
             out["ms"] = (time.perf_counter() - t0) * 1000
             self.last = out
             return out
-        self._hud_miss = 0
         u, v, area = dot
         out["dot"] = [round(u, 1), round(v, 1)]
-        px, py = loc[0] + u, loc[1] + v
+        # u/v 是归一化 HUD 里的黄点坐标；sx/sy 把它还原回 canvas 像素。
+        px, py = win[0] + u * sx, win[1] + v * sy
         out["canvas"] = [round(px, 1), round(py, 1)]
         wx = px * self.scale - self.cx
         wy = py * self.scale - self.cy

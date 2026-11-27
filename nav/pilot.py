@@ -65,6 +65,7 @@ LAND_X = 16.0            # jump 提前完成判定的 x 容差（空中掠过目
 LAND_STABLE = 4.0        # y 连续变化小于这个才算站稳（排除空中掠过目标高度）
 CLIMB_DONE_Y = 10.0      # 爬绳到达 rope 顶端/底端的容差（精确端点，仅作快速路径）
 ROPE_ALIGN_X = 16.0      # 对齐绳梯 x 的容差（rope_jump_dx=0 时的旧行为阈值）
+ROPE_GRAB_DX = 40.0      # 判定起步已在绳上的 x 容差：抓绳半径 + 定位噪声
 ROPE_GRAB_X = 4.0        # 离绳 ≤ 此值才算"真正对齐"（直接按上爬）。4~16px 是
                          # 最危险的区间：看着对齐了，按上/原地跳都蹭不到绳
                          # （差几 px 手够不着，原地跳空中又不推方向）——
@@ -241,6 +242,9 @@ class Pilot:
         self.set_plan(self.plan)
         self.step_start = player_world
         self.released = False
+        # set_plan 只能带 None 初始化；begin 知道真实起步坐标时再初始化
+        # 一次，让 CLIMB 能判断「起步已在绳上」并直接锁存对齐。
+        self._begin_step(player_world)
 
     def _begin_step(self, player_world):
         self.t = 0.0
@@ -255,6 +259,7 @@ class Pilot:
         self._y_stable_t = 0.0
         self.rise = 0.0                 # 本步最大上升量
         self.fall = 0.0                 # 本步最大下落量
+        self._rope_started_on = False   # 起步坐标已在绳身上（不再跳抓补步）
         # 爬绳专用：对齐锁存 + 抓绳失败检测（真机 45s 试跑暴露的问题）
         self._rope_aligned = False      # 一旦对齐就锁住，不再因 x 噪声退回左右
         self._rope_y0 = None            # 进入爬绳时的 y，用来算净上升
@@ -271,6 +276,20 @@ class Pilot:
         self._climb_lastx = None        # 上一帧 x（判断爬绳时还在滑行）
         self._climb_moving = False      # 本帧是否仍在明显移动（>2px/帧）
         self._grab_n = 0                # 本步跳抓绳的次数（诊断用）
+        # 起步就在绳上：CLIMB 步开始时脚底已在 rope x/y 范围内，直接锁存
+        # 对齐并开始爬。否则定位 x 的一次抖动会被当成「还没抓绳」，反复
+        # 触发斜跳抓绳，把本来应该按上爬的一步耗到超时。
+        if (player_world and self.step["action"] == "climb"
+                and self.step.get("rope_x") is not None):
+            rx = float(self.step["rope_x"])
+            ya, yb = self.step.get("rope") or (None, None)
+            x0, y0 = player_world[0], player_world[1]
+            if (ya is not None and abs(x0 - rx) <= ROPE_GRAB_DX
+                    and min(ya, yb) + 8 <= y0 <= max(ya, yb) - 8):
+                self._rope_aligned = True
+                self._rope_y0 = y0
+                self._rope_best_y = y0
+                self._rope_started_on = True
         if player_world:
             self.hist.append((self.total_t, player_world[0], player_world[1]))
 
@@ -746,7 +765,8 @@ class Pilot:
                 stalled = (self.t > ROPE_STALL_SEC
                            and rised < ROPE_RISE_MIN)
                 if (stalled or (st.get("need_jump") and not on_rope)
-                        or out_of_reach) and not self._climb_moving:
+                        or out_of_reach) and not self._climb_moving \
+                        and not getattr(self, "_rope_started_on", False):
                     if not self.jumped:
                         self._pulse(JUMP)
                         self.jumped = True

@@ -63,6 +63,7 @@ DROP_REF_H = 120.0     # drop_dx 标定参考高度：drop_dx = 下落该高度�
 CLIMB_TOLX = 32.0      # 绳梯 x 吸附到地面的容差
 CLIMB_TOLY = 55.0      # 绳梯端点吸附到地面的 y 容差
 ROPE_GRAB_GAP = 6.0     # 绳梯底端比站立面高出 ≤ 这个 → 直接按「上」就能抓；再高站着够不到，必须跳起抓
+ROPE_GRAB_DX = 40.0    # 判定人在绳上的 x 容差：抓绳半径 + 脚底定位噪声
 CLIMB_COST = 1.9       # 爬绳每像素（比走路慢）
 ROPE_JUMP_COST = 30.0  # 斜跳上绳边固定惩罚：近处 A* 仍走到绳底再爬，远处才顺势跳抓
 CELL = 200.0           # 空间网格，避免 O(n²) 找跳/落邻居
@@ -837,9 +838,36 @@ class NavGraph:
         return min(cand, key=lambda i: (self.nodes[i][0] - wx) ** 2
                    + (self.nodes[i][1] - wy) ** 2 * 1.2)
 
+    def on_rope(self, wx, wy):
+        """判定 (wx, wy) 是否正在某根绳/梯上（x 对齐且 y 在绳身中间）。
+
+        不能用 self.climbs：只有两端都成功吸附到地面、建了图边的绳才
+        会出现在那里，很多悬空绳会被漏掉。这里直接用原始 md 数据。
+        排除两端附近，避免站在绳底/绳顶地面时误判成还在绳上。
+        返回 {x, ya, yb, kind}。
+        """
+        best = None
+        bd = float("inf")
+        for kind, rows in (("rope", self.md.ropes),
+                           ("ladder", self.md.ladders)):
+            for r in rows:
+                x, ya, yb = r["x"], min(r["y1"], r["y2"]), max(r["y1"], r["y2"])
+                d = abs(wx - x)
+                if d > ROPE_GRAB_DX or d >= bd:
+                    continue
+                if not (ya + 12 < wy < yb - 12):
+                    continue
+                bd, best = d, {"x": x, "ya": ya, "yb": yb, "kind": kind}
+        return best
+
     def path(self, start_xy, goal_xy):
         """A*。返回 (node_ids, actions, total_cost)；不可达返回 (None,None,inf)。"""
         s = self.nearest(*start_xy)
+        rope = self.on_rope(*start_xy)
+        if rope is not None:
+            # 人还在绳身中间：A* 从绳底附近的地面节点起步，steps() 会
+            # 在最前面补一条下绳的 climb 步（首步本来就是 climb 时不补）。
+            s = self.nearest(rope["x"], rope["yb"])
         g = self.nearest(*goal_xy)
         if s == g:
             return [s], [], 0.0
@@ -879,7 +907,7 @@ class NavGraph:
         return ids, acts, dist[g]
 
     # ---- 结构化步骤（给执行器消费） --------------------------------------
-    def steps(self, ids, acts):
+    def steps(self, ids, acts, start_xy=None):
         """把 A* 结果压成执行器要的 step 列表；顺手丢掉零长度的接缝 walk。
 
         每个 step: {action, from, to, dx, dy, ...}
@@ -889,6 +917,25 @@ class NavGraph:
           climb: rope_x, rope(ya,yb), climb_dir(up/down), need_jump, height
         """
         out = []
+        # 起点在绳上、A* 首步又不是爬绳：先按「下」落到绳底，再走地面步。
+        # 否则执行器会对着半空发 WALK，人物一动不动。
+        if start_xy is not None and (not acts or acts[0] != "climb"):
+            rope = self.on_rope(*start_xy)
+            if rope is not None:
+                out.append({
+                    "action": "climb",
+                    "from": [round(float(start_xy[0]), 1),
+                             round(float(start_xy[1]), 1)],
+                    "to": [round(rope["x"], 1), round(rope["yb"], 1)],
+                    "dx": 0.0,
+                    "dy": round(rope["yb"] - float(start_xy[1]), 1),
+                    "dir": 0,
+                    "rope_x": rope["x"],
+                    "rope": [rope["ya"], rope["yb"]],
+                    "climb_dir": "down",
+                    "need_jump": False,
+                    "height": rope["yb"] - rope["ya"],
+                })
         for k, act in enumerate(acts or []):
             a, b = self.nodes[ids[k]], self.nodes[ids[k + 1]]
             fx, fy = a[0], a[1]

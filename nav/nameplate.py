@@ -130,20 +130,34 @@ class NamePlate:
         if roi.size and self._last_scale:
             best = self._match(roi, (self._last_scale,))
         if best is None or best[0] < self.thresh:
-            best = self._match(roi, self.scales) if roi.size else None
-        if best is None or best[0] < self.thresh:
-            fx0, fy0 = int(SEARCH[0] * frame.shape[1]), int(SEARCH[1] * frame.shape[0])
-            fx1, fy1 = int(SEARCH[2] * frame.shape[1]), int(SEARCH[3] * frame.shape[0])
-            roi = gray[fy0:fy1, fx0:fx1]
-            x0, y0 = fx0, fy0
-            best = self._match(roi, self.scales) if roi.size else None
-        if best is None or best[0] < self.thresh:
-            # 匹配不上就丢掉帧间缓存，下一帧重新全局找
-            self._last_center = None
-            self._last_scale = None
-            out["ms"] = round((time.perf_counter() - t0) * 1000, 2)
-            self.last = out
-            return out
+            if self._last_center is None:
+                best = self._match(roi, self.scales) if roi.size else None
+                if best is None or best[0] < self.thresh:
+                    fx0, fy0 = int(SEARCH[0] * frame.shape[1]), int(SEARCH[1] * frame.shape[0])
+                    fx1, fy1 = int(SEARCH[2] * frame.shape[1]), int(SEARCH[3] * frame.shape[0])
+                    roi = gray[fy0:fy1, fx0:fx1]
+                    x0, y0 = fx0, fy0
+                    best = self._match(roi, self.scales) if roi.size else None
+                if best is None or best[0] < self.thresh:
+                    out["ms"] = round((time.perf_counter() - t0) * 1000, 2)
+                    self.last = out
+                    return out
+            if self._last_center is not None:
+                cx, cy = self._last_center
+                s = self._last_scale or REF_SCALE
+                k = s / REF_SCALE
+                out.update({
+                    "ok": True,
+                    "conf": 0.0,
+                    "held": True,
+                    "center": [round(cx, 1), round(cy, 1)],
+                    "screen": [round(cx + self.name_dx * k, 1),
+                               round(cy + self.name_dy * k, 1)],
+                    "scale": s,
+                    "ms": round((time.perf_counter() - t0) * 1000, 2),
+                })
+                self.last = out
+                return out
 
         conf, s, (lx, ly), (ww, hh) = best
         bx, by = x0 + lx, y0 + ly
@@ -156,6 +170,7 @@ class NamePlate:
         out.update({
             "ok": True,
             "conf": round(conf, 3),
+            "held": False,
             "box": [int(bx), int(by), int(ww), int(hh)],
             "center": [round(cx, 1), round(cy, 1)],
             "screen": [round(cx + self.name_dx * k, 1),

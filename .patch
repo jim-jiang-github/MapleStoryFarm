@@ -1,0 +1,12 @@
+*** Begin Patch
+*** Update File: nav/pipeline.py
+@@
+             else:
+                 hint = mini
+-                if hint.get("world") is not None:
+-                    h, w = frame.shape[:2]
+-                    wx, wy = hint["world"]
+-                    left, top = self._mini_camera_rect(wx, wy, w, h)
+-                    hint["camera_M"] = [[1.0, 0.0, left],
+-                                        [0.0, 1.0, top]]
+*** End Patch

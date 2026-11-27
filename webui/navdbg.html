@@ -30,6 +30,9 @@
   .shot { position: relative; border-radius: 8px; overflow: hidden; background: #000; line-height: 0; }
   .shot img { width: 100%; display: block; }
   .shot img.loading { opacity: .5; }
+  .hudmini { width: 192px; border: 1px solid #2a3542; border-radius: 8px; background: #10161f;
+    image-rendering: pixelated; }
+  .hudmini-bad { filter: grayscale(1) brightness(.7); opacity: .45; }
   .legend { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 9px; font-size: 12px; color: #9aa7b6; }
   .legend i { display: inline-block; width: 14px; height: 3px; border-radius: 2px;
     vertical-align: middle; margin-right: 5px; }
@@ -97,6 +100,7 @@
     <span class="kv">模式 <b id="mode">—</b></span>
     <span class="kv">前台 <b id="fg">—</b></span>
     <span class="kv">定位 <b id="src">—</b></span>
+    <span class="kv">地图 <b id="mapid">—</b></span>
     <span class="kv">小地图 <b id="mini">—</b></span>
     <span class="kv">脚底 <b id="feet">—</b></span>
     <span class="kv">权限 <b id="admin">—</b></span>
@@ -113,6 +117,9 @@
     <div>
       <div class="card">
         <div class="shot"><img id="shot" alt="实时画面" class="loading"></div>
+        <div style="font-size:11px;color:#8fa3b8;margin-top:8px">手动框选的小地图 HUD（原始裁剪，未拉伸） · 地图名 <b id="hudmap" style="color:#e8f1ff">—</b></div>
+        <div class="hudmini" id="hudmini" style="margin-top:8px"><img id="hudminiimg"
+             alt="小地图HUD" class="loading" style="width:100%;opacity:.5"></div>
         <div class="legend">
           <span><i style="background:#3ceb5f"></i>可站立地面</span>
           <span><i style="background:#00d2ff"></i>绳索</span>
@@ -124,6 +131,7 @@
           <span><i style="background:#3cbeff"></i><b>跳跃标尺：竖=跳跃上限 / 横=水平跳距</b></span>
           <span><i style="background:#ff3c3c"></i>目的点跳不到（超出标尺）</span>
           <span><i style="background:#78ff3c"></i><b>名字牌识别框 / 人物推算点</b></span>
+          <span><i style="background:#ff00ff"></i><b>小地图 HUD 识别框</b></span>
           <span><i style="background:#e60000"></i>MIN UP 死区刻度（只拦斜跳——矮台阶垂直跳可直接上去）</span>
           <span><i style="background:#ff823c"></i><b>GOAL 目标点（在画面上点一下就设过去）</b></span>
         </div>
@@ -185,8 +193,7 @@
           相机与人物坐标会突然跳几百 px，地形、路径、人物标注就跟着抖，
           坏点还会被轨迹永久连成放射状长线。参数区的 <b>「画面防抖」</b>（默认开）
           会挡下跳变帧（保持上一帧）、对正常帧做帧间平滑、只有连续多帧指向
-          同一新位置才当作真传送并清空轨迹；画面顶部 <b>STAB:OK / HOLDn / REJ:n</b>
-          能看到它挡下了多少坏帧。          关掉它可对比原始逐帧效果。
+          同一新位置才当作真传送并清空轨迹。关掉它可对比原始逐帧效果。
           只调参数、不看画面时，可以关掉 <b>「显示游戏画面」</b>，再保留
           <b>「显示标注」</b>：地形、绳梯、路线、标尺、轨迹全部画在黑底上，
           定位与控制照常运行，只是不再把游戏截图画进去 / 编码成 JPEG
@@ -310,7 +317,7 @@
           <button id="btnSkip">跳过此步</button>
           <button id="btnFocus">窗口前置</button>
           <button class="warn" id="btnStop">急停 / 松开所有键</button>
-          <button id="btnInit">重新初始化</button>
+          <button id="btnInit">启动 / 重新初始化定位</button>
         </div>
         <div class="note" style="font-size:11px;color:#9aa7b6;margin-top:6px">
           💡 在左边画面上<b>随便点一个位置</b> = 把那里设为目标（橙色 GOAL 十字）并立即规划；
@@ -324,6 +331,24 @@
         <h2>一键标定 <span id="calibLbl" style="font-size:11px;color:#8fa3b8"></span></h2>
         <button class="full" id="btnCalib" style="margin-top:8px">自动测走路速度 / 跳高 / 跳远</button>
         <div class="note" id="calibNote" style="display:none;margin-top:6px"></div>
+      </div>
+
+      <div class="card">
+        <h2>地图切换</h2>
+        <div class="cfg" style="margin-top:8px">
+          <label class="full">当前地图（进图后手动选）
+            <select id="mapsel"></select>
+          </label>
+          <button class="full" id="btnMap">切换到所选地图</button>
+          <div class="note" style="font-size:11px;color:#8fa3b8;margin-top:4px">
+            启动定位前必须完成两步：先用「启动标注工具.bat」手动框选小地图，再用它匹配并应用大地图。
+            匹配成功后这里才会解锁「启动 / 重新初始化定位」。
+          </div>
+          <div class="note" style="font-size:11px;color:#8fa3b8;margin-top:4px">
+            新地图：把 WzToolKit 导出的小地图 + 标注复制进
+            <code>nav/data/&lt;图号&gt;</code> 后点下拉框刷新。
+          </div>
+        </div>
       </div>
 
       <div class="card">
@@ -411,8 +436,25 @@ function esc(s) {
   return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 }
 
+const GUARD_IDS = ["btnAuto", "btnStep", "btnReplan", "btnTop", "btnSkip", "btnInit"];
+function setupGuard(s) {
+  const ready = s?.ready === true;
+  const msg = ready ? "" : (s?.msg || "请先手动框选小地图并匹配大地图");
+  for (const id of GUARD_IDS) {
+    const b = $(id);
+    if (b) {
+      b.disabled = !ready;
+      b.title = msg;
+    }
+  }
+}
+
 function render(d) {
-  if (!d.ok) { $('err').textContent = d.err || '定位器还没起来'; return; }
+  if (!d.ok) {
+    setupGuard(d.setup);
+    $('err').textContent = d.err || d.setup?.msg || '定位器还没起来';
+    return;
+  }
   if (d.cfg) lastCfg = d.cfg;
   const info = d.info || {};
   const run = d.mode === 'running' || d.mode === 'settling';
@@ -422,6 +464,9 @@ function render(d) {
   $('fg').textContent = info.fg ? 'OK' : '不在前台';
   $('fg').style.color = info.fg ? '#35d07f' : '#ff9aa5';
   $('src').textContent = info.source || '—';
+  const mapName = [info.map_street, info.map_name].filter(Boolean).join(' · ');
+  $('mapid').textContent = (info.map_id ?? '—') + (mapName ? ' ' + mapName : '');
+  $('hudmap').textContent = mapName || '—';
   $('mini').textContent = (info.mini_ok ? 'OK ' : 'FAIL ') + (info.mini_conf ?? '—');
   $('feet').textContent = info.feet ? info.feet.map(v => Math.round(v)).join(', ') : '—';
   const adm = d.admin === true;
@@ -575,6 +620,7 @@ function render(d) {
     $('showannot').checked = d.cfg.show_annot !== false;
     cfgLoaded = true;
   }
+  setupGuard(d.setup);
 }
 
 async function poll() {
@@ -593,10 +639,24 @@ function annotOn() { return $('showannot').checked; }
 function nextFrame() {
   if (!showFrame && !annotOn()) return;   // 画面和标注全关：才真的停拉帧
   const img = $('shot');
-  img.onload = () => { img.classList.remove('loading'); setTimeout(nextFrame, 200); };
-  img.onerror = () => { img.classList.remove('loading');
-                        if (showFrame || annotOn()) setTimeout(nextFrame, 800); };
+  img.onload = () => {
+    img.classList.remove('loading');
+    const mini = $('hudminiimg');
+    mini.classList.remove('loading');
+    mini.style.opacity = '';
+    setTimeout(nextFrame, 200);
+  };
+  img.onerror = () => {
+    img.classList.remove('loading');
+    if (showFrame || annotOn()) setTimeout(nextFrame, 800);
+  };
   img.src = '/api/navdbg/frame?t=' + Date.now();
+  const hud = $('hudminiimg');
+  hud.onerror = () => {
+    hud.classList.add('hudmini-bad');
+    hud.style.opacity = '.45';
+  };
+  hud.src = '/api/navdbg/hud_mini?t=' + Date.now();
 }
 
 async function post(path, body) {
@@ -629,7 +689,7 @@ function cfgPayload() {
     jump_shape: $('jumpshape').checked,
     cruise: $('cruise').checked,
     show_frame: $('showframe').checked,
-    show_annot: $('showannot').checked
+    show_annot: $('showannot').checked,
   };
 }
 function applyCfg() { return post('/api/navdbg/config', cfgPayload()); }
@@ -689,7 +749,37 @@ $('showannot').onchange = () => {
 // 数值参数已全部自动化（一键标定 / 默认值），页面不再提供输入框。
 $('btnCfg').onclick = () => applyCfg();
 
+async function loadMaps() {
+  try {
+    const r = await fetch('/api/navdbg/maps?t=' + Date.now(), {cache: 'no-store'});
+    const d = await r.json();
+    if (!d.ok) return;
+    const sel = $('mapsel');
+    const cur = d.current;
+    sel.innerHTML = '';
+    for (const m of d.maps) {
+      const o = document.createElement('option');
+      o.value = m.id;
+      o.textContent = m.id + (m.name ? '  ' + m.name : '');
+      sel.appendChild(o);
+    }
+    if (cur && ![...sel.options].some(o => o.value === cur)) {
+      const o = document.createElement('option');
+      o.value = cur;
+      o.textContent = cur + '（无标注数据）';
+      sel.appendChild(o);
+    }
+    if (cur) sel.value = cur;
+  } catch (e) { /* 服务断开时保持原样 */ }
+}
+$('btnMap').onclick = async () => {
+  await applyCfg();
+  await post('/api/navdbg/map', {map_id: $('mapsel').value});
+  await loadMaps();
+};
+
 poll();
+loadMaps();
 nextFrame();
 </script>
 </body>

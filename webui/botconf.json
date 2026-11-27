@@ -22,11 +22,30 @@
   "skills": [
     {
       "key": "KeyX",
+      "type": "aoe",
+      "dir": "center",
+      "ground": [
+        150.0,
+        150.0,
+        50.0,
+        40.0
+      ],
+      "jump": false,
+      "jrect": [
+        210.0,
+        210.0,
+        120.0,
+        40.0
+      ],
+      "cd_ms": 0
+    },
+    {
+      "key": "KeyE",
       "type": "single",
       "dir": "front",
       "ground": [
         0.0,
-        74.0,
+        92.0,
         11.0,
         30.0
       ],
@@ -38,6 +57,44 @@
         37.0
       ],
       "cd_ms": 0
+    },
+    {
+      "key": "",
+      "type": "aoe",
+      "dir": "center",
+      "ground": [
+        150.0,
+        150.0,
+        50.0,
+        40.0
+      ],
+      "jump": false,
+      "jrect": [
+        210.0,
+        210.0,
+        120.0,
+        40.0
+      ],
+      "cd_ms": 0
+    },
+    {
+      "key": "",
+      "type": "aoe",
+      "dir": "center",
+      "ground": [
+        150.0,
+        150.0,
+        50.0,
+        40.0
+      ],
+      "jump": false,
+      "jrect": [
+        210.0,
+        210.0,
+        120.0,
+        40.0
+      ],
+      "cd_ms": 0
     }
   ],
   "pick": true,
@@ -45,7 +102,7 @@
   "move": true,
   "dy_tol": 150,
   "base_w": 1366,
-  "input": "auto",
+  "input": "hid",
   "hid_port": "",
   "mm_box": [
     0.005,

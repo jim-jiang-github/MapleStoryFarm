@@ -249,3 +249,5 @@ webui/navdbg.tmp
 data_sim/
 .tmp_sim/
 .tmp_frames/
+/nav
+/nav
