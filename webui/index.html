@@ -897,6 +897,15 @@
     <label class="dbgnum">相机死区（px）
       <input type="number" id="dbgCamDeadZone" min="0" max="20" step="0.5">
     </label>
+    <div style="margin-top:6px; font-size:11px; color:var(--muted);">相机微调</div>
+    <label class="dbgnum" title="标注整体偏右就填负数；偏左就填正数">
+      相机修正 dx（负=左）
+      <input type="number" id="dbgCamDx" min="-200" max="200" step="1">
+    </label>
+    <label class="dbgnum" title="标注整体偏下就填负数；偏上就填正数">
+      相机修正 dy（负=上）
+      <input type="number" id="dbgCamDy" min="-200" max="200" step="1">
+    </label>
     <div style="margin-top:6px; font-size:11px; color:var(--muted);">小地图边界约束</div>
     <label class="dbgrow" title="勾选后，相机贴到地图边界时强制对齐。数值=四边边界向内收缩的世界像素">
       <input type="checkbox" id="dbgMiniEdgeOn"> 边界约束生效
@@ -906,6 +915,9 @@
     </label>
     <label class="dbgrow">
       <input type="checkbox" id="dbgModelCam"> Camera Model
+    </label>
+    <label class="dbgrow" title="小地图给粗定位，稀疏光流做帧间精跟随，低频用大地图锚点校验">
+      <input type="checkbox" id="dbgFlowCam"> 光流精定位
     </label>
     <label class="dbgrow" title="记录定位/地形层绘制相关数据，方便排查抖动">
       <input type="checkbox" id="dbgMiniCamera"> 只用小地图相机
@@ -4078,6 +4090,7 @@
     const miniEdgeOn = $("dbgMiniEdgeOn");
     const miniCamera = $("dbgMiniCamera");
     const modelCam = $("dbgModelCam");
+    const flowCam = $("dbgFlowCam");
     const terrainLogOn = $("dbgTerrainLog");
     const limitNums = {
       mini_jump: $("dbgMiniJump"),
@@ -4090,7 +4103,11 @@
       stab_ema: $("dbgEma"),
       cam_dead_zone: $("dbgCamDeadZone")
     };
-    const nums = { ...limitNums, ...smoothNums };
+    const camNums = {
+      cam_dx: $("dbgCamDx"),
+      cam_dy: $("dbgCamDy")
+    };
+    const nums = { ...limitNums, ...smoothNums, ...camNums };
     const edgeNums = { mini_edge: $("dbgMiniEdge") };
     let saving = false;
     async function load() {
@@ -4104,6 +4121,7 @@
         miniEdgeOn.checked = d.cfg.mini_edge_on !== false;
         miniCamera.checked = d.cfg.use_mini_camera === true;
         modelCam.checked = d.cfg.model_cam === true;
+        flowCam.checked = d.cfg.use_flow !== false;
         terrainLogOn.checked = d.cfg.terrain_log_on === true;
         for (const [key, el] of Object.entries(nums))
           if (d.cfg[key] != null) el.value = d.cfg[key];
@@ -4138,6 +4156,7 @@
         body.mini_edge_on = miniEdgeOn.checked;
         body.use_mini_camera = miniCamera.checked;
         body.model_cam = modelCam.checked;
+        body.use_flow = flowCam.checked;
         body.terrain_log_on = terrainLogOn.checked;
         for (const [key, el] of Object.entries({...nums, ...edgeNums}))
           body[key] = Number(el.value);

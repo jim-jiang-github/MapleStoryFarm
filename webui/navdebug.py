@@ -126,13 +126,14 @@ CFG_FLOATS = ("anchor_dy", "jump_up", "jump_up_dx", "jump_dx", "jump_min_up",
               "jump_align", "edge_slow", "takeoff_inset",
               "mini_jump", "mini_edge", "stab_player_jump", "stab_cam_jump",
               "stab_switch_frames", "stab_cand_tol", "stab_ema",
-              "cam_dead_zone")
+              "cam_dead_zone", "cam_dx", "cam_dy")
 CFG_BOOLS = ("stab_on", "name_on", "show_frame", "show_annot",
              "rope_anchor", "cruise", "drop_through", "jump_shape",
              "mini_edge_on",
              "stab_limits_on", "terrain_log_on")
 CFG_BOOLS = CFG_BOOLS + ("use_mini_camera",)
 CFG_BOOLS = CFG_BOOLS + ("model_cam",)
+CFG_BOOLS = CFG_BOOLS + ("use_flow",)
 CFG_STRS = ("input", "port", "map_id")
 
 
@@ -196,6 +197,8 @@ def _clamp_cfg(cfg):
     cfg["stab_ema"] = min(1.0, max(0.0, float(cfg.get("stab_ema", EMA))))
     cfg["cam_dead_zone"] = min(20.0, max(0.0,
                               float(cfg.get("cam_dead_zone", CAM_DEAD_ZONE))))
+    cfg["cam_dx"] = min(200.0, max(-200.0, float(cfg.get("cam_dx", 0.0))))
+    cfg["cam_dy"] = min(200.0, max(-200.0, float(cfg.get("cam_dy", 0.0))))
     # 起跳安全余量：起跳点离所在平台端点 < 该值 = 「危险贴边跳」。规划层给它
     # 加软代价（A* 能避就避）、执行层禁止快续强制松键站稳再跳。**只加代价，
     # 不硬禁**：离线实测硬禁「离端点 ≥8px」会把 13~23px 窄台的爬升链整条
@@ -348,6 +351,7 @@ class NavDebugger:
                     "terrain_log_on": False,
                     "use_mini_camera": False,
                     "model_cam": False,
+                    "use_flow": True,
                     "mini_jump": MINI_JUMP_MAX,
                     "mini_edge_on": True,
                     "mini_edge": 0.0,
@@ -357,6 +361,7 @@ class NavDebugger:
                     "stab_cand_tol": CAND_TOL,
                     "stab_ema": EMA,
                     "cam_dead_zone": CAM_DEAD_ZONE,
+                    "cam_dx": 0.0, "cam_dy": 0.0,
                     "show_frame": True, "show_annot": True,
                     "rope_anchor": True,
                     "hud_box_manual": None,  # manual minimap region [x0,y0,x1,y1]
@@ -456,6 +461,9 @@ class NavDebugger:
         self.nav.mini_edge = float(self.cfg["mini_edge"])
         self.nav.use_mini_camera = bool(self.cfg["use_mini_camera"])
         self.nav.model_cam = bool(self.cfg["model_cam"])
+        self.nav.use_flow = bool(self.cfg.get("use_flow", True))
+        self.nav.cam_dx = float(self.cfg["cam_dx"])
+        self.nav.cam_dy = float(self.cfg["cam_dy"])
         self.graph = NavGraph(self.nav.md,
                               jump_up=self.cfg["jump_up"],
                               jump_up_dx=self.cfg["jump_up_dx"],
@@ -1406,6 +1414,10 @@ class NavDebugger:
                                    round(mini_dot[1] / fh, 4)]
                                   if mini_dot else None),
                 "cam_mode": st.get("mode") or cam.get("mode"),
+                "cam_M": cam.get("M"),
+                "mini_camera_M": mini.get("camera_M"),
+                "cam_locked": bool(cam.get("locked")),
+                "render_offset": cam.get("render_offset"),
                 "plate_ok": bool(plate.get("ok")),
                 "name_ok": bool(name.get("ok")),
                 "name_conf": name.get("conf"),
@@ -2378,11 +2390,19 @@ async def state():
 
 
 @router.get("/api/navdbg/frame")
-async def frame():
+async def frame(request: Request):
     dbg.touch()
     dbg.mark_page()
     if not dbg.ensure():
         return Response(b"", media_type="image/jpeg")
+    if request.query_params.get("raw") == "1":
+        with dbg.lock:
+            frame = dbg.grabber.snapshot()
+        if frame is None:
+            return Response(b"", media_type="image/jpeg")
+        jpg = dbg._encode(frame, width=None, quality=82)
+        return Response(content=jpg, media_type="image/jpeg",
+                        headers={"Cache-Control": "no-store, max-age=0"})
     with dbg.lock:
         jpg = dbg.frame_jpg
     if not jpg:
@@ -2493,7 +2513,7 @@ async def config(request: Request):
                   "jump_align", "edge_slow", "takeoff_inset",
                   "mini_jump", "mini_edge", "stab_player_jump", "stab_cam_jump",
                   "stab_switch_frames", "stab_cand_tol", "stab_ema",
-                  "cam_dead_zone")
+              "cam_dead_zone", "cam_dx", "cam_dy")
         for k in floats + CFG_STRS + CFG_BOOLS:
             if k in d:
                 if k in floats:
@@ -2521,6 +2541,9 @@ async def config(request: Request):
             dbg.nav.mini_edge = float(dbg.cfg["mini_edge"])
             dbg.nav.use_mini_camera = bool(dbg.cfg["use_mini_camera"])
             dbg.nav.model_cam = bool(dbg.cfg["model_cam"])
+            dbg.nav.use_flow = bool(dbg.cfg.get("use_flow", True))
+            dbg.nav.cam_dx = float(dbg.cfg["cam_dx"])
+            dbg.nav.cam_dy = float(dbg.cfg["cam_dy"])
         if dbg.stab is not None:
             _sync_stab(dbg.stab, dbg.cfg)
         rebuild = any(abs(dbg.cfg[k] - old[k]) > 1e-6 for k in keys)

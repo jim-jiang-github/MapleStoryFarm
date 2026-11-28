@@ -25,7 +25,7 @@ RELOCATE_MAX_ANGLE_DEG = 2.0
 PATCH_W, PATCH_H = 160, 100       # 单块模板尺寸（帧像素）
 PAD = 32                          # 局部搜索半径
 MIN_PATCH_CONF = 0.42             # 单块置信低于此不投票
-MIN_PATCH_VALID = 150             # 有效地形掩膜阈值
+MIN_PATCH_VALID = 80              # 有效地形掩膜阈值
 MIN_AGREE = 3                     # 至少几块一致才接受
 MIN_AGREE_ACQUIRE = 2             # 粗定位 seed 冷启动允许 2 块一致
 MIN_MEAN_CONF = 0.45              # 有效票平均置信下限
@@ -34,10 +34,12 @@ MINI_HINT_CONF = 0.60            # 小地图置信高于此时，可直接采信
 SEED_PAD_RETRY = 192             # seed 首次跟踪失败后的大半径重试
 LOST_FRAMES = 3                   # 连续几帧不达标才判跟丢（避免抖动就重定位）
 RELOCATE_EVERY = 3               # 跟丢期间每 N 帧才做一次 ORB 全局重定位，避免 20Hz 跑满 CPU
+RELOCATE_HOLD = 30               # ORB 成功后暂时不回退到小地图 seed，避免立刻冲掉正确 M
 MAX_JUMP = 260                    # 单帧相机位移超过此值视为瞬移/传送，直接重定位
 # 动态内容闸门：画面里的其他玩家/NPC/特效会污染模板匹配。与上一帧相比
 # 内容明显变化的块直接跳过，不参与投票。
 DYNAMIC_DIFF_MAX = 14.0
+MIN_PATCH_TERRAIN = 60         # 单块地形有效占比下限，天空/背景块不参与
 
 # UI 遮挡区（归一化），这些地方有动态内容，模板/特征都不能取
 UI_BLOCKS = [
@@ -75,14 +77,29 @@ class Locator:
 
     def __init__(self, map_id=102000000, quiet=False):
         self.md = MapData(map_id)
-        pano_path = self.md.dir / "panorama.jpg"
-        if not pano_path.is_file():
-            pano_path = self.md.dir / "fullmap_nobg.png"
-        pano = cv2.imread(str(pano_path), cv2.IMREAD_GRAYSCALE)
-        valid_path = self.md.dir / "valid_mask.png"
-        valid = cv2.imread(str(valid_path), cv2.IMREAD_GRAYSCALE) if valid_path.is_file() else None
-        if valid is None and pano is not None:
-            valid = np.where(pano > 8, 255, 0).astype(np.uint8)
+        nobg_path = self.md.dir / "fullmap_nobg.png"
+        pano = None
+        valid = None
+        if nobg_path.is_file():
+            rgba = cv2.imread(str(nobg_path), cv2.IMREAD_UNCHANGED)
+            if rgba is not None and rgba.ndim == 3 and rgba.shape[2] == 4:
+                bgr = rgba[:, :, :3].astype(np.float32)
+                alpha = rgba[:, :, 3].astype(np.float32) / 255.0
+                white = np.full_like(bgr, 255.0)
+                comp = (bgr * alpha[:, :, None]
+                        + white * (1.0 - alpha[:, :, None])).astype(np.uint8)
+                pano = cv2.cvtColor(comp, cv2.COLOR_BGR2GRAY)
+                valid = rgba[:, :, 3]
+        if pano is None:
+            pano_path = self.md.dir / "panorama.jpg"
+            pano = cv2.imread(str(pano_path), cv2.IMREAD_GRAYSCALE)
+            if pano is None:
+                pano = cv2.imread(str(nobg_path), cv2.IMREAD_GRAYSCALE)
+            valid_path = self.md.dir / "valid_mask.png"
+            valid = (cv2.imread(str(valid_path), cv2.IMREAD_GRAYSCALE)
+                     if valid_path.is_file() else None)
+            if valid is None and pano is not None:
+                valid = np.where(pano > 8, 255, 0).astype(np.uint8)
         if pano is None or valid is None:
             raise FileNotFoundError(f"缺少全景图数据：{self.md.dir}")
         self.pano = pano
@@ -95,6 +112,7 @@ class Locator:
         t0 = time.perf_counter()
         self.kp_pano, self.des_pano = self.orb.detectAndCompute(pano, valid)
         self.build_ms = (time.perf_counter() - t0) * 1000
+        self._terrain = self.valid
         if not quiet:
             print(f"[nav] ORB 全景特征库 {len(self.kp_pano)} 点，建库 {self.build_ms:.0f}ms")
 
@@ -110,6 +128,9 @@ class Locator:
         self._patch_shape = None
         self._pad = PAD               # 本帧局部搜索半径（粗定位后临时放大）
         self._prev_gray = None        # 上一帧灰度图，用于动态块检测
+        self._valid_view = None       # 当前帧对应的全景地形遮罩
+        self._valid_view_key = None   # 遮罩视窗缓存键
+        self._relocate_hold = 0       # ORB 成功后的保持帧数
 
     def seed(self, M, pad=64):
         """注入相机 M 初值（来自小地图粗定位），下一帧直接用局部跟踪收敛。
@@ -125,6 +146,10 @@ class Locator:
         self._pad = int(pad)
         self.seeds += 1
         return True
+
+    def _build_terrain_mask(self):
+        """全景遮罩层：只保留地形/静态物件，天空与背景直接排除。"""
+        return self.valid
 
     # ---- 变换工具 -------------------------------------------------------
     def to_world(self, sx, sy):
@@ -154,7 +179,10 @@ class Locator:
 
     # ---- 冷启动 / 跟丢：ORB 全局重定位 ----------------------------------
     def _relocate(self, frame_gray):
-        kp, des = self.orb.detectAndCompute(frame_gray, self._ui)
+        mask = self._ui
+        if self._valid_view is not None:
+            mask = cv2.bitwise_and(mask, self._valid_view)
+        kp, des = self.orb.detectAndCompute(frame_gray, mask)
         if des is None or len(des) < 8 or self.des_pano is None:
             return False
         knn = self.bf.knnMatch(des, self.des_pano, k=2)
@@ -220,6 +248,10 @@ class Locator:
                 prev_tpl = self._prev_gray[by:by + bh, bx:bx + bw]
                 if float(np.mean(cv2.absdiff(tpl, prev_tpl))) > DYNAMIC_DIFF_MAX:
                     continue
+            if self._valid_view is not None \
+                    and float(self._valid_view[by:by + bh, bx:bx + bw].mean()) \
+                    < MIN_PATCH_TERRAIN:
+                continue
             # 该块在全景图中的预期位置
             sx = int(round(px0 + bx - pad))
             sy = int(round(py0 + by - pad))
@@ -232,7 +264,14 @@ class Locator:
                 continue
             if self.valid[vy:vy + bh, vx:vx + bw].mean() < MIN_PATCH_VALID:
                 continue
+            if self._terrain is not None \
+                    and float(self._terrain[vy:vy + bh, vx:vx + bw].mean()) \
+                    < MIN_PATCH_TERRAIN:
+                continue
             roi = self.pano[sy:sy + sh, sx:sx + sw]
+            patch_valid = self.valid[vy:vy + bh, vx:vx + bw]
+            if float(patch_valid.mean()) < MIN_PATCH_TERRAIN:
+                continue
             res = cv2.matchTemplate(roi, tpl, cv2.TM_CCOEFF_NORMED)
             _, conf, _, loc = cv2.minMaxLoc(res)
             if conf < MIN_PATCH_CONF:
@@ -286,6 +325,8 @@ class Locator:
               跳过 ORB 全局搜索；None 则维持原来的 ORB 重定位逻辑。
         """
         t0 = time.perf_counter()
+        if self._relocate_hold > 0:
+            self._relocate_hold -= 1
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         if abs(self._scale_frame - 1.0) > 0.02:
             gray = cv2.resize(gray, None, fx=self._scale_frame,
@@ -293,6 +334,24 @@ class Locator:
         h, w = gray.shape[:2]
         self._ui = _ui_mask(gray.shape)
         self._ui_mask_cache = self._ui
+        anchor_M = self.M
+        if anchor_M is None and hint is not None and hint.get("camera_M"):
+            anchor_M = np.array(hint["camera_M"], float).reshape(2, 3)
+        if anchor_M is not None:
+            tx, ty = anchor_M[0, 2], anchor_M[1, 2]
+            pano_xy = (tx - self.minx, ty - self.miny)
+            key = (round(pano_xy[0]), round(pano_xy[1]), w, h)
+            if key != self._valid_view_key or self._valid_view is None:
+                A = np.array([[1.0, 0.0, pano_xy[0]],
+                              [0.0, 1.0, pano_xy[1]]], np.float64)
+                A_inv = cv2.invertAffineTransform(A.astype(np.float32))
+                self._valid_view = cv2.warpAffine(
+                    self.valid, A_inv, (w, h), flags=cv2.INTER_NEAREST,
+                    borderValue=0)
+                self._valid_view_key = key
+        else:
+            self._valid_view = None
+            self._valid_view_key = None
         self._prev_gray = gray
         if self._patches is None or self._patch_shape != (w, h):
             self._patches = self._pick_patches(gray.shape)
@@ -311,16 +370,28 @@ class Locator:
             self.last_conf = conf
             if ok:
                 self._pad = PAD
+                self._relocate_hold = 0
         elif self.M is not None:
             ok, conf, votes = self._track(gray)
             self.last_conf = conf
             if ok:
                 self._lost = 0
                 self._pad = PAD           # 粗定位已收敛，收回小半径省 CPU
+                self._relocate_hold = 0
         if not ok:
-            # 小地图初值优先：冷启动 / 跟丢都能一步给到 ±20px 内的 M
             hinted = False
-            if hint is not None and hint.get("ok") and hint.get("camera_M"):
+            self._lost += 1
+            due = ((self._lost - LOST_FRAMES) % RELOCATE_EVERY == 0)
+            if self.M is None or (self._lost >= LOST_FRAMES and due):
+                if self._relocate(gray):
+                    ok = True
+                    self._lost = 0
+                    self.last_conf = max(self.last_conf, 0.5)
+                    mode = "relocate"
+                    hinted = True
+                    self._relocate_hold = RELOCATE_HOLD
+            if hint is not None and hint.get("ok") and hint.get("camera_M") \
+                    and self._relocate_hold == 0:
                 if self.M is None or self._lost >= LOST_FRAMES:
                     hinted = self.seed(hint["camera_M"])
                     if hinted:
@@ -343,22 +414,11 @@ class Locator:
                     # 小地图窗口是 1:1 像素匹配且每帧独立算的，置信高时直接
                     # 采信它的 camera_M，跳过 ORB，把 M 误差压在小地图量化内。
                     self.M = np.array(hint["camera_M"], float).reshape(2, 3)
-                    self._lost = 0
                     self.last_conf = max(self.last_conf, MINI_HINT_CONF)
                     mode = "seed"
                     hinted = True
             if not ok and not hinted:
                 mode = "relocate"
-                self._lost += 1
-                # 跟丢节流：ORB 全局重定位 ~45ms/次，20Hz 每帧都跑会吃满
-                # CPU，抓屏/控制循环全被拖慢。每 RELOCATE_EVERY 帧做一次，
-                # 其余帧跳过，等下一帧再试。
-                due = ((self._lost - LOST_FRAMES) % RELOCATE_EVERY == 0)
-                if self.M is None or (self._lost >= LOST_FRAMES and due):
-                    ok = self._relocate(gray)
-                    if ok:
-                        self._lost = 0
-                        self.last_conf = max(self.last_conf, 0.5)
 
         self.frames += 1
         self.last_ms = (time.perf_counter() - t0) * 1000

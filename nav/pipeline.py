@@ -29,6 +29,7 @@ import cv2
 import numpy as np
 
 from .locator import Locator
+from .flowlocator import FlowLocator
 from .minilocator import MinimapLocator
 from .nameplate import NamePlate, NAME_DX, NAME_DY
 
@@ -64,6 +65,7 @@ class NavPipeline:
                  char_provider=None, teleport_callback=None):
         self.mini = MinimapLocator(map_id, quiet=quiet)
         self.loc = Locator(map_id, quiet=quiet)
+        self.flow = FlowLocator(map_id, quiet=quiet)
         # 用户自己的名字牌模板：固定文字、全画面唯一，比蓝色称号牌精准得多。
         # 偏移可校准（set_name_offset），模板文件缺失时自动回退。
         self.nameplate = NamePlate(name_dx=name_dx, name_dy=name_dy)
@@ -76,6 +78,11 @@ class NavPipeline:
         # 纯小地图相机：跳过全景精定位，相机 M 直接用小黄点推出的粗值，
         # 用于对比「纯小地图」和「全景精定位」的标注效果。
         self.use_mini_camera = False
+        # 光流相机：小地图给粗定位/传送重置，稀疏光流做帧间精跟随。
+        self.use_flow = True
+        # 渲染层相机微调：只修全景图/小地图换算的固定小偏差，不改定位状态。
+        self.cam_dx = 0.0
+        self.cam_dy = 0.0
         # 注入外部人物框来源（挂机那套名字牌识别）。给了 provider 就不再
         # 本地跑 NamePlate，两边共用同一份识别结果，省一份重复计算。
         self.char_provider = char_provider
@@ -254,6 +261,9 @@ class NavPipeline:
                    "view": self.loc.view_rect(w, h),
                    "relocations": self.loc.relocations,
                    "seeds": self.loc.seeds, "lost": 0}
+        elif self.use_flow and mini["ok"]:
+            cam = self.flow.locate(frame, hint=hint)
+            self.loc.M = None if cam.get("M") is None else np.array(cam["M"], float)
         else:
             cam = self.loc.locate(frame, hint=hint)
         if cam.get("M") is not None and mini_ok and self._mini_cam0 is not None:
@@ -274,6 +284,15 @@ class NavPipeline:
                 cam["M"] = np.round(M, 3).tolist()
                 h, w = frame.shape[:2]
                 cam["view"] = self.loc.view_rect(w, h)
+        if cam.get("M") is not None and (self.cam_dx or self.cam_dy):
+            M = np.array(cam["M"], float)
+            M[0, 2] += self.cam_dx
+            M[1, 2] += self.cam_dy
+            self.loc.M = M
+            cam["M"] = np.round(M, 3).tolist()
+            h, w = frame.shape[:2]
+            cam["view"] = self.loc.view_rect(w, h)
+            cam["render_offset"] = [self.cam_dx, self.cam_dy]
         # 相机被地图边界钳住时，该轴的相机位置是唯一的，不依赖人物屏幕
         # 分位。即使全景跟踪"成功"（重复地形可能贴着旧相机继续匹配），
         # 也要把被钳住的轴强制修正回真实边界，否则贴边后标注会持续错位。
@@ -292,6 +311,8 @@ class NavPipeline:
                 cam["M"] = np.round(M, 3).tolist()
                 h, w = frame.shape[:2]
                 cam["view"] = self.loc.view_rect(w, h)
+            if cam.get("mode") == "flow":
+                self.flow.M = self.loc.M.copy()
 
         # 人物世界坐标：名牌屏幕坐标 + 精确 M（优先），否则退回小地图粗坐标
         player_world = None

@@ -4342,12 +4342,8 @@ if __name__ == "__main__":
                   f"关掉占口的程序再试，或设环境变量 PREVIEW_PORT 指定别的口")
             raise SystemExit(1)
 
-    # 走到这里才是真正要起服务。软件注入(SendInput) 要发给管理员权限的游戏
-    # 窗口，低完整性进程会被 UIPI 静默丢弃 —— 服务本身必须是管理员。把提权
-    # 下沉到主程序：不管用户双击 exe、跑 启动预览.bat 还是命令行
-    # python webui/server.py，都会自动弹一次 UAC 重启成管理员，不用再记
-    # 专门的提权 bat。已提权的子进程带 --elevated，不会再弹第二次。
-    ensure_admin()
+    # 走到这里才是真正要起服务。预览/识别调试默认普通权限启动，避免 UAC。
+    # 只有确实需要 SendInput 软件注入时，才显式用 navdbg_admin.bat。
     try:
         _admin = bool(ctypes.windll.shell32.IsUserAnAdmin())
     except Exception:                          # noqa: BLE001
