@@ -102,7 +102,7 @@
   "move": true,
   "dy_tol": 150,
   "base_w": 1366,
-  "input": "hid",
+  "input": "auto",
   "hid_port": "",
   "mm_box": [
     0.005,

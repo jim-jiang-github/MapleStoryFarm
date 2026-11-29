@@ -16,6 +16,7 @@ HUD 小地图内容区只使用页面手动框选的区域；没有框选时不�
 """
 from __future__ import annotations
 
+import itertools
 import json
 import time
 from pathlib import Path
@@ -28,44 +29,193 @@ DATA_DIR_WZ = Path(__file__).with_name("data")
 # 窗口偏移先验搜索半径（canvas px）。窗口移动速度 = 人物速度/小地图缩放，
 # 24px 半径 ≈ 384 世界像素/帧，正常移动/跳跃足够；超出就退回全图搜。
 MINI_PRIOR_PAD = 24
+# 手动框选自动对齐：小地图内容区外有一圈白边。用户画的框只是大致
+# 位置，这里找最长的连续白边，直接吸附到真实内容区。
+HUD_BOX_REFINE_PAD = 10
+HUD_WHITE_THR = 185
+HUD_WHITE_MIN_RUN = 2
+HUD_REF_BOX = (9, 104, 217, 214)
+HUD_REF_SIZE = (HUD_REF_BOX[2] - HUD_REF_BOX[0],
+                HUD_REF_BOX[3] - HUD_REF_BOX[1])
+HUD_BORDER_SCAN_X = HUD_REF_SIZE[0] + 32
+HUD_BORDER_SCAN_Y = HUD_REF_SIZE[1] + 32
+
+
+def refine_hud_box(frame, box, ref_size=HUD_REF_SIZE,
+                   scan_x=HUD_BORDER_SCAN_X,
+                   scan_y=HUD_BORDER_SCAN_Y):
+    """按四条连续白边组成的最完整矩形，把框选吸附到小地图内容区。"""
+    if frame is None or box is None:
+        return None
+    try:
+        x0, y0, x1, y1 = [int(round(float(v))) for v in box]
+    except (TypeError, ValueError):
+        return None
+    if x1 <= x0 or y1 <= y0:
+        return None
+    h, w = frame.shape[:2]
+    try:
+        ref_w, ref_h = [float(v) for v in ref_size]
+    except (TypeError, ValueError):
+        ref_w, ref_h = HUD_REF_SIZE
+    if ref_w <= 0 or ref_h <= 0:
+        ref_w, ref_h = HUD_REF_SIZE
+    white = ((frame[:, :, 0] > HUD_WHITE_THR)
+             & (frame[:, :, 1] > HUD_WHITE_THR)
+             & (frame[:, :, 2] > HUD_WHITE_THR)).astype(np.uint8)
+    integral = cv2.integral(white, sdepth=cv2.CV_32S)
+    col_frac = white[max(0, y0):min(h, y1), :].mean(axis=0)
+    row_frac = white[:, max(0, x0):min(w, x1)].mean(axis=1)
+
+    def white_runs(low, high, frac):
+        low, high = max(0, low), min(len(frac), high)
+        runs = []
+        cursor = low
+        while cursor < high:
+            if frac[cursor] < 0.8:
+                cursor += 1
+                continue
+            run_start = cursor
+            while cursor + 1 < high and frac[cursor + 1] >= 0.8:
+                cursor += 1
+            run_end = cursor
+            if run_end - run_start + 1 >= HUD_WHITE_MIN_RUN:
+                runs.append((run_start, run_end))
+            cursor += 1
+        return runs
+
+    def rect_mean(left, top, right, bottom):
+        left, right = max(0, min(w, left)), max(0, min(w, right))
+        top, bottom = max(0, min(h, top)), max(0, min(h, bottom))
+        if right <= left or bottom <= top:
+            return 0.0
+        total = (integral[bottom, right] - integral[top, right]
+                 - integral[bottom, left] + integral[top, left])
+        return float(total / ((right - left) * (bottom - top)))
+
+    def closure(left, top, right, bottom,
+                left_run, right_run, top_run, bottom_run):
+        return min(
+            rect_mean(left, top_run[0], right, top_run[1] + 1),
+            rect_mean(left, bottom_run[0], right, bottom_run[1] + 1),
+            rect_mean(left_run[0], top, left_run[1] + 1, bottom),
+            rect_mean(right_run[0], top, right_run[1] + 1, bottom))
+
+    def clip_box(left, top, right, bottom):
+        left = max(0, min(int(left), w - 40))
+        top = max(0, min(int(top), h - 30))
+        right = min(w, max(int(right), left + 40))
+        bottom = min(h, max(int(bottom), top + 30))
+        return [left, top, right, bottom]
+
+    x_runs = white_runs(x0 - scan_x, x1 + scan_x + 1, col_frac)
+    y_runs = white_runs(y0 - scan_y, y1 + scan_y + 1, row_frac)
+    pad = HUD_BOX_REFINE_PAD
+    left_edges = [(end + 1, start, end) for start, end in x_runs
+                  if end + 1 <= x0 + pad]
+    right_edges = [(start, start, end) for start, end in x_runs
+                   if start >= x0 + 40]
+    top_edges = [(end + 1, start, end) for start, end in y_runs
+                 if end + 1 <= y0 + pad]
+    bottom_edges = [(start, start, end) for start, end in y_runs
+                    if start >= y0 + 30]
+    best = None
+    for left_item, right_item, top_item, bottom_item in itertools.product(
+            left_edges, right_edges, top_edges, bottom_edges):
+        left, left_start, left_end = left_item
+        right, right_start, right_end = right_item
+        top, top_start, top_end = top_item
+        bottom, bottom_start, bottom_end = bottom_item
+        box_w, box_h = right - left, bottom - top
+        if box_w < 40 or box_h < 30:
+            continue
+        aspect = (box_w / float(box_h)) / (ref_w / ref_h)
+        if aspect < 0.4 or aspect > 2.5:
+            continue
+        score = closure(
+            left, top, right, bottom,
+            (left_start, left_end), (right_start, right_end),
+            (top_start, top_end), (bottom_start, bottom_end))
+        if score < 0.7:
+            continue
+        frame_score = rect_mean(
+            left, bottom_end + 1, right, bottom_end + 13)
+        rank = (score * 3.0 + frame_score * 1.5
+                - abs(float(np.log(aspect))))
+        if best is None or rank > best[0]:
+            best = (rank, (left, top, right, bottom), score)
+    if best is not None and best[0] >= 1.5:
+        return clip_box(*best[1])
+
+    def first_border(start, step, limit, frac):
+        if step < 0:
+            runs = white_runs(start - limit, start + 1, frac)
+            if runs:
+                run_start, run_end = runs[-1]
+                return run_end + 1, (run_start, run_end)
+        else:
+            runs = white_runs(start, start + limit + 1, frac)
+            if runs:
+                run_start, run_end = runs[0]
+                return run_start, (run_start, run_end)
+        return None, None
+
+    left_edge, left_run = first_border(x0 - 1, -1, scan_x, col_frac)
+    right_edge, right_run = first_border(x1 + 1, 1, scan_x, col_frac)
+    top_edge, top_run = first_border(y0 - 1, -1, scan_y, row_frac)
+    bottom_edge, bottom_run = first_border(y1 + 1, 1, scan_y, row_frac)
+    nx0 = x0 if left_edge is None else left_edge
+    nx1 = x1 if right_edge is None else right_edge
+    ny0 = y0 if top_edge is None else top_edge
+    ny1 = y1 if bottom_edge is None else bottom_edge
+    expected_h = (nx1 - nx0) * ref_h / ref_w
+    max_h = expected_h * 1.15
+    if all(run is not None for run in (left_run, right_run, top_run, bottom_run)):
+        fallback_closure = closure(
+            nx0, ny0, nx1, ny1,
+            left_run, right_run, top_run, bottom_run)
+        if fallback_closure >= 0.7:
+            max_h = expected_h * 2.0
+    if ny1 <= ny0 or ny1 - ny0 > max_h:
+        ny1 = int(round(ny0 + expected_h))
+    return clip_box(nx0, ny0, nx1, ny1)
 
 
 class MinimapLocator:
     """输入 BGR 帧，输出玩家世界坐标与相机 M 粗初值。"""
 
     def __init__(self, map_id=102000000, quiet=False):
-        d = DATA_DIR / str(map_id)
         dw = DATA_DIR_WZ / str(map_id)
         ann_path = dw / "annotations.json"
-        if ann_path.is_file():
-            ann = json.loads(ann_path.read_text(encoding="utf-8"))
-            mm = ann["minimap"]
-            cw = round(mm["w"] / mm["sx"])
-            ch = round(mm["h"] / mm["sy"])
-            src = cv2.imread(str(dw / mm["file"]), cv2.IMREAD_UNCHANGED)
-            if src is None:
-                raise FileNotFoundError(f"缺少小地图数据：{dw / mm['file']}")
-            if src.ndim == 3 and src.shape[2] == 4:
-                alpha = src[:, :, 3:4] / 255.0
-                src = (src[:, :, :3] * alpha + 45 * (1 - alpha)).astype(np.uint8)
-            canvas = cv2.cvtColor(cv2.resize(src, (cw, ch),
-                                             interpolation=cv2.INTER_AREA),
-                                  cv2.COLOR_BGR2GRAY)
-            cfg = {"cx": float(mm["center_x"]), "cy": float(mm["center_y"]),
-                   "scale": float(mm["scale"]), "hud_box": [9, 104, 217, 214],
-                   "hud_ref_size": [1368, 800],
-                   "player_rgb": {"r_min": 230, "g_min": 200, "b_max": 110,
-                                  "area_min": 6},
-                   "player_screen_frac": [0.485, 0.505]}
-        else:
-            cfg = json.loads((d / "minimap.json").read_text(encoding="utf-8"))
-            canvas = cv2.imread(str(d / "minimap_canvas.png"), cv2.IMREAD_GRAYSCALE)
+        ann = json.loads(ann_path.read_text(encoding="utf-8"))
+        mm = ann["minimap"]
+        cw = round(mm["w"] / mm["sx"])
+        ch = round(mm["h"] / mm["sy"])
+        src = cv2.imread(str(dw / mm["file"]), cv2.IMREAD_UNCHANGED)
+        if src is None:
+            raise FileNotFoundError(f"缺少小地图数据：{dw / mm['file']}")
+        if src.ndim == 3 and src.shape[2] == 4:
+            alpha = src[:, :, 3:4] / 255.0
+            src = (src[:, :, :3] * alpha + 45 * (1 - alpha)).astype(np.uint8)
+        canvas = cv2.cvtColor(cv2.resize(src, (cw, ch),
+                                         interpolation=cv2.INTER_AREA),
+                              cv2.COLOR_BGR2GRAY)
+        cfg = {"cx": float(mm["center_x"]), "cy": float(mm["center_y"]),
+               "scale": float(mm["scale"]), "hud_box": list(HUD_REF_BOX),
+               "hud_ref_size": [1368, 800],
+               "player_rgb": {"r_min": 230, "g_min": 200, "b_max": 110,
+                              "area_min": 6},
+               "player_screen_frac": [0.485, 0.505]}
         if canvas is None:
-            raise FileNotFoundError(f"缺少小地图数据：{d}")
+            raise FileNotFoundError(f"缺少小地图数据：{dw}")
         self.canvas = canvas
         self.ch, self.cw = canvas.shape[:2]
         self.cx, self.cy = float(cfg["cx"]), float(cfg["cy"])
         self.scale = float(cfg["scale"])
+        # 在线偏置：小地图→世界换算的系统误差（学习后由 pipeline 注入）。
+        # 世界坐标 = px*scale - cx - bias；画布映射加回同一 bias，保证
+        # 视窗框仍然套住黄点。
+        self._bias = (0.0, 0.0)
         self.hud_box = list(cfg["hud_box"])              # [x0,y0,x1,y1]
         self.ref_w, self.ref_h = cfg["hud_ref_size"]
         self.ref_cw = self.hud_box[2] - self.hud_box[0]  # 208
@@ -78,6 +228,8 @@ class MinimapLocator:
         self._canvas_b = None         # canvas 模糊缓存（canvas 永不变化）
         self._last_win = None         # 上一帧窗口偏移（先验）
         self._manual_box = None      # 用户手动框选的 HUD 内容区
+        self._refined_box = None     # 白边吸附后的内容区（缓存）
+        self._prev_dot = None        # 上一帧黄点位置（归一化 HUD 坐标）
         if not quiet:
             print(f"[nav] 小地图 canvas {self.cw}x{self.ch}，scale={self.scale:g}")
 
@@ -90,11 +242,20 @@ class MinimapLocator:
         if x1 - x0 < 40 or y1 - y0 < 30:
             return False, "框选区域太小（至少 40x30）"
         self._manual_box = [x0, y0, x1, y1]
+        self._refined_box = None
         return True, ""
 
     def clear_hud_box(self):
         """清除手动框选；之后不再定位小地图。"""
         self._manual_box = None
+        self._refined_box = None
+
+    def _refine_hud_box(self, frame):
+        """按小地图白边把手动框选吸附到内容区；失败时保留原框。"""
+        if self._manual_box is None:
+            return None
+        return refine_hud_box(
+            frame, self._manual_box, (self.ref_cw, self.ref_ch))
 
     def _target_size(self, crop):
         """HUD 归一化尺寸：至少参考窗口大小，但任何一维都不能超过 canvas。
@@ -139,6 +300,7 @@ class MinimapLocator:
         res = base = None
         if self._last_win is not None:
             px, py = self._last_win
+            px, py = int(round(px)), int(round(py))
             x0, y0 = max(0, px - MINI_PRIOR_PAD), max(0, py - MINI_PRIOR_PAD)
             x1 = min(self.cw, px + tw + MINI_PRIOR_PAD)
             y1 = min(self.ch, py + th + MINI_PRIOR_PAD)
@@ -148,16 +310,36 @@ class MinimapLocator:
                                         cv2.TM_CCOEFF_NORMED)
                 base = (x0, y0)
         if res is None:
+            res = cv2.matchTemplate(canvas_b, hud_blur, cv2.TM_CCOEFF_NORMED)
             _, conf, _, loc = cv2.minMaxLoc(
-                cv2.matchTemplate(canvas_b, hud_blur, cv2.TM_CCOEFF_NORMED))
-            return conf, (int(loc[0]), int(loc[1]))
+                res)
+            return conf, self._subpixel(res, loc)
         _, conf, _, loc = cv2.minMaxLoc(res)
-        win = (int(loc[0] + base[0]), int(loc[1] + base[1]))
+        fx, fy = self._subpixel(res, loc)
+        win = (fx + base[0], fy + base[1])
         if conf < 0.55:                       # 先验搜飞了（大位移/遮挡）
+            res = cv2.matchTemplate(canvas_b, hud_blur, cv2.TM_CCOEFF_NORMED)
             _, conf, _, loc = cv2.minMaxLoc(
-                cv2.matchTemplate(canvas_b, hud_blur, cv2.TM_CCOEFF_NORMED))
-            win = (int(loc[0]), int(loc[1]))
+                res)
+            win = self._subpixel(res, loc)
         return conf, win
+
+    @staticmethod
+    def _subpixel(res, loc):
+        """模板匹配峰值做抛物线亚像素插值，消除整数像素抖动。"""
+        x, y = int(loc[0]), int(loc[1])
+        dx = dy = 0.0
+        if 0 < x < res.shape[1] - 1:
+            l, c, r = float(res[y, x - 1]), float(res[y, x]), float(res[y, x + 1])
+            den = l - 2.0 * c + r
+            if den < -1e-6:
+                dx = 0.5 * (l - r) / den
+        if 0 < y < res.shape[0] - 1:
+            u, c, d = float(res[y - 1, x]), float(res[y, x]), float(res[y + 1, x])
+            den = u - 2.0 * c + d
+            if den < -1e-6:
+                dy = 0.5 * (u - d) / den
+        return (x + dx, y + dy)
 
     def _hud_crop(self, frame, normalize=True):
         """按手动框选裁出小地图内容区；normalize=True 时归一化到参考尺寸。
@@ -167,7 +349,9 @@ class MinimapLocator:
         if self._manual_box is None:
             return None, None, 1.0, 1.0
         h, w = frame.shape[:2]
-        box = list(self._manual_box)
+        if self._refined_box is None:
+            self._refined_box = self._refine_hud_box(frame)
+        box = list(self._refined_box or self._manual_box)
         x0, y0, x1, y1 = [max(0, v) for v in box]
         x1, y1 = min(x1, w), min(y1, h)
         if x1 - x0 < 40 or y1 - y0 < 30:
@@ -192,9 +376,29 @@ class MinimapLocator:
                  if amin <= st[i, 4] <= 120 and st[i, 2] <= 20 and st[i, 3] <= 20]
         if not cands:
             return None
-        # 多点时取面积最大（玩家点最实心）；必要时可由上一帧位置做时序筛选
-        cands.sort(key=lambda t: -t[2])
-        u, v, area, _, _ = cands[0]
+        if self._prev_dot is None:
+            cands.sort(key=lambda t: -t[2])
+            u, v, area, _, _ = cands[0]
+            self._prev_dot = (u, v)
+            return u, v, area
+        pu, pv = self._prev_dot
+        near = min(cands, key=lambda t: (t[0] - pu) ** 2 + (t[1] - pv) ** 2)
+        big = max(cands, key=lambda t: t[2])
+        dist = ((near[0] - pu) ** 2 + (near[1] - pv) ** 2) ** 0.5
+        if dist <= 18.0:
+            best = near
+        else:
+            # 位移太大：可能是传送或上一帧误检，回退到最大面积候选
+            best = big
+        u, v, area, _, _ = best
+        now = time.perf_counter()
+        if len(cands) > 1 and now - getattr(self, "_dot_log_t", 0.0) > 0.5:
+            self._dot_log_t = now
+            print(f"[dotdbg] prev=({pu:.1f},{pv:.1f}) "
+                  f"cands={[(round(c[0], 1), round(c[1], 1), c[2]) for c in cands]} "
+                  f"near=({near[0]:.1f},{near[1]:.1f}) big=({big[0]:.1f},{big[1]:.1f}) "
+                  f"dist={dist:.1f} pick={'near' if best is near else 'big'}")
+        self._prev_dot = (u, v)
         return u, v, area
 
     # ---- 主入口 ---------------------------------------------------------
@@ -233,8 +437,8 @@ class MinimapLocator:
         # u/v 是归一化 HUD 里的黄点坐标；sx/sy 把它还原回 canvas 像素。
         px, py = win[0] + u * sx, win[1] + v * sy
         out["canvas"] = [round(px, 1), round(py, 1)]
-        wx = px * self.scale - self.cx
-        wy = py * self.scale - self.cy
+        wx = px * self.scale - self.cx - self._bias[0]
+        wy = py * self.scale - self.cy - self._bias[1]
         out["world"] = [round(wx, 1), round(wy, 1)]
 
         # 相机粗初值：玩家大致在画面 frac 处（实测 0.485/0.505）
@@ -248,8 +452,13 @@ class MinimapLocator:
         return out
 
     # ---- 坐标工具 -------------------------------------------------------
+    def set_bias(self, bx=None, by=None):
+        """设置小地图换算的系统偏置（世界坐标会被减去该值）。"""
+        self._bias = (float(bx or 0.0), float(by or 0.0))
+
     def world_to_canvas(self, wx, wy):
-        return (wx + self.cx) / self.scale, (wy + self.cy) / self.scale
+        return ((wx + self.cx + self._bias[0]) / self.scale,
+                (wy + self.cy + self._bias[1]) / self.scale)
 
     def canvas_to_world(self, px, py):
         return px * self.scale - self.cx, py * self.scale - self.cy

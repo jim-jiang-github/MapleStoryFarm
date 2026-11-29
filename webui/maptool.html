@@ -32,7 +32,7 @@ pre{white-space:pre-wrap;background:#0d131b;border-radius:8px;padding:10px;max-h
       <span id="msg" class="note"></span>
     </div>
     <div class="note" style="margin-top:8px">
-      步骤：抓取画面 → 在左上角小地图<b>深色内容区</b>拖拽框选（不含标题和外框）→ 保存 → 匹配 → 点候选应用。<br>
+      步骤：抓取画面 → 在左上角小地图<b>深色内容区</b>拖拽框选（可以只框一小块）→ 保存 → 匹配（会先自动吸附到完整内容区）→ 点候选应用。<br>
       匹配成功并应用后，去导航工具（8765）使用；换图后重新框选/匹配一次。
     </div>
   </div>
@@ -47,6 +47,15 @@ pre{white-space:pre-wrap;background:#0d131b;border-radius:8px;padding:10px;max-h
     <div id="cands" class="row">尚未匹配</div>
     <div class="note" style="margin-top:8px">匹配结果只是候选；确认地图名对得上再点「应用」。</div>
   </div>
+
+  <div class="card">
+    <h2 style="font-size:16px;margin:0 0 8px">手动应用地图</h2>
+    <div class="row">
+      <input id="mapPick" list="mapList" placeholder="输入地图名或 ID" size="32">
+      <datalist id="mapList"></datalist>
+      <button id="btnPick">应用</button>
+    </div>
+  </div>
 </div>
 <script>
 const $=id=>document.getElementById(id);
@@ -60,10 +69,22 @@ cv.addEventListener('mousemove',e=>{if(!drag)return;const x=e.offsetX*frameW/cv.
 window.addEventListener('mouseup',()=>{if(drag){drag=null;setBox([Math.min(box[0],box[2]),Math.min(box[1],box[3]),Math.max(box[0],box[2]),Math.max(box[1],box[3])])}});
 async function jpost(u,d){const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d||{})});return await r.json()}
 $('btnGet').onclick=async()=>{try{const r=await fetch('/api/maptool/frame');if(!r.ok){const j=await r.json().catch(()=>({}));note(j.msg||'抓帧失败');return}const b=await r.blob();img=await createImageBitmap(b);frameW=+r.headers.get('X-Frame-W');frameH=+r.headers.get('X-Frame-H');cv.width=Math.min(1100,frameW);cv.height=Math.round(cv.width*frameH/frameW);draw();note('已抓取 '+frameW+'x'+frameH)}catch(e){note(e.message)}};
-$('btnSave').onclick=async()=>{if(!box||box[2]-box[0]<40||box[3]-box[1]<30){note('请先框选一个像样的小地图区域');return}const j=await jpost('/api/maptool/hud_box',{box});note(j.ok?'框选区域已保存':'保存失败：'+(j.msg||''))};
+$('btnSave').onclick=async()=>{if(!box||box[2]-box[0]<40||box[3]-box[1]<30){note('请先框选一个像样的小地图区域');return}const j=await jpost('/api/maptool/hud_box',{box});note(j.ok?'框选区域已保存；匹配前会自动吸附到完整内容区':'保存失败：'+(j.msg||''))};
 $('btnClear').onclick=async()=>{const j=await jpost('/api/maptool/hud_box',{box:null});if(j.ok){setBox(null);note('已清除')}};
-$('btnMatch').onclick=async()=>{if(!box){note('请先框选小地图区域');return}note('匹配中...');const j=await jpost('/api/maptool/match',{box});$('cands').innerHTML='';if(!j.ok){note(j.msg||'匹配失败');return}const r=j.result;note('匹配完成 '+r.ms+'ms，置信 '+r.conf);for(const c of r.candidates||[]){const b=document.createElement('button');b.textContent=`${c.map_id} ${c.name||''} (${c.conf})`;b.onclick=async()=>{const a=await jpost('/api/maptool/apply',{map_id:c.map_id});note(a.msg||a.ok?'已应用 '+c.map_id:'应用失败')};$('cands').append(b)}};
-(async()=>{try{const r=await fetch('/api/maptool/maps');const j=await r.json();if(j.hud_box)setBox(j.hud_box);if(j.map_id)note('当前地图：'+j.map_id)}catch(e){}})();
+function applyMap(mid){return jpost('/api/maptool/apply',{map_id:mid}).then(a=>note(a.msg||(a.ok?'已应用 '+mid:'应用失败')))}
+$('btnMatch').onclick=async()=>{
+  if(!box){note('请先框选小地图区域');return}
+  note('匹配中...');
+  const j=await jpost('/api/maptool/match',{box});
+  if(j.box) setBox(j.box.map(Number));
+  $('cands').innerHTML='';
+  if(!j.ok){note(j.msg||'匹配失败');return}
+  const r=j.result,best=(r.candidates||[])[0];
+  note((j.refined?'已先吸附到完整小地图内容区；':'')+'匹配完成 '+r.ms+'ms'+(best?'，最高 '+(best.conf*100).toFixed(1)+'%':''));
+  for(const c of r.candidates||[]){const b=document.createElement('button');b.textContent=`${c.map_id} ${c.name||''} (${(c.conf*100).toFixed(1)}%)`;b.onclick=()=>applyMap(c.map_id);$('cands').append(b)}
+};
+$('btnPick').onclick=()=>{const v=$('mapPick').value.trim();if(v)applyMap(v.split(' ')[0])};
+(async()=>{try{const r=await fetch('/api/maptool/maps');const j=await r.json();if(j.hud_box)setBox(j.hud_box);if(j.map_id)note('当前地图：'+j.map_id);for(const m of j.maps||[]){const o=document.createElement('option');o.value=m.id;o.label=`${m.id} ${m.name||''}`;$('mapList').append(o)}}catch(e){}})();
 </script>
 </body>
 </html>

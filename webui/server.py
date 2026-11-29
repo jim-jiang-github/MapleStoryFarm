@@ -2758,11 +2758,9 @@ def overlay_char(img):
     px1, py1, px2, py2 = (int(v) for v in box)
     cv2.rectangle(img, (max(1, px1 - 2), max(1, py1 - 2)),
                   (min(w - 2, px2 + 2), min(h - 2, py2 + 2)), CHAR_COLOR, 1)
-    # 身体框：和 draw_tracks 里的怪物框同一个画法（2px 矩形 + 底色标签）
     b = char_body_box(box)
     x1, y1 = max(1, int(b[0])), max(1, int(b[1]))
     x2, y2 = min(w - 2, int(b[2])), min(h - 2, int(b[3]))
-    cv2.rectangle(img, (x1 - 2, y1 - 2), (x2 + 2, y2 + 2), CHAR_COLOR, 2)
     tag = f"ME {score:.2f}"
     (tw_, th_), _ = cv2.getTextSize(tag, cv2.FONT_HERSHEY_SIMPLEX, 0.45, 1)
     ty = y1 - 6 if y1 - 6 > th_ else y2 + th_ + 6

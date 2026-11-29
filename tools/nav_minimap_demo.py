@@ -114,7 +114,7 @@ def main():
 
     # 小地图窗口与 canvas 对应关系单独存一张，便于核对
     if mini["ok"]:
-        canvas = cv2.imread(str(ROOT / "nav" / "data" / "102000000" / "minimap_canvas.png"))
+        canvas = cv2.cvtColor(nav.mini.canvas, cv2.COLOR_GRAY2BGR)
         ox, oy = mini["win"]
         cx, cy = mini["canvas"]
         cv2.rectangle(canvas, (ox, oy),

@@ -130,7 +130,7 @@ CFG_FLOATS = ("anchor_dy", "jump_up", "jump_up_dx", "jump_dx", "jump_min_up",
 CFG_BOOLS = ("stab_on", "name_on", "show_frame", "show_annot",
              "rope_anchor", "cruise", "drop_through", "jump_shape",
              "mini_edge_on",
-             "stab_limits_on", "terrain_log_on")
+             "stab_limits_on", "terrain_log_on", "nav_enabled")
 CFG_BOOLS = CFG_BOOLS + ("use_mini_camera",)
 CFG_BOOLS = CFG_BOOLS + ("model_cam",)
 CFG_BOOLS = CFG_BOOLS + ("use_flow",)
@@ -349,6 +349,7 @@ class NavDebugger:
                     "input": "none", "port": "", "stab_on": True,
                     "stab_limits_on": True,
                     "terrain_log_on": False,
+                    "nav_enabled": True,
                     "use_mini_camera": False,
                     "model_cam": False,
                     "use_flow": True,
@@ -452,6 +453,7 @@ class NavDebugger:
                                name_dx=self.cfg["name_dx"],
                                name_dy=self.cfg["name_dy"],
                                use_nameplate=self.cfg["name_on"],
+                               anchor_dy=self.cfg["anchor_dy"],
                                char_provider=getattr(self, "char_provider", None),
                                teleport_callback=getattr(self, "teleport_callback", None))
         self.nav.mini_jump_max = (self.cfg["mini_jump"]
@@ -1242,6 +1244,8 @@ class NavDebugger:
     # ---- 单步 -----------------------------------------------------------
     def step(self):
         with self.lock:
+            if not self.cfg.get("nav_enabled", True):
+                return False, "寻路已关闭"
             if self.mode == "running":
                 return False, "上一步还在执行，等它跑完"
             self.ensure()
@@ -1336,7 +1340,9 @@ class NavDebugger:
             except Exception as e:                           # noqa: BLE001
                 with self.lock:
                     self.err = f"{type(e).__name__}: {e}"
-                    self._log(f"[err] {self.err}")
+                    import traceback
+                    self._log(f"[err] {self.err}\n"
+                              + traceback.format_exc())
                     self._halt("后台异常")
                     self.mode = "error"
             # 空闲节流：没在跑寻路时 10Hz 就够（页面只是看标注），省下
@@ -1413,8 +1419,15 @@ class NavDebugger:
                 "mini_dot_norm": ([round(mini_dot[0] / fw, 4),
                                    round(mini_dot[1] / fh, 4)]
                                   if mini_dot else None),
+                "mini_view_norm": _mini_view_norm(frame, st.get("view_M") or cam.get("M"), mini),
                 "cam_mode": st.get("mode") or cam.get("mode"),
                 "cam_M": cam.get("M"),
+                "name_screen": name.get("screen"),
+                "mini_world": mini.get("world"),
+                "mini_bias": st.get("mini_bias"),
+                "mini_bias_n": st.get("mini_bias_n"),
+                "cam_view_M": st.get("view_M"),
+                "cam_view_before_M": st.get("view_before_M"),
                 "mini_camera_M": mini.get("camera_M"),
                 "cam_locked": bool(cam.get("locked")),
                 "render_offset": cam.get("render_offset"),
@@ -1994,13 +2007,6 @@ class NavDebugger:
             bx, by, bw, bh = plate["box"]
             cv2.rectangle(out, (int(bx), int(by)),
                           (int(bx + bw), int(by + bh)), (255, 255, 0), 1)
-        pw = st.get("player_world")
-        if pw:
-            q = p(pw[0], pw[1])
-            if q:
-                cv2.circle(out, q, 7, (255, 255, 0), 2)
-                cv2.putText(out, "ME", (q[0] + 9, q[1] + 4),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 0), 1)
         mini = st.get("mini") or {}
         name = st.get("nameplate") or {}
         if getattr(self, "char_provider", None):
@@ -2008,17 +2014,19 @@ class NavDebugger:
                 name = self.char_provider() or name
             except Exception:
                 pass
+        # 脚底十字只信名字牌识别：识别失败就不画，避免小地图粗坐标误导
+        q = None
         if name.get("ok") and name.get("screen"):
             q = (int(name["screen"][0]), int(name["screen"][1]))
-        elif mini.get("ok") and mini.get("world"):
-            mx, my = mini["world"]
-            q = p(mx, my + self.cfg["anchor_dy"])
-        else:
-            q = p(*feet) if feet else None
         if q:
-            cv2.drawMarker(out, q, (0, 255, 255), cv2.MARKER_CROSS, 20, 2)
+            cv2.drawMarker(out, q, (255, 0, 0), cv2.MARKER_CROSS, 20, 2)
             cv2.putText(out, "FEET", (q[0] + 11, q[1] - 8),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 255, 255), 1)
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 0, 0), 1)
+        # 小地图黄点推导的人物大概位置：与蓝十字同一定义（锚点），直接投影
+        if mini.get("ok") and mini.get("world"):
+            mq = p(mini["world"][0], mini["world"][1])
+            if mq:
+                cv2.drawMarker(out, mq, (0, 255, 255), cv2.MARKER_CROSS, 20, 2)
         _draw_mini_dot(out, st, frame)
 
         # 用户点图选的目标点（橙色十字）：和顶端默认目标区分开
@@ -2148,7 +2156,11 @@ class NavDebugger:
                 "calib": dict(self.calib),
                 "sender_err": (getattr(self.sender, "err", "")
                                if self.sender is not None else ""),
-                "cfg": dict(self.cfg),
+                "cfg": ({**dict(self.cfg),
+                         "hud_box_refined": (list(self.nav.mini._refined_box)
+                                             if self.nav is not None
+                                             and self.nav.mini._refined_box
+                                             else None)}),
                 "stab": {"on": bool(self.cfg.get("stab_on", True)),
                          "bad": bool(self.info.get("stab_bad")),
                          "hold": int(self.info.get("stab_hold", 0)),
@@ -2187,6 +2199,39 @@ class NavDebugger:
 dbg = NavDebugger()
 _nav_stream_ensure_t = 0.0
 _terrain_log_prev = None
+_cross_log_prev_t = 0.0
+
+
+def _log_cross_mismatch(q, mq, name, mini):
+    """蓝十字/黄十字明显不重合时记一条，用来定位是哪个链路在飘。"""
+    global _cross_log_prev_t
+    if not q or not mq:
+        return
+    dx, dy = float(mq[0] - q[0]), float(mq[1] - q[1])
+    d = math.hypot(dx, dy)
+    if d < 5.0:
+        return
+    now = time.monotonic()
+    if now - _cross_log_prev_t < 1.0:
+        return
+    _cross_log_prev_t = now
+    try:
+        bw = dbg.ov.loc.to_world(*q)
+    except Exception:
+        bw = None
+    yw = mini.get("world")
+    m = dbg.nav.mini
+    msg = (f"[cross] d={d:.1f}px dxy=({dx:.1f},{dy:.1f}) "
+           f"blue_screen={tuple(int(v) for v in q)} "
+           f"yellow_screen={tuple(round(float(v), 1) for v in mq)} "
+           f"blue_world={tuple(round(float(v), 1) for v in bw) if bw is not None else None} "
+           f"yellow_world={tuple(round(float(v), 1) for v in yw) if yw else None} "
+           f"mini_dot={mini.get('dot')} mini_canvas={mini.get('canvas')} "
+           f"mini_conf={mini.get('conf')} name_conf={name.get('conf')} "
+           f"scale={m.scale:g} cx={m.cx:g} cy={m.cy:g} bias={m._bias} "
+           f"locM={None if dbg.ov.loc.M is None else np.round(dbg.ov.loc.M, 2).tolist()}")
+    dbg._log(msg)
+    print(msg, flush=True)
 
 
 def _hud_clean_region(frame, box):
@@ -2230,6 +2275,61 @@ def _mini_dot_px(frame, st):
     return (cx, cy)
 
 
+def _mini_view_norm(frame, cam_M=None, mini=None):
+    nav = getattr(dbg, "nav", None)
+    if nav is None:
+        return None
+    if mini is None:
+        mini = getattr(nav.mini, "last", {}) or {}
+    if cam_M is None:
+        last_st = getattr(dbg, "_last_st", None) or {}
+        cam_M = (last_st.get("view_M") or dbg.info.get("cam_M")
+                 or mini.get("camera_M"))
+    box, win = mini.get("hud"), mini.get("win")
+    if not (box and win and cam_M):
+        return None
+    try:
+        arr = np.asarray(cam_M, float)
+        if arr.size == 2:
+            M = np.array([[1.0, 0.0, arr[0]],
+                          [0.0, 1.0, arr[1]]], float)
+        else:
+            M = arr.reshape(2, 3)
+    except (TypeError, ValueError):
+        return None
+    h, w = frame.shape[:2]
+    corners = ((0.0, 0.0), (float(w), 0.0), (0.0, float(h)), (float(w), float(h)))
+    world = [(M[0, 0] * sx + M[0, 1] * sy + M[0, 2],
+              M[1, 0] * sx + M[1, 1] * sy + M[1, 2]) for sx, sy in corners]
+    wx0, wx1 = min(p[0] for p in world), max(p[0] for p in world)
+    wy0, wy1 = min(p[1] for p in world), max(p[1] for p in world)
+    cx0, cy0 = nav.mini.world_to_canvas(wx0, wy0)
+    cx1, cy1 = nav.mini.world_to_canvas(wx1, wy1)
+    x0, y0, x1, y1 = [int(round(float(v))) for v in box]
+    x0, y0 = max(0, x0), max(0, y0)
+    x1, y1 = min(x1, w), min(y1, h)
+    if x1 <= x0 or y1 <= y0:
+        return None
+    crop = frame[y0:y1, x0:x1]
+    if crop.size == 0:
+        return None
+    tw, th = nav.mini._target_size(crop)
+    oh, ow = crop.shape[:2]
+    ox, oy = max(0, (ow - tw) // 2), max(0, (oh - th) // 2)
+    left = x0 + ox + (cx0 - float(win[0]))
+    right = x0 + ox + (cx1 - float(win[0]))
+    top = y0 + oy + (cy0 - float(win[1]))
+    bottom = y0 + oy + (cy1 - float(win[1]))
+    raw_l, raw_r = sorted((left, right))
+    raw_t, raw_b = sorted((top, bottom))
+    left, right = max(x0, raw_l), min(x1, raw_r)
+    top, bottom = max(y0, raw_t), min(y1, raw_b)
+    if right <= left or bottom <= top:
+        return None
+    return [round(left / w, 4), round(top / h, 4),
+            round(right / w, 4), round(bottom / h, 4)]
+
+
 def _draw_mini_dot(out, st, frame):
     """在小地图黄点外画紫色圈：可视化黄点检测的原始位置/精度。"""
     pos = _mini_dot_px(frame, st)
@@ -2238,6 +2338,45 @@ def _draw_mini_dot(out, st, frame):
     cx, cy = pos
     cv2.circle(out, (int(round(cx)), int(round(cy))), 6, (255, 0, 255),
                2, cv2.LINE_AA)
+    return out
+
+
+def _draw_cam_view(out, cam_M=None):
+    """把小地图推算的视窗（紫色框）映射到大地图画面上。"""
+    nav = getattr(dbg, "nav", None)
+    if nav is None:
+        return out
+    if cam_M is None:
+        last_st = getattr(dbg, "_last_st", None) or {}
+        mini = last_st.get("mini") or {}
+        cam_M = (last_st.get("view_M") or dbg.info.get("cam_M")
+                 or mini.get("camera_M"))
+    if not cam_M:
+        return out
+    ov = getattr(dbg, "ov", None)
+    if ov is None or ov.loc is None:
+        return out
+    try:
+        cam_M = np.asarray(ov.loc.M, float)
+    except (TypeError, ValueError):
+        cam_M = None
+    if cam_M is None:
+        return out
+    M = cam_M.reshape(2, 3)
+    h, w = out.shape[:2]
+    corners = ((0.0, 0.0), (float(w), 0.0), (0.0, float(h)), (float(w), float(h)))
+    world = [(M[0, 0] * sx + M[0, 1] * sy + M[0, 2],
+              M[1, 0] * sx + M[1, 1] * sy + M[1, 2]) for sx, sy in corners]
+    pts = [ov.loc.to_screen(wx, wy) for wx, wy in world]
+    pts = [(int(round(p[0])), int(round(p[1])))
+           for p in pts if p is not None]
+    if len(pts) < 2:
+        return out
+    xs = [p[0] for p in pts]
+    ys = [p[1] for p in pts]
+    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+    if x1 > x0 and y1 > y0:
+        cv2.rectangle(out, (x0, y0), (x1, y1), (255, 0, 255), 2, cv2.LINE_AA)
     return out
 
 
@@ -2323,34 +2462,46 @@ def nav_terrain_overlay(frame):
             box = dbg.cfg.get("hud_box_manual")
             if isinstance(box, (list, tuple)) and len(box) == 4:
                 clean = _hud_clean_region(frame, box)
-            out = dbg.ov.draw(frame, geo=None, show_path=False, alpha=1.0)
-            _draw_edge_zone(out, frame.shape)
+            if dbg.cfg.get("nav_enabled", True):
+                out = dbg.ov.draw(frame, geo=None, show_path=False, alpha=1.0)
+            else:
+                out = frame.copy()
+            _draw_cam_view(out, st.get("view_M"))
             h, w = out.shape[:2]
             pw = dbg._last_pw or st.get("player_world")
-            if pw:
-                q = dbg.ov._p(pw[0], pw[1])
-                if q and -w < q[0] < 2 * w and -h < q[1] < 2 * h:
-                    cv2.circle(out, q, 7, (255, 255, 0), 2, cv2.LINE_AA)
-                    cv2.putText(out, "ME", (q[0] + 9, q[1] + 4),
-                                cv2.FONT_HERSHEY_SIMPLEX, 0.45,
-                                (255, 255, 0), 1, cv2.LINE_AA)
             name = st.get("nameplate") or {}
+            mini = st.get("mini") or {}
             if getattr(dbg, "char_provider", None):
                 try:
                     name = dbg.char_provider() or name
                 except Exception:
                     pass
-            mini = st.get("mini") or {}
+            q = None
             if name.get("ok") and name.get("screen"):
                 q = (int(name["screen"][0]), int(name["screen"][1]))
-            elif mini.get("ok") and mini.get("world"):
-                mx, my = mini["world"]
-                q = dbg.ov._p(mx, my + dbg.cfg["anchor_dy"])
-            else:
-                q = dbg.ov._p(feet[0], feet[1]) if feet else None
             if q and -w < q[0] < 2 * w and -h < q[1] < 2 * h:
-                cv2.drawMarker(out, q, (0, 255, 255),
+                cv2.drawMarker(out, q, (255, 0, 0),
                                cv2.MARKER_CROSS, 20, 2, cv2.LINE_AA)
+            # 小地图黄点推导的人物大概位置（锚点定义，与蓝十字可比）
+            if mini.get("ok") and mini.get("world"):
+                mini_w = mini["world"]
+                bw = None
+                if q:
+                    try:
+                        bw = dbg.ov.loc.to_world(*q)
+                    except Exception:
+                        bw = None
+                # 名牌可信时用它的 x 做横向亚像素修正（黄点按小地图像素
+                # 量化，一格约 18 世界 px）；偏差过大说明名牌认错，退回黄点。
+                if bw is not None and abs(bw[0] - mini_w[0]) < 150.0:
+                    corrected_w = (float(bw[0]), float(mini_w[1]))
+                else:
+                    corrected_w = (float(mini_w[0]), float(mini_w[1]))
+                mq = dbg.ov._p(*corrected_w)
+                if mq and -w < mq[0] < 2 * w and -h < mq[1] < 2 * h:
+                    cv2.drawMarker(out, mq, (0, 255, 255),
+                                   cv2.MARKER_CROSS, 20, 2, cv2.LINE_AA)
+                _log_cross_mismatch(q, mq, name, mini)
             if clean:
                 (x0, y0, x1, y1), pixels = clean
                 out[y0:y1, x0:x1] = pixels
@@ -2476,6 +2627,7 @@ async def hud_mini():
 async def mini_dot():
     """主页绿色框遮罩层用：实时返回小地图黄点归一化坐标。"""
     dbg.touch()
+    dbg.mark_page()
     if not dbg.ensure():
         return JSONResponse({"ok": False})
     with dbg.lock:
@@ -2486,13 +2638,29 @@ async def mini_dot():
             crop, box, _, _ = dbg.nav.mini._hud_crop(frame, normalize=False)
             dot = dbg.nav.mini._player_dot(crop) if crop is not None else None
             pos = (box[0] + dot[0], box[1] + dot[1]) if dot else None
+            view = _mini_view_norm(frame)
+            prev_m = (getattr(dbg, "_last_st", None) or {}).get("view_before_M")
+            view_prev = _mini_view_norm(frame, cam_M=prev_m) if prev_m else None
         except Exception:
-            return JSONResponse({"ok": False})
+            return JSONResponse({"ok": False, "view": view})
     if not pos:
-        return JSONResponse({"ok": False})
+        nav = dbg.nav
+        age = (time.perf_counter() - nav._view_t) if nav._view_t else 0.0
+        return JSONResponse({"ok": False, "view": view, "view_prev": view_prev,
+                             "view_age": round(age, 4), "view_dt": round(nav._view_dt, 4)})
     fh, fw = frame.shape[:2]
+    nav = dbg.nav
+    age = (time.perf_counter() - nav._view_t) if nav._view_t else 0.0
+    mini = (nav.last or {}).get("mini") or {}
     return JSONResponse({"ok": True,
-                         "dot": [round(pos[0] / fw, 4), round(pos[1] / fh, 4)]})
+                         "dot": [round(pos[0] / fw, 4), round(pos[1] / fh, 4)],
+                        "win": mini.get("win"),
+                        "canvas": [nav.mini.cw, nav.mini.ch],
+                        "hud_box": box,
+                        "view": view,
+                        "view_prev": view_prev,
+                        "view_age": round(age, 4),
+                        "view_dt": round(nav._view_dt, 4)})
 
 
 @router.post("/api/navdbg/config")
@@ -2526,6 +2694,10 @@ async def config(request: Request):
                     dbg.cfg[k] = new
                 else:
                     dbg.cfg[k] = str(d[k])
+        if not dbg.cfg.get("nav_enabled", True):
+            if dbg.mode in ("running", "settling"):
+                dbg._halt("寻路开关关闭")
+            dbg.auto_run = False
         if dbg.cfg["input"] not in ("none", "hid", "soft", "auto"):
             dbg.cfg["input"] = "none"
         # 误输入（0 / 负数 / 9999）会把图建成不可达，夹到合理区间再重建

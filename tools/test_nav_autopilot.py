@@ -15,6 +15,7 @@
   [N6] 真机入口冒烟：--dry-run / --once --shot 子进程 + wincap 导入安全
   [N7] observe 返回值拆分（消除裸坐标 tuple 歧义）
   [N8] 小地图 HUD 只认手动框选（删除自动探测）
+  [N8b] 小框先吸附到完整 HUD 内容区，再用于地图匹配
   [N9] 过程录制：track.jsonl / 叠图 / report.json（合成帧，不碰真机）
 """
 from __future__ import annotations
@@ -492,6 +493,83 @@ for _ in range(10):
     mini.locate(fake)
 dt_ms = (__import__("time").perf_counter() - t0) * 1000 / 10
 check("手动框选稳态 < 5ms/帧", dt_ms < 5.0, f"{dt_ms:.2f}ms")
+
+# ---------------------------------------------------------------- [N8b]
+print("[N8b] 小框先吸附到完整 HUD 内容区，再用于地图匹配")
+from nav.minilocator import HUD_REF_SIZE, refine_hud_box       # noqa: E402
+border_frame = np.full((300, 360, 3), 40, np.uint8)
+content_x0, content_y0, content_x1, content_y1 = 50, 70, 258, 180
+border_frame[content_y0:content_y1, content_x0:content_x1] = \
+    np.random.default_rng(3).integers(
+        30, 160, (content_y1 - content_y0, content_x1 - content_x0, 3),
+        dtype=np.uint8)
+white = (255, 255, 255)
+border_frame[content_y0 - 2:content_y0 + 2,
+             content_x0 - 2:content_x1 + 2] = white
+border_frame[content_y1:content_y1 + 2,
+             content_x0 - 2:content_x1 + 2] = white
+border_frame[content_y0 - 2:content_y1 + 2,
+             content_x0 - 2:content_x0 + 2] = white
+border_frame[content_y0 - 2:content_y1 + 2,
+             content_x1:content_x1 + 2] = white
+border_frame[20:23, 0:360] = white
+border_frame[230:233, 0:360] = white
+border_frame[content_y1 + 5:content_y1 + 7,
+             content_x0 - 2:content_x1 + 2] = white
+border_frame[content_y1 + 10:content_y1 + 12,
+             content_x0 - 2:content_x1 + 2] = white
+small_box = [130, 125, 210, 165]
+expanded = refine_hud_box(
+    border_frame, small_box,
+    scan_x=HUD_REF_SIZE[0] + 32,
+    scan_y=HUD_REF_SIZE[1] + 32)
+check("小框扩到完整小地图内容区",
+      expanded is not None
+      and expanded[0] <= 52 and expanded[2] >= 256
+      and expanded[1] <= 72 and expanded[3] >= 178,
+      expanded)
+check("扩框结果再次吸附保持不变",
+      refine_hud_box(border_frame, expanded) == expanded,
+      expanded)
+
+tall_frame = np.full((300, 360, 3), 40, np.uint8)
+tall_x0, tall_y0, tall_x1, tall_y1 = 50, 70, 238, 206
+tall_frame[tall_y0:tall_y1, tall_x0:tall_x1] = \
+    np.random.default_rng(7).integers(
+        30, 160, (tall_y1 - tall_y0, tall_x1 - tall_x0, 3),
+        dtype=np.uint8)
+tall_frame[tall_y0 - 2:tall_y0 + 2,
+           tall_x0 - 2:tall_x1 + 2] = white
+tall_frame[tall_y1:tall_y1 + 2,
+           tall_x0 - 2:tall_x1 + 2] = white
+tall_frame[tall_y0 - 2:tall_y1 + 2,
+           tall_x0 - 2:tall_x0 + 2] = white
+tall_frame[tall_y0 - 2:tall_y1 + 2,
+           tall_x1:tall_x1 + 2] = white
+tall_frame[20:23, 0:360] = white
+tall_frame[230:233, 0:360] = white
+tall_frame[160:162, tall_x0:tall_x1] = white
+tall_frame[tall_y1 + 5:tall_y1 + 7,
+           tall_x0 - 2:tall_x1 + 2] = white
+tall_frame[tall_y1 + 10:tall_y1 + 12,
+           tall_x0 - 2:tall_x1 + 2] = white
+tall_small_box = [130, 125, 210, 165]
+tall_expanded = refine_hud_box(tall_frame, tall_small_box)
+check("非参考宽高比的小地图扩到真实下白边",
+      tall_expanded is not None
+      and tall_expanded[0] <= 52 and tall_expanded[2] >= 236
+      and tall_expanded[1] <= 72 and tall_expanded[3] >= tall_y1
+      and tall_expanded[3] <= tall_y1 + 2,
+      tall_expanded)
+check("内容区横向白线不会提前截断扩框",
+      tall_expanded is not None
+      and tall_expanded[3] > 160 + 2,
+      tall_expanded)
+cross_map_box = [52, 72, 258, 180]
+cross_expanded = refine_hud_box(tall_frame, cross_map_box)
+check("复用另一张地图的框仍吸附到当前完整白边",
+      cross_expanded == tall_expanded,
+      cross_expanded)
 
 # ---------------------------------------------------------------- [N9]
 print("[N9] 过程录制（合成帧，不碰真机/不发键）")
