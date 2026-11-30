@@ -438,7 +438,7 @@ class NavDebugger:
 
     # ---- 初始化（懒加载：第一次访问页面才建定位器/图/找窗口） ------------
     def _build_nav(self):
-        data_dir = ROOT / "nav" / "data" / str(self.map_id)
+        data_dir = ROOT / "mapdata" / str(self.map_id)
         if not (data_dir / "annotations.json").exists():
             self._log(f"地图 {self.map_id} 没有导航数据（{data_dir}），"
                       f"回退默认 {MAP_ID}；可用 /navdbg 页面继续导航")

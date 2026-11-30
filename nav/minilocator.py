@@ -141,8 +141,14 @@ def refine_hud_box(frame, box, ref_size=HUD_REF_SIZE,
             continue
         frame_score = rect_mean(
             left, bottom_end + 1, right, bottom_end + 13)
+        # 内容区的下白边，上面紧挨着的是地图内容（暗）；窗口外框的底边，
+        # 上面紧挨着的是窗口边框（亮）。没有这一项时，外框下面碰上亮背景
+        # （白天的天空）frame_score 会给外框打满分，下边界被吸到窗口外框
+        # 上，多裁进十几行边框，小地图匹配分掉到门限以下（实测 0.87 → 0.33）。
+        inner_frame = rect_mean(left, bottom - 12, right, bottom)
         rank = (score * 3.0 + frame_score * 1.5
-                - abs(float(np.log(aspect))))
+                - abs(float(np.log(aspect)))
+                - inner_frame * 1.5)
         if best is None or rank > best[0]:
             best = (rank, (left, top, right, bottom), score)
     if best is not None and best[0] >= 1.5:
