@@ -21,6 +21,7 @@ if str(_WEBUI) not in sys.path:
     sys.path.insert(0, str(_WEBUI))
 from infra import jsonstore                                      # noqa: E402
 from infra import paths as apppaths                                          # noqa: E402
+from nav.mapdata import fullmap_path                             # noqa: E402
 from nav.mapid import MapIdentifier                               # noqa: E402
 from nav import wincap                                            # noqa: E402
 from nav.minilocator import HUD_REF_SIZE, refine_hud_box           # noqa: E402
@@ -28,7 +29,7 @@ from nav.minilocator import HUD_REF_SIZE, refine_hud_box           # noqa: E402
 PAGE = _WEBUI / "maptool.html"
 CFG_FILE = apppaths.DATA_DIR / "navdbg.json"
 MAP_DATA_DIR = ROOT / "mapdata"
-MAP_FILES = ("annotations.json", "fullmap_nobg.png", "minimap.png")
+MAP_FILES = ("annotations.json", "minimap.png")
 router = APIRouter()
 app = FastAPI(title="MapleStory Farm Map Tool", docs_url=None, redoc_url=None)
 _mapid = None
@@ -92,7 +93,8 @@ def _sync_refined_box(box):
 
 def _has_new_format(map_id):
     d = MAP_DATA_DIR / str(map_id)
-    return all((d / name).is_file() for name in MAP_FILES)
+    return (all((d / name).is_file() for name in MAP_FILES)
+            and fullmap_path(d).is_file())
 
 
 @router.get("/maptool", response_class=HTMLResponse)

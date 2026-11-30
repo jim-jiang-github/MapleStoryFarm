@@ -1639,6 +1639,42 @@ check("框得准时保持原位，不被外框带走", _hb == [6, 72, 217, 184],
 _hb2 = refine_hud_box(_hf, [10, 76, 212, 180])
 check("框小了几像素仍能吸到内容区白边", _hb2 == [6, 72, 217, 184], _hb2)
 
+# ---------------------------------------------------------------- 地图数据新布局
+# 新导出：fullmap.png（原 fullmap_nobg.png）+ 不透明 minimap.png + 单独的
+# minimap_mask.png，目录名带前导零。拿现有地图转一份新布局，结果应当一样。
+print("[N-data] 地图数据新布局（fullmap.png / minimap_mask.png / 前导零图号）")
+import shutil as _sh                                                   # noqa: E402
+from nav import mapdata as _md                                         # noqa: E402
+from nav.minilocator import MinimapLocator as _ML                      # noqa: E402
+_old = _md.map_dir(102000000)
+_tmp = Path(tempfile.mkdtemp(prefix="mapdata-"))
+_new = _tmp / "000020001"
+_new.mkdir()
+_sh.copy(_old / "annotations.json", _new / "annotations.json")
+_sh.copy(_md.fullmap_path(_old), _new / "fullmap.png")
+_mm = cv2.imread(str(_old / "minimap.png"), cv2.IMREAD_UNCHANGED)
+cv2.imwrite(str(_new / "minimap.png"), np.ascontiguousarray(_mm[:, :, :3]))
+cv2.imwrite(str(_new / "minimap_mask.png"), _mm[:, :, 3])
+_ref_canvas = _ML(102000000, quiet=True).canvas
+_ref_nodes = len(NavGraph(MapData(102000000)).nodes)
+_dd0 = _md.DATA_DIR
+_md.DATA_DIR = _tmp
+try:
+    check("int 图号 20001 找得到 000020001 目录",
+          _md.map_dir(20001) == _new and _md.map_dir("000020001") == _new)
+    check("全景图认 fullmap.png", _md.fullmap_path(_new).name == "fullmap.png")
+    _g_new = NavGraph(MapData(20001))
+    check("新布局建出的导航图与旧布局一致",
+          len(_g_new.nodes) == _ref_nodes > 0, (len(_g_new.nodes), _ref_nodes))
+    _c_new = _ML(20001, quiet=True).canvas
+    check("minimap_mask.png 当透明度用：小地图 canvas 与旧布局逐像素一致",
+          _c_new.shape == _ref_canvas.shape
+          and int(np.abs(_c_new.astype(int) - _ref_canvas.astype(int)).max()) <= 1,
+          _c_new.shape)
+finally:
+    _md.DATA_DIR = _dd0
+    _sh.rmtree(_tmp, ignore_errors=True)
+
 print(f"\n{'=' * 52}\n自动寻路自测：{ok} ok / {fail} fail"
       + ("" if fail == 0 else f"  ← 有 {fail} 项没过！"))
 sys.exit(1 if fail else 0)

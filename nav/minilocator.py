@@ -26,6 +26,7 @@ import cv2
 import numpy as np
 
 DATA_DIR = Path(__file__).resolve().parents[1] / "mapdata"
+from .mapdata import load_minimap, map_dir  # noqa: E402
 DATA_DIR_WZ = Path(__file__).resolve().parents[1] / "mapdata"
 # 窗口偏移先验搜索半径（canvas px）。窗口移动速度 = 人物速度/小地图缩放，
 # 24px 半径 ≈ 384 世界像素/帧，正常移动/跳跃足够；超出就退回全图搜。
@@ -192,18 +193,17 @@ class MinimapLocator:
     """输入 BGR 帧，输出玩家世界坐标与相机 M 粗初值。"""
 
     def __init__(self, map_id=102000000, quiet=False):
-        dw = DATA_DIR_WZ / str(map_id)
+        dw = map_dir(map_id)
         ann_path = dw / "annotations.json"
         ann = json.loads(ann_path.read_text(encoding="utf-8"))
         mm = ann["minimap"]
         cw = round(mm["w"] / mm["sx"])
         ch = round(mm["h"] / mm["sy"])
-        src = cv2.imread(str(dw / mm["file"]), cv2.IMREAD_UNCHANGED)
+        src, alpha = load_minimap(dw, mm["file"])
         if src is None:
             raise FileNotFoundError(f"缺少小地图数据：{dw / mm['file']}")
-        if src.ndim == 3 and src.shape[2] == 4:
-            alpha = src[:, :, 3:4] / 255.0
-            src = (src[:, :, :3] * alpha + 45 * (1 - alpha)).astype(np.uint8)
+        alpha = alpha[:, :, None] / 255.0
+        src = (src * alpha + 45 * (1 - alpha)).astype(np.uint8)
         canvas = cv2.cvtColor(cv2.resize(src, (cw, ch),
                                          interpolation=cv2.INTER_AREA),
                               cv2.COLOR_BGR2GRAY)
@@ -230,7 +230,7 @@ class MinimapLocator:
         p = cfg["player_rgb"]
         self.dot_thr = (p["r_min"], p["g_min"], p["b_max"], p["area_min"])
         self.player_frac = tuple(cfg["player_screen_frac"])
-        self.map_id = int(map_id)
+        self.map_id = int(map_id) if str(map_id).strip().isdigit() else map_id
         self.last = {}
         self._canvas_b = None         # canvas 模糊缓存（canvas 永不变化）
         self._last_win = None         # 上一帧窗口偏移（先验）

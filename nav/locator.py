@@ -13,7 +13,7 @@ import time
 import cv2
 import numpy as np
 
-from .mapdata import MapData
+from .mapdata import MapData, fullmap_path
 
 # ---- 参数 ---------------------------------------------------------------
 ORB_FEATURES = 2600
@@ -77,7 +77,7 @@ class Locator:
 
     def __init__(self, map_id=102000000, quiet=False):
         self.md = MapData(map_id)
-        nobg_path = self.md.dir / "fullmap_nobg.png"
+        nobg_path = fullmap_path(self.md.dir)
         pano = None
         valid = None
         if nobg_path.is_file():

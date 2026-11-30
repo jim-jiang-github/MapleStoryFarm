@@ -10,7 +10,7 @@ import cv2
 import numpy as np
 
 from .locator import _ui_mask
-from .mapdata import MapData
+from .mapdata import MapData, fullmap_path
 
 
 MAX_FEATURES = 160
@@ -38,7 +38,7 @@ class FlowLocator:
         self.md = MapData(map_id)
         pano_path = self.md.dir / "panorama.jpg"
         if not pano_path.is_file():
-            pano_path = self.md.dir / "fullmap_nobg.png"
+            pano_path = fullmap_path(self.md.dir)
         self.pano = cv2.imread(str(pano_path), cv2.IMREAD_GRAYSCALE)
         valid_path = self.md.dir / "valid_mask.png"
         self.valid = cv2.imread(str(valid_path), cv2.IMREAD_GRAYSCALE)

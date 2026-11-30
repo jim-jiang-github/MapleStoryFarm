@@ -11,7 +11,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from nav.mapdata import MapData
+from nav.mapdata import MapData, fullmap_path
 
 
 HEIGHTS = (60, 100, 140, 180)
@@ -20,7 +20,7 @@ OUT_DIR = ROOT / "tools" / "terrain_mask_candidates"
 
 def _pano_path(md: MapData) -> Path:
     pano = md.dir / "panorama.jpg"
-    return pano if pano.is_file() else md.dir / "fullmap_nobg.png"
+    return pano if pano.is_file() else fullmap_path(md.dir)
 
 
 def build_mask(md: MapData, shape: tuple[int, int], below: int) -> np.ndarray:

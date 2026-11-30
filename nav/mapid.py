@@ -17,6 +17,7 @@ import cv2
 import numpy as np
 
 DATA_DIR = Path(__file__).resolve().parents[1] / "mapdata"
+from .mapdata import load_minimap  # noqa: E402
 DATA_DIR_WZ = Path(__file__).resolve().parents[1] / "mapdata"
 THUMB_PX = 64
 CLS_BG = 63
@@ -83,15 +84,12 @@ class MapIdentifier:
                 continue
             if not isinstance(minimap, dict) or not minimap.get("file"):
                 continue
-            src = cv2.imread(str(directory / minimap["file"]), cv2.IMREAD_UNCHANGED)
-            if src is None:
+            bgr, alpha = load_minimap(directory, minimap["file"])
+            if bgr is None:
                 continue
-            if src.ndim == 3 and src.shape[2] == 4:
-                bgr = cv2.cvtColor(src, cv2.COLOR_BGRA2BGR)
-                bgr[src[:, :, 3] < 128] = CLS_BG
-                gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
-            else:
-                gray = cv2.cvtColor(src, cv2.COLOR_BGR2GRAY)
+            bgr = bgr.copy()
+            bgr[alpha < 128] = CLS_BG
+            gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
             cw = max(1, round(minimap["w"] / minimap["sx"]))
             ch = max(1, round(minimap["h"] / minimap["sy"]))
             canvas = cv2.resize(gray, (cw, ch), interpolation=cv2.INTER_AREA)
