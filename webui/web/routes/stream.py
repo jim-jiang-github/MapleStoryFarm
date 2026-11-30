@@ -53,12 +53,14 @@ async def snapshot(focus: int = 0, fresh: int = 1, bars: int = 0,
 
 
 @router.get("/stream")
-async def stream(bars: int = 0, w: int = 0, q: int = 0, nav: int = 0):
+async def stream(bars: int = 0, w: int = 0, q: int = 0, nav: int = 0, bg: int = 1):
     """MJPEG 实时画面（本地 / 局域网用）。
 
     w / q 由前端按"实际显示尺寸"给：原始画面 1366x768 每帧 200KB 以上，
     浏览器每帧都要完整解一次，本机同时跑游戏和检测时就会掉帧、看着一顿一顿。
     按显示尺寸推（一般 1000px 左右）+ q85，体积降到 1/3，速度反而提上来。
+
+    bg=0：不显示游戏画面，黑底上只留标注（识别框 / 人物 / 状态条 / 地形线）。
     """
     async def gen():
         count, t0 = 0, time.perf_counter()
@@ -70,16 +72,20 @@ async def stream(bars: int = 0, w: int = 0, q: int = 0, nav: int = 0):
         while True:
             with detector.det_lock:
                 ann = detector.det_state["annotated"] if detector.det_state["enabled"] else None
+                base = detector.det_state["base"] if ann is not None else None
             if ann is not None:
                 # annotated 是多帧共享的，要画人物标记得先复制一份，否则多个客户端会叠画
                 src = ann.copy() if charfinder.char_state["box"] is not None else ann
             else:
                 src = screen.grabber.snapshot()      # 已经是副本
+                base = src.copy() if not bg else None
             src = render.overlay_char(src)
             if bars:
                 src = await asyncio.to_thread(statusbars.bars_overlay_frame, src)
             if nav:
                 src = await asyncio.to_thread(navfeature.terrain_overlay, src)
+            if not bg:
+                src = await asyncio.to_thread(render.annotations_only, src, base)
             # 编解码放线程：cv2 会释放 GIL，别把事件循环堵住（否则血条/统计请求排队）
             jpg = await asyncio.to_thread(render.encode, src, width, quality)
             yield (b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "

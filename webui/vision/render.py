@@ -3,6 +3,7 @@
 import time
 
 import cv2
+import numpy as np
 
 from runtime import botrun
 from runtime import uistate
@@ -155,6 +156,21 @@ def overlay_char(img):
     except Exception:  # noqa: BLE001
         pass                     # 画不画得出来都不该影响推流
     return img
+
+
+def annotations_only(drawn, base):
+    """只留标注：drawn 里和底图 base 不一样的像素保留，其余抹黑。
+
+    各种叠加层（识别框、人物标记、状态条框、地形线）都是直接画在游戏画面上的，
+    与其给每个画图函数加「画到空画布」的分支，不如画完后和底图比一遍——
+    以后新增的叠加层自动生效。尺寸对不上（切分辨率的瞬间）就原样返回。
+    """
+    if base is None or base.shape != drawn.shape:
+        return drawn
+    out = np.zeros_like(drawn)
+    changed = (drawn != base).any(axis=2)
+    out[changed] = drawn[changed]
+    return out
 
 
 def encode(frame, width=None, quality=settings.JPEG_QUALITY):

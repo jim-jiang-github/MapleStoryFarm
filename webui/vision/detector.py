@@ -67,6 +67,7 @@ det_state = {
     "loading": False,
     "ready": False,
     "annotated": None,
+    "base": None,           # annotated 画在哪一帧上（「只显示标注」要拿它做对比）
     "infer_ms": 0.0,
     "det_fps": 0.0,
     "counts": {},
@@ -596,6 +597,7 @@ def detect_loop():
 
         with det_lock:
             det_state["annotated"] = annotated
+            det_state["base"] = frame
             det_state["infer_ms"] = (time.perf_counter() - tick) * 1000
             det_state["counts"] = counts
             det_state["shown"] = shown

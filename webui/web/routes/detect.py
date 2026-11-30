@@ -106,6 +106,7 @@ async def detect_toggle():
     else:
         with detector.det_lock:
             detector.det_state["annotated"] = None
+            detector.det_state["base"] = None
             detector.det_state["counts"] = {}
             detector.det_state["lock"] = None
             detector.det_state["lock_box"] = None

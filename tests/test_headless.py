@@ -1147,6 +1147,25 @@ try:
                 break
 except requests.exceptions.RequestException:
     pass
+def _stream_frame(query):
+    with requests.get(base + "/stream" + query, stream=True, timeout=6) as _rs:
+        _buf = b""
+        for _chunk in _rs.iter_content(8192):
+            _buf += _chunk
+            _a = _buf.find(b"\xff\xd8")
+            _b = _buf.find(b"\xff\xd9", _a + 2) if _a >= 0 else -1
+            if _b > 0:
+                return cv2.imdecode(np.frombuffer(_buf[_a:_b + 2], np.uint8), 1)
+    return None
+
+
+_f_on, _f_off = _try(lambda: _stream_frame("?bars=1")), _try(lambda: _stream_frame("?bars=1&bg=0"))
+check("/stream?bg=0 只留标注：底图抹黑，但状态条框还在",
+      _f_on is not None and _f_off is not None and _f_on is not False
+      and float(np.median(_f_on)) > 20 and float(np.median(_f_off)) < 8
+      and int((_f_off.max(axis=2) > 150).sum()) > 30,
+      None if _f_off is None or _f_off is False
+      else (float(np.median(_f_off)), int((_f_off.max(axis=2) > 150).sum())))
 check("MJPEG /stream 持续输出 JPEG 帧",
       b"\xff\xd8" in chunk and len(chunk) > 8192, f"{len(chunk)}B")
 get("/api/detect/toggle")          # 收尾：识别关掉
