@@ -1114,6 +1114,9 @@ check("GET /api/mm/crop 返回 JPEG", code == 200 and r[:2] == b"\xff\xd8", code
 code, r = get("/api/stats")
 check("/api/stats 带 mm 段（面板状态行用）",
       code == 200 and "mm" in r and "zone" in r["mm"] and "u" in r["mm"], r.get("mm"))
+check("/api/stats 带 nav 段（页面据此收起寻路入口）",
+      isinstance((r.get("nav") or {}).get("available"), bool)
+      and r["nav"]["available"] == srv.navfeature.available, r.get("nav"))
 post("/api/mm/zone", {"zone": []})      # 收尾：关掉限位
 
 # ---------------- S7 真实 HTTP 冒烟 ----------------
@@ -1240,6 +1243,7 @@ finally:
 print("[S8] 既有单测套件")
 for t in ("test_bot.py", "test_charbox.py", "test_sender.py",
           "test_detprog.py", "test_hidinput.py",
+          "test_navfeature.py",      # 没有地图数据时寻路整块停用、其余照常
           "test_nav_autopilot.py"):   # 自动寻路离线闭环/鲁棒性/安全闸门/入口冒烟
     env = dict(os.environ, PYTHONIOENCODING="utf-8")
     r = subprocess.run([sys.executable, str(ROOT / "tools" / t)],

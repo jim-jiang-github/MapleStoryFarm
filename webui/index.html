@@ -740,6 +740,9 @@
   /* 已保存的小地图框选遮罩：常驻显示区域和当前匹配地图 */
   #navHudMask { position:absolute; inset:0; z-index:30; pointer-events:none; display:none; }
   #navHudMask.ng-on { display:block; }
+  /* 没有地图数据时（/api/navdbg/state 回 available=false）整块寻路入口都收起来 */
+  body.nav-off #navToggle, body.nav-off #dbgDock, body.nav-off #navGuide,
+  body.nav-off #navHudMask, body.nav-off #navPanel, body.nav-off .nav-only { display:none !important; }
   #navHudMask .nh-box {
     position:absolute; box-sizing:border-box; border:0;
     background:rgba(53,208,127,.12);
@@ -981,11 +984,11 @@
                 <span class="k">识别模式</span>
                 <span class="v"><button id="modeBtn" title="速度：小模型（384×672），单帧约 44ms，日常挂机够用；精度：大模型（544×960），单帧约 96ms，小怪、被特效挡住时更稳。切换要现场编译模型，几秒内按钮上会显示进度">速度</button></span>
               </div>
-              <div class="row conf">
+              <div class="row conf nav-only">
                 <span class="k">寻路 / 地形标注</span>
                 <span class="v"><label class="switch" title="关掉寻路执行和地形线标注；小地图定位圈/视窗框、画面里的十字标注都保留。原地打怪不需要寻路时可以关"><input id="navSwitch" type="checkbox" checked><span class="knob"></span></label></span>
               </div>
-              <div class="row conf">
+              <div class="row conf nav-only">
                 <span class="k">标注校准</span>
                 <span class="v" style="display:flex;gap:4px;align-items:center">
                   <input id="calCamDx" type="number" step="1" min="-200" max="200" style="width:56px" title="标注整体横向偏移校正：标注偏右就调正数，偏左就调负数">
@@ -1650,7 +1653,7 @@
     const mg = document.getElementById("maskGuide");
     if (mg) mg.classList.toggle("mg-show",
                                 !maskGuideDismissed && maskOn && masks.length === 0
-                                && window.navSetupReady === true);
+                                && (window.navSetupReady === true || window.navAvailable === false));
   }
   window.paintMaskGuide = paintMaskGuide;
 
@@ -2368,7 +2371,8 @@
     const items = overHud && window.navHudHasBox
       ? [{ act: "navdel", label: "删除小地图匹配和框选", danger: true }]
       : [
-          ...(window.navHudHasBox ? [] : [{ act: "navhud", label: "框选小地图区域" }]),
+          ...(window.navHudHasBox || window.navAvailable === false
+              ? [] : [{ act: "navhud", label: "框选小地图区域" }]),
           { act: "add", label: "添加排除区域" },
           ...(hitId ? [
             { act: "edit", label: "编辑此选区" },
@@ -4469,6 +4473,7 @@
     paintMiniView(lastMiniView || info?.mini_view_norm);
   }
   async function pollMiniDot() {
+    if (window.navAvailable === false) return;
     try {
       const d = await (await fetch("/api/navdbg/mini_dot", { cache: "no-store" })).json();
       const now = performance.now();
@@ -4509,7 +4514,33 @@
     if (on && !frame.src) frame.src = "/navdbg";
     if (on) panel.scrollIntoView({ behavior: "smooth", block: "start" });
   };
+  function setLocked(locked) {
+    for (const id of lockIds) {
+      const b = document.getElementById(id);
+      if (!b) continue;
+      b.disabled = locked;
+      b.classList.toggle("navlocked", locked);
+      b.title = locked ? "先右键框选小地图区域并匹配大地图" : b.dataset.title || "";
+    }
+  }
+  /* 服务端没有地图数据：寻路整块停用。入口全部收起，其它按钮不再等「小地图就绪」。 */
+  function paintUnavailable() {
+    lastNavState = null;
+    window.navHudHasBox = false;
+    window.navHudBoxNorm = null;
+    window.navSetupReady = false;
+    window.navAnnotReady = false;
+    show(false);
+    syncNavStream();
+    if (window.paintMaskGuide) window.paintMaskGuide();
+    setLocked(false);
+    return false;
+  }
   function paintSetup(d) {
+    const off = d?.available === false;
+    window.navAvailable = !off;
+    document.body.classList.toggle("nav-off", off);
+    if (off) return paintUnavailable();
     const cfg = d?.cfg || {};
     lastNavState = d;
     const hasBox = Array.isArray(cfg.hud_box_manual) && cfg.hud_box_manual.length === 4;
@@ -4532,13 +4563,7 @@
                          : "已选择框选；拖拽圈出小地图深色内容区。"));
     guide.classList.toggle("ng-show", !ready);
     paintHudMask(cfg, d?.info || {});
-    for (const id of lockIds) {
-      const b = document.getElementById(id);
-      if (!b) continue;
-      b.disabled = !ready;
-      b.classList.toggle("navlocked", !ready);
-      b.title = ready ? b.dataset.title || "" : "先右键框选小地图区域并匹配大地图";
-    }
+    setLocked(!ready);
     return ready;
   }
   async function refreshSetup() {

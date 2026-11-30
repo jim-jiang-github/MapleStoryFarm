@@ -367,6 +367,16 @@ dist/MapleStoryFarm/
 - 杀毒软件可能对 PyInstaller 产物误报（尤其 onefile 自解压），加白名单即可。
 - exe 里没有 `best.pt`，推理只走 OpenVINO IR；换模型要重新打包。
 
+## 寻路 / 小地图定位是可选功能
+
+寻路（`/navdbg`）、小地图匹配（`/maptool`）、主页的地形标注依赖地图数据 `nav/data/<图号>/annotations.json`，而 `nav/` 不入库。启动时由 `webui/navfeature.py` 探测，下面任一情况这一整块自动停用，**其余功能（预览、识别、挂机、血条）照常**：
+
+- `nav/data/` 下没有任何带 `annotations.json` 的地图；
+- `nav` 包或它的依赖加载失败（新克隆 / 打包时没带上）；
+- 设了环境变量 `MAPLE_NAV=0`（手动关闭）。
+
+停用后：启动横幅打印一行原因，`/api/stats` 的 `nav` 段是 `{"available": false, "reason": ...}`，主页收起寻路入口和「先框选小地图」的引导（识别、挂机按钮不再等它就绪），`/api/navdbg/*`、`/api/maptool/*` 统一回 503。把地图数据放回去重启服务即恢复。
+
 ## 依赖
 
 ```bash

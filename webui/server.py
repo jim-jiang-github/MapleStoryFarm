@@ -3238,20 +3238,14 @@ def encode(frame, width=None, quality=JPEG_QUALITY):
 # ---------- 自动寻路单步调试器 /navdbg ----------
 # 逻辑全在 navdebug.py：这里只注入现成的 grabber / encode / 窗口前置，
 # 不反向 import server、不额外开抓屏线程，也不往 4000 行主文件里塞调试代码。
+# 寻路依赖 nav/data 地图数据，是可选功能：统一经 navfeature 加载，缺数据时
+# 拿到的是空实现（见 webui/navfeature.py），其余功能照常。
 # 两种导入方式都兼容：uvicorn webui.server:app（包）与 python webui/server.py /
 # test_headless 的 import server（顶层模块，没有父包）。
 try:
-    from . import navdebug as _navdbg
+    from . import navfeature
 except ImportError:
-    import navdebug as _navdbg
-try:
-    from .nav.nameplate import REF_SCALE
-except ImportError:
-    from nav.nameplate import REF_SCALE
-try:
-    from . import maptool as _maptool
-except ImportError:
-    import maptool as _maptool
+    import navfeature
 
 
 def _nav_force_char_reacquire():
@@ -3274,7 +3268,7 @@ def _nav_char_provider():
         box = char_state.get("box")
         score = char_state.get("score") or 0.0
         enabled = char_state.get("enabled", True)
-    name = getattr(_navdbg.dbg.nav, "nameplate", None) if _navdbg.dbg.nav else None
+    name = navfeature.nameplate()
     if (not enabled or box is None or name is None or name.tpl is None):
         return {"ok": False, "conf": 0.0, "box": None, "screen": None,
                 "scale": None, "ms": 0.0, "tpl": bool(name and name.tpl is not None)}
@@ -3282,21 +3276,21 @@ def _nav_char_provider():
     cx, cy = (x1 + x2) / 2.0, (y1 + y2) / 2.0
     # nav 模板高度在 REF_SCALE 尺度下对应实际牌高，据此推出当前缩放比
     plate_h = max(8.0, y2 - y1)
-    ref_h = max(1.0, name.tpl.shape[0] * REF_SCALE)
+    ref_scale = navfeature.REF_SCALE
+    ref_h = max(1.0, name.tpl.shape[0] * ref_scale)
     k = plate_h / ref_h
     return {"ok": True, "conf": round(float(score), 3),
             "box": [int(x1), int(y1), int(x2), int(y2)],
             "center": [round(cx, 1), round(cy, 1)],
             "screen": [round(cx + name.name_dx * k, 1),
                        round(cy + name.name_dy * k, 1)],
-            "scale": round(REF_SCALE * k, 3), "ms": 0.0, "tpl": True}
+            "scale": round(ref_scale * k, 3), "ms": 0.0, "tpl": True}
 
 
-_navdbg.dbg.bind(grabber, encode, bring_to_front,
-                 char_provider=_nav_char_provider)
-_navdbg.dbg.teleport_callback = _nav_force_char_reacquire
-app.include_router(_navdbg.router)
-app.include_router(_maptool.router)
+navfeature.bind(grabber, encode, bring_to_front, _nav_char_provider,
+                _nav_force_char_reacquire)
+for _nav_router in navfeature.routers():
+    app.include_router(_nav_router)
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -3396,6 +3390,7 @@ async def stats():
         "max_fps": det_state["max_fps"],
         "bot_on": game_bot.snapshot()[0]["on"],
         "mm": mm_info(),
+        "nav": navfeature.info(),
         "pending": tracker.pending,
         "top_classes": [f"{k}×{v}" for k, v in top],
         "detect_error": det_state["error"],
@@ -4107,7 +4102,7 @@ async def stream(bars: int = 0, w: int = 0, q: int = 0, nav: int = 0):
             if bars:
                 src = await asyncio.to_thread(bars_overlay_frame, src)
             if nav:
-                src = await asyncio.to_thread(_navdbg.nav_terrain_overlay, src)
+                src = await asyncio.to_thread(navfeature.terrain_overlay, src)
             # 编解码放线程：cv2 会释放 GIL，别把事件循环堵住（否则血条/统计请求排队）
             jpg = await asyncio.to_thread(encode, src, width, quality)
             yield (b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
@@ -4356,6 +4351,8 @@ if __name__ == "__main__":
 
     print(f"preview -> {open_url}   (Ctrl+C to stop)")
     print(f"admin   -> {'YES  软件注入(SendInput)可用' if _admin else 'NO   软件注入会被 UIPI 拦截，需以管理员启动'}")
+    if not navfeature.available:
+        print(f"寻路    -> 已停用（{navfeature.reason}）；挂机打怪等其它功能照常")
     if HOST in ("0.0.0.0", "::"):
         ips = lan_ipv4()          # 虚拟网卡（Hyper-V/WSL/VMware/VPN）的地址已被滤掉
         if ips:
