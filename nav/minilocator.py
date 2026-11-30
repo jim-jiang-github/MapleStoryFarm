@@ -25,8 +25,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-DATA_DIR = Path(__file__).with_name("data")
-DATA_DIR_WZ = Path(__file__).with_name("data")
+DATA_DIR = Path(__file__).resolve().parents[1] / "mapdata"
+DATA_DIR_WZ = Path(__file__).resolve().parents[1] / "mapdata"
 # 窗口偏移先验搜索半径（canvas px）。窗口移动速度 = 人物速度/小地图缩放，
 # 24px 半径 ≈ 384 世界像素/帧，正常移动/跳跃足够；超出就退回全图搜。
 MINI_PRIOR_PAD = 24

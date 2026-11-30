@@ -497,9 +497,9 @@ class NavDebugger:
         map_id = str(map_id or "").strip()
         if not map_id:
             return False, "map_id 不能为空"
-        data_dir = ROOT / "nav" / "data" / map_id
+        data_dir = ROOT / "mapdata" / map_id
         if not (data_dir / "annotations.json").is_file():
-            return False, f"地图 {map_id} 没有导航数据（{data_dir}）；先把小地图数据复制进 nav/data"
+            return False, f"地图 {map_id} 没有导航数据（{data_dir}）；先把小地图数据复制进 mapdata"
         if self.mode == "running":
             return False, "自动寻路运行中，先停止再切图"
         if map_id == self.map_id and self.nav is not None:
@@ -544,8 +544,8 @@ class NavDebugger:
         box = self.cfg.get("hud_box_manual")
         if not map_id:
             return False, "请先用标注工具框选小地图并匹配地图"
-        if not (ROOT / "nav" / "data" / map_id / "annotations.json").is_file():
-            return False, f"地图 {map_id} 缺少 nav/data 导航数据"
+        if not (ROOT / "mapdata" / map_id / "annotations.json").is_file():
+            return False, f"地图 {map_id} 缺少 mapdata 导航数据"
         try:
             x0, y0, x1, y1 = [int(v) for v in box]
             ready = x1 > x0 and y1 > y0
@@ -2888,7 +2888,7 @@ async def init():
 
 @router.get("/api/navdbg/maps")
 async def navdbg_maps():
-    """列出 nav/data 下已有导航数据的地图，供手动切换下拉框使用。"""
+    """列出 mapdata 下已有导航数据的地图，供手动切换下拉框使用。"""
     maps = []
     root = ROOT / "nav" / "data"
     if root.is_dir():

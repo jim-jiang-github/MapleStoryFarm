@@ -4677,7 +4677,7 @@
   async function match() {
     if (!hudBox) { say("请先框选小地图区域。", true); return; }
     setBusy(true);
-    cands.innerHTML = '<div class="hint">正在比对 nav/data 指纹…</div>';
+    cands.innerHTML = '<div class="hint">正在比对 mapdata 指纹…</div>';
     say("正在比对地图指纹…");
     try {
       await loadFrame();
