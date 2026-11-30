@@ -2,7 +2,7 @@
 """寻路 / 小地图定位功能的可选加载门面。
 
 寻路这一整块（webui/navdebug.py、webui/maptool.py、nav 包）依赖地图数据
-nav/data/<图号>/，而 nav/ 不入库：换台机器、新克隆、打包时没带上，都会缺。
+mapdata/<图号>/，而 mapdata/ 不入库：换台机器、新克隆、打包时没带上，都会缺。
 以前 server.py 直接 import，缺了就整个服务起不来，连挂机打怪都用不了。
 
 现在统一从这里走：
@@ -47,7 +47,7 @@ def _import_sibling(name):
 
 
 def has_map_data(data_dir):
-    """nav/data 下至少有一张带标注的地图才算有数据。"""
+    """地图数据目录下至少有一张带标注的地图才算有数据。"""
     try:
         return any((d / MAP_FILE).is_file() for d in Path(data_dir).iterdir()
                    if d.is_dir())
@@ -62,9 +62,9 @@ def _load():
         return
     try:
         nd = _import_sibling("navdebug")
-        data_dir = nd.ROOT / "nav" / "data"
-        if not has_map_data(data_dir):
-            reason = f"没有找到地图数据（{data_dir}）"
+        from nav.mapdata import DATA_DIR      # 地图数据目录的单一来源
+        if not has_map_data(DATA_DIR):
+            reason = f"没有找到地图数据（{DATA_DIR}）"
             return
         mt = _import_sibling("maptool")
         from nav.nameplate import REF_SCALE as ref_scale
@@ -130,7 +130,7 @@ def _fallback_router():
             "<body style='font:14px/1.7 system-ui;padding:24px;color:#333'>"
             "<h3>寻路 / 小地图定位不可用</h3>"
             f"<p>{html.escape(reason)}</p>"
-            "<p>把地图数据放进 <code>nav/data/&lt;图号&gt;/</code> 后重启服务即可启用；"
+            "<p>把地图数据放进 <code>mapdata/&lt;图号&gt;/</code> 后重启服务即可启用；"
             "挂机打怪等其它功能不受影响。</p>", status_code=503)
 
     return r

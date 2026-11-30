@@ -369,9 +369,9 @@ dist/MapleStoryFarm/
 
 ## 寻路 / 小地图定位是可选功能
 
-寻路（`/navdbg`）、小地图匹配（`/maptool`）、主页的地形标注依赖地图数据 `nav/data/<图号>/annotations.json`，而 `nav/` 不入库。启动时由 `webui/navfeature.py` 探测，下面任一情况这一整块自动停用，**其余功能（预览、识别、挂机、血条）照常**：
+寻路（`/navdbg`）、小地图匹配（`/maptool`）、主页的地形标注依赖地图数据 `mapdata/<图号>/annotations.json`，而 `mapdata/` 不入库。启动时由 `webui/navfeature.py` 探测，下面任一情况这一整块自动停用，**其余功能（预览、识别、挂机、血条）照常**：
 
-- `nav/data/` 下没有任何带 `annotations.json` 的地图；
+- `mapdata/` 下没有任何带 `annotations.json` 的地图；
 - `nav` 包或它的依赖加载失败（新克隆 / 打包时没带上）；
 - 设了环境变量 `MAPLE_NAV=0`（手动关闭）。
 

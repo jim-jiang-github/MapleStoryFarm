@@ -2,7 +2,7 @@
 """寻路可选加载门面（webui/navfeature.py）的测试：没有地图数据时整块停用。
 
 只 import navfeature 本身（不碰 server.py，不开抓屏线程），用 MAPLE_NAV=0
-强制走「不可用」分支，所以有没有 nav/data 的机器上结果都一样。
+强制走「不可用」分支，所以有没有 mapdata/ 的机器上结果都一样。
 跑法：python tools/test_navfeature.py
 """
 import os

@@ -3238,7 +3238,7 @@ def encode(frame, width=None, quality=JPEG_QUALITY):
 # ---------- 自动寻路单步调试器 /navdbg ----------
 # 逻辑全在 navdebug.py：这里只注入现成的 grabber / encode / 窗口前置，
 # 不反向 import server、不额外开抓屏线程，也不往 4000 行主文件里塞调试代码。
-# 寻路依赖 nav/data 地图数据，是可选功能：统一经 navfeature 加载，缺数据时
+# 寻路依赖 mapdata/ 地图数据，是可选功能：统一经 navfeature 加载，缺数据时
 # 拿到的是空实现（见 webui/navfeature.py），其余功能照常。
 # 两种导入方式都兼容：uvicorn webui.server:app（包）与 python webui/server.py /
 # test_headless 的 import server（顶层模块，没有父包）。
