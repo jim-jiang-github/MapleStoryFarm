@@ -27,7 +27,7 @@ from nav.minilocator import HUD_REF_SIZE, refine_hud_box           # noqa: E402
 
 PAGE = Path(__file__).with_name("maptool.html")
 CFG_FILE = apppaths.DATA_DIR / "navdbg.json"
-MAP_DATA_DIR = ROOT / "nav" / "data"
+MAP_DATA_DIR = ROOT / "mapdata"
 MAP_FILES = ("annotations.json", "fullmap_nobg.png", "minimap.png")
 router = APIRouter()
 app = FastAPI(title="MapleStory Farm Map Tool", docs_url=None, redoc_url=None)

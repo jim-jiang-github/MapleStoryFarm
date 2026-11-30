@@ -9,8 +9,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-DATA_DIR = Path(__file__).with_name("data")
-DATA_DIR_WZ = Path(__file__).with_name("data")
+DATA_DIR = Path(__file__).resolve().parents[1] / "mapdata"
+DATA_DIR_WZ = Path(__file__).resolve().parents[1] / "mapdata"
 
 
 class MapData:

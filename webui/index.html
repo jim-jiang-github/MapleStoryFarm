@@ -757,7 +757,7 @@
     position:absolute; width:10px; height:10px; margin:-5px 0 0 -5px;
     border:1px solid rgba(255,0,255,.95); border-radius:50%;
     box-shadow:0 0 0 1px rgba(255,0,255,.18);
-    display:none !important;
+    display:none;
   }
   #navHudMask .nh-tag {
     position:absolute; display:none; align-items:center; gap:6px;
@@ -4410,7 +4410,12 @@
   }
   function animateMiniView() {
     paintMiniViewInterp();
-    viewRaf = requestAnimationFrame(animateMiniView);
+    const a = Math.max(0, Math.min(1, (performance.now() - viewAnimStart) / viewAnimDur));
+    if (a < 1) {
+      viewRaf = requestAnimationFrame(animateMiniView);
+    } else {
+      viewRaf = null;
+    }
   }
   function paintHudMask(cfg, info) {
     if (hudMaskRetryTimer) {
@@ -4625,7 +4630,7 @@
   });
   refreshSetup();
   setInterval(refreshSetup, 5000);
-  setInterval(pollMiniDot, 100);
+  setInterval(pollMiniDot, 33);
   window.paintNavSetup = paintSetup;
 })();
 </script>
@@ -4697,7 +4702,7 @@
   async function match() {
     if (!hudBox) { say("请先框选小地图区域。", true); return; }
     setBusy(true);
-    cands.innerHTML = '<div class="hint">正在比对 nav/data 指纹…</div>';
+    cands.innerHTML = '<div class="hint">正在比对 mapdata 指纹…</div>';
     say("正在比对地图指纹…");
     try {
       await loadFrame();

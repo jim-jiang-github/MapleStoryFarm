@@ -497,9 +497,9 @@ class NavDebugger:
         map_id = str(map_id or "").strip()
         if not map_id:
             return False, "map_id 不能为空"
-        data_dir = ROOT / "nav" / "data" / map_id
+        data_dir = ROOT / "mapdata" / map_id
         if not (data_dir / "annotations.json").is_file():
-            return False, f"地图 {map_id} 没有导航数据（{data_dir}）；先把小地图数据复制进 nav/data"
+            return False, f"地图 {map_id} 没有导航数据（{data_dir}）；先把小地图数据复制进 mapdata"
         if self.mode == "running":
             return False, "自动寻路运行中，先停止再切图"
         if map_id == self.map_id and self.nav is not None:
@@ -544,8 +544,8 @@ class NavDebugger:
         box = self.cfg.get("hud_box_manual")
         if not map_id:
             return False, "请先用标注工具框选小地图并匹配地图"
-        if not (ROOT / "nav" / "data" / map_id / "annotations.json").is_file():
-            return False, f"地图 {map_id} 缺少 nav/data 导航数据"
+        if not (ROOT / "mapdata" / map_id / "annotations.json").is_file():
+            return False, f"地图 {map_id} 缺少 mapdata 导航数据"
         try:
             x0, y0, x1, y1 = [int(v) for v in box]
             ready = x1 > x0 and y1 > y0
@@ -1345,10 +1345,14 @@ class NavDebugger:
                               + traceback.format_exc())
                     self._halt("后台异常")
                     self.mode = "error"
-            # 空闲节流：没在跑寻路时 10Hz 就够（页面只是看标注），省下
-            # ~2/3 的抓屏+定位 CPU；running/settling 保持 30Hz 控制精度。
+            # 空闲节流：没在跑寻路且没有实时标注消费者时 10Hz 就够，
+            # 省下 ~2/3 的抓屏+定位 CPU；只要 /stream?nav=1 或 /navdbg
+            # 还在看，就保持 30Hz，否则跳跃时的黄十字会明显低帧率。
             with self.lock:
-                idle = (self.mode == "idle" and not self.auto_run)
+                now0 = time.monotonic()
+                idle = (self.mode == "idle" and not self.auto_run
+                        and now0 - self._stream_nav_t >= 2.0
+                        and now0 - self._navdbg_page_t >= 2.0)
             tick = TICK * 3 if idle else TICK
             time.sleep(max(0.0, tick - (time.perf_counter() - t0)))
 
@@ -2497,6 +2501,10 @@ def nav_terrain_overlay(frame):
                     corrected_w = (float(bw[0]), float(mini_w[1]))
                 else:
                     corrected_w = (float(mini_w[0]), float(mini_w[1]))
+                # 名牌丢失时黄叉完全独立：只用小地图，不复用蓝叉位置。
+                # 被障碍物挡住人物时，黄叉仍作为辅助定位持续存在。
+                if not q:
+                    corrected_w = (float(mini_w[0]), float(mini_w[1]))
                 mq = dbg.ov._p(*corrected_w)
                 if mq and -w < mq[0] < 2 * w and -h < mq[1] < 2 * h:
                     cv2.drawMarker(out, mq, (0, 255, 255),
@@ -2880,7 +2888,7 @@ async def init():
 
 @router.get("/api/navdbg/maps")
 async def navdbg_maps():
-    """列出 nav/data 下已有导航数据的地图，供手动切换下拉框使用。"""
+    """列出 mapdata 下已有导航数据的地图，供手动切换下拉框使用。"""
     maps = []
     root = ROOT / "nav" / "data"
     if root.is_dir():
