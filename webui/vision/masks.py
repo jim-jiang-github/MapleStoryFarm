@@ -3,6 +3,7 @@
 import json
 import threading
 
+from infra import jsonstore
 from infra import paths as apppaths
 
 
@@ -68,11 +69,7 @@ def load_masks():
 
 
 def save_masks(masks):
-    """先写临时文件再原子替换，避免写一半断电留下坏 JSON。"""
-    tmp = MASK_FILE.with_name(MASK_FILE.name + ".tmp")
-    tmp.write_text(json.dumps({"masks": masks}, ensure_ascii=False, indent=2),
-                   encoding="utf-8")
-    tmp.replace(MASK_FILE)
+    jsonstore.write_json(MASK_FILE, {"masks": masks})
 
 
 def mask_snapshot():

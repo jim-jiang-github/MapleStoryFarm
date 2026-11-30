@@ -3,6 +3,7 @@
 import json
 import threading
 
+from infra import jsonstore
 from infra import paths as apppaths
 
 
@@ -33,7 +34,7 @@ def _save_ui_state():
     try:
         with ui_lock:
             data = dict(ui_state)
-        UI_FILE.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        jsonstore.write_json(UI_FILE, data, indent=None)
     except Exception as e:  # noqa: BLE001
         print(f"[ui] 写 {UI_FILE.name} 失败: {e}")
 

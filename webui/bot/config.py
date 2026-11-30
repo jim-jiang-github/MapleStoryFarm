@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+from infra import jsonstore
 from infra import paths as apppaths
 from inputs import keymap
 
@@ -248,7 +249,6 @@ def load_cfg():
 
 def save_cfg(cfg):
     try:
-        CONF_FILE.write_text(json.dumps(cfg, ensure_ascii=False, indent=2),
-                             encoding="utf-8")
+        jsonstore.write_json(CONF_FILE, cfg)
     except Exception as e:  # noqa: BLE001
         print(f"[bot] 写 {CONF_FILE.name} 失败: {e}")

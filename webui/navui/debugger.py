@@ -35,13 +35,14 @@ import numpy as np
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-_WEBUI = Path(__file__).resolve().parent
+_WEBUI = Path(__file__).resolve().parents[1]
 if str(_WEBUI) not in sys.path:
     sys.path.insert(0, str(_WEBUI))
+from infra import jsonstore                                      # noqa: E402
 from infra import paths as apppaths                                          # noqa: E402
 
 from nav import (NavPipeline, NavGraph, Overlay, Pilot, wincap,    # noqa: E402
@@ -92,7 +93,7 @@ COLOR_DONE = (45, 150, 70)      # 暗绿：已走完的步
 COLOR_NEXT = (0, 235, 255)      # 亮黄：下一步线路 / 目的点
 COLOR_REST = (0, 60, 255)       # 红：后续线路（与 Overlay.COLOR_PATH 一致）
 COLOR_NODE = (200, 0, 200)      # 淡紫：后续步节点
-PAGE = Path(__file__).with_name("navdbg.html")
+PAGE = _WEBUI / "navdbg.html"
 HEADLESS = os.environ.get("MAPLE_HEADLESS") == "1"
 NO_ADMIN = os.environ.get("MAPLE_NO_ADMIN") == "1"
 
@@ -268,20 +269,13 @@ def _merge_saved(cfg, raw):
 
 def _load_saved(path):
     """读保存的参数；文件不存在 / 坏 json 一律当作没有（别让标定文件炸服务）。"""
-    try:
-        raw = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
+    raw = jsonstore.read_json(path)
     return raw if isinstance(raw, dict) else {}
 
 
 def _save_cfg(path, cfg):
-    """原子写：先写临时文件再 os.replace，断电/并发也不会留半截 json。"""
-    path = Path(path)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(dict(cfg), ensure_ascii=False, indent=2),
-                   encoding="utf-8")
-    os.replace(tmp, path)
+    """原子写（见 infra/jsonstore.py），断电/并发也不会留半截 json。"""
+    jsonstore.write_json(path, dict(cfg))
 
 
 router = APIRouter()

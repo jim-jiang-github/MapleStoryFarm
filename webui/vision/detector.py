@@ -9,6 +9,7 @@ import cv2
 import numpy as np
 
 from capture import screen
+from infra import jsonstore
 from infra import paths as apppaths
 from vision import charfinder
 from vision import masks
@@ -187,10 +188,9 @@ def _load_det_conf() -> dict:
 
 def _save_det_conf() -> None:
     try:
-        SHOW_CONF_FILE.write_text(json.dumps(
-            {"show_conf": det_state["show_conf"], "show_hits": det_state["show_hits"],
-             "max_fps": det_state["max_fps"]}
-        ), encoding="utf-8")
+        jsonstore.write_json(SHOW_CONF_FILE, {
+            "show_conf": det_state["show_conf"], "show_hits": det_state["show_hits"],
+            "max_fps": det_state["max_fps"]}, indent=None)
     except Exception:
         pass          # 落盘失败不影响当前会话，只是重启后回到旧值
 

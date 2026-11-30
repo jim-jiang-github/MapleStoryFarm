@@ -9,6 +9,7 @@ import cv2
 import numpy as np
 
 from capture import screen
+from infra import jsonstore
 from infra import paths as apppaths
 import bot as botmod
 
@@ -149,11 +150,10 @@ def _clamp_roi(*vals):
 
 def _save_char_conf():
     try:
-        CHAR_CONF_FILE.write_text(json.dumps(
-            {"enabled": char_state["enabled"], "thresh": char_state["thresh"],
-             "scale": char_state["scale"], "calib_w": char_state["calib_w"],
-             "roi": list(char_state["roi"])}
-        ), encoding="utf-8")
+        jsonstore.write_json(CHAR_CONF_FILE, {
+            "enabled": char_state["enabled"], "thresh": char_state["thresh"],
+            "scale": char_state["scale"], "calib_w": char_state["calib_w"],
+            "roi": list(char_state["roi"])}, indent=None)
     except Exception:
         pass
 

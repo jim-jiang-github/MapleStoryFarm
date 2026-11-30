@@ -12,7 +12,7 @@ from vision import charfinder
 from vision import detector
 from vision import render
 from vision import statusbars
-import navfeature
+from navui import feature as navfeature
 import settings
 
 router = APIRouter()

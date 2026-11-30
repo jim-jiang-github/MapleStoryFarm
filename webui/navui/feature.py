@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """寻路 / 小地图定位功能的可选加载门面。
 
-寻路这一整块（webui/navdebug.py、webui/maptool.py、nav 包）依赖地图数据
+寻路这一整块（navui/debugger.py、navui/maptool.py、nav 包）依赖地图数据
 mapdata/<图号>/，而 mapdata/ 不入库：换台机器、新克隆、打包时没带上，都会缺。
 以前 server.py 直接 import，缺了就整个服务起不来，连挂机打怪都用不了。
 
@@ -11,39 +11,24 @@ mapdata/<图号>/，而 mapdata/ 不入库：换台机器、新克隆、打包�
     server.py 拿到的是一组「空实现」：叠图原样返回、人物锚点恒为未就绪、
     /api/navdbg/* 与 /api/maptool/* 统一回「功能不可用」，页面据此隐藏入口。
 
-server.py 只认这个模块的接口，不再直接碰 navdebug / maptool。
+server.py 只认这个模块的接口，不直接碰 debugger / maptool。
 """
 from __future__ import annotations
 
 import html
-import importlib
 import os
-import sys
 from pathlib import Path
 
 from fastapi import APIRouter
 from fastapi.responses import HTMLResponse, JSONResponse
 
-_WEBUI = Path(__file__).resolve().parent
 MAP_FILE = "annotations.json"          # navdebug.setup_ready 认的就是这个文件
 
 available = False
 reason = ""
-navdbg = None                           # webui/navdebug 模块；不可用时为 None
-maptool = None                          # webui/maptool 模块；不可用时为 None
+navdbg = None                           # navui.debugger 模块；不可用时为 None
+maptool = None                          # navui.maptool 模块；不可用时为 None
 REF_SCALE = 1.0
-
-
-def _import_sibling(name):
-    """两种启动方式都兼容：包（webui.server）与顶层模块（python webui/server.py）。"""
-    if __package__:
-        try:
-            return importlib.import_module(f".{name}", __package__)
-        except ImportError:
-            pass
-    if str(_WEBUI) not in sys.path:
-        sys.path.insert(0, str(_WEBUI))
-    return importlib.import_module(name)
 
 
 def has_map_data(data_dir):
@@ -61,12 +46,12 @@ def _load():
         reason = "已用环境变量 MAPLE_NAV=0 关闭"
         return
     try:
-        nd = _import_sibling("navdebug")
+        from navui import debugger as nd
         from nav.mapdata import DATA_DIR      # 地图数据目录的单一来源
         if not has_map_data(DATA_DIR):
             reason = f"没有找到地图数据（{DATA_DIR}）"
             return
-        mt = _import_sibling("maptool")
+        from navui import maptool as mt
         from nav.nameplate import REF_SCALE as ref_scale
     except Exception as e:                                  # noqa: BLE001
         # 不只接 ImportError：数据文件损坏、缺 DLL 等也在 import 期抛，

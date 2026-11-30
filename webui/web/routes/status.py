@@ -14,7 +14,7 @@ from vision import minimap
 from vision import motion
 from vision import statusbars
 import bot as botmod
-import navfeature
+from navui import feature as navfeature
 
 router = APIRouter()
 

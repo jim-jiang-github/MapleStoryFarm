@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""寻路可选加载门面（webui/navfeature.py）的测试：没有地图数据时整块停用。
+"""寻路可选加载门面（webui/navui/feature.py）的测试：没有地图数据时整块停用。
 
 只 import navfeature 本身（不碰 server.py，不开抓屏线程），用 MAPLE_NAV=0
 强制走「不可用」分支，所以有没有 mapdata/ 的机器上结果都一样。
@@ -18,7 +18,7 @@ import numpy as np  # noqa: E402
 from fastapi import FastAPI  # noqa: E402
 from starlette.testclient import TestClient  # noqa: E402
 
-import navfeature as nf  # noqa: E402
+from navui import feature as nf  # noqa: E402
 
 ok = 0
 fail = 0

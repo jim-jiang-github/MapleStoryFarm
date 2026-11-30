@@ -8,6 +8,7 @@ import cv2
 import numpy as np
 
 from capture import screen
+from infra import jsonstore
 from infra import paths as apppaths
 from vision import explog
 from vision import masks
@@ -103,15 +104,11 @@ def load_bars():
 
 
 def save_bars():
-    tmp = BAR_FILE.with_name(BAR_FILE.name + ".tmp")
     with bar_lock:
         data = {k: dict(v) for k, v in BAR_CFG.items()}
         meta = dict(BAR_META)
-    tmp.write_text(json.dumps({"source": meta.get("source", "auto"),
-                               "res": meta.get("res"),
-                               "bars": data}, ensure_ascii=False, indent=2),
-                   encoding="utf-8")
-    tmp.replace(BAR_FILE)
+    jsonstore.write_json(BAR_FILE, {"source": meta.get("source", "auto"),
+                                    "res": meta.get("res"), "bars": data})
 
 
 def mark_bars(source=None, res=None):

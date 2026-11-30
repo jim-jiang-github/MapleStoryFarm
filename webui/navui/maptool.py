@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import sys
 import subprocess
 import threading
@@ -14,18 +13,19 @@ import cv2
 from fastapi import APIRouter, FastAPI, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-_WEBUI = Path(__file__).resolve().parent
+_WEBUI = Path(__file__).resolve().parents[1]
 if str(_WEBUI) not in sys.path:
     sys.path.insert(0, str(_WEBUI))
+from infra import jsonstore                                      # noqa: E402
 from infra import paths as apppaths                                          # noqa: E402
 from nav.mapid import MapIdentifier                               # noqa: E402
 from nav import wincap                                            # noqa: E402
 from nav.minilocator import HUD_REF_SIZE, refine_hud_box           # noqa: E402
 
-PAGE = Path(__file__).with_name("maptool.html")
+PAGE = _WEBUI / "maptool.html"
 CFG_FILE = apppaths.DATA_DIR / "navdbg.json"
 MAP_DATA_DIR = ROOT / "mapdata"
 MAP_FILES = ("annotations.json", "fullmap_nobg.png", "minimap.png")
@@ -43,17 +43,11 @@ def get_mapid():
 
 
 def _load_cfg():
-    try:
-        return json.loads(CFG_FILE.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return {}
+    return jsonstore.read_json(CFG_FILE, {})
 
 
 def _save_cfg(cfg):
-    tmp = CFG_FILE.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(cfg, ensure_ascii=False, indent=2),
-                   encoding="utf-8")
-    os.replace(tmp, CFG_FILE)
+    jsonstore.write_json(CFG_FILE, cfg)
 
 
 def _as_box(value):
@@ -74,10 +68,7 @@ def _sync_refined_box(box):
     cfg["hud_box_manual"] = box
     _save_cfg(cfg)
     try:
-        try:
-            from . import navdebug as navdbg_module
-        except ImportError:
-            import navdebug as navdbg_module
+        from navui import debugger as navdbg_module
         dbg = getattr(navdbg_module, "dbg", None)
         if dbg is not None and getattr(dbg, "grabber", None) is not None:
             with dbg.lock:
@@ -211,10 +202,7 @@ async def apply(request: Request):
     msg = "已写入导航配置"
     same_process = False
     try:
-        try:
-            from . import navdebug as navdbg_module
-        except ImportError:
-            import navdebug as navdbg_module
+        from navui import debugger as navdbg_module
         same_process = getattr(navdbg_module.dbg, "grabber", None) is not None
         if same_process:
             with navdbg_module.dbg.lock:
@@ -252,10 +240,7 @@ async def set_hud_box(request: Request):
     cfg["map_id"] = ""
     _save_cfg(cfg)
     try:
-        try:
-            from . import navdebug as navdbg_module
-        except ImportError:
-            import navdebug as navdbg_module
+        from navui import debugger as navdbg_module
         if getattr(navdbg_module.dbg, "grabber", None) is not None:
             with navdbg_module.dbg.lock:
                 navdbg_module.dbg.cfg["hud_box_manual"] = box

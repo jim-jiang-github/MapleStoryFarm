@@ -391,7 +391,7 @@ check("关掉跳变上限仍保留小位移死区",
 _, _mm = _vs3.update(_st_frame((108.0, 200.0)))
 check("行走大位移快速跟随，不因平滑拖慢",
       abs(_mm[0, 2] + 392.0) < 0.01, _mm)
-_ndsrc2 = (ROOT / "webui" / "navdebug.py").read_bytes()
+_ndsrc2 = (ROOT / "webui" / "navui" / "debugger.py").read_bytes()
 check("地形/路径改走平滑相机投影（StableLocator 代理）",
       b"StableLocator" in _ndsrc2 and b"set_M(M)" in _ndsrc2)
 check("轨迹异常点断开，不再画放射状长线",
@@ -411,14 +411,14 @@ check("调试页写明下一步会先激活游戏窗口",
 check("图例区分下一步黄线与后续红线",
       b"#ffea00" in dh and b"#ff3c00" in dh
       and "后续线路".encode("utf-8") in dh)
-_ndsrc = (ROOT / "webui" / "navdebug.py").read_bytes()
+_ndsrc = (ROOT / "webui" / "navui" / "debugger.py").read_bytes()
 check("标注按步骤分色（当前步黄 / 后续红 / 已完成绿）",
       b"COLOR_NEXT" in _ndsrc and b"COLOR_REST" in _ndsrc
       and b"show_path=False" in _ndsrc)
 
 # 独立实例验证 step()：不在前台时先调注入的前置函数，成功后才进 running。
 # 全程只读出口 + 假前台判定，绝不往系统发真键，也不碰全局 dbg。
-import navdebug as _nd                                      # noqa: E402
+from navui import debugger as _nd                                      # noqa: E402
 _d = _nd.NavDebugger()
 _calls = []
 
@@ -1337,7 +1337,7 @@ check("超出上升能力一律拒绝",
       jump_dx_limit(-1, 42, 105) >= 0 and jump_dx_limit(-60, 42, 105) < 0)
 check("往上跳越高水平越短（椭圆包络）",
       jump_dx_limit(-40, 120, 165) < jump_dx_limit(0, 120, 165))
-_nd = (ROOT / "webui" / "navdebug.py").read_text(encoding="utf-8")
+_nd = (ROOT / "webui" / "navui" / "debugger.py").read_text(encoding="utf-8")
 _dh2 = (ROOT / "webui" / "navdbg.html").read_bytes()
 check("调试器 cfg / 构图 / config 三处都带 jump_dx",
       '"jump_dx": 105.0' in _nd
@@ -1362,7 +1362,7 @@ check("真机脚本 --jump-dx 与 go_top.bat 默认值已接通",
 
 # 真跑一次绘制：源码字符串断言挡不住「多边形被保护条件跳过、框其实没画」
 import numpy as np                                        # noqa: E402
-from webui import navdebug                                # noqa: E402
+from webui.navui import debugger as navdebug                                # noqa: E402
 class _FakeOv:
     def _p(self, wx, wy):
         return (int(round(wx)), int(round(wy)))

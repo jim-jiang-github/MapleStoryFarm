@@ -3,7 +3,7 @@
 import time
 
 from vision import charfinder
-import navfeature
+from navui import feature as navfeature
 
 
 def _nav_force_char_reacquire():

@@ -9,10 +9,12 @@ FastAPI 应用上、按顺序拉起后台线程。功能本身在各自的包里
 
     capture/   游戏窗口与抓屏
     vision/    识别：状态条、怪物检测与跟踪、人物定位、小地图黄点、画面叠加
-    bot.py     挂机决策与按键出口
+    bot/       挂机决策
+    inputs/    按键出口（软件注入 / CH9329 硬件）
     runtime/   把识别结果接到挂机 / 寻路上的运行时胶水
     web/       FastAPI 应用、内网穿透、各功能的 HTTP 接口
-    infra/     路径、局域网地址、启动与日志
+    navui/     寻路调试器与小地图标注工具（可选，缺地图数据时停用）
+    infra/     路径、JSON 配置读写、局域网地址、启动与日志
 """
 import ctypes
 import os
@@ -69,8 +71,8 @@ from web.routes import status as r_status  # noqa: E402
 from web.routes import stream as r_stream  # noqa: E402
 from web.routes import tunnel as r_tunnel  # noqa: E402
 # 寻路依赖 mapdata/ 地图数据，是可选功能：统一经 navfeature 加载，缺数据时
-# 拿到的是空实现（见 webui/navfeature.py），其余功能照常。
-import navfeature  # noqa: E402
+# 拿到的是空实现（见 navui/feature.py），其余功能照常。
+from navui import feature as navfeature  # noqa: E402
 
 app = webapp.app
 
