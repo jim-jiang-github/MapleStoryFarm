@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import math
 import time
 from pathlib import Path
 
@@ -374,7 +375,38 @@ class MinimapLocator:
                   int(st[i, 2]), int(st[i, 3]))
                  for i in range(1, n)
                  if amin <= st[i, 4] <= 120 and st[i, 2] <= 20 and st[i, 3] <= 20]
+        if not cands and self._prev_dot is not None:
+            # 快速下落时黄点常和附近的黄色地图元素黏连，独立黄点的
+            # 120px 面积上限会被打破。这里只在上一帧位置附近放宽面积/
+            # 尺寸限制兜底；远处的大黄块（NPC/传送标记）不采信。
+            pu, pv = self._prev_dot
+            near = [(float(ct[i, 0]), float(ct[i, 1]), int(st[i, 4]),
+                     int(st[i, 2]), int(st[i, 3]))
+                    for i in range(1, n)
+                    if st[i, 4] <= 600 and st[i, 2] <= 36
+                    and st[i, 3] <= 36
+                    and math.hypot(ct[i, 0] - pu, ct[i, 1] - pv) <= 60.0]
+            if near:
+                cands = sorted(near, key=lambda t: (t[0] - pu) ** 2
+                               + (t[1] - pv) ** 2)
+                if len(near) > 1 and time.perf_counter() - getattr(
+                        self, "_dot_log_t", 0.0) > 0.5:
+                    self._dot_log_t = time.perf_counter()
+                    print(f"[dotdbg] merged fallback prev=({pu:.1f},{pv:.1f}) "
+                          f"near={[(round(c[0], 1), round(c[1], 1), c[2]) for c in near]}",
+                          flush=True)
         if not cands:
+            if (self._prev_dot is not None
+                    and time.perf_counter() - getattr(self, "_last_dot_seen", 0.0) <= 0.5):
+                u, v = self._prev_dot
+                return u, v, 0
+            if time.perf_counter() - getattr(self, "_dot_log_t", 0.0) > 0.5:
+                self._dot_log_t = time.perf_counter()
+                blocks = [(int(st[i, 4]), int(st[i, 2]), int(st[i, 3]))
+                          for i in range(1, n) if st[i, 4] > 0]
+                blocks.sort(key=lambda t: -t[0])
+                print(f"[dotdbg] none amin={amin} n={len(blocks)} "
+                      f"top={blocks[:5]} prev={self._prev_dot}", flush=True)
             return None
         if self._prev_dot is None:
             cands.sort(key=lambda t: -t[2])
@@ -399,6 +431,7 @@ class MinimapLocator:
                   f"near=({near[0]:.1f},{near[1]:.1f}) big=({big[0]:.1f},{big[1]:.1f}) "
                   f"dist={dist:.1f} pick={'near' if best is near else 'big'}")
         self._prev_dot = (u, v)
+        self._last_dot_seen = time.perf_counter()
         return u, v, area
 
     # ---- 主入口 ---------------------------------------------------------
@@ -422,7 +455,7 @@ class MinimapLocator:
         conf, win = self._match_window(hg)
         out["conf"] = round(float(conf), 3)
         out["win"] = list(win)
-        if conf < 0.55:                       # 窗口被遮挡 / 小地图收起
+        if conf < 0.45:                       # 窗口被遮挡 / 小地图收起
             out["ms"] = (time.perf_counter() - t0) * 1000
             self.last = out
             return out

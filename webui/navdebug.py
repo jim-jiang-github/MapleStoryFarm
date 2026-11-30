@@ -1345,10 +1345,14 @@ class NavDebugger:
                               + traceback.format_exc())
                     self._halt("后台异常")
                     self.mode = "error"
-            # 空闲节流：没在跑寻路时 10Hz 就够（页面只是看标注），省下
-            # ~2/3 的抓屏+定位 CPU；running/settling 保持 30Hz 控制精度。
+            # 空闲节流：没在跑寻路且没有实时标注消费者时 10Hz 就够，
+            # 省下 ~2/3 的抓屏+定位 CPU；只要 /stream?nav=1 或 /navdbg
+            # 还在看，就保持 30Hz，否则跳跃时的黄十字会明显低帧率。
             with self.lock:
-                idle = (self.mode == "idle" and not self.auto_run)
+                now0 = time.monotonic()
+                idle = (self.mode == "idle" and not self.auto_run
+                        and now0 - self._stream_nav_t >= 2.0
+                        and now0 - self._navdbg_page_t >= 2.0)
             tick = TICK * 3 if idle else TICK
             time.sleep(max(0.0, tick - (time.perf_counter() - t0)))
 
@@ -2496,6 +2500,10 @@ def nav_terrain_overlay(frame):
                 if bw is not None and abs(bw[0] - mini_w[0]) < 150.0:
                     corrected_w = (float(bw[0]), float(mini_w[1]))
                 else:
+                    corrected_w = (float(mini_w[0]), float(mini_w[1]))
+                # 名牌丢失时黄叉完全独立：只用小地图，不复用蓝叉位置。
+                # 被障碍物挡住人物时，黄叉仍作为辅助定位持续存在。
+                if not q:
                     corrected_w = (float(mini_w[0]), float(mini_w[1]))
                 mq = dbg.ov._p(*corrected_w)
                 if mq and -w < mq[0] < 2 * w and -h < mq[1] < 2 * h:

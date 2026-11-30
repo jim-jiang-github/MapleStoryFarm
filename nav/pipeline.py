@@ -133,6 +133,8 @@ class NavPipeline:
         self._ax_ref = None           # 锚定时刻的名牌屏幕 x
         self._tx_ref = None           # 锚定时刻的相机平移 x
         self._ax_still = 0            # 名牌静止帧计数
+        self._ay_ref = None           # 落地锚定时刻的名牌屏幕 y
+        self._ground_moved = True     # 落地面变化标记（重锚 / 传送 / 冷启动）
         self.last = {}
 
     def set_name_offset(self, dx=None, dy=None):
@@ -189,7 +191,7 @@ class NavPipeline:
         return tx, ty
 
     def _update_view_camera(self, wx, gy, shape, teleport=False,
-                            snap=False):
+                            snap=False, air=False):
         """按 Camera.cpp 规则维护一个不影响定位的视窗相机。
 
         小地图黄点有量化跳变，不能直接当作源码里的连续 position.x；
@@ -223,7 +225,9 @@ class NavPipeline:
         # 短时间常数即可；照搬 Camera.cpp 的 ~1s 常数会让标注拖后一个身位。
         dt = min(max(dt, 1.0 / 120.0), 1.0)
         fx = 1.0 - math.exp(-dt / VIEW_CAM_TAU)
-        fy = fx
+        # 空中/爬绳时按源码 Camera.cpp 的 12 / 画面高 逐帧收敛；
+        # 贴地仍用短常数保证标注对齐。
+        fy = (1.0 - math.exp(-dt * 60.0 * 12.0 / h)) if air else fx
         dx = tx - self._view_m[0]
         dy = ty - self._view_m[1]
         if snap:
@@ -269,6 +273,7 @@ class NavPipeline:
                 if teleport or self._ground_world is None:
                     self._ground_world = (wx, wy)
                     self._air_frames = 0
+                    self._ground_moved = True
                 elif abs(wy - self._ground_world[1]) > MINI_Y_AIR:
                     self._air_frames += 1
                     if self._air_frames >= 12:
@@ -276,6 +281,7 @@ class NavPipeline:
                         # 相机冻结，这里用当前 y 重新锚定落地面。
                         self._ground_world = (wx, wy)
                         self._air_frames = 0
+                        self._ground_moved = True
                 else:
                     self._air_frames = 0
                     self._ground_world = (wx, wy)
@@ -344,6 +350,9 @@ class NavPipeline:
             # 名牌不可用时退回人物居中模型（原行为）。
             wx_target = wx
             snap = False
+            gy = (self._ground_world[1] if self._ground_world is not None
+                  else float(mini["world"][1]))
+            gy_target = gy
             if name["ok"] and name.get("screen") is not None:
                 ax = float(name["screen"][0])
                 still = abs(ax - getattr(self, "_ax_prev", ax)) < 0.5
@@ -351,11 +360,28 @@ class NavPipeline:
                 self._ax_prev = ax
                 snap = self._ax_still >= 3
                 wx_target = wx - ax + w / 2.0
-            gy = (self._ground_world[1] if self._ground_world is not None
-                  else float(mini["world"][1]))
+                # 纵向同样融合：贴地时 ty = 落地面世界y - 名牌屏幕y，
+                # 直接得到真实镜头位置；空中/爬绳时名牌 y 不可靠，
+                # 退回源码 Camera.cpp 的居中追赶模型。
+                ay = float(name["screen"][1])
+                self._ay_ref = ay
+                # 纵向锚定在所有状态统一：ty = 黄点世界y - 名牌屏幕y。
+                # 跳跃时世界y上升、名牌屏幕y下降，相减抵消，镜头不跳；
+                # 下落同理。_view_camera_target 内部自己减半屏高，这里
+                # 与落地分支一样传入 +h/2，避免双重偏移。
+                gy_target = wy - ay + h / 2.0
+                self._ground_moved = False
+            else:
+                self._ay_ref = None
+                gy_target = gy
             view_m = self._update_view_camera(
-                wx_target, gy, frame.shape, teleport, snap=snap,
+                wx_target, gy_target, frame.shape, teleport, snap=snap,
+                air=self._air_frames > 0,
             )
+            if self._air_frames > 0:
+                print(f"[airdbg] af={self._air_frames} wx={wx:.1f} wy={float(mini['world'][1]):.1f} "
+                      f"gy={gy:.1f} gy_target={gy_target:.1f} tx={view_m[0]:.1f} ty={view_m[1]:.1f}",
+                      flush=True)
             now = time.perf_counter()
             if now - getattr(self, "_cam_log_t", 0.0) > 1.0:
                 self._cam_log_t = now
@@ -434,7 +460,7 @@ class NavPipeline:
         # 相机被地图边界钳住时，该轴的相机位置是唯一的，不依赖人物屏幕
         # 分位。即使全景跟踪"成功"（重复地形可能贴着旧相机继续匹配），
         # 也要把被钳住的轴强制修正回真实边界，否则贴边后标注会持续错位。
-        if mini["ok"] and cam["M"] is not None:
+        if not self.use_mini_camera and mini["ok"] and cam["M"] is not None:
             wx, wy = mini["world"]
             gy = (self._ground_world[1] if self._ground_world is not None
                   else wy)
@@ -557,3 +583,4 @@ class NavPipeline:
 
     def to_screen(self, wx, wy):
         return self.loc.to_screen(wx, wy)
+
