@@ -984,10 +984,6 @@
                 <span class="k">识别模式</span>
                 <span class="v"><button id="modeBtn" title="速度：小模型（384×672），单帧约 44ms，日常挂机够用；精度：大模型（544×960），单帧约 96ms，小怪、被特效挡住时更稳。切换要现场编译模型，几秒内按钮上会显示进度">速度</button></span>
               </div>
-              <div class="row conf">
-                <span class="k">显示游戏画面</span>
-                <span class="v"><label class="switch" title="关掉后预览不再显示游戏画面，黑底上只留标注（识别框、人物标记、状态条框、地形线）。只影响这个页面的预览，识别和挂机照常"><input id="bgSwitch" type="checkbox" checked><span class="knob"></span></label></span>
-              </div>
               <div class="row conf nav-only">
                 <span class="k">寻路 / 地形标注</span>
                 <span class="v"><label class="switch" title="关掉寻路执行和地形线标注；小地图定位圈/视窗框、画面里的十字标注都保留。原地打怪不需要寻路时可以关"><input id="navSwitch" type="checkbox" checked><span class="knob"></span></label></span>
@@ -1140,6 +1136,7 @@
         <div class="actions">
           <button id="toggle">暂停</button>
           <button id="botBtn" title="自动打怪：血低喝药、打范围内的怪、全程按 Z 拾取。只有游戏窗口在前台时才会发按键">挂机: 关</button>
+          <button id="bgBtn" title="预览里要不要显示游戏画面。关 = 黑底上只留标注（识别框、人物标记、状态条框、地形线）；框选小地图 / 范围时会临时显示画面。只影响这个页面的预览，识别和挂机照常">画面: 关</button>
           <button id="focusBtn" title="把游戏窗口抬到最前并给焦点（截图前必做）">前置游戏</button>
           <button id="wanBtn" title="一键内网穿透：生成一个 https 公网地址，手机在外面（4G/别处 WiFi）也能看画面。建立时按钮上有进度条；好了以后点它复制链接">外网: 关</button>
           <button id="wanStop" class="mini" hidden title="关掉外网隧道（地址随之失效）">✕</button>
@@ -1272,8 +1269,8 @@
   }
   let curStreamW = 0;
   window.navEnabled = true;
-  let showGame = true;
-  try { showGame = localStorage.getItem("showGame") !== "0"; } catch (e) { /* 隐私模式 */ }
+  let showGame = false;           // 默认不显示游戏画面，只看标注
+  try { showGame = localStorage.getItem("showGame") === "1"; } catch (e) { /* 隐私模式 */ }
 
   function streamURL() {
     if (paused) return "";
@@ -1283,16 +1280,22 @@
     const navQ = ((window.navAnnotReady || window.navHudBoxNorm)
       && !(typeof mmCal !== "undefined" && Boolean(mmCal)) ? "&nav=1" : "");
     return "/stream?w=" + curStreamW + "&q=85&t=" + Date.now() + (overlayOn ? "&bars=1" : "") + navQ
-      + (showGame ? "" : "&bg=0");
+      + (showGame || window.mmCalOn ? "" : "&bg=0");
   }
 
-  /* 「显示游戏画面」开关：纯本机偏好，存 localStorage；切换后重连一次流 */
+  /* 「画面」按钮：纯本机偏好，存 localStorage；切换后重连一次流。
+     框选小地图 / 活动范围（mmCal）期间不管开关都显示画面，否则没东西可框。 */
   (() => {
-    const sw = document.getElementById("bgSwitch");
-    sw.checked = showGame;
-    sw.addEventListener("change", () => {
-      showGame = sw.checked;
+    const btn = document.getElementById("bgBtn");
+    const paint = () => {
+      btn.textContent = "画面: " + (showGame ? "开" : "关");
+      btn.classList.toggle("on", showGame);
+    };
+    paint();
+    btn.addEventListener("click", () => {
+      showGame = !showGame;
       try { localStorage.setItem("showGame", showGame ? "1" : "0"); } catch (e) { /* 隐私模式 */ }
+      paint();
       if (!paused) refresh();
       toast(showGame ? "已显示游戏画面" : "已隐藏游戏画面：只显示标注");
     });
@@ -4036,6 +4039,8 @@
   function startMmCal(mode) {
     if (mmCal) stopMmCal(false);
     mmCal = mode;
+    window.mmCalOn = true;
+    if (!showGame && !paused) refresh();
     mmRectNorm = mode === "navbox" ? null : mode === "box"
       ? ((mmCfgNow && mmCfgNow.box && mmCfgNow.box.length === 4) ? mmCfgNow.box.slice() : null)
       : ((mmCfgNow && mmCfgNow.zone && mmCfgNow.zone.length === 4) ? mmFrameOfZone(mmCfgNow.zone) : null);
@@ -4056,6 +4061,8 @@
   function stopMmCal(save) {
     const mode = mmCal;
     mmCal = null;
+    window.mmCalOn = false;
+    if (!showGame && !paused) refresh();
     mmDragFrom = null;
     mmLayer.style.display = "none";
     maskLayer.style.pointerEvents = "";
