@@ -37,6 +37,9 @@ TPL_PATH = Path(__file__).resolve().parent / "data" / "nameplate.png"
 NAME_DX = 26.0
 NAME_DY = -75.0
 REF_SCALE = 0.88              # 上面偏移是在这个模板尺度下标定的（网页截图）
+REF_TPL_H = 18                # 标定偏移时用的名字牌模板高度（px）。外部人物锚点
+                              # 按「实际牌高 / (REF_TPL_H*REF_SCALE)」缩放偏移，
+                              # 不需要模板文件本身在场。
 SCALES = (0.68, 0.78, 0.88, 1.00, 1.12, 1.26, 1.42)
 THRESH = 0.60                 # TM_CCOEFF_NORMED 阈值（真机截图实测 0.80）
 RADIUS = 240                  # 有小地图预测时，ROI 半边长

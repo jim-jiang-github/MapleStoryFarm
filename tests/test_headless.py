@@ -1120,6 +1120,24 @@ check("/api/stats 带 nav 段（页面据此收起寻路入口）",
 post("/api/mm/zone", {"zone": []})      # 收尾：关掉限位
 
 # ---------------- S7 真实 HTTP 冒烟 ----------------
+# 回归（真机调试包）：寻路自己的名字牌模板文件不在时，人物锚点恒为「没有」，
+# 相机只能按人物居中估，地形标注整体偏几十像素。锚点只该依赖挂机认到的框。
+import types as _types   # noqa: E402
+_nb = srv.navbridge
+_np0 = _nb.navfeature.nameplate
+_nb.navfeature.nameplate = lambda: _types.SimpleNamespace(tpl=None, name_dx=0.0, name_dy=-50.0)
+with srv.charfinder.char_lock:
+    _cb0, _ce0 = srv.charfinder.char_state["box"], srv.charfinder.char_state["enabled"]
+    srv.charfinder.char_state["box"], srv.charfinder.char_state["enabled"] = [644, 468, 670, 483], True
+try:
+    _pa = _nb._nav_char_provider()
+finally:
+    with srv.charfinder.char_lock:
+        srv.charfinder.char_state["box"], srv.charfinder.char_state["enabled"] = _cb0, _ce0
+    _nb.navfeature.nameplate = _np0
+check("寻路人物锚点不依赖 nav 自带的名字牌模板文件",
+      _pa["ok"] and abs(_pa["screen"][0] - 657.0) < 0.5 and 425 < _pa["screen"][1] < 432, _pa)
+
 print("[S7] 真实 HTTP 冒烟（uvicorn 线程 + MJPEG）")
 import requests  # noqa: E402
 import uvicorn   # noqa: E402

@@ -29,6 +29,7 @@ reason = ""
 navdbg = None                           # navui.debugger 模块；不可用时为 None
 maptool = None                          # navui.maptool 模块；不可用时为 None
 REF_SCALE = 1.0
+REF_TPL_H = 18
 
 
 def has_map_data(data_dir):
@@ -41,7 +42,7 @@ def has_map_data(data_dir):
 
 
 def _load():
-    global available, reason, navdbg, maptool, REF_SCALE
+    global available, reason, navdbg, maptool, REF_SCALE, REF_TPL_H
     if os.environ.get("MAPLE_NAV") == "0":
         reason = "已用环境变量 MAPLE_NAV=0 关闭"
         return
@@ -53,12 +54,13 @@ def _load():
             return
         from navui import maptool as mt
         from nav.nameplate import REF_SCALE as ref_scale
+        from nav.nameplate import REF_TPL_H as ref_tpl_h
     except Exception as e:                                  # noqa: BLE001
         # 不只接 ImportError：数据文件损坏、缺 DLL 等也在 import 期抛，
         # 一样只该关掉寻路，不该拖垮整个服务。原因原样留给日志和页面。
         reason = f"寻路模块加载失败：{type(e).__name__}: {e}"
         return
-    navdbg, maptool, REF_SCALE = nd, mt, ref_scale
+    navdbg, maptool, REF_SCALE, REF_TPL_H = nd, mt, ref_scale, ref_tpl_h
     available = True
 
 
