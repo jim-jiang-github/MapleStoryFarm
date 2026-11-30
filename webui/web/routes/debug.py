@@ -2,11 +2,13 @@
 """调试数据导出：一键把「现场」打成 zip，发给别人就能离线复现问题。
 
 包里有什么（都在 zip 里的 README.txt 再写一遍）：
-  frames/        连续十几帧原始游戏画面（约 1.2 秒）+ 第一帧的无损 PNG
+  frames/        10 秒内抽取的 12 帧原始游戏画面 + 第一帧的无损 PNG
   annotated.jpg  带全部标注的一帧（页面上看到的样子）
-  timeline.json  每一帧对应的识别结果：小地图黄点、名牌、相机、人物框…
+  timeline.json  约每 0.1 秒记录小地图黄点、名牌、相机、人物坐标等
   state/         各接口当下的返回：stats / bot / char / bars / mm / navdbg
   config/        配置文件与人物模板
+  mapdata/       当前地图的标注、全景图、小地图和掩码（如存在）
+  mapdata.json   地图文件导出结果、缺失和错误
   logs/          service.log 末尾 + 寻路调试器日志
   env.json       代码版本、Python 与依赖版本、系统信息
 
@@ -45,14 +47,42 @@ from web.routes import status as r_status
 
 router = APIRouter()
 
-FRAMES = 12                 # 连续抓几帧
-FRAME_GAP = 0.1             # 帧间隔（秒）：12 帧 ≈ 1.2 秒，够看出抖动 / 跳变
-LOG_TAIL = 400 * 1024       # service.log 只带末尾这么多字节
-CONFIG_FILES = ("botconf.json", "detconf.json", "charconf.json", "bars.json",
-                "masks.json", "navdbg.json", "ui.json", "chartpl.png")
-PACKAGES = ("numpy", "opencv-python", "fastapi", "uvicorn", "mss", "pywin32",
-            "scipy", "ultralytics", "openvino", "pyserial")
+FRAMES = 12
+SAMPLE_GAP = 0.1
+RECORD_SECONDS = 10
+LOG_TAIL = 400 * 1024  # service.log 只带末尾这么多字节
+CONFIG_FILES = (
+    "botconf.json",
+    "detconf.json",
+    "charconf.json",
+    "bars.json",
+    "masks.json",
+    "navdbg.json",
+    "ui.json",
+    "chartpl.png",
+)
+PACKAGES = (
+    "numpy",
+    "opencv-python",
+    "fastapi",
+    "uvicorn",
+    "mss",
+    "pywin32",
+    "scipy",
+    "ultralytics",
+    "openvino",
+    "pyserial",
+)
 ROOT = Path(__file__).resolve().parents[3]
+MAP_FILES = (
+    "annotations.json",
+    "fullmap.png",
+    "fullmap_nobg.png",
+    "minimap.png",
+    "minimap_mask.png",
+    "valid_mask.png",
+)
+MAP_LIMIT = 64 * 1024 * 1024
 
 
 def _plain(obj):
@@ -79,39 +109,76 @@ def _nav_dbg():
 
 
 def _sample():
-    """这一刻各识别线程的结果（不含图像），和抓到的帧一一对应。"""
+    """这一刻各识别线程的最新结果；不同线程的结果不保证同步。"""
     with charfinder.char_lock:
         cs = charfinder.char_state
-        char = {"box": cs["box"], "score": cs["score"], "ts": cs["ts"],
-                "scale": cs["scale"], "misses": cs.get("misses"),
-                "guard": cs.get("guard"), "error": cs.get("error")}
+        char = {
+            "box": cs["box"],
+            "score": cs["score"],
+            "ts": cs["ts"],
+            "scale": cs["scale"],
+            "misses": cs.get("misses"),
+            "guard": cs.get("guard"),
+            "error": cs.get("error"),
+        }
     with minimap.mm_lock:
         mm = dict(minimap.mm_state)
     with detector.det_lock:
-        det = {"vis": list(detector.det_state["vis"]),
-               "lock": detector.det_state["lock"]}
+        det = {
+            "vis": list(detector.det_state["vis"]),
+            "lock": detector.det_state["lock"],
+        }
     with statusbars.bar_lock:
         bars = dict(statusbars.bar_state["values"])
-    out = {"t": time.time(), "frame_ts": screen.grabber.last_frame_ts,
-           "char": char, "mm": mm, "detect": det, "bars": bars}
+    out = {
+        "t": time.time(),
+        "frame_ts": screen.grabber.last_frame_ts,
+        "char": char,
+        "mm": mm,
+        "detect": det,
+        "bars": bars,
+    }
     dbg = _nav_dbg()
     if dbg is not None:
         with dbg.lock:
             st = dbg._last_st or {}
-            out["nav"] = {k: st.get(k) for k in (
-                "ok", "ms", "mini", "nameplate", "cam", "view_M", "player_world",
-                "player_source", "ground", "air")}
+            out["nav"] = {
+                k: st.get(k)
+                for k in (
+                    "ok",
+                    "ms",
+                    "mini",
+                    "nameplate",
+                    "cam",
+                    "view_M",
+                    "player_world",
+                    "player_source",
+                    "ground",
+                    "air",
+                )
+            }
             out["nav"]["feet"] = dbg._last_feet
             out["nav"]["pw_smooth"] = dbg._last_pw
+            out["nav"]["map_id"] = dbg.map_id if dbg.nav is not None else None
     return out
 
 
 def _capture():
     frames, timeline = [], []
-    for i in range(FRAMES):
-        frames.append(screen.grabber.snapshot())
-        timeline.append(dict(_sample(), i=i))
-        time.sleep(FRAME_GAP)
+    samples = round(RECORD_SECONDS / SAMPLE_GAP)
+    frame_indices = {round(i * samples / (FRAMES - 1)) for i in range(FRAMES)}
+    start = time.monotonic()
+    for i in range(samples + 1):
+        delay = start + i * SAMPLE_GAP - time.monotonic()
+        if delay > 0:
+            time.sleep(delay)
+        frame_name = None
+        if i in frame_indices:
+            frame_name = f"frames/{len(frames):02d}.jpg"
+            frames.append(screen.grabber.snapshot())
+        sample = _plain(_sample())
+        sample.update(i=i, elapsed=round(time.monotonic() - start, 3), frame=frame_name)
+        timeline.append(sample)
     return frames, timeline
 
 
@@ -183,6 +250,91 @@ async def _body(handler):
         return {"export_error": f"{type(e).__name__}: {e}"}
 
 
+def _export_map(z):
+    result = {
+        "source": None,
+        "map_id": None,
+        "included": [],
+        "missing": [],
+        "errors": {},
+    }
+    dbg = _nav_dbg()
+    directory = None
+    if dbg is not None:
+        with dbg.lock:
+            if dbg.nav is not None:
+                directory = Path(dbg.nav.md.dir)
+                result["map_id"] = str(dbg.map_id)
+                result["source"] = "active"
+            else:
+                result["map_id"] = str(dbg.cfg.get("map_id") or "")
+                result["source"] = "selected"
+    else:
+        try:
+            cfg = json.loads(
+                (apppaths.DATA_DIR / "navdbg.json").read_text(encoding="utf-8")
+            )
+            result["map_id"] = str(cfg.get("map_id") or "")
+            result["source"] = "saved"
+        except FileNotFoundError:
+            result["errors"]["map"] = "没有已选地图"
+        except (OSError, ValueError, AttributeError) as e:
+            result["errors"]["map"] = f"读取地图配置失败：{type(e).__name__}"
+
+    mid = result["map_id"]
+    if not mid:
+        result["errors"].setdefault("map", "没有已选地图")
+    elif not mid.isascii() or not mid.isdecimal():
+        result["errors"]["map"] = "地图 ID 不是数字"
+    else:
+        root = ROOT / "mapdata"
+        if directory is None:
+            candidates = [
+                root / name
+                for name in dict.fromkeys((mid, mid.zfill(9), mid.lstrip("0") or "0"))
+            ]
+            for candidate in candidates:
+                if (candidate / "annotations.json").is_file():
+                    directory = candidate
+                    break
+            if directory is None:
+                directory = next((p for p in candidates if p.is_dir()), None)
+        if directory is None:
+            result["errors"]["map"] = "找不到地图目录"
+        else:
+            try:
+                resolved = directory.resolve(strict=True)
+                if resolved.parent != root.resolve() or directory.is_symlink():
+                    raise ValueError("地图目录不在 mapdata 内")
+                total = 0
+                result["directory"] = directory.name
+                for name in MAP_FILES:
+                    p = directory / name
+                    try:
+                        if p.is_symlink() or p.resolve().parent != resolved:
+                            raise ValueError("文件不在地图目录内")
+                        with p.open("rb") as f:
+                            data = f.read(MAP_LIMIT - total + 1)
+                        if len(data) > MAP_LIMIT - total:
+                            raise ValueError("地图文件总大小超过 64 MiB")
+                        z.writestr(
+                            f"mapdata/{directory.name}/{name}",
+                            data,
+                            zipfile.ZIP_STORED
+                            if name.endswith(".png")
+                            else zipfile.ZIP_DEFLATED,
+                        )
+                        total += len(data)
+                        result["included"].append(name)
+                    except FileNotFoundError:
+                        result["missing"].append(name)
+                    except (OSError, ValueError) as e:
+                        result["errors"][name] = f"{type(e).__name__}: {_scrub(str(e))}"
+            except (OSError, ValueError) as e:
+                result["errors"]["map"] = f"{type(e).__name__}: {_scrub(str(e))}"
+    z.writestr("mapdata.json", _dump(result))
+
+
 def _build(frames, timeline, states):
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
@@ -202,6 +354,7 @@ def _build(frames, timeline, states):
                 z.writestr("annotated.error.txt", f"{type(e).__name__}: {e}")
         for name, data in states.items():
             z.writestr(f"state/{name}.json", _dump(data))
+        _export_map(z)
         for name in CONFIG_FILES:
             p = apppaths.DATA_DIR / name
             if p.is_file():

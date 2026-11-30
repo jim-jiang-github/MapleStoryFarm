@@ -1137,7 +1137,7 @@
           <button id="toggle">暂停</button>
           <button id="botBtn" title="自动打怪：血低喝药、打范围内的怪、全程按 Z 拾取。只有游戏窗口在前台时才会发按键">挂机: 关</button>
           <button id="bgBtn" title="预览里要不要显示游戏画面。关 = 黑底上只留标注（识别框、人物标记、状态条框、地形线）；框选小地图 / 范围时会临时显示画面。只影响这个页面的预览，识别和挂机照常">画面: 关</button>
-          <button id="exportBtn" title="导出调试包：把最近约 1 秒的游戏画面、各项识别结果、配置和日志打成一个 zip 下载下来，出问题时直接把这个文件发出去。截图里有角色名">导出调试包</button>
+          <button id="exportBtn" title="导出时记录约 10 秒坐标和识别状态，并采集截图、配置、日志及当前地图的标注、全景图、小地图和掩码。截图可能包含角色名和聊天内容，请检查后再分享">导出调试包</button>
           <button id="focusBtn" title="把游戏窗口抬到最前并给焦点（截图前必做）">前置游戏</button>
           <button id="wanBtn" title="一键内网穿透：生成一个 https 公网地址，手机在外面（4G/别处 WiFi）也能看画面。建立时按钮上有进度条；好了以后点它复制链接">外网: 关</button>
           <button id="wanStop" class="mini" hidden title="关掉外网隧道（地址随之失效）">✕</button>
@@ -1284,13 +1284,13 @@
       + (showGame || window.mmCalOn ? "" : "&bg=0");
   }
 
-  /* 「导出调试包」：服务端抓约 1 秒画面 + 状态 + 日志打成 zip，这里只负责下载 */
+  /* 「导出调试包」：服务端记录约 10 秒现场，这里只负责下载 */
   document.getElementById("exportBtn").addEventListener("click", async (ev) => {
     const btn = ev.currentTarget;
     if (btn.disabled) return;
     const label = btn.textContent;
     btn.disabled = true;
-    btn.textContent = "打包中…";
+    btn.textContent = "记录中（约10秒）…";
     try {
       const r = await fetch("/api/debug/export", { cache: "no-store" });
       if (!r.ok) {
