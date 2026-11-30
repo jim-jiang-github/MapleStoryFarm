@@ -39,7 +39,7 @@ DIST = ROOT / "dist"
 STAGE = BUILD / "stage"
 APP_NAME = "MapleStoryFarm"
 
-# 打进 exe 的只读资源。配置 json 也带一份当默认值，第一次运行时由 paths.py
+# 打进 exe 的只读资源。配置 json 也带一份当默认值，第一次运行时由 infra/paths.py
 # 复制到 data/，之后用户改的都是 data/ 那份。
 RES_GLOBS = ("*.html", "*.json", "*.png")
 MODELS = [
@@ -255,7 +255,7 @@ def build(onefile, with_accurate, clean, dry_run=False):
         "--name", APP_NAME,
         "--onefile" if onefile else "--onedir",
         "--console",                      # 保留控制台：要看端口、局域网地址和报错
-        "--paths", str(WEBUI),            # import bot / track / paths 靠它
+        "--paths", str(WEBUI),            # webui 下的各功能包（capture / vision / bot …）靠它
         "--workpath", str(BUILD / "work"),
         "--specpath", str(BUILD),
         "--distpath", str(DIST),

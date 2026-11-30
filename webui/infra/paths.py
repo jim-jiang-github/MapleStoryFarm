@@ -10,7 +10,7 @@
 3. **模型目录不能靠当前工作目录。** 快捷方式启动时 CWD 可能是 system32，
    `YOLO("model_int8_fast_openvino_model")` 会找不到 —— 必须基于资源根拼绝对路径。
 
-源码运行时 `RES_DIR == DATA_DIR == webui/`，行为与以前完全一致。
+源码运行时 `RES_DIR == DATA_DIR == webui/`（本文件在 webui/infra/ 下，往上退一层）。
 """
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ else:
 def _pick_data_dir():
     """exe 旁边放 data/；那里不可写（比如装在 Program Files）就退到用户目录。
 
-    MAPLE_DATA_DIR 环境变量优先级最高：无头自测（tools/test_headless.py）用它把
+    MAPLE_DATA_DIR 环境变量优先级最高：无头自测（tests/test_headless.py）用它把
     配置/标定/日志全部指到临时目录，跑多少遍都不会碰仓库里真实的那几份 json。
     """
     env = os.environ.get("MAPLE_DATA_DIR", "").strip()

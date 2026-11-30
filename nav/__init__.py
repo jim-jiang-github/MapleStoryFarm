@@ -31,7 +31,7 @@
     python tools/nav_autorun.py --once          # 单帧校准（不发键/不需管理员）
     python tools/nav_autorun.py --dry-run       # 纯离线闭环自测
     python tools/nav_autorun.py --input soft    # 真机（须管理员，见根目录 bat）
-    python tools/test_nav_autopilot.py          # 提交前自测（全绿才可提交）
+    python tests/test_nav_autopilot.py          # 提交前自测（全绿才可提交）
 """
 from .mapdata import MapData
 from .locator import Locator

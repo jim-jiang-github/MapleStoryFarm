@@ -2,7 +2,7 @@
 """CH9329 帧拼装用例（不碰硬件，不需要插小板）。
 
 期望值全部来自 hidbot.exe --dry-run 的真实输出，改错一个键码或校验和都会红。
-跑法：python tools/test_hidinput.py
+跑法：python tests/test_hidinput.py
 """
 import sys
 import threading

@@ -24,7 +24,7 @@ def char_body_box(box):
     对应约 60px 高的人物，脚底离牌顶 8px），身宽约为身高的 0.9（人形比高瘦，
     bw 是半宽）。换分辨率/缩放时牌子等比变高变矮，所以全部按牌高归一。
     攻击区域、识别框、攻击范围带用的都是这一个函数——改这里就全跟着变了
-    （server.py 通过 botmod.char_body_box 引用，别在两边各写一份）。
+    （画面叠加 vision/render.py 也引用这一份，别在两边各写一份）。
     """
     x1, y1, x2, y2 = (float(v) for v in box)
     ph = max(8.0, y2 - y1)

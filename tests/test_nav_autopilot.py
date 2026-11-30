@@ -4,7 +4,7 @@
 不依赖：游戏窗口、YOLO 模型、CH9329 硬件、管理员权限，也**绝不往系统发真键**。
 任何时候都能跑（包括游戏开着的时候）。提交前跑一遍，全绿才可提交：
 
-    python tools/test_nav_autopilot.py
+    python tests/test_nav_autopilot.py
 
 分段：
   [N1] 导航图拓扑：15/15 绳梯连通、顶端可达、path_ok、无不可行跳、steps 结构

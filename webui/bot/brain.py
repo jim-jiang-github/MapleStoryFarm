@@ -15,7 +15,7 @@ from inputs.sender import Sender
 class Bot:
     """一个线程 + 一份配置 + 一份状态。
 
-    get_state() 由 server.py 提供，返回：
+    get_state() 由 runtime/botrun.py 提供，返回：
         {"fg": bool,            # 游戏窗口是否在前台
          "hp": float | None,    # 血量百分比 0~100，读不到就是 None
          "char": [x1,y1,x2,y2] | None,      # 人物名字牌框（全分辨率像素）

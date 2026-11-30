@@ -10,7 +10,7 @@
 
 默认 http://127.0.0.1:8765 。本地直连走 MJPEG（最省 CPU），画面、检测框、状态条读数都在同一个页面里。
 
-**改完代码要重启服务。** `index.html` 是每次请求现读磁盘的，`server.py` 的路由却是启动时定下的，所以很容易撞上"页面已经是新的、接口还是旧的"：新按钮点了没反应、控制台报 `Cannot read properties of undefined`。判断方法很简单——`curl 127.0.0.1:8765/api/bot`，返回 404 就是进程没重启。前端现在会把这种情况直接写成「服务在跑旧代码，重启后可用」。
+**改完代码要重启服务。** `index.html` 是每次请求现读磁盘的，路由（`webui/web/routes/`）却是启动时定下的，所以很容易撞上"页面已经是新的、接口还是旧的"：新按钮点了没反应、控制台报 `Cannot read properties of undefined`。判断方法很简单——`curl 127.0.0.1:8765/api/bot`，返回 404 就是进程没重启。前端现在会把这种情况直接写成「服务在跑旧代码，重启后可用」。
 
 ## 外网访问
 
@@ -97,7 +97,7 @@
 
 ## 目标跟踪与锁定
 
-`webui/track.py`，不引入新依赖（numpy / OpenCV / scipy 都是已有环境）。
+`webui/vision/tracking.py`，不引入新依赖（numpy / OpenCV / scipy 都是已有环境）。
 
 用的是公开方案里现成的组合，没有自己发明：
 
@@ -154,7 +154,7 @@
 
 ## 自动打怪（挂机）
 
-面板上的「挂机: 开」按钮，参数在下面几行。逻辑在 `webui/bot.py`，只管「什么时候按哪个键」；识别、跟踪、血条都还是 server.py 那套，通过回调把状态喂进去。
+面板上的「挂机: 开」按钮，参数在下面几行。逻辑在 `webui/bot/`，只管「什么时候按哪个键」；识别、跟踪、血条在 `webui/vision/`，由 `webui/runtime/botrun.py` 通过回调把状态喂进去。
 
 | 键 | 干什么 |
 |---|---|
@@ -194,7 +194,7 @@
 | `hid` | CH9329F：串口 → USB HID | **真实 USB 键盘报文**，没有注入标记；连不上同样回落软件 |
 | `soft` | `SendInput` + 扫描码 | 带 `LLKHF_INJECTED`，走 DirectInput 的游戏可能无视、反外挂能认出来 |
 
-硬件那条路在 `webui/hidinput.py`，几件事值得记：
+硬件那条路在 `webui/inputs/hid.py`，几件事值得记：
 
 - **键盘帧是全量状态，不是增量。** `57 AB | 00 | 02 | 08 | [控制键位图, 00, 键码1..6] | 校验和`，每一帧描述的是"键盘现在是什么样"。所以同时按住右方向 + 喝药必须塞进同一帧；松开就是发一帧不含该键的；**少发一次就卡键**（角色一直跑）。`HidKeyboard` 维护一个 `_down` 集合，每次变化重拼整帧。
 - **串口 9600 8N1，一帧 14 字节约 15ms。** 所以 `_tap` 的 55ms 实际按住约 85ms（两次写各 15ms + sleep）。够游戏识别，也不至于让角色多走。
@@ -218,7 +218,7 @@
 - 关掉挂机时 `release_all()` 把所有键松开。
 - 单轮决策抛异常只松键、记错误，线程继续跑，不会因为一次意外就哑掉。
 
-决策用例在 `tools/test_bot.py`（34 条，用假 sender 跑，不发真按键）：范围内攻击、范围外走近、进范围松键、上下层不打、血低喝药、冷却生效、失焦松键、失焦不重复发抬起、找不到人物不乱按、巡逻换向、配置钳位。
+决策用例在 `tests/test_bot.py`（34 条，用假 sender 跑，不发真按键）：范围内攻击、范围外走近、进范围松键、上下层不打、血低喝药、冷却生效、失焦松键、失焦不重复发抬起、找不到人物不乱按、巡逻换向、配置钳位。
 
 硬件这条路的实测（2026-11-08）：记事本里打 `zz`（硬件）+ `8`（软件注入）= `zz8`，方向键按 3 次光标正好移 3 格、没有连发；游戏里只开拾取跑 3 秒，Z 按下 21 次，`input` 全程是「硬件 COM5」、无错误。
 
@@ -351,14 +351,14 @@ dist/MapleStoryFarm/
 
 几个刻意这么设计的地方：
 
-- **`data/` 必须在 exe 旁边，不能打进包里。** onefile 的 `_MEIPASS` 是每次启动新建的临时目录，配置写进去一关就没了。`webui/paths.py` 统一处理：内置资源从包里读，`detconf.json`/`masks.json`/`bars.json`/`charconf.json`/`chartpl.png`/`botconf.json` 第一次运行时复制到 `data/`，之后都读写那一份——**换新 exe 不会冲掉已经标定好的血条和屏蔽区**。`data/` 不可写（比如装在 Program Files）会自动退到 `%LOCALAPPDATA%\MapleStoryFarm`，启动时有一行提示。
+- **`data/` 必须在 exe 旁边，不能打进包里。** onefile 的 `_MEIPASS` 是每次启动新建的临时目录，配置写进去一关就没了。`webui/infra/paths.py` 统一处理：内置资源从包里读，`detconf.json`/`masks.json`/`bars.json`/`charconf.json`/`chartpl.png`/`botconf.json` 第一次运行时复制到 `data/`，之后都读写那一份——**换新 exe 不会冲掉已经标定好的血条和屏蔽区**。`data/` 不可写（比如装在 Program Files）会自动退到 `%LOCALAPPDATA%\MapleStoryFarm`，启动时有一行提示。
 - **模型目录按资源根拼绝对路径。** 快捷方式启动时 CWD 可能是 system32，`YOLO("model_int8_fast_openvino_model")` 会直接找不到。
 - **必须 `--collect-all ultralytics` / `torchvision` / `openvino`。** 模型类和跟踪器是运行时按名字导入的，静态分析看不见；torchvision 0.29 把扩展改名成 `_C_stable.pyd`，PyInstaller 自带的 hook 还在找旧的 `tv._C`，漏收就是「exe 能启动、一点识别就 `RuntimeError: operator torchvision::nms does not exist`」。这个坑踩过一次，`/api/stats` 的 `detect_preload_error` 会直接写出来。
 - **保留控制台。** 端口、局域网手机地址、识别加载进度、报错都在里面，出问题能直接看。
 - **重复打包不删旧产物。** `dist/MapleStoryFarm-20261109-1732` 这种是上一次的备份（改名让路，不是删除）——几千个文件的批量删除容易被安全策略拦，改名还能留个回滚点。脚本只保留最近一个，更早的会尝试清掉，删不掉会提示你手动删。
 - **剔掉用不到的依赖。** `polars` 的运行时是 161MB 的巨型 pyd，但只在 `Result.to_df/to_csv` 里 import；`onnxruntime`/`onnx` 只在 `model.export()` 里用；`matplotlib` 在 ultralytics 里没有顶层导入——全部 `--exclude-module`。openvino 的 `--collect-all` 没法只收一部分，打包后由 `prune_openvino()` 删掉 NPU 编译器/NPU/GPU 插件（固定 `device="cpu"`，这三样永远不会加载，省 152MB）。要再加白名单之外的依赖，先确认它在导入期（模块顶层）不会被用到。
 
-体积参考：实测目录版 **824 MB**，构建约 6 分钟。构成：`torch 373MB`（`torch_cpu.dll` 单独 295MB，ultralytics 的硬依赖，砍不掉）+ `cv2 112MB` + `openvino 91MB`（只剩 CPU 插件）+ `scipy 72MB`（`track.py` 用 `linear_sum_assignment`）+ `numpy 27MB` + 模型 20MB + exe 56MB。压缩后拷贝约 300～400MB。
+体积参考：实测目录版 **824 MB**，构建约 6 分钟。构成：`torch 373MB`（`torch_cpu.dll` 单独 295MB，ultralytics 的硬依赖，砍不掉）+ `cv2 112MB` + `openvino 91MB`（只剩 CPU 插件）+ `scipy 72MB`（`vision/tracking.py` 用 `linear_sum_assignment`）+ `numpy 27MB` + 模型 20MB + exe 56MB。压缩后拷贝约 300～400MB。
 
 其它注意：
 
@@ -367,9 +367,38 @@ dist/MapleStoryFarm/
 - 杀毒软件可能对 PyInstaller 产物误报（尤其 onefile 自解压），加白名单即可。
 - exe 里没有 `best.pt`，推理只走 OpenVINO IR；换模型要重新打包。
 
+## 代码结构
+
+```
+webui/
+  server.py        入口，只做装配：进程环境、挂路由、拉起后台线程
+  settings.py      服务级配置（监听地址 / 端口 / 推流画质 / 访问口令）
+  capture/         window.py 游戏窗口查找与前置；screen.py BitBlt 抓屏线程
+  vision/          statusbars（HP/MP/EXP）、detector（YOLO 检测）、tracking（跟踪器）、
+                   charfinder（名字牌定位）、minimap（小地图黄点）、masks（UI 排除区）、
+                   motion（画面运动）、explog（EXP 走势）、render（画面叠加 / JPEG 编码）
+  bot/             挂机决策：config / geometry / tuning / brain
+  inputs/          按键出口：keymap、sendinput（软件注入）、hid（CH9329）、sender（出口选择）
+  runtime/         运行时胶水：botrun（识别结果 → Bot）、navbridge（人物定位 → 寻路）、uistate
+  navui/           寻路调试器 debugger、小地图标注 maptool、可选加载门面 feature
+  web/             app.py（FastAPI + 口令门）、tunnel.py（内网穿透）、routes/（按功能分的接口）
+  infra/           paths、jsonstore（配置原子读写）、netinfo、bootstrap（提权 / 端口 / 日志）
+nav/               寻路核心（定位、导航图、Pilot、AutoRunner），不依赖 webui
+tools/             命令行工具（真机寻路、标定、量化、隧道…）
+tests/             自测脚本
+```
+
+约定：
+
+- **依赖方向单向**：`infra` ← `capture` / `inputs` ← `vision` / `bot` ← `runtime` ← `web` ← `server.py`。下层不反向 import 上层；需要上层数据时由上层注入（例如 `vision/minimap.py` 的 `set_config_source`、`navui` 的 `bind`）。
+- **状态留在所属模块**，别的模块通过 `模块.名字` 访问（不要 `from x import 状态`），这样自测可以只在一处打补丁。
+- **后台线程不在 import 时启动**：每个模块提供 `start()`，由 `server.py` 统一按顺序调用。
+- **配置落盘走 `infra/jsonstore.py`**（原子写），各功能只负责自己的字段清洗。
+- 提交前跑 `python tests/test_headless.py`（会顺带跑其余几个自测脚本）。
+
 ## 寻路 / 小地图定位是可选功能
 
-寻路（`/navdbg`）、小地图匹配（`/maptool`）、主页的地形标注依赖地图数据 `mapdata/<图号>/annotations.json`，而 `mapdata/` 不入库。启动时由 `webui/navfeature.py` 探测，下面任一情况这一整块自动停用，**其余功能（预览、识别、挂机、血条）照常**：
+寻路（`/navdbg`）、小地图匹配（`/maptool`）、主页的地形标注依赖地图数据 `mapdata/<图号>/annotations.json`，而 `mapdata/` 不入库。启动时由 `webui/navui/feature.py` 探测，下面任一情况这一整块自动停用，**其余功能（预览、识别、挂机、血条）照常**：
 
 - `mapdata/` 下没有任何带 `annotations.json` 的地图；
 - `nav` 包或它的依赖加载失败（新克隆 / 打包时没带上）；

@@ -3,7 +3,7 @@
 
 检测模块牵着抓屏和模型，不直接 import 进测试。这里用 ast 把 det_progress 的
 源码和 DET_STAGES / DET_EXPECT_S 两个常量抠出来 exec，测的就是线上跑的那份代码。
-跑法：python tools/test_detprog.py
+跑法：python tests/test_detprog.py
 """
 import ast
 import sys

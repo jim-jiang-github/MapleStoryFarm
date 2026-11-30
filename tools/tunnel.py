@@ -57,7 +57,7 @@ def copy_to_clipboard(text):
 def lan_ips():
     """本机局域网地址：手机连着同一个 WiFi 时走它，延迟从 1 秒降到几毫秒。
 
-    过滤逻辑放在 webui/netinfo.py 里（服务启动横幅也用它），这里只是把项目
+    过滤逻辑放在 webui/infra/netinfo.py 里（服务启动横幅也用它），这里只是把项目
     根加入 sys.path 后转调——两处各写一份的话，迟早会有一处漏掉虚拟网卡。
     """
     try:

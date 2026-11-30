@@ -25,7 +25,7 @@ v2 相对 v1 的关键修复（这三条直接决定了「能不能爬到地图�
      「平台端点节点」往下连，且限制水平偏移，边数降一个数量级。
 
 从右下角玩家 (2264,1839) 到地图顶端 (2109,-536)：59 步 / 41 走 5 爬 12 跳，
-所有跳跃都落在物理包络内 —— 见 tools/test_nav_autopilot.py。
+所有跳跃都落在物理包络内 —— 见 tests/test_nav_autopilot.py。
 """
 from __future__ import annotations
 

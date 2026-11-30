@@ -196,7 +196,7 @@ def _save_det_conf() -> None:
 
 
 det_state.update(_load_det_conf())
-# Tracker（见 webui/track.py）实例化延后到导入之后
+# Tracker（见 vision/tracking.py）实例化延后到导入之后
 
 BOX_COLOR = (96, 220, 64)      # BGR 亮绿
 TXT_BG = (40, 40, 40)

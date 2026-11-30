@@ -5,7 +5,7 @@
 真实按键注入（绝不往系统发键）。可以在任何时候跑，包括游戏开着的时候。
 
 用法（以后每次改完 webui/ 都跑一遍，提交前必须全绿）：
-    python tools/test_headless.py
+    python tests/test_headless.py
 
 原理：
   - MAPLE_DATA_DIR=临时目录  → bars.json / botconf.json / masks.json 等全部
@@ -1246,7 +1246,7 @@ for t in ("test_bot.py", "test_charbox.py", "test_sender.py",
           "test_navfeature.py",      # 没有地图数据时寻路整块停用、其余照常
           "test_nav_autopilot.py"):   # 自动寻路离线闭环/鲁棒性/安全闸门/入口冒烟
     env = dict(os.environ, PYTHONIOENCODING="utf-8")
-    r = subprocess.run([sys.executable, str(ROOT / "tools" / t)],
+    r = subprocess.run([sys.executable, str(ROOT / "tests" / t)],
                        cwd=str(ROOT), capture_output=True, text=True,
                        encoding="utf-8", errors="replace", env=env)
     tail = (r.stdout or "").strip().splitlines()[-1:] + (r.stderr or "").strip().splitlines()[-1:]

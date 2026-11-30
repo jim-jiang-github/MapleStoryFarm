@@ -5,7 +5,7 @@ char_body_box 在 bot.py（纯函数，直接 import 测的就是跑的那份代
 overlap_min 在 vision/detector.py 里——那个模块牵着抓屏和模型，不 import 进
 测试进程，这里用 ast 把函数源码抠出来 exec，测的仍然是线上真正
 跑的那段代码文本——改了函数这里会跟着变。
-跑法：python tools/test_charbox.py
+跑法：python tests/test_charbox.py
 """
 import ast
 import sys

@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """自动寻路「单步调试器」后端：抓屏 → 定位 → A* → 一步一确认 → 按键。
 
-为什么独立成模块：webui/server.py 已经 4000 行，而且一 import 就开 90fps 抓屏
-线程、motion/mm 循环、Bot 线程。这里只由 server.py 注入 grabber / encode 两个
-现成能力，绝不反向 import server（避免循环导入），也不自己再开一条抓屏线程。
+为什么独立成模块：寻路调试和挂机识别是两条线。这里只由 server.py 经
+navui/feature.py 注入 grabber / encode 两个现成能力，绝不反向 import
+server（避免循环导入），也不自己再开一条抓屏线程。
 
 交互模型（用户要的「我先看清下一步，点一下再走」）：
   - 后台线程 20Hz 抓帧 + NavPipeline 定位 + 生成带标注的 JPEG 缓存。
