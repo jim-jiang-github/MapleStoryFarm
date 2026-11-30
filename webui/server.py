@@ -63,6 +63,7 @@ from web import tunnel  # noqa: E402,F401
 from web.routes import bars as r_bars  # noqa: E402
 from web.routes import bot as r_bot  # noqa: E402
 from web.routes import char as r_char  # noqa: E402
+from web.routes import debug as r_debug  # noqa: E402
 from web.routes import detect as r_detect  # noqa: E402
 from web.routes import masks as r_masks  # noqa: E402
 from web.routes import minimap as r_minimap  # noqa: E402
@@ -91,7 +92,7 @@ navfeature.bind(screen.grabber, render.encode, window.bring_to_front,
 for _nav_router in navfeature.routers():
     app.include_router(_nav_router)
 for _mod in (r_pages, r_status, r_bars, r_detect, r_bot, r_minimap, r_masks,
-             r_char, r_stream):
+             r_char, r_stream, r_debug):
     app.include_router(_mod.router)
 
 

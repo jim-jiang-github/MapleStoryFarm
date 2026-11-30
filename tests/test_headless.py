@@ -1166,6 +1166,20 @@ check("/stream?bg=0 只留标注：底图抹黑，但状态条框还在",
       and int((_f_off.max(axis=2) > 150).sum()) > 30,
       None if _f_off is None or _f_off is False
       else (float(np.median(_f_off)), int((_f_off.max(axis=2) > 150).sum())))
+import io as _io          # noqa: E402
+import zipfile as _zf     # noqa: E402
+_er = client.get("/api/debug/export")
+_ez = _try(lambda: _zf.ZipFile(_io.BytesIO(_er.content)))
+_en = set(_ez.namelist()) if _ez else set()
+check("调试包导出：zip 里有画面 / 时间线 / 状态 / 配置 / 日志",
+      _er.status_code == 200 and "attachment" in _er.headers.get("content-disposition", "")
+      and {"README.txt", "env.json", "timeline.json", "frames/00.png", "frames/00.jpg",
+           "annotated.jpg", "state/stats.json", "state/bot.json", "logs/service.log",
+           "config/botconf.json"} <= _en, sorted(_en)[:40])
+check("调试包导出：时间线逐帧带人物 / 状态条读数，帧能解码",
+      bool(_ez) and len(json.loads(_ez.read("timeline.json"))) >= 10
+      and all(k in json.loads(_ez.read("timeline.json"))[0] for k in ("char", "bars", "mm"))
+      and cv2.imdecode(np.frombuffer(_ez.read("frames/00.png"), np.uint8), 1).shape[:2] == (H, W))
 check("MJPEG /stream 持续输出 JPEG 帧",
       b"\xff\xd8" in chunk and len(chunk) > 8192, f"{len(chunk)}B")
 get("/api/detect/toggle")          # 收尾：识别关掉
