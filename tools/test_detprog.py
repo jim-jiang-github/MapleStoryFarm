@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """识别冷启动进度（det_progress）的判定逻辑测试。
 
-server.py 会开线程抓屏，不能直接 import 进测试。这里用 ast 把 det_progress 的
+检测模块牵着抓屏和模型，不直接 import 进测试。这里用 ast 把 det_progress 的
 源码和 DET_STAGES / DET_EXPECT_S 两个常量抠出来 exec，测的就是线上跑的那份代码。
 跑法：python tools/test_detprog.py
 """
@@ -10,7 +10,7 @@ import sys
 import types
 from pathlib import Path
 
-SRC = Path(__file__).resolve().parent.parent / "webui" / "server.py"
+SRC = Path(__file__).resolve().parent.parent / "webui" / "vision" / "detector.py"
 text = SRC.read_text(encoding="utf-8")
 tree = ast.parse(text)
 
@@ -24,7 +24,7 @@ for node in tree.body:
             if isinstance(t, ast.Name) and t.id in ("DET_STAGES", "DET_EXPECT_S"):
                 consts[t.id] = ast.literal_eval(node.value)
 
-assert fn_src, "server.py 里没有 det_progress()"
+assert fn_src, "vision/detector.py 里没有 det_progress()"
 assert set(consts) == {"DET_STAGES", "DET_EXPECT_S"}, f"常量缺失: {consts}"
 
 # 假时钟：NOW 可变，det_progress 只看 perf_counter 的差值
@@ -36,7 +36,7 @@ grabber = types.SimpleNamespace(window_found=True)
 
 ns = {
     "time": types.SimpleNamespace(perf_counter=lambda: NOW[0]),
-    "grabber": grabber,
+    "screen": types.SimpleNamespace(grabber=grabber),
     "det_state": state,
     **consts,
 }

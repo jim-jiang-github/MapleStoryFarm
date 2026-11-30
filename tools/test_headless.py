@@ -13,7 +13,7 @@
   - MAPLE_HEADLESS=1         → 跳过启动时的模型预热线程；
   - 停掉真实抓屏线程，改由测试往 grabber 里塞合成画面（暗底 + 三条状态槽
     + 白字名字牌 + 标记色怪方块）；
-  - srv._YOLO 塞一个假 YOLO：按标记色扫描画面返回检测框，格式与真模型一致，
+  - srv.detector._YOLO 塞一个假 YOLO：按标记色扫描画面返回检测框，格式与真模型一致，
     走的还是真实的检测→去重→跟踪→锁定→显示全链路；
   - game_bot.sender 换成录音器，只记录 (时刻, 键名, 按下/抬起)。
 
@@ -91,25 +91,25 @@ def _try(fn):
 # 「不在前台」→ 挂机整段停摆。现在只有「别的窗口真的在前台」才拦。
 print("[S0] 前台闸门口径（远程断开不停摆）")
 
-_real_fg = srv._game_foreground
-_gw = srv.win32gui.GetForegroundWindow
-_ic = srv.win32gui.IsIconic
-_iv = srv.win32gui.IsWindowVisible
-srv.find_window = lambda: 4321
-srv.win32gui.IsWindowVisible = lambda h: True
-srv.win32gui.IsIconic = lambda h: False
-srv.win32gui.GetForegroundWindow = lambda: 4321
+_real_fg = srv.botrun._game_foreground
+_gw = srv.window.win32gui.GetForegroundWindow
+_ic = srv.window.win32gui.IsIconic
+_iv = srv.window.win32gui.IsWindowVisible
+srv.window.find_window = lambda: 4321
+srv.window.win32gui.IsWindowVisible = lambda h: True
+srv.window.win32gui.IsIconic = lambda h: False
+srv.window.win32gui.GetForegroundWindow = lambda: 4321
 check("前台就是游戏 → 放行", _real_fg() is True)
-srv.win32gui.GetForegroundWindow = lambda: 0
+srv.window.win32gui.GetForegroundWindow = lambda: 0
 check("没人持焦（远程最小化/断开）→ 放行", _real_fg() is True)
-srv.win32gui.GetForegroundWindow = lambda: 9999
+srv.window.win32gui.GetForegroundWindow = lambda: 9999
 check("别的窗口在前台 → 拦住（防误注入）", _real_fg() is False)
-srv.win32gui.GetForegroundWindow = lambda: 4321
-srv.win32gui.IsIconic = lambda h: True
+srv.window.win32gui.GetForegroundWindow = lambda: 4321
+srv.window.win32gui.IsIconic = lambda h: True
 check("游戏最小化 → 拦住（一帧都抓不到）", _real_fg() is False)
-srv.find_window = lambda: None
-srv.win32gui.GetForegroundWindow, srv.win32gui.IsIconic = _gw, _ic
-srv.win32gui.IsWindowVisible = _iv
+srv.window.find_window = lambda: None
+srv.window.win32gui.GetForegroundWindow, srv.window.win32gui.IsIconic = _gw, _ic
+srv.window.win32gui.IsWindowVisible = _iv
 
 # ---------------- S0b 局域网地址：虚拟网卡不能当成「手机能用」的入口 ----------------
 # 回归：Hyper-V 的 vEthernet（WSL / Default Switch，典型 172.x）、VMware、
@@ -117,7 +117,7 @@ srv.win32gui.IsWindowVisible = _iv
 # 吐出来，启动横幅照着打两行，用户还得猜哪个才对——而照着虚拟网卡敲的
 # 那个永远连不上。
 print("[S0b] 局域网地址滤掉虚拟网卡")
-_ni = srv.netinfo
+_ni = srv.bootstrap.netinfo
 check("虚拟网卡上的地址被判为不可用", not _ni._usable("172.25.16.1", {"172.25.16.1"}))
 check("没在虚拟集合里的地址放行", _ni._usable("192.168.31.176", {"172.25.16.1"}))
 check("回环地址判掉", not _ni._usable("127.0.0.1", set()))
@@ -135,11 +135,11 @@ check("lan_ipv4 里不会混进回环 / 自立地址",
 # ---------------- S0 替身注入 ----------------
 print("[S0] 替身注入（合成画面 / 假 YOLO / 录音按键）")
 
-srv.find_window = lambda: None          # 全程「没有游戏窗口」，绝不碰真实桌面
-srv.grabber.running = False             # 停掉真实抓屏，画面改由测试喂
-srv.grabber.join(timeout=2)
-check("真实抓屏线程已停", not srv.grabber.is_alive())
-srv._game_foreground = lambda: True     # 挂机测试全程视为「游戏在前台」
+srv.window.find_window = lambda: None          # 全程「没有游戏窗口」，绝不碰真实桌面
+srv.screen.grabber.running = False             # 停掉真实抓屏，画面改由测试喂
+srv.screen.grabber.join(timeout=2)
+check("真实抓屏线程已停", not srv.screen.grabber.is_alive())
+srv.botrun._game_foreground = lambda: True     # 挂机测试全程视为「游戏在前台」
 
 EVENTS = []
 EVENTS_LOCK = threading.Lock()
@@ -150,9 +150,9 @@ def recorder(name, down):
         EVENTS.append((time.monotonic(), str(name), bool(down)))
 
 
-srv.game_bot.sender = recorder
+srv.botrun.game_bot.sender = recorder
 check("按键出口换成录音器（不会真按键盘）",
-      srv.game_bot.input_info()["mode"] == "test")
+      srv.botrun.game_bot.input_info()["mode"] == "test")
 
 # 假 YOLO：按标记色扫描画面。名字带 mob_ 前缀（真实模型也是这么命名的，
 # 检测循环里 name.split("_",1)[-1] 剥前缀）。
@@ -207,7 +207,7 @@ class FakeYOLO:
         return [_Result(self.names, _Boxes(xyxy, conf, cls))]
 
 
-srv._YOLO[0] = FakeYOLO
+srv.detector._YOLO[0] = FakeYOLO
 check("假 YOLO 已注入（真实模型不会被加载）", True)
 
 W, H = 1366, 768
@@ -229,7 +229,7 @@ CHAR_TPL_PX = (CHAR_XY[0] - 2, CHAR_XY[1] - CHAR_TH - 2,
 def make_scene(hp=0.6, mp=0.8, exp=0.3, mobs=(), with_char=True, char_dx=0):
     """合成一帧。mobs: [(类名, (x, y, w, h))] 画面绝对坐标。char_dx：名字牌水平位移。"""
     img = np.full((H, W, 3), 40, np.uint8)
-    bars = srv.bar_snapshot()
+    bars = srv.statusbars.bar_snapshot()
     for kind, frac in (("hp", hp), ("mp", mp), ("exp", exp)):
         r = bars.get(kind)
         if not r:
@@ -253,23 +253,23 @@ def make_scene(hp=0.6, mp=0.8, exp=0.3, mobs=(), with_char=True, char_dx=0):
 
 
 def set_frame(img):
-    with srv.grabber.lock:
-        srv.grabber.frame = img
-        srv.grabber.window_found = True
-        srv.grabber.window_minimized = False
-        srv.grabber.client_size = (img.shape[1], img.shape[0])
-        srv.grabber.last_frame_ts = time.time()
-        srv.grabber.error = ""
+    with srv.screen.grabber.lock:
+        srv.screen.grabber.frame = img
+        srv.screen.grabber.window_found = True
+        srv.screen.grabber.window_minimized = False
+        srv.screen.grabber.client_size = (img.shape[1], img.shape[0])
+        srv.screen.grabber.last_frame_ts = time.time()
+        srv.screen.grabber.error = ""
 
 
 def det_vis():
-    with srv.det_lock:
-        return list(srv.det_state["vis"])
+    with srv.detector.det_lock:
+        return list(srv.detector.det_state["vis"])
 
 
 def det_counts():
-    with srv.det_lock:
-        return dict(srv.det_state["counts"])
+    with srv.detector.det_lock:
+        return dict(srv.detector.det_state["counts"])
 
 
 client = TestClient(srv.app)
@@ -546,69 +546,69 @@ check("stats.char 带 error / box（面板那句状态话就是靠它）",
 # 识别区不只是搜索窗，还是挂机走位的边界（bot.walk_x_limits）。人一旦被挤到
 # 识别区边上、名字牌只剩半个在框内，框内匹配永远不到分——丢人时横向外扩才捞得回来。
 print("[S3b] 识别区边上丢了人 → 横向外扩重找")
-_roi0 = list(srv.char_state["roi"])
-with srv.char_lock:
-    srv.char_state["roi"] = [0.50, 0.08, 0.95, 0.90]      # 名字牌中心 0.454 明确在框外
-    srv.char_state["box"], srv.char_state["ts"] = None, 0.0
-    srv.char_state["misses"] = srv.CHAR_REACQ_MISS + 2
+_roi0 = list(srv.charfinder.char_state["roi"])
+with srv.charfinder.char_lock:
+    srv.charfinder.char_state["roi"] = [0.50, 0.08, 0.95, 0.90]      # 名字牌中心 0.454 明确在框外
+    srv.charfinder.char_state["box"], srv.charfinder.char_state["ts"] = None, 0.0
+    srv.charfinder.char_state["misses"] = srv.charfinder.CHAR_REACQ_MISS + 2
 _scene = make_scene(hp=0.99, mp=0.80, exp=0.30)
-_box, _sc = srv.find_char(_scene)
+_box, _sc = srv.charfinder.find_char(_scene)
 check("名字牌落在识别区左边外面 → 外扩后仍能认出",
       _box is not None and _sc >= 0.8, (_box, _sc))
-_pad0 = srv.CHAR_LOST_PAD_X
-srv.CHAR_LOST_PAD_X = 0.0
+_pad0 = srv.charfinder.CHAR_LOST_PAD_X
+srv.charfinder.CHAR_LOST_PAD_X = 0.0
 # 上一次 find_char 成功后会把缓存框写回 char_state，直接再调就走局部跟踪命中了
 # （后台 char_loop 也可能覆写）。重置成「丢了人」的同一初始态，才能真正证明
 # 起作用的就是横向外扩这一条，而不是缓存/时序碰巧。
-with srv.char_lock:
-    srv.char_state["box"], srv.char_state["ts"] = None, 0.0
-    srv.char_state["misses"] = srv.CHAR_REACQ_MISS + 2
-_box0, _sc0 = srv.find_char(_scene)
-srv.CHAR_LOST_PAD_X = _pad0
+with srv.charfinder.char_lock:
+    srv.charfinder.char_state["box"], srv.charfinder.char_state["ts"] = None, 0.0
+    srv.charfinder.char_state["misses"] = srv.charfinder.CHAR_REACQ_MISS + 2
+_box0, _sc0 = srv.charfinder.find_char(_scene)
+srv.charfinder.CHAR_LOST_PAD_X = _pad0
 check("不外扩就真找不到（证明起作用的就是这一条）", _box0 is None, (_box0, _sc0))
 check("左右惩罚只在候选跑出识别区时才扣（框内贴边不再冤枉）",
-      srv._hud_penalty([10, 300, 60, 320], W, H, (0.0, 1.0)) == 0.0
-      and srv._hud_penalty([10, 300, 60, 320], W, H, (0.20, 1.0)) > 0.0
-      and srv._hud_penalty([10, 300, 60, 320], W, H, None) == 0.0)
+      srv.charfinder._hud_penalty([10, 300, 60, 320], W, H, (0.0, 1.0)) == 0.0
+      and srv.charfinder._hud_penalty([10, 300, 60, 320], W, H, (0.20, 1.0)) > 0.0
+      and srv.charfinder._hud_penalty([10, 300, 60, 320], W, H, None) == 0.0)
 check("bot 状态里带识别区（走位边界就是按它算的）",
-      srv._bot_state().get("roi") == [0.50, 0.08, 0.95, 0.90],
-      srv._bot_state().get("roi"))
-with srv.char_lock:
-    srv.char_state["roi"] = _roi0
-    srv.char_state["misses"] = 0
+      srv.botrun._bot_state().get("roi") == [0.50, 0.08, 0.95, 0.90],
+      srv.botrun._bot_state().get("roi"))
+with srv.charfinder.char_lock:
+    srv.charfinder.char_state["roi"] = _roi0
+    srv.charfinder.char_state["misses"] = 0
 
 # 上一帧的框跑到识别区外面时，旧代码会切出空矩阵把 morphologyEx 打炸；异常被
 # char_loop 吞掉后 misses 不涨、box 不清，下一轮拿同一个坏框再炸一次 —— 永久卡死。
 # 现场：识别区右边界 1097，框中心 1204（人走到识别区外了），两分钟不刷新。
 print("[S3c] 上一帧的框跑到识别区外 → 不许抛异常，而且要跟得住")
-_true_box, _ = srv.find_char(make_scene(hp=0.99, mp=0.80, exp=0.30))
+_true_box, _ = srv.charfinder.find_char(make_scene(hp=0.99, mp=0.80, exp=0.30))
 check("先正常认出人（拿真框做基准）", _true_box is not None, _true_box)
-with srv.char_lock:
-    _roi_bak = list(srv.char_state["roi"])
-    srv.char_state["roi"] = [0.02, 0.08, 0.30, 0.90]      # 右边界 410，真框在 620 附近
-    srv.char_state["box"] = list(_true_box)
-    srv.char_state["misses"] = 0
+with srv.charfinder.char_lock:
+    _roi_bak = list(srv.charfinder.char_state["roi"])
+    srv.charfinder.char_state["roi"] = [0.02, 0.08, 0.30, 0.90]      # 右边界 410，真框在 620 附近
+    srv.charfinder.char_state["box"] = list(_true_box)
+    srv.charfinder.char_state["misses"] = 0
 try:
-    _b2, _s2 = srv.find_char(make_scene(hp=0.99, mp=0.80, exp=0.30))
+    _b2, _s2 = srv.charfinder.find_char(make_scene(hp=0.99, mp=0.80, exp=0.30))
     _raised = None
 except Exception as _e:                                   # noqa: BLE001
     _b2, _s2, _raised = None, 0.0, _e
 check("框在识别区外时 find_char 不抛异常", _raised is None, _raised)
 check("仍然跟得住（搜索块并上了上一帧的框）", _b2 is not None and _s2 >= 0.8, (_b2, _s2))
 check("搜索块把识别区外的那只框并进来了",
-      srv._search_band((H, W), _true_box)[2] > _true_box[2],
-      (srv._search_band((H, W), _true_box), _true_box))
+      srv.charfinder._search_band((H, W), _true_box)[2] > _true_box[2],
+      (srv.charfinder._search_band((H, W), _true_box), _true_box))
 check("空切片只返回 None，不会打炸 morphologyEx",
-      srv._local_search(np.full((100, 100), 30, np.uint8), srv.char_state["tpl_w"],
+      srv.charfinder._local_search(np.full((100, 100), 30, np.uint8), srv.charfinder.char_state["tpl_w"],
                         [500, 500, 554, 515], 60) is None)
 check("跟踪允许掉 0.06 分（名字牌被压住一角），但位置必须在 8px 内",
-      srv._track_ok(([100, 100, 154, 115], 0.76), [100, 100, 154, 115], 0.80)
-      and not srv._track_ok(([130, 100, 184, 115], 0.76), [100, 100, 154, 115], 0.80)
-      and not srv._track_ok(([100, 100, 154, 115], 0.70), [100, 100, 154, 115], 0.80))
-with srv.char_lock:
-    srv.char_state["roi"] = _roi_bak
-    srv.char_state["box"] = None
-    srv.char_state["misses"] = 0
+      srv.charfinder._track_ok(([100, 100, 154, 115], 0.76), [100, 100, 154, 115], 0.80)
+      and not srv.charfinder._track_ok(([130, 100, 184, 115], 0.76), [100, 100, 154, 115], 0.80)
+      and not srv.charfinder._track_ok(([100, 100, 154, 115], 0.70), [100, 100, 154, 115], 0.80))
+with srv.charfinder.char_lock:
+    srv.charfinder.char_state["roi"] = _roi_bak
+    srv.charfinder.char_state["box"] = None
+    srv.charfinder.char_state["misses"] = 0
 
 
 def mob(name, dx, dy, w=40, h=30):
@@ -715,7 +715,7 @@ set_frame(make_scene(hp=0.99, mp=0.80, exp=0.30,
 def jump_pair():
     evs = new_events()
     for i, (t, n, d) in enumerate(evs):
-        if d and n == srv.game_bot.cfg["jump_key"]:
+        if d and n == srv.botrun.game_bot.cfg["jump_key"]:
             for t2, n2, d2 in evs[i + 1:]:
                 if d2 and n2 == "KeyS":
                     return 0.05 <= t2 - t <= 0.5
@@ -739,9 +739,9 @@ post("/api/bot/set", {"skills": [
     {"key": "KeyS", "type": "single", "dir": "left",
      "ground": [150, 150, 60, 60], "jump": False, "jrect": [150, 150, 220, 140]}]})
 check("旧值 left → 迁移成 front（没有固定单边的技能），左偏移收成 0",
-      srv.game_bot.cfg["skills"][0]["dir"] == "front"
-      and srv.game_bot.cfg["skills"][0]["ground"][0] == 0,
-      srv.game_bot.cfg["skills"][0])
+      srv.botrun.game_bot.cfg["skills"][0]["dir"] == "front"
+      and srv.botrun.game_bot.cfg["skills"][0]["ground"][0] == 0,
+      srv.botrun.game_bot.cfg["skills"][0])
 
 # 方向：身前单向 → 左右两半边都是感知范围，出手前先转身朝怪
 post("/api/bot/set", {"skills": [
@@ -761,15 +761,15 @@ post("/api/bot/set", {"skills": SKILLS})
 post("/api/bot/set", {"patrol": False})
 set_frame(make_scene(hp=0.99, mp=0.80, exp=0.30, mobs=[]))
 time.sleep(0.6)
-face0 = srv.game_bot.snapshot()[1]["face"]
+face0 = srv.botrun.game_bot.snapshot()[1]["face"]
 set_frame(make_scene(hp=0.99, mp=0.80, exp=0.30, mobs=[], char_dx=40))
 check("人物右移 40px → 朝向翻成右（face=1）", wait_until(
-    lambda: srv.game_bot.snapshot()[1]["face"] == 1, timeout=8),
-    detail=f"face0={face0} now={srv.game_bot.snapshot()[1]['face']}")
+    lambda: srv.botrun.game_bot.snapshot()[1]["face"] == 1, timeout=8),
+    detail=f"face0={face0} now={srv.botrun.game_bot.snapshot()[1]['face']}")
 set_frame(make_scene(hp=0.99, mp=0.80, exp=0.30, mobs=[], char_dx=-50))
 check("人物左移 → 朝向翻成左（face=-1）", wait_until(
-    lambda: srv.game_bot.snapshot()[1]["face"] == -1, timeout=8),
-    detail=str(srv.game_bot.snapshot()[1]))
+    lambda: srv.botrun.game_bot.snapshot()[1]["face"] == -1, timeout=8),
+    detail=str(srv.botrun.game_bot.snapshot()[1]))
 set_frame(make_scene(hp=0.99, mp=0.80, exp=0.30, mobs=[]))
 post("/api/bot/set", {"patrol": True})
 
@@ -786,19 +786,19 @@ check("丢人时靠近画面中心的怪照打（中心兜底锚点）", wait_un
 #   ① 身前技能左右不对称（左30 右170）时，朝左必须整体镜像——不许砍成 30px 窄条
 #   ② 挂机关着也得是看得见的颜色——灰线在岩石背景上等于隐形
 print("  -- 画框回归：身前技能朝左镜像 / 挂机关着也可见")
-_cfg0, _ = srv.game_bot.snapshot()
+_cfg0, _ = srv.botrun.game_bot.snapshot()
 _flat = np.full((720, 1280, 3), 150, np.uint8)
 _box = [600.0, 380.0, 640.0, 392.0]
 
 
 def _sk_span(face, on):
-    srv.game_bot.cfg["on"] = on
-    srv.game_bot.cfg["skills"] = [{"key": "KeyS", "type": "single", "dir": "front",
+    srv.botrun.game_bot.cfg["on"] = on
+    srv.botrun.game_bot.cfg["skills"] = [{"key": "KeyS", "type": "single", "dir": "front",
                                    "ground": [0, 200, 60, 60], "jump": False,
                                    "jrect": [0, 200, 100, 60]}]
-    srv.game_bot._status["face"] = face
+    srv.botrun.game_bot._status["face"] = face
     im = _flat.copy()
-    srv.draw_skill_ranges(im, _box)
+    srv.render.draw_skill_ranges(im, _box)
     xs = np.nonzero(np.any(im != 150, axis=2))[1]
     return None if len(xs) == 0 else (int(xs.min()), int(xs.max()))
 
@@ -819,23 +819,23 @@ check("朝左的框确实翻到了左边（左边界比朝右更靠左）",
       _sp_l and _sp_r and _sp_l[0] < _sp_r[0] - 100, (_sp_l, _sp_r))
 _sp_off = _sk_span(1, False)
 check("挂机关着画框依旧可见（不再是灰线隐形）", _sp_off is not None, _sp_off)
-srv.game_bot.cfg["on"] = _cfg0["on"]
-srv.game_bot.cfg["skills"] = _cfg0["skills"]
-srv.game_bot._status["face"] = 0
+srv.botrun.game_bot.cfg["on"] = _cfg0["on"]
+srv.botrun.game_bot.cfg["skills"] = _cfg0["skills"]
+srv.botrun.game_bot._status["face"] = 0
 
 # 换分辨率 / 换系统缩放：技能范围按 base_w 等比，画框和判定用同一个系数
 print("  -- 画框回归：换画面尺寸后技能框等比（base_w）")
 
 
 def _sk_span_at(w, h, base_w):
-    srv.game_bot.cfg["on"] = True
-    srv.game_bot.cfg["base_w"] = base_w
-    srv.game_bot.cfg["skills"] = [{"key": "KeyS", "type": "single", "dir": "both",
+    srv.botrun.game_bot.cfg["on"] = True
+    srv.botrun.game_bot.cfg["base_w"] = base_w
+    srv.botrun.game_bot.cfg["skills"] = [{"key": "KeyS", "type": "single", "dir": "both",
                                    "ground": [100, 100, 60, 60], "jump": False,
                                    "jrect": [100, 100, 100, 60]}]
     im = np.full((h, w, 3), 150, np.uint8)
     bx = [w / 2 - 20, h / 2 - 6, w / 2 + 20, h / 2 + 6]
-    srv.draw_skill_ranges(im, bx)
+    srv.render.draw_skill_ranges(im, bx)
     xs = np.nonzero(np.any(im != 150, axis=2))[1]
     return None if len(xs) == 0 else int(xs.max() - xs.min())
 
@@ -849,15 +849,15 @@ check("画面放大 1.5 倍后框宽 ≈300（按 base_w 等比）",
 check("base_w 未知（老配置）时 1:1，框还是 ≈200",
       _s3 and 190 <= _s3 <= 240, _s3)
 # 保存那一刻的画面宽度就是基准：前端拖框用的也是当前画面像素，两边天然对齐
-_cw = srv.grabber.client_size[0]
+_cw = srv.screen.grabber.client_size[0]
 _r = post("/api/bot/set", {"skills": [{"key": "KeyS", "type": "aoe", "dir": "both",
                                        "ground": [100, 100, 60, 60], "jump": False}]})
 check("保存技能时把当时的画面宽度记成 base_w",
       _cw > 0 and _r[1]["cfg"]["base_w"] == _cw,
       (_cw, _r[1]["cfg"].get("base_w")))
-srv.game_bot.cfg["base_w"] = _cfg0.get("base_w", 0)
-srv.game_bot.cfg["on"] = _cfg0["on"]
-srv.game_bot.cfg["skills"] = _cfg0["skills"]
+srv.botrun.game_bot.cfg["base_w"] = _cfg0.get("base_w", 0)
+srv.botrun.game_bot.cfg["on"] = _cfg0["on"]
+srv.botrun.game_bot.cfg["skills"] = _cfg0["skills"]
 
 # 面板上点选某个技能 → 画面上只画它的框（其余先不画，调范围时不被糊住）。
 # 选中的是「配置里的第几张卡」，和面板 SK 编号同一个口径——中间夹一张没设
@@ -866,9 +866,9 @@ print("  -- 画框回归：只画选中的那个技能")
 
 
 def _sk_focus_span(focus):
-    srv.game_bot.cfg["on"] = True
-    srv.game_bot.cfg["base_w"] = 1280
-    srv.game_bot.cfg["skills"] = [
+    srv.botrun.game_bot.cfg["on"] = True
+    srv.botrun.game_bot.cfg["base_w"] = 1280
+    srv.botrun.game_bot.cfg["skills"] = [
         {"key": "KeyA", "type": "aoe", "dir": "center", "ground": [100, 100, 60, 60],
          "jump": False, "jrect": [100, 100, 100, 60]},
         {"key": "", "type": "aoe", "dir": "center", "ground": [200, 200, 60, 60],
@@ -876,10 +876,10 @@ def _sk_focus_span(focus):
         {"key": "KeyC", "type": "aoe", "dir": "center", "ground": [300, 300, 60, 60],
          "jump": False, "jrect": [300, 300, 100, 60]},
     ]
-    with srv.ui_lock:
-        srv.ui_state["skill_focus"] = focus
+    with srv.uistate.ui_lock:
+        srv.uistate.ui_state["skill_focus"] = focus
     im = np.full((720, 1280, 3), 150, np.uint8)
-    srv.draw_skill_ranges(im, [600, 380, 640, 392])
+    srv.render.draw_skill_ranges(im, [600, 380, 640, 392])
     xs = np.nonzero(np.any(im != 150, axis=2))[1]
     return None if len(xs) == 0 else (int(xs.min()), int(xs.max()))
 
@@ -897,56 +897,56 @@ check("选中的是没设键位的那张 → 什么都不画（不瞎画别人�
       _fa_mid is None, _fa_mid)
 check("选中值越界（技能被删了）→ 退回全画",
       _sk_focus_span(9) == _fa_all, _sk_focus_span(9))
-with srv.ui_lock:
-    srv.ui_state["skill_focus"] = -1
-srv.game_bot.cfg["base_w"] = _cfg0.get("base_w", 0)
-srv.game_bot.cfg["on"] = _cfg0["on"]
-srv.game_bot.cfg["skills"] = _cfg0["skills"]
+with srv.uistate.ui_lock:
+    srv.uistate.ui_state["skill_focus"] = -1
+srv.botrun.game_bot.cfg["base_w"] = _cfg0.get("base_w", 0)
+srv.botrun.game_bot.cfg["on"] = _cfg0["on"]
+srv.botrun.game_bot.cfg["skills"] = _cfg0["skills"]
 
 # 丢人兜底已改：识别不到人物时 bot 不再拿「画面中心」假锚点继续打（改成
 # 往识别区中间走回来），所以 ME 标记和技能框都不画——画了只会让人误以为
 # 还在按那个位置打
 print("  -- 画框回归：丢人时 ME 和技能框都不画（假锚点已废除）")
-with srv.char_lock:
-    _cb, _ct = srv.char_state["box"], srv.char_state["ts"]
-    srv.char_state["box"], srv.char_state["ts"] = None, 0.0
-srv.game_bot.cfg["skills"] = [{"key": "KeyS", "type": "single", "dir": "both",
+with srv.charfinder.char_lock:
+    _cb, _ct = srv.charfinder.char_state["box"], srv.charfinder.char_state["ts"]
+    srv.charfinder.char_state["box"], srv.charfinder.char_state["ts"] = None, 0.0
+srv.botrun.game_bot.cfg["skills"] = [{"key": "KeyS", "type": "single", "dir": "both",
                                "ground": [150, 150, 60, 60], "jump": False,
                                "jrect": [150, 150, 220, 140]}]
 im = _flat.copy()
-srv.overlay_char(im)
+srv.render.overlay_char(im)
 ys, xs = np.nonzero(np.any(im != 150, axis=2))
 check("丢人时什么都不画（整帧保持原样）", len(xs) == 0, len(xs))
-srv.game_bot.cfg["skills"] = _cfg0["skills"]
-with srv.char_lock:
-    srv.char_state["box"], srv.char_state["ts"] = _cb, _ct
+srv.botrun.game_bot.cfg["skills"] = _cfg0["skills"]
+with srv.charfinder.char_lock:
+    srv.charfinder.char_state["box"], srv.charfinder.char_state["ts"] = _cb, _ct
 
 # 朝向：挂机关着的时候靠「手动走位的位移」观察（server.observe_face，找人线程里
 # 一直在跑），身前技能的框跟着翻——用户实测的诉求：按方向键走，框得跟着翻
 print("  -- 画框回归：挂机关着手动走，身前技能框跟着翻")
-with srv.char_lock:
-    _face0, _anc0 = srv.char_state["face"], srv.char_state["face_anchor"]
-    srv.char_state["face"], srv.char_state["face_anchor"] = 0, None
-srv.game_bot.cfg["on"] = False
-srv.game_bot.cfg["base_w"] = 0              # 1:1，数字好核对
-srv.game_bot._status["face"] = 0            # bot 那份朝向是停着的旧值，不该被用到
-srv.game_bot.cfg["skills"] = [{"key": "KeyS", "type": "single", "dir": "front",
+with srv.charfinder.char_lock:
+    _face0, _anc0 = srv.charfinder.char_state["face"], srv.charfinder.char_state["face_anchor"]
+    srv.charfinder.char_state["face"], srv.charfinder.char_state["face_anchor"] = 0, None
+srv.botrun.game_bot.cfg["on"] = False
+srv.botrun.game_bot.cfg["base_w"] = 0              # 1:1，数字好核对
+srv.botrun.game_bot._status["face"] = 0            # bot 那份朝向是停着的旧值，不该被用到
+srv.botrun.game_bot.cfg["skills"] = [{"key": "KeyS", "type": "single", "dir": "front",
                                "ground": [0, 200, 60, 60], "jump": False,
                                "jrect": [0, 200, 100, 60]}]
 
 
 def _span_face():
     im = _flat.copy()
-    srv.draw_skill_ranges(im, _box)
+    srv.render.draw_skill_ranges(im, _box)
     xs = np.nonzero(np.any(im != 150, axis=2))[1]
     return None if len(xs) == 0 else (int(xs.min()), int(xs.max()))
 
 
-srv.observe_face(_box)                                      # 第一帧只立锚点
+srv.charfinder.observe_face(_box)                                      # 第一帧只立锚点
 _f0 = _span_face()
-srv.observe_face([_box[0] + 40, _box[1], _box[2] + 40, _box[3]])   # 往右挪 40px
+srv.charfinder.observe_face([_box[0] + 40, _box[1], _box[2] + 40, _box[3]])   # 往右挪 40px
 _fr = _span_face()
-srv.observe_face([_box[0] - 60, _box[1], _box[2] - 60, _box[3]])   # 再往左挪 100px
+srv.charfinder.observe_face([_box[0] - 60, _box[1], _box[2] - 60, _box[3]])   # 再往左挪 100px
 _fl = _span_face()
 check("朝向还没读到：按朝右画，框只在人物右侧（不再偷偷对称展开）",
       _f0 and _f0[1] - _f0[0] <= 260 and _f0[0] > 560, _f0)
@@ -957,16 +957,16 @@ check("往左走 → 朝左：框整体镜像翻到左边", _fl and _fr and _fl[
 
 # 用户真实的配置：方向=正前方 + 宽 140（只够得着身前那半边）。以前镜像只对
 # dir=front 生效，这种框朝左时纹丝不动 —— 就是用户看到的「框不跟着朝向」。
-srv.game_bot.cfg["skills"] = [{"key": "KeyS", "type": "single", "dir": "front",
+srv.botrun.game_bot.cfg["skills"] = [{"key": "KeyS", "type": "single", "dir": "front",
                                "ground": [0, 140, 55, 31], "jump": False,
                                "jrect": [0, 153, 103, 42]}]
-with srv.char_lock:
-    srv.char_state["face"], srv.char_state["face_anchor"] = 0, None
-srv.observe_face(_box)
+with srv.charfinder.char_lock:
+    srv.charfinder.char_state["face"], srv.charfinder.char_state["face_anchor"] = 0, None
+srv.charfinder.observe_face(_box)
 _b0 = _span_face()
-srv.observe_face([_box[0] + 40, _box[1], _box[2] + 40, _box[3]])
+srv.charfinder.observe_face([_box[0] + 40, _box[1], _box[2] + 40, _box[3]])
 _br = _span_face()
-srv.observe_face([_box[0] - 60, _box[1], _box[2] - 60, _box[3]])
+srv.charfinder.observe_face([_box[0] - 60, _box[1], _box[2] - 60, _box[3]])
 _bl = _span_face()
 check("正前方 + 宽140：朝向未知时按朝右画，只往右边伸（不当成两边都够）",
       _b0 and _b0[1] - _b0[0] < 200 and _b0[0] > 560, _b0)
@@ -975,25 +975,25 @@ check("正前方 + 宽140：往右走 → 框还在人物右边",
       (_b0, _br))
 check("正前方 + 宽140：往左走 → 框整体镜像翻到左边",
       _bl and _br and _bl[1] < _br[1] - 80, (_br, _bl))
-srv.game_bot.cfg["skills"] = [{"key": "KeyS", "type": "single", "dir": "front",
+srv.botrun.game_bot.cfg["skills"] = [{"key": "KeyS", "type": "single", "dir": "front",
                                "ground": [30, 170, 60, 60], "jump": False,
                                "jrect": [30, 170, 100, 60]}]
 
 # 端到端：真靠找人线程发现「名字牌往右挪了」（不是手工喂 observe_face）
-with srv.char_lock:
-    srv.char_state["face"], srv.char_state["face_anchor"] = 0, None
+with srv.charfinder.char_lock:
+    srv.charfinder.char_state["face"], srv.charfinder.char_state["face_anchor"] = 0, None
 set_frame(make_scene(hp=0.99, mp=0.80, exp=0.30, char_dx=0))
 check("先认出人物、立起朝向观测锚点",
-      wait_until(lambda: srv.char_state["face_anchor"] is not None, timeout=8))
+      wait_until(lambda: srv.charfinder.char_state["face_anchor"] is not None, timeout=8))
 set_frame(make_scene(hp=0.99, mp=0.80, exp=0.30, char_dx=45))
 check("名字牌往右挪 → 观察到的朝向变成右", wait_until(
-    lambda: srv.char_state["face"] == 1, timeout=8), srv.char_state["face"])
+    lambda: srv.charfinder.char_state["face"] == 1, timeout=8), srv.charfinder.char_state["face"])
 
-with srv.char_lock:
-    srv.char_state["face"], srv.char_state["face_anchor"] = _face0, _anc0
-srv.game_bot.cfg["base_w"] = _cfg0.get("base_w", 0)
-srv.game_bot.cfg["on"] = _cfg0["on"]
-srv.game_bot.cfg["skills"] = _cfg0["skills"]
+with srv.charfinder.char_lock:
+    srv.charfinder.char_state["face"], srv.charfinder.char_state["face_anchor"] = _face0, _anc0
+srv.botrun.game_bot.cfg["base_w"] = _cfg0.get("base_w", 0)
+srv.botrun.game_bot.cfg["on"] = _cfg0["on"]
+srv.botrun.game_bot.cfg["skills"] = _cfg0["skills"]
 
 # 拾取
 set_frame(make_scene(hp=0.99, mp=0.80, exp=0.30, mobs=[]))
@@ -1076,16 +1076,16 @@ crop = np.zeros((80, 100, 3), np.uint8)
 crop[18:23, 28:33] = (0, 255, 255)      # 黄点 ~ (30.5, 20.5)
 crop[10:12, 10:12] = (0, 255, 255)      # 2×2 噪点（面积 < 6px²）
 crop[40:50, 60:70] = (40, 40, 200)      # 红块（不是黄）
-p = srv.find_dot(crop)
+p = srv.minimap.find_dot(crop)
 check("find_dot：冷启动拿最大黄点（噪点/红块不算）",
       p is not None and abs(p[0] - 30.5) <= 2.5 and abs(p[1] - 20.5) <= 2.5, p)
-p = srv.find_dot(crop, prev=(31.0, 20.0))
+p = srv.minimap.find_dot(crop, prev=(31.0, 20.0))
 check("find_dot：prev 在附近 → 正常跟踪", p is not None, p)
 check("find_dot：prev 离得远 → 认丢（不乱跳）",
-      srv.find_dot(crop, prev=(95.0, 75.0)) is None)
+      srv.minimap.find_dot(crop, prev=(95.0, 75.0)) is None)
 crop2 = crop.copy()
 crop2[55:58, 80:83] = (0, 255, 255)     # 第二颗黄点（假 NPC）
-p = srv.find_dot(crop2, prev=(81.0, 56.0))
+p = srv.minimap.find_dot(crop2, prev=(81.0, 56.0))
 check("find_dot：两颗黄点，取离 prev 近的（不是大的）",
       p is not None and abs(p[0] - 81.5) <= 1.5, p)
 
@@ -1167,21 +1167,21 @@ set_frame(_big)
 time.sleep(0.4)
 # 面板上那个「重标尺度」按钮已经删了（换窗口时这段逻辑本来就会自己跑）：
 # 直接调自愈函数，验的还是同一段逻辑
-_ok = srv._auto_recalibrate(_big)
+_ok = srv.charfinder._auto_recalibrate(_big)
 check("尺度自愈：窗口变大后重标成功", _ok is True, _ok)
 check("尺度换到了 ≈1.5 倍",
-      abs(srv.char_state["scale"] - _base["scale"] * 1.5) < 0.12,
-      f"base={_base['scale']} new={srv.char_state['scale']}")
-check("标定宽度更新成新画面宽", srv.char_state["calib_w"] == int(_big.shape[1]),
-      srv.char_state["calib_w"])
+      abs(srv.charfinder.char_state["scale"] - _base["scale"] * 1.5) < 0.12,
+      f"base={_base['scale']} new={srv.charfinder.char_state['scale']}")
+check("标定宽度更新成新画面宽", srv.charfinder.char_state["calib_w"] == int(_big.shape[1]),
+      srv.charfinder.char_state["calib_w"])
 check("重标后 ME 框还在", wait_until(
     lambda: get("/api/char")[1]["box"] is not None, timeout=8),
     detail=str(get("/api/char")[1]))
 # 窗口尺寸没再变 → 什么都不做（不然每 4 秒一轮全尺度扫描，白烧 CPU）
-_sc = srv.char_state["scale"]
+_sc = srv.charfinder.char_state["scale"]
 check("窗口没再变时不去瞎扫（返回 False、尺度不动）",
-      srv._auto_recalibrate(_big) is False and srv.char_state["scale"] == _sc,
-      srv.char_state["scale"])
+      srv.charfinder._auto_recalibrate(_big) is False and srv.charfinder.char_state["scale"] == _sc,
+      srv.charfinder.char_state["scale"])
 
 # ---------------- S10 抓屏优先级：窗口直读 > 抓屏幕 ----------------
 print("[S10] 抓屏优先级：先读游戏窗口绘制表面（原生像素），失败才退回抓屏幕")
@@ -1196,11 +1196,11 @@ class _FakeSct:
         return self.img.copy()
 
 _REGION = {"left": 0, "top": 0, "width": 1366, "height": 768}
-_real_grab_window = srv.grab_window
+_real_grab_window = srv.screen.grab_window
 try:
     # ① 窗口直读成功 → 用它，且客户区尺寸跟着帧走（不是 GetClientRect 的值）
-    srv.grab_window = lambda hwnd: np.full((768, 1366, 3), 40, np.uint8)
-    g = srv.grabber
+    srv.screen.grab_window = lambda hwnd: np.full((768, 1366, 3), 40, np.uint8)
+    g = srv.screen.grabber
     g.win_fails, g.screen_until = 0, 0.0
     fake = _FakeSct(np.full((768, 2049, 3), 90, np.uint8))
     got = g._grab(fake, 1, _REGION)
@@ -1211,7 +1211,7 @@ try:
     # ② 窗口直读抛异常 →退回抓屏幕，帧尺寸换成屏幕抓到的
     def _boom(hwnd):
         raise RuntimeError("BitBlt 失败（错误码 5）")
-    srv.grab_window = _boom
+    srv.screen.grab_window = _boom
     g.win_fails, g.screen_until = 0, 0.0
     fake = _FakeSct(np.full((1152, 2049, 3), 90, np.uint8))
     got = g._grab(fake, 1, _REGION)
@@ -1219,7 +1219,7 @@ try:
     check("退回时用的是屏幕帧的尺寸", got[0].shape[:2] == (1152, 2049), got[0].shape)
 
     # ③ 窗口全黑（游戏没在渲染）不能当有效帧
-    srv.grab_window = lambda hwnd: np.zeros((768, 1366, 3), np.uint8)
+    srv.screen.grab_window = lambda hwnd: np.zeros((768, 1366, 3), np.uint8)
     g.win_fails, g.screen_until = 0, 0.0
     fake = _FakeSct(np.full((768, 1366, 3), 90, np.uint8))
     got = g._grab(fake, 1, _REGION)
@@ -1227,7 +1227,7 @@ try:
           got and got[1])
 
     # ④ 两条路都失败 → 返回 None，且错误信息里两条原因都在
-    srv.grab_window = _boom
+    srv.screen.grab_window = _boom
     g.win_fails, g.screen_until = 0, 0.0
     got = g._grab(_FakeSct(boom=True), 1, _REGION)
     check("两条路都失败时返回 None", got is None, got)
@@ -1235,9 +1235,9 @@ try:
           "窗口" in g.error and "屏幕" in g.error and "Access is denied" in g.error,
           g.error)
 finally:
-    srv.grab_window = _real_grab_window
-    srv.grabber.win_fails, srv.grabber.screen_until = 0, 0.0
-    srv.grabber.error = ""
+    srv.screen.grab_window = _real_grab_window
+    srv.screen.grabber.win_fails, srv.screen.grabber.screen_until = 0, 0.0
+    srv.screen.grabber.error = ""
 
 # ---------------- S8 既有单测套件 ----------------
 print("[S8] 既有单测套件")
@@ -1296,9 +1296,9 @@ finally:
 # 同样放全文件最后：这段要 patch srv 的模块级函数，别扰动前面按帧推进的时序。
 print("[S10] 服务端启动自提权")
 check("已提权子进程(--elevated)不再重复提权",
-      srv.need_elevation(["webui/server.py", "--open", "--elevated"], {}) is False)
+      srv.bootstrap.need_elevation(["webui/server.py", "--open", "--elevated"], {}) is False)
 check("MAPLE_HEADLESS=1 跳过提权（自测不会弹 UAC）",
-      srv.need_elevation(["webui/server.py", "--open"],
+      srv.bootstrap.need_elevation(["webui/server.py", "--open"],
                          {"MAPLE_HEADLESS": "1"}) is False)
 _src = (ROOT / "webui" / "server.py").read_text(encoding="utf-8")
 _main = _src.split('if __name__ == "__main__":')[-1]
@@ -1309,17 +1309,17 @@ _calls = {}
 def _fake_shell(hwnd, verb, exe, params, cwd, show):
     _calls.update(verb=verb, exe=exe, params=params, show=show)
     return 42                                # >32 = ShellExecute 成功
-_orig_need = srv.need_elevation
-srv.need_elevation = lambda argv=None, env=None: True
+_orig_need = srv.bootstrap.need_elevation
+srv.bootstrap.need_elevation = lambda argv=None, env=None: True
 try:
     _exit = None
     try:
-        srv.ensure_admin(argv=["webui/server.py", "--open"], env={},
+        srv.bootstrap.ensure_admin(argv=["webui/server.py", "--open"], env={},
                          _shell=_fake_shell)
     except SystemExit as e:
         _exit = e.code
 finally:
-    srv.need_elevation = _orig_need
+    srv.bootstrap.need_elevation = _orig_need
 check("非管理员启动会请求 UAC 并退出父进程", _exit == 0, _exit)
 check("提权动词 runas 且带 --elevated 防死循环",
       _calls.get("verb") == "runas" and "--elevated" in _calls.get("params", ""),

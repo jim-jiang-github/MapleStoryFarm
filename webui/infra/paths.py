@@ -25,7 +25,7 @@ if FROZEN:
     # --add-data "webui;webui" → _MEIPASS/webui
     RES_DIR = Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent)) / "webui"
 else:
-    RES_DIR = Path(__file__).resolve().parent
+    RES_DIR = Path(__file__).resolve().parent.parent      # webui/
 
 
 def _pick_data_dir():

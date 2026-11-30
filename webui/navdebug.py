@@ -42,7 +42,7 @@ if str(ROOT) not in sys.path:
 _WEBUI = Path(__file__).resolve().parent
 if str(_WEBUI) not in sys.path:
     sys.path.insert(0, str(_WEBUI))
-import paths as apppaths                                          # noqa: E402
+from infra import paths as apppaths                                          # noqa: E402
 
 from nav import (NavPipeline, NavGraph, Overlay, Pilot, wincap,    # noqa: E402
                  NAME_DX, NAME_DY)

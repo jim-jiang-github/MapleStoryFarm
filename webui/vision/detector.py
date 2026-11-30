@@ -1,0 +1,626 @@
+# -*- coding: utf-8 -*-
+"""怪物检测（OpenVINO YOLO）：模型加载、检测循环、去重/跟踪/锁定/显示门限。"""
+import json
+import os
+import threading
+import time
+
+import cv2
+import numpy as np
+
+from capture import screen
+from infra import paths as apppaths
+from vision import charfinder
+from vision import masks
+from vision.tracking import Tracker
+import bot as botmod
+
+
+DETECT_CONF = 0.35
+# 送进跟踪器的低分门限。推理阈值压到这里、而不是 0.35，是为了 ByteTrack 的第二阶段：
+# 0.10~0.35 的框不新建轨迹，只在第一轮没配上的轨迹上补配一次，
+# 检测器偶尔掉分（遮挡、特效、远处小目标）时不至于直接丢目标。
+# 界面上看到的框仍是跟踪器确认过的，噪声框不会冒出来。
+LOW_DETECT_CONF = 0.10
+# 显示门限：置信度低于这个值的轨迹不画框、不计数、不参与锁定。
+# 跟踪器内部仍用低分框续命（上面那段），所以「看不见」不等于「跟丢了」——
+# 阈值调高只是把 0.2/0.3 这种拿不准的框藏起来，不影响已经确认的目标继续被跟踪。
+# 这个值可以在页面上用滑块实时改（/api/detect/conf），存在同目录的 detconf.json。
+SHOW_CONF_DEFAULT = float(os.environ.get("PREVIEW_SHOW_CONF") or 0.80)
+# 稳定帧数 6→3：确认延迟从 ~400ms 降到 ~200ms，挂机反应快一倍。跟踪器还有
+# 卡尔曼续命和去重兜着，误检冒头两帧的概率实测没涨（这是当初调到 6 的顾虑）。
+SHOW_HITS_DEFAULT = int(os.environ.get("PREVIEW_MIN_HITS") or 3)
+SHOW_CONF_FILE = apppaths.data_file("detconf.json")
+# 推理帧率默认封顶（detconf.json 里没存过这个键时用；0=不限仍可通过页面选回）
+DET_FPS_DEFAULT = int(os.environ.get("PREVIEW_MAX_FPS") or 15)
+# ---- 显示稳定（解决「冒出来一两帧又消失」）----
+# 置信度高不等于目标真实：误检偶尔也会连着两帧拿到 0.7。原来「连续 2 帧」就确认，
+# 于是这种误检会被画两帧再消失。现在显示端另加三道闸：
+#   1) show_hits：累计命中这么多帧才允许第一次出现（默认 3 帧 ≈ 0.2 秒 @15fps）
+#   2) DISPLAY_MAX_MISS：连续 2 帧没观测到就不再画，避免幽灵框停在原地
+#      （这时框用的是卡尔曼预测 + 上一次达标的分数，所以标签上的数字仍然 >= 门限）
+#   3) 同一只怪被两条轨迹重复框住时只画一条（见 DUP_TRACK_IOU）
+# 门限对「显示」是硬约束：只要这一帧量测到 conf < show_conf，立刻撤框，没有任何
+# 按秒/按帧的宽限。之前留过 0.45 秒和 2 帧两种宽限，结果是 conf 在门限附近反复
+# 横跳的轨迹（0.58/0.60 来回）几乎一直挂着低分框，看上去像门限没生效。
+# 跟踪器内部不受影响，仍然 max_age 帧内保留轨迹，随时可以接回。
+DISPLAY_MAX_MISS = 2
+# 两条轨迹框到同一只怪（检测偶尔分裂 / 类别名不一致）时，IoU 超过它就只留一条
+DUP_TRACK_IOU = 0.55
+# 两种部署配置，实测差异（30 帧真实画面，含 UI 排除+去重，对比 best.pt@960）：
+#   速度: INT8 384x672  ~44ms/22FPS  recall 83.6%  多检 0.8/帧
+#   精度: INT8 544x960  ~96ms/10FPS  recall 89.6%  多检 0.3/帧
+MODES = {
+    "fast": {"dir": "model_int8_fast_openvino_model", "imgsz": (384, 672),
+             "conf": DETECT_CONF, "label": "速度"},
+    "accurate": {"dir": "model_int8_openvino_model", "imgsz": (544, 960),
+                 "conf": DETECT_CONF, "label": "精度"},
+}
+OV_MODEL_DIR = MODES["fast"]["dir"]
+DETECT_IMGSZ = MODES["fast"]["imgsz"]
+
+
+# ---------------- 检测（OpenVINO） ----------------
+det_state = {
+    "enabled": False,
+    "loading": False,
+    "ready": False,
+    "annotated": None,
+    "infer_ms": 0.0,
+    "det_fps": 0.0,
+    "counts": {},
+    "filter": "",        # 类别过滤：空串=全部；非空=只画名字包含该词的目标
+    "lock": None,        # 锁定目标 {"tid","name","conf"} 或 None
+    "lock_box": None,    # 上次锁定的框：目标短暂丢失时用它就近接回，而不是跳去别的怪
+    "lock_ts": 0.0,      # 最后一次锁上的时间（超过 3 秒就不再用 lock_box 找）
+    "mask": True,        # UI 排除区开关：涂掉固定 UI 区域再推理
+    "max_fps": DET_FPS_DEFAULT,   # 推理帧率上限：0=不限（跑满）；5~30 按目标帧率
+                        # 给循环踩刹车。默认 15：单帧推理 ~44ms，跑满 22fps 的
+                        # 那几帧全是重复画面（显示端又不每帧刷框），封到 15 省
+                        # 三分之一 CPU，确认延迟几乎不变
+    "next_infer": 0.0,   # 下一帧推理的计划时刻（节流用，按计划推进以吸收 sleep 误差）
+    "mode": "fast",      # fast(20+FPS) / accurate(精度优先)
+    "show_conf": SHOW_CONF_DEFAULT,   # 显示门限：低于它的目标不画框/不计数
+    "show_hits": SHOW_HITS_DEFAULT,   # 稳定帧数：累计命中这么多帧才允许第一次出现
+    "shown": {},         # tid -> {"first": 首次出现时间, "last": 最近显示时间}，用于最短显示时长
+    "vis": [],           # 这一帧真正画出来的轨迹（给挂机脚本挑目标用）
+    "error": "",
+    # 冷启动阶段：点开「识别」不等于马上有框——导入推理库、加载/编译模型、跑通
+    # 第一帧，这几步合起来要几秒到十几秒，期间面板上什么都看不到，很容易以为
+    # 「按钮没生效」。stage 用来给面板报进度，ready 只在**首帧推理成功后**才置位。
+    "stage": "idle",     # idle / import / load / warmup / ready / error
+    "det_t0": 0.0,       # 这次冷启动的开始时刻（perf_counter）
+    "preloaded": False,  # 服务启动时的后台预热是否已完成（点开就秒出）
+    # 预热是静默的（失败不影响点开时再试），但「为什么没预热成」要留痕：
+    # 打包成 exe 后最容易缺的就是动态库，没有这条只能靠猜。
+    "preload_error": "",
+}
+det_lock = threading.Lock()
+# 已加载的模型：mode -> YOLO。放到模块级而不是循环里的局部变量——线程崩了重拉、
+# 或者切模式再切回来，都能直接复用，不用再花十几秒重新编译 OpenVINO。
+det_models = {}
+# 检测线程句柄：以前是个「只启动一次」的布尔位，线程要是崩了（比如推理库导入
+# 失败）就再也拉不起来，只能重启服务。现在存句柄，死了允许重新拉起。
+det_thread = [None]
+
+# 冷启动的三步，只用来显示「现在卡在哪一步」。
+# 百分比不按阶段加权——各阶段实际耗时波动太大（磁盘缓存、CPU 负载），加权会在
+# 阶段切换时一下跳十几二十个点，看着像数字瞎编。改成按「已用时间 / 预期总时长」
+# 线性推进，超时停在 96%，100% 只留给首帧真的跑通那一刻。
+DET_STAGES = {"import": "导入推理库", "load": "加载模型", "warmup": "首帧检测"}
+DET_EXPECT_S = 12.0      # 本机实测冷启动 10~15 秒（导入 ultralytics 占大头）
+
+
+def _det_stage(name):
+    det_state["stage"] = name
+
+
+def det_progress() -> dict:
+    """面板用的冷启动进度：阶段是真的，百分比是按总耗时估的。"""
+    st = det_state
+    started = st["det_t0"]
+    elapsed_ms = (time.perf_counter() - started) * 1000 if started else 0
+    if not st["enabled"]:
+        return {"stage": "idle", "label": "", "pct": 0,
+                "elapsed_ms": 0, "waiting": ""}
+    if st["error"]:
+        return {"stage": "error", "label": "启动失败", "pct": 100,
+                "elapsed_ms": round(elapsed_ms), "waiting": st["error"]}
+    # 模型好了但窗口不在：识别循环在空转，用户看到的就是「开了没反应」。
+    # 导入库/加载模型这两步跟窗口无关，别拿「等窗口」把阶段盖掉。
+    wait = ("" if screen.grabber.window_found or st["stage"] in ("import", "load")
+            else "找不到游戏窗口")
+    if st["stage"] == "ready":
+        return {"stage": "ready", "label": "就绪", "pct": 100,
+                "elapsed_ms": round(elapsed_ms), "waiting": wait}
+    pct = min(96, round(elapsed_ms / 1000.0 / DET_EXPECT_S * 96))
+    if wait and st["stage"] == "warmup":
+        # 模型已经装好、卡在「抓不到游戏画面」这一步：进度别再往上爬，
+        # 否则看着像马上好，实际是在空等窗口
+        pct = min(pct, 40)
+    return {"stage": st["stage"], "label": DET_STAGES.get(st["stage"], "准备中"),
+            "pct": pct, "elapsed_ms": round(elapsed_ms), "waiting": wait}
+
+
+def _clamp_conf(v) -> float:
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return SHOW_CONF_DEFAULT
+    return round(min(0.95, max(0.05, v)), 2)
+
+
+def _clamp_hits(v) -> int:
+    try:
+        v = int(round(float(v)))
+    except (TypeError, ValueError):
+        return SHOW_HITS_DEFAULT
+    return min(12, max(1, v))
+
+
+def _clamp_fps(v) -> int:
+    """推理帧率上限：0 = 不限（检测循环跑满），否则钳到 5~30。
+
+    这个值不改变单帧耗时，只是让循环在两次推理之间睡一会儿——省的是 CPU 占用，
+    不是让某一次推理变快。降到 10 就是「每秒推理 10 次」，显示端本来也不是每帧
+    都刷新框，所以看上去差别很小。
+    """
+    try:
+        v = int(round(float(v)))
+    except (TypeError, ValueError):
+        return 0
+    if v <= 0:
+        return 0
+    return min(30, max(5, v))
+
+
+def _load_det_conf() -> dict:
+    """读取上次调的显示参数；文件坏了/没写过就用默认值。"""
+    try:
+        raw = json.loads(SHOW_CONF_FILE.read_text("utf-8"))
+    except Exception:
+        raw = {}
+    return {"show_conf": _clamp_conf(raw.get("show_conf", SHOW_CONF_DEFAULT)),
+            "show_hits": _clamp_hits(raw.get("show_hits", SHOW_HITS_DEFAULT)),
+            "max_fps": _clamp_fps(raw.get("max_fps", DET_FPS_DEFAULT))}
+
+
+def _save_det_conf() -> None:
+    try:
+        SHOW_CONF_FILE.write_text(json.dumps(
+            {"show_conf": det_state["show_conf"], "show_hits": det_state["show_hits"],
+             "max_fps": det_state["max_fps"]}
+        ), encoding="utf-8")
+    except Exception:
+        pass          # 落盘失败不影响当前会话，只是重启后回到旧值
+
+
+det_state.update(_load_det_conf())
+# Tracker（见 webui/track.py）实例化延后到导入之后
+
+BOX_COLOR = (96, 220, 64)      # BGR 亮绿
+TXT_BG = (40, 40, 40)
+LOCK_COLOR = (36, 96, 255)     # BGR 橙红: 锁定目标
+
+PALETTE = [(96, 220, 64), (64, 160, 255), (255, 160, 64), (255, 96, 224),
+           (64, 224, 224), (160, 96, 255), (64, 255, 160), (224, 224, 64)]
+
+
+def iou(a, b):
+    ax1, ay1, ax2, ay2 = a
+    bx1, by1, bx2, by2 = b
+    ix1, iy1 = max(ax1, bx1), max(ay1, by1)
+    ix2, iy2 = min(ax2, bx2), min(ay2, by2)
+    iw, ih = max(0, ix2 - ix1), max(0, iy2 - iy1)
+    inter = iw * ih
+    ua = (ax2 - ax1) * (ay2 - ay1) + (bx2 - bx1) * (by2 - by1) - inter
+    return inter / ua if ua > 0 else 0.0
+
+
+def overlap_min(a, b):
+    """交集 / 较小框面积：判断"框套框"的重复检测比 IoU 更有效。"""
+    ax1, ay1, ax2, ay2 = a
+    bx1, by1, bx2, by2 = b
+    iw = max(0, min(ax2, bx2) - max(ax1, bx1))
+    ih = max(0, min(ay2, by2) - max(ay1, by1))
+    inter = iw * ih
+    amin = min((ax2 - ax1) * (ay2 - ay1), (bx2 - bx1) * (by2 - by1))
+    return inter / amin if amin > 0 else 0.0
+
+
+def class_color(name):
+    """颜色由类名决定：同一种怪永远同一个颜色，不会随 ID 变化而闪色。"""
+    h = 0
+    for ch in name:
+        h = (h * 31 + ord(ch)) & 0xFFFFFF
+    return PALETTE[h % len(PALETTE)]
+
+
+def dedupe_dets(dets, thr=0.6, dup_thr=0.85):
+    """重叠框只保留置信度最高者。
+
+    thr    ：同类名重叠到这个程度就算重复（模型的类 ID 别名会重复检出同一只怪）。
+    dup_thr：不同类名也可以判重复 —— 模型偶尔把同一只怪认成两种怪（树/蘑菇/石头），
+             两个框几乎重合，各跟一条轨迹，画面就是一只怪两个框、两个读数。
+    """
+    out = []
+    for d in sorted(dets, key=lambda d: -d[2]):
+        dup = False
+        for o in out:
+            ov = overlap_min(d[0], o[0])
+            if (d[1] == o[1] and ov >= thr) or ov >= dup_thr:
+                dup = True
+                break
+        if not dup:
+            out.append(d)
+    return out
+
+
+def draw_tracks(frame, tracks, locked_tid=None):
+    img = frame.copy()
+    for tr in tracks:
+        x1, y1, x2, y2 = map(int, tr["box"])
+        locked = locked_tid is not None and tr["tid"] == locked_tid
+        # 颜色按怪种固定：同一只怪的框永远不会因为 ID 变化而换色
+        color = LOCK_COLOR if locked else class_color(tr["name"])
+        th = 3 if locked else 2
+        cv2.rectangle(img, (x1, y1), (x2, y2), color, th)
+        tag = ("LOCK " if locked else "") + f"#{tr['tid']} {tr['name']} {tr['conf']:.2f}"
+        (tw, th2), _ = cv2.getTextSize(tag, cv2.FONT_HERSHEY_SIMPLEX, 0.45, 1)
+        ty = y1 - 5 if y1 - 5 > th2 else y2 + th2 + 5
+        cv2.rectangle(img, (x1, ty - th2 - 4), (x1 + tw + 4, ty + 2), TXT_BG, -1)
+        cv2.putText(img, tag, (x1 + 2, ty - 1), cv2.FONT_HERSHEY_SIMPLEX,
+                    0.45, color, 1, cv2.LINE_AA)
+    return img
+
+
+def est_camera_shift(frame, prev_small, sw, sh):
+    """相位相关估计整幅画面的平移（视角滚动补偿）。返回全分辨率坐标系的 (dx, dy)。"""
+    if prev_small is None:
+        return (0.0, 0.0)
+    h, w = frame.shape[:2]
+    if abs(w - sw * 4) > sw or abs(h - sh * 4) > sh:   # 客户区尺寸突变，不补偿
+        return (0.0, 0.0)
+    cur = cv2.cvtColor(cv2.resize(frame, (sw, sh), interpolation=cv2.INTER_AREA),
+                       cv2.COLOR_BGR2GRAY).astype(np.float32)
+    win = cv2.createHanningWindow((sw, sh), cv2.CV_32F)
+    (dx, dy), resp = cv2.phaseCorrelate(prev_small, cur, win)
+    if resp < 0.12:          # 响应弱 = 画面内容剧变（战斗特效/切换场景），不补偿
+        return (0.0, 0.0)
+    dx, dy = dx * (w / sw), dy * (h / sh)   # 缩放回全分辨率坐标
+    if abs(dx) > 400 or abs(dy) > 400:   # 位移过大视为切屏
+        return (0.0, 0.0)
+    return (dx, dy)
+
+
+def pick_lock(tracks, prev_tid, prev_box=None):
+    """锁定策略（按优先级）：
+
+    1. 上一帧的锁定目标还在 —— 直接延续，这是锁定稳定的根本；
+    2. 它刚丢了 —— 优先接回「离它最后位置最近、同类、且位置合理」的那条轨迹，
+       而不是画面里最大/最显眼的那只。怪被遮挡、跳出画面边缘再回来时，
+       这一步决定了锁会不会跳到别人身上；
+    3. 都没有 —— 按面积×置信度选一只成熟目标；
+    4. 仍没有 —— 选置信度最高的，保证界面上始终有锁。
+    """
+    if not tracks:
+        return None
+    by_id = {t["tid"]: t for t in tracks}
+    if prev_tid in by_id:
+        return prev_tid
+
+    # 2) 就近接回：用预测的移动速度放大一点搜索半径，快速移动的怪也能接上
+    if prev_box is not None:
+        cx = (prev_box[0] + prev_box[2]) / 2
+        cy = (prev_box[1] + prev_box[3]) / 2
+        bw = prev_box[2] - prev_box[0]
+        bh = prev_box[3] - prev_box[1]
+        radius = max(180.0, 2.0 * (bw + bh))
+        best, best_d = None, None
+        for t in tracks:
+            if t["conf"] < 0.35:
+                continue
+            b = t["box"]
+            d = (((b[0] + b[2]) / 2 - cx) ** 2 + ((b[1] + b[3]) / 2 - cy) ** 2) ** 0.5
+            if d <= radius and (best_d is None or d < best_d):
+                best, best_d = t["tid"], d
+        if best is not None:
+            return best
+
+    # 3) 面积×置信度：大的、近的优先
+    best, best_score = None, -1.0
+    for t in tracks:
+        if t["hits"] < 5 or t["conf"] < 0.45:
+            continue
+        x1, y1, x2, y2 = t["box"]
+        score = (x2 - x1) * (y2 - y1) * t["conf"]
+        if score > best_score:
+            best, best_score = t["tid"], score
+    if best is None:   # 4) 没有成熟目标时退而选置信度最高的，保证始终有锁
+        best = max(tracks, key=lambda t: t["conf"])["tid"]
+    return best
+
+
+tracker = Tracker()
+
+
+def pick_visible(tracks, shown, now, show_conf, show_hits, prev_tid=None):
+    """这一帧该画出来的轨迹，同时就地维护 shown（tid -> {"ok", "last"}）。
+
+    规则（见 SHOW_CONF/DISPLAY_MAX_MISS 附近的说明）：
+      1) 这一帧量测到的 conf < show_conf —— 直接不画，没有宽限。门限是硬约束；
+      2) 首次出现要攒够 show_hits 帧命中 —— 连续两帧的误检攒不够；
+      3) 连续 DISPLAY_MAX_MISS 帧没观测到就不画 —— 不留停在原地的幽灵框；
+      4) 同一只怪被两条轨迹重复框住时只留一条（DUP_TRACK_IOU）。
+    画出来的轨迹 conf 恒 >= show_conf，标签上的数字不会低于门限。
+    """
+    cand = []
+    for tr in tracks:
+        if tr["misses"] > DISPLAY_MAX_MISS:      # 3) 幽灵框
+            continue
+        if tr["conf"] < show_conf:               # 1) 硬门限
+            continue
+        if shown.get(tr["tid"]) is None and tr["hits"] < show_hits:   # 2) 首次确认
+            continue
+        cand.append(tr)
+
+    # 4) 重复轨迹抑制：锁定目标优先，其次置信度高的
+    cand.sort(key=lambda t: (t["tid"] != prev_tid, -t["conf"]))
+    vis = []
+    for tr in cand:
+        if any(iou(tr["box"], k["box"]) > DUP_TRACK_IOU for k in vis):
+            continue
+        vis.append(tr)
+
+    keep = {tr["tid"] for tr in vis}
+    for tr in vis:
+        shown[tr["tid"]] = {"ok": now, "last": now}
+    for tid in [k for k in shown if k not in keep]:
+        shown.pop(tid, None)                     # 没画出来就清记录，下次重新确认
+    return vis
+
+
+_YOLO = [None]              # 懒加载的 ultralytics.YOLO 类（导入一次就缓存）
+_det_load_lock = threading.Lock()   # 预加载线程和检测线程可能同时想装模型
+
+
+def _yolo_cls():
+    if _YOLO[0] is None:
+        _det_stage("import")
+        import warnings
+        warnings.filterwarnings("ignore")
+        from ultralytics import YOLO  # noqa: PLC0415  故意延迟到线程里导入（约 5 秒）
+        _YOLO[0] = YOLO
+    return _YOLO[0]
+
+
+def _ensure_model(mode):
+    """取（必要时加载）某个模式的模型，模块级缓存，多线程共用一把锁。"""
+    if mode in det_models:
+        return det_models[mode]
+    with _det_load_lock:
+        if mode not in det_models:      # 双检：等锁期间可能已被别的线程装好
+            cls = _yolo_cls()
+            _det_stage("load")
+            det_models[mode] = cls(apppaths.model_dir(MODES[mode]["dir"]), task="detect")
+    return det_models[mode]
+
+
+def preload_det():
+    """服务启动后后台预热：导入推理库 + 装模型 + 用一张空图跑通首帧。
+
+    首次点开「识别」原本要从零等 10~15 秒（导入 ultralytics 占一半，OpenVINO
+    首次编译占另一半）。预先跑一遍之后，点开基本是秒出，进度条一闪而过。
+    失败就安静退出：用户点开时检测线程会再试一次，并把自己的报错显示到面板上。
+    """
+    try:
+        mode = det_state["mode"]
+        model = _ensure_model(mode)
+        if det_state["enabled"]:
+            return                      # 用户已经点开了，让检测线程自己去跑首帧
+        _det_stage("warmup")
+        cfg = MODES[mode]
+        # 尺寸无所谓：predict 会按 imgsz 缩放，这里只要把推理引擎建起来
+        model.predict(np.zeros((768, 1366, 3), np.uint8), imgsz=cfg["imgsz"],
+                      conf=min(cfg["conf"], LOW_DETECT_CONF),
+                      verbose=False, device="cpu")
+        det_state["preloaded"] = True
+        print(f"detector preloaded ({cfg['dir']})")
+    except Exception as e:  # noqa: BLE001
+        # 预加载失败不影响正常流程，但要把原因留下来：exe 换机器最常见的失败
+        # 就是缺 dll / 模型路径不对，面板和 /api/stats 都能查到。
+        det_state["preload_error"] = f"{type(e).__name__}: {e}"
+        print(f"preload failed: {det_state['preload_error']}")
+    finally:
+        if not det_state["enabled"]:
+            _det_stage("idle")
+
+
+def detect_loop():
+    _det_stage("import")
+    try:
+        _ensure_model(det_state["mode"])
+    except Exception as e:  # noqa: BLE001
+        det_state["error"] = f"模型加载失败: {type(e).__name__}: {e}"
+        det_state["loading"] = False
+        _det_stage("error")
+        return
+    # 模型装好了，但 ready 要等第一帧真的跑出结果——那一步也可能要一两秒，
+    # 提前置 ready 会让面板显示「0 ms · 0 帧/秒」，看着像坏了。
+    _det_stage("warmup")
+    print(f"detector loaded ({MODES[det_state['mode']]['dir']})")
+
+    n, t0 = 0, time.perf_counter()
+    prev_small = None   # 相机补偿用：上一帧缩略灰度图
+    infer_buf = None    # 推理帧复用缓冲（涂 UI 用）：省掉每帧 ~3MB 的整帧分配
+    SMALL_W, SMALL_H = 342, 192
+
+    while True:
+        if not det_state["enabled"]:
+            time.sleep(0.2)
+            continue
+        if not screen.grabber.window_found:
+            time.sleep(0.3)
+            continue
+
+        mode = det_state["mode"]
+        cfg = MODES[mode]
+        try:
+            # 首次切到某个模式时要现加载模型，这也算一次冷启动：进度条重走一遍
+            fresh = mode not in det_models
+            if fresh:
+                det_state["ready"] = False
+                det_state["loading"] = True
+                det_state["det_t0"] = time.perf_counter()
+            model = _ensure_model(mode)
+        except Exception as e:  # noqa: BLE001
+            det_state["error"] = f"模型加载失败: {type(e).__name__}: {e}"
+            det_state["loading"] = False
+            _det_stage("error")
+            time.sleep(1.0)
+            continue
+
+        # 推理节流：max_fps>0 时按目标帧率给循环踩刹车。刹车期间不抓帧、不跑跟踪器，
+        # 画面上保持上一次的标注（本来就只在每次推理后更新一次，不是每帧都变）。
+        # 排程按「下一帧的计划时刻」推进，而不是按「上次睡完的时刻」——Windows 的
+        # time.sleep 精度约 15.6ms，每睡一次都可能多睡一格；若拿实际时刻当基准，
+        # 这点误差会一帧一帧累加（实测设 15 只能跑到 7.9）。按计划时刻推进则下一帧
+        # 少睡一点就补回来了，平均速率才不会掉一半。
+        tgt = det_state["max_fps"]
+        if tgt > 0:
+            period = 1.0 / tgt
+            nxt = det_state["next_infer"]
+            now = time.perf_counter()
+            if not nxt or nxt < now - 1.0:      # 首次 / 刚从暂停恢复：重新对齐
+                nxt = now
+            if now < nxt:
+                time.sleep(min(nxt - now, 0.25))
+                continue
+            # 落后太多（推理本身比 period 还慢）就别攒欠账，从当前时刻重新起算
+            det_state["next_infer"] = max(nxt + period, now)
+
+        frame = screen.grabber.snapshot()
+        tick = time.perf_counter()
+        rects = masks.mask_rects() if det_state["mask"] else None
+        try:
+            # 推理用涂掉 UI 的副本；画框画在原始帧上，画面里 UI 照常可见。
+            # 副本不再每帧 frame.copy()（1080p ≈ 3MB）：分配 + 页表 churn 在
+            # 高帧率下比拷贝本身还亏。改成一块常驻缓冲 np.copyto 复用——
+            # res 只在本轮取坐标用完就丢，不会有人拿着旧引用看被改写的内存。
+            if rects:
+                if infer_buf is None or infer_buf.shape != frame.shape:
+                    infer_buf = np.empty_like(frame)
+                np.copyto(infer_buf, frame)
+                infer_src = masks.apply_ui_mask(infer_buf, rects)
+            else:
+                infer_src = frame
+            res = model.predict(infer_src, imgsz=cfg["imgsz"],
+                                conf=min(cfg["conf"], LOW_DETECT_CONF),
+                                verbose=False, device="cpu")[0]
+        except Exception as e:  # noqa: BLE001
+            det_state["error"] = f"推理失败: {type(e).__name__}: {e}"
+            det_state["loading"] = False
+            _det_stage("error")
+            time.sleep(0.5)
+            continue
+
+        if not det_state["ready"] or det_state["stage"] == "error":
+            # 首帧推理通了才算真的就绪：面板的进度条到这里才走满。
+            # 之前偶发失败（过图瞬间抓不到帧之类）也会自动恢复，不用重启。
+            det_state["ready"] = True
+            det_state["loading"] = False
+            det_state["error"] = ""
+            _det_stage("ready")
+            print("detector ready")
+
+        h, w = frame.shape[:2]
+        flt = det_state["filter"]
+        flt_l = flt.lower()
+        names = res.names
+        raw = []
+        for xyxy, conf, cls in zip(res.boxes.xyxy.tolist(), res.boxes.conf.tolist(),
+                                   res.boxes.cls.tolist()):
+            name = names[int(cls)].split("_", 1)[-1]
+            if flt_l and flt_l not in name.lower():
+                continue
+            box = xyxy
+            if rects and masks.in_ui_mask(box, w, h, rects):          # 双保险
+                continue
+            raw.append((box, name, float(conf)))
+        # 模型的类 ID 别名会让同一只怪被检出多个框，先按类名去重
+        dets = dedupe_dets(raw)
+
+        tracks = tracker.update(dets, shift=est_camera_shift(frame, prev_small,
+                                                             SMALL_W, SMALL_H))
+        prev_small = cv2.cvtColor(cv2.resize(frame, (SMALL_W, SMALL_H),
+                                             interpolation=cv2.INTER_AREA),
+                                  cv2.COLOR_BGR2GRAY).astype(np.float32)
+        now = time.time()
+        with det_lock:
+            prev = det_state["lock"]["tid"] if det_state["lock"] else None
+            prev_box = det_state["lock_box"]
+            stale = now - det_state["lock_ts"] > 3.0
+            show_conf = det_state["show_conf"]
+            show_hits = det_state["show_hits"]
+            shown = {k: dict(v) for k, v in det_state["shown"].items()}
+        if stale:                      # 锁定已经断了 3 秒，别再拿旧位置去找
+            prev_box = None
+
+        vis = pick_visible(tracks, shown, now, show_conf, show_hits, prev)
+
+        # 和人物完全重叠的怪不当目标：人挡怪/怪挡人时 YOLO 的框会乱抖，锁定和
+        # 挂机跟着乱选。过滤放在「这一帧画谁」这一层——显示、计数、锁定、挂机
+        # 挑目标用的都是同一份 vis，不会出现「画面上没有、挂机却在打」的分裂。
+        # 人物刚被挡住/丢失时不滤：宁可多显示，也别拿旧位置瞎删。
+        with charfinder.char_lock:
+            cbox = charfinder.char_state["box"]
+            cts = charfinder.char_state["ts"]
+        if cbox is not None and cts > 0 and now - cts <= charfinder.CHAR_LOST_AFTER:
+            cbody = botmod.char_body_box(cbox)
+            vis = [tr for tr in vis
+                   if overlap_min(tr["box"], cbody) < charfinder.CHAR_OVERLAP_HIDE]
+
+        locked_tid = pick_lock(vis, prev, prev_box)
+
+        counts = {}
+        for tr in vis:
+            counts[tr["name"]] = counts.get(tr["name"], 0) + 1
+        lock_info, lock_box = None, None
+        for tr in vis:
+            if tr["tid"] == locked_tid:
+                lock_info = {"tid": tr["tid"], "name": tr["name"],
+                             "conf": round(tr["conf"], 2)}
+                lock_box = list(tr["box"])
+
+        annotated = draw_tracks(frame, vis, locked_tid)
+
+        with det_lock:
+            det_state["annotated"] = annotated
+            det_state["infer_ms"] = (time.perf_counter() - tick) * 1000
+            det_state["counts"] = counts
+            det_state["shown"] = shown
+            # 挂机脚本要看「这一帧画出来的怪在哪」。只留框/名字/分数，别把整个
+            # 轨迹 dict 塞进来（里面有卡尔曼状态，每帧拷贝没必要）
+            det_state["vis"] = [{"tid": tr["tid"], "name": tr["name"],
+                                 "box": [round(float(v), 1) for v in tr["box"]],
+                                 "conf": round(float(tr["conf"]), 3)} for tr in vis]
+            det_state["lock"] = lock_info
+            if lock_box is not None:   # 锁上了才更新；丢了保留最后位置，便于下次接回同一只
+                det_state["lock_box"] = lock_box
+                det_state["lock_ts"] = time.time()
+            det_state["error"] = ""
+        n += 1
+        dt = time.perf_counter() - t0
+        if dt >= 2.0:
+            det_state["det_fps"], n, t0 = n / dt, 0, time.perf_counter()
+
+
+# 服务一起来就在后台把模型热好（不推理真画面，只把库导入、模型编译、引擎建起来）。
+# 这样用户点「识别」时不用先干等十几秒——等待被挪到了启动阶段，而那个阶段本来
+# 就在等窗口/等页面打开。失败没关系，点开时检测线程会再试一次并显示报错。
+# MAPLE_HEADLESS=1（无头自测）时跳过：测试会注入假 YOLO，不碰真模型。
+# MAPLE_NO_ADMIN=1（仅识别调试）同样跳过：不起 YOLO，也就不需要管理员。
+def start():
+    if (os.environ.get("MAPLE_HEADLESS") != "1"
+            and os.environ.get("MAPLE_NO_ADMIN") != "1"):
+        threading.Thread(target=preload_det, daemon=True, name="det-preload").start()

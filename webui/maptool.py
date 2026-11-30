@@ -20,7 +20,7 @@ if str(ROOT) not in sys.path:
 _WEBUI = Path(__file__).resolve().parent
 if str(_WEBUI) not in sys.path:
     sys.path.insert(0, str(_WEBUI))
-import paths as apppaths                                          # noqa: E402
+from infra import paths as apppaths                                          # noqa: E402
 from nav.mapid import MapIdentifier                               # noqa: E402
 from nav import wincap                                            # noqa: E402
 from nav.minilocator import HUD_REF_SIZE, refine_hud_box           # noqa: E402

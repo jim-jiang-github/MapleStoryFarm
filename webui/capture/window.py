@@ -1,0 +1,106 @@
+# -*- coding: utf-8 -*-
+"""游戏窗口：查找、客户区位置、抬到前台。"""
+import ctypes
+import time
+
+import win32con
+import win32gui
+
+
+WINDOW_TITLE = "冒险岛怀旧服"
+
+
+def find_window():
+    hwnd = win32gui.FindWindow(None, WINDOW_TITLE)
+    if hwnd and win32gui.IsWindowVisible(hwnd):
+        return hwnd
+    hits = []
+
+    def cb(h, _):
+        if win32gui.IsWindowVisible(h):
+            t = win32gui.GetWindowText(h)
+            if t and (WINDOW_TITLE in t or "冒险岛" in t):
+                hits.append(h)
+
+    win32gui.EnumWindows(cb, None)
+    return hits[0] if hits else None
+
+
+def client_region(hwnd):
+    if win32gui.IsIconic(hwnd):
+        return None
+    l, t, r, b = win32gui.GetClientRect(hwnd)
+    if r - l < 64 or b - t < 64:
+        return None
+    x, y = win32gui.ClientToScreen(hwnd, (0, 0))
+    return {"left": x, "top": y, "width": r - l, "height": b - t}
+
+
+def _wait_foreground(hwnd, timeout=0.6):
+    """等到游戏真的成了前台窗口。
+
+    最小化也占着「前台」这个名分，但那种前台一帧都抓不到——所以必须连
+    IsIconic 一起判断，否则会把「还原失败」当成成功报给用户。
+    """
+    u32 = ctypes.windll.user32
+    t0 = time.perf_counter()
+    while time.perf_counter() - t0 < timeout:
+        if u32.GetForegroundWindow() == hwnd and not win32gui.IsIconic(hwnd):
+            return True
+        time.sleep(0.03)
+    return False
+
+
+def bring_to_front():
+    """把游戏窗口抬到最前并获得焦点。
+
+    游戏用 DX 渲染，PrintWindow 抓不到内容（实测返回全黑），被别的窗口挡住时
+    mss 抓到的就是挡在前面的窗口。所以凡是要截图的地方都得先前置。
+
+    Windows 的"前台锁"会静默忽略 SetForegroundWindow（返回值 0，前台不变）。
+    实测这台机器上 AttachThreadInput 跨进程会 Access denied（错误 5），真正管用
+    的是：先模拟按一下 ALT —— 系统认为"用户刚有输入"，随后那次 SetForegroundWindow
+    就放行。所以按"直接切 → ALT 唤醒 → 置顶兜底"三级依次尝试。
+
+    返回 (ok, 说明文字)。
+    """
+    hwnd = find_window()
+    if not hwnd:
+        return False, "未找到游戏窗口"
+    u32 = ctypes.windll.user32
+    SWP = win32con.SWP_NOMOVE | win32con.SWP_NOSIZE | win32con.SWP_SHOWWINDOW
+    was_min = bool(win32gui.IsIconic(hwnd))
+    ok_msg = "已还原并前置" if was_min else "已前置"
+    try:
+        if was_min:
+            win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
+            time.sleep(0.2)
+        if u32.GetForegroundWindow() == hwnd and not win32gui.IsIconic(hwnd):
+            return True, ok_msg
+
+        # 1) 直接切（游戏刚被用过时这一步就够）
+        u32.SetForegroundWindow(hwnd)
+        if _wait_foreground(hwnd, 0.35):
+            return True, ok_msg
+
+        # 2) 模拟一次 ALT：解除前台锁，系统放行紧接着的切换
+        u32.keybd_event(win32con.VK_MENU, 0, 0, 0)
+        u32.keybd_event(win32con.VK_MENU, 0, win32con.KEYEVENTF_KEYUP, 0)
+        time.sleep(0.03)
+        u32.SetForegroundWindow(hwnd)
+        if _wait_foreground(hwnd, 0.45):
+            return True, ok_msg
+
+        # 3) 置顶再取消置顶，最后再切一次
+        u32.SetWindowPos(hwnd, win32con.HWND_TOPMOST, 0, 0, 0, 0, SWP)
+        u32.SetWindowPos(hwnd, win32con.HWND_NOTOPMOST, 0, 0, 0, 0, SWP)
+        u32.SetForegroundWindow(hwnd)
+        if _wait_foreground(hwnd, 0.45):
+            return True, ok_msg
+        # 这里要分开报：最小化还还原不了，基本就是游戏跑在管理员权限下、当前
+        # 进程够不着它的窗口（UIPI 拦 ShowWindow），手动点任务栏一下就成。
+        if win32gui.IsIconic(hwnd):
+            return False, "窗口仍是最小化：游戏以管理员身份运行，脚本无权还原，请手动点任务栏"
+        return False, "前置被系统拒绝（游戏是否以管理员身份运行？手动点一下游戏窗口即可）"
+    except Exception as e:  # noqa: BLE001
+        return False, f"{type(e).__name__}: {e}"

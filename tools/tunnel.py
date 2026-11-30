@@ -62,7 +62,7 @@ def lan_ips():
     """
     try:
         sys.path.insert(0, str(ROOT / "webui"))
-        from netinfo import lan_ipv4
+        from infra.netinfo import lan_ipv4
         return lan_ipv4()
     except Exception:  # noqa: BLE001  极端情况（打包/路径异常）退回朴素做法
         ips = []

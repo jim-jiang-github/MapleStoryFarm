@@ -1,0 +1,99 @@
+# -*- coding: utf-8 -*-
+"""画面接口：快照、MJPEG 实时流、窗口前置。"""
+import asyncio
+import time
+
+from fastapi.responses import StreamingResponse, Response, JSONResponse
+from fastapi import APIRouter
+
+from capture import screen
+from capture import window
+from vision import charfinder
+from vision import detector
+from vision import render
+from vision import statusbars
+import navfeature
+import settings
+
+router = APIRouter()
+
+
+@router.get("/api/window/focus")
+async def window_focus():
+    """把游戏窗口抬到前台（前端按钮 / 脚本截图前调用）。"""
+    ok, msg = await asyncio.to_thread(window.bring_to_front)
+    return JSONResponse({"ok": ok, "msg": msg, "window_found": screen.grabber.window_found})
+
+
+@router.get("/api/snapshot")
+async def snapshot(focus: int = 0, fresh: int = 1, bars: int = 0,
+                   w: int = 0, q: int = 0):
+    """抓一张当前画面。
+
+    focus=1 先前置游戏窗口，然后等到一帧"前置之后"的新画面再返回——否则拿到的
+    是上一秒的旧帧（挡住时的画面），这是最容易踩的坑。
+    """
+    focus_msg = ""
+    focus_ok = False
+    if focus:
+        stamp = screen.grabber.stamp()
+        focus_ok, focus_msg = await asyncio.to_thread(window.bring_to_front)
+        if fresh and focus_ok:
+            await asyncio.to_thread(screen.grabber.wait_fresh, stamp, 1.5)
+    frame = screen.grabber.snapshot()
+    if bars:
+        frame = await asyncio.to_thread(statusbars.bars_overlay_frame, frame)
+    frame = render.overlay_char(frame)         # 人物标记跟识别开关无关，始终画（有模板才画）
+    jpg = render.encode(frame, width=(w or None), quality=(q or 92))
+    # 响应头只能是 latin-1，所以这里放英文状态；中文说明走 /api/window/focus 的 JSON
+    state = "skip" if not focus else ("ok" if focus_ok else "fail")
+    return Response(content=jpg, media_type="image/jpeg",
+                    headers={"Content-Disposition": "inline; filename=snapshot.jpg",
+                             "X-Focus": state})
+
+
+@router.get("/stream")
+async def stream(bars: int = 0, w: int = 0, q: int = 0, nav: int = 0):
+    """MJPEG 实时画面（本地 / 局域网用）。
+
+    w / q 由前端按"实际显示尺寸"给：原始画面 1366x768 每帧 200KB 以上，
+    浏览器每帧都要完整解一次，本机同时跑游戏和检测时就会掉帧、看着一顿一顿。
+    按显示尺寸推（一般 1000px 左右）+ q85，体积降到 1/3，速度反而提上来。
+    """
+    async def gen():
+        count, t0 = 0, time.perf_counter()
+        width = w if 320 <= w <= 4096 else None
+        quality = q if 40 <= q <= 95 else settings.JPEG_STREAM_Q
+        # 按目标时间戳排帧：以前是"编完再睡 1/30"，编码本身的 5~8ms 白搭进去，
+        # 26fps 上不去。改成先算好下一帧该发的时刻，耗时就补差值，能稳在 30。
+        nxt = time.perf_counter()
+        while True:
+            with detector.det_lock:
+                ann = detector.det_state["annotated"] if detector.det_state["enabled"] else None
+            if ann is not None:
+                # annotated 是多帧共享的，要画人物标记得先复制一份，否则多个客户端会叠画
+                src = ann.copy() if charfinder.char_state["box"] is not None else ann
+            else:
+                src = screen.grabber.snapshot()      # 已经是副本
+            src = render.overlay_char(src)
+            if bars:
+                src = await asyncio.to_thread(statusbars.bars_overlay_frame, src)
+            if nav:
+                src = await asyncio.to_thread(navfeature.terrain_overlay, src)
+            # 编解码放线程：cv2 会释放 GIL，别把事件循环堵住（否则血条/统计请求排队）
+            jpg = await asyncio.to_thread(render.encode, src, width, quality)
+            yield (b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
+                   + str(len(jpg)).encode() + b"\r\n\r\n" + jpg + b"\r\n")
+            screen.grabber.note_sent()
+            count += 1
+            dt = time.perf_counter() - t0
+            if dt >= 1.0:
+                screen.grabber.stream_fps, count, t0 = count / dt, 0, time.perf_counter()
+            nxt += 1.0 / settings.DEFAULT_FPS
+            delay = nxt - time.perf_counter()
+            if delay > 0:
+                await asyncio.sleep(delay)
+            else:
+                nxt = time.perf_counter()      # 落后了就别补帧，重新对齐
+
+    return StreamingResponse(gen(), media_type="multipart/x-mixed-replace; boundary=frame")

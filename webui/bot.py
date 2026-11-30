@@ -40,10 +40,10 @@ from ctypes import wintypes
 from pathlib import Path
 
 try:
-    import paths as apppaths            # 和 server.py 共用同一套资源/数据目录
+    from infra import paths as apppaths            # 和 server.py 共用同一套资源/数据目录
 except ImportError:                     # 单独 import 本模块时补一下 sys.path
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import paths as apppaths
+    from infra import paths as apppaths
 
 CONF_FILE = apppaths.data_file("botconf.json")
 

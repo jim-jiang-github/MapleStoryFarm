@@ -2,8 +2,8 @@
 """char_body_box + 重叠过滤的判定逻辑测试。
 
 char_body_box 在 bot.py（纯函数，直接 import 测的就是跑的那份代码）；
-overlap_min 在 server.py 里——那是个会开线程抓屏的大模块，没法 import 进
-测试进程，这里用 ast 把函数源码抠出来 exec，测的仍然是 server.py 里真正
+overlap_min 在 vision/detector.py 里——那个模块牵着抓屏和模型，不 import 进
+测试进程，这里用 ast 把函数源码抠出来 exec，测的仍然是线上真正
 跑的那段代码文本——改了函数这里会跟着变。
 跑法：python tools/test_charbox.py
 """
@@ -16,18 +16,18 @@ import bot  # noqa: E402
 
 char_body_box = bot.char_body_box
 
-SRC = Path(__file__).resolve().parent.parent / "webui" / "server.py"
+SRC = Path(__file__).resolve().parent.parent / "webui" / "vision" / "detector.py"
 tree = ast.parse(SRC.read_text(encoding="utf-8"))
 seg = None
 for node in tree.body:
     if isinstance(node, ast.FunctionDef) and node.name == "overlap_min":
         seg = ast.get_source_segment(SRC.read_text(encoding="utf-8"), node)
-assert seg, "server.py 里缺 overlap_min"
+assert seg, "vision/detector.py 里缺 overlap_min"
 ns = {}
 exec(compile(seg, str(SRC), "exec"), ns)
 overlap_min = ns["overlap_min"]
 
-HIDE = 0.8   # 和 server.py 里的 CHAR_OVERLAP_HIDE 保持一致
+HIDE = 0.8   # 和 vision/charfinder.py 里的 CHAR_OVERLAP_HIDE 保持一致
 
 fails = []
 
