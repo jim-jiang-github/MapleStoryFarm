@@ -1597,7 +1597,33 @@ check("执行闸门同判据：hop 传 shape 后不再误报 LIM=-1",
       and jump_dx_limit(-25.0, 77.5, 124.0, 39.0, dx=101.0,
                         shape=False) < 0.0)
 
-# ---------------------------------------------------------------- 汇总
+# ---------------------------------------------------------------- 视窗静止保持
+# 回归：人物没动，小地图黄点在相邻两格间来回跳，视窗框 / 地形线跟着抖。
+print("[N-view] 视窗相机：静止时不跟着黄点量化抖动")
+from nav import NavPipeline                                           # noqa: E402
+from nav.pipeline import VIEW_HOLD_SETTLE, VIEW_HOLD_BREAK            # noqa: E402
+
+_vp = NavPipeline(102000000, quiet=True)
+_vshape = (768, 1366, 3)
+_vq = float(_vp.mini.scale)                     # 小地图一格对应的世界 px
+_vx0 = _vp.md.minx + _vp.md.size[0] / 2.0
+_vy0 = _vp.md.miny + _vp.md.size[1] / 2.0
+_vp._update_view_camera(_vx0, _vy0, _vshape, teleport=True)
+_vxs = []
+for _i in range(60):                            # 静止：目标在相邻两格间来回跳
+    _m = _vp._update_view_camera(_vx0 + (_vq if _i % 2 else 0.0), _vy0,
+                                 _vshape, snap=True)
+    if _i >= VIEW_HOLD_SETTLE + 4:
+        _vxs.append(_m[0])
+check("静止时黄点跳一格，视窗抖动 < 2px（修复前是整格）",
+      max(_vxs) - min(_vxs) < 2.0 < _vq, (max(_vxs) - min(_vxs), _vq))
+_vbase = _vxs[-1]
+_m = _vp._update_view_camera(_vx0 + 200.0, _vy0, _vshape)
+check("单帧离群值不带走视窗", abs(_m[0] - _vbase) < 2.0, _m[0] - _vbase)
+for _i in range(VIEW_HOLD_BREAK + 40):          # 真的走了 200px：要跟上
+    _m = _vp._update_view_camera(_vx0 + 200.0, _vy0, _vshape, snap=_i > 20)
+check("真实位移仍然跟得上", abs(_m[0] - (_vbase + 200.0)) < _vq, _m[0] - _vbase)
+
 print(f"\n{'=' * 52}\n自动寻路自测：{ok} ok / {fail} fail"
       + ("" if fail == 0 else f"  ← 有 {fail} 项没过！"))
 sys.exit(1 if fail else 0)

@@ -21,6 +21,7 @@
 """
 from __future__ import annotations
 
+import collections
 import math
 import time
 
@@ -68,6 +69,12 @@ MINI_BIAS_ALPHA = 0.05
 VIEW_CAMERA_DEADZONE = 5.0
 VIEW_CAMERA_SMOOTH = 12.0
 VIEW_CAM_TAU = 0.18
+# 静止保持（见 NavPipeline._hold_view_target）：容差按小地图一格对应的世界 px
+# 的倍数给，1.5 格能盖住黄点在相邻两格间的来回跳。
+VIEW_HOLD_TOL = 1.5
+VIEW_HOLD_SETTLE = 8      # 目标连续这么多帧稳在容差内 → 转入保持
+VIEW_HOLD_BREAK = 4       # 保持中连续这么多帧越出容差 → 认为真的动了
+VIEW_HOLD_ALPHA = 0.05    # 保持中的低通系数：一格的来回跳只剩 <1px 纹波
 # 连续多少帧不一致才重新 seed（避免抖动）
 RESEED_AFTER = 3
 GAME_FPS = 60.0
@@ -124,6 +131,9 @@ class NavPipeline:
         self._model_cal_n = 0
         self._view_m = None           # 只用于渲染视窗框的缓冲相机
         self._view_before = None      # Camera.cpp Linear::before，用于渲染插值
+        self._view_hold = None        # 静止保持中的相机目标 [tx, ty]；None = 跟随中
+        self._view_hold_n = 0         # 保持期间目标连续越出容差的帧数
+        self._view_recent = collections.deque(maxlen=VIEW_HOLD_SETTLE)
         self._view_t = None           # now 状态生成时间
         self._view_dt = 0.0           # before -> now 的真实间隔
         self._view_player_x = None     # 连续人物世界 x（名牌位移积分）
@@ -190,6 +200,46 @@ class NavPipeline:
         ty = min(max(gy - h / 2.0, miny), maxy)
         return tx, ty
 
+    def _hold_view_target(self, tx, ty):
+        """人物静止时稳住相机目标，滤掉小地图黄点的量化抖动。
+
+        目标 = 黄点世界坐标 - 名牌屏幕坐标，黄点按小地图像素量化（一格约
+        18 世界 px），识别在相邻两格间来回跳时目标就跟着跳一格；静止时
+        视窗又是直接吸附目标的，于是人没动、视窗框和地形线却在抖。
+        做成两态：
+          跟随 —— 原样放行；目标连续 VIEW_HOLD_SETTLE 帧都落在容差内，
+                  说明停下来了，转入保持；
+          保持 —— 容差内的变化只做重低通（来回跳被平均掉，缓慢漂移仍能
+                  跟上）；连续 VIEW_HOLD_BREAK 帧越出容差才认为真的动了。
+        """
+        tol = VIEW_HOLD_TOL * float(getattr(self.mini, "scale", 0.0) or 0.0)
+        if tol <= 0.0:
+            return tx, ty
+        held = self._view_hold
+        if held is not None:
+            if abs(tx - held[0]) <= tol and abs(ty - held[1]) <= tol:
+                self._view_hold_n = 0
+                held[0] += (tx - held[0]) * VIEW_HOLD_ALPHA
+                held[1] += (ty - held[1]) * VIEW_HOLD_ALPHA
+                return held[0], held[1]
+            self._view_hold_n += 1
+            if self._view_hold_n < VIEW_HOLD_BREAK:
+                return held[0], held[1]
+            self._view_hold = None
+            self._view_recent.clear()
+        recent = self._view_recent
+        recent.append((tx, ty))
+        if len(recent) == recent.maxlen:
+            xs = sorted(p[0] for p in recent)
+            ys = sorted(p[1] for p in recent)
+            if xs[-1] - xs[0] <= tol and ys[-1] - ys[0] <= tol:
+                # 取均值而不是中位数：来回跳两格时中位数落在其中一格上，
+                # 之后低通再慢慢漂向中间，看着像框在缓慢滑动。
+                self._view_hold = [sum(xs) / len(xs), sum(ys) / len(ys)]
+                self._view_hold_n = 0
+                return self._view_hold[0], self._view_hold[1]
+        return tx, ty
+
     def _update_view_camera(self, wx, gy, shape, teleport=False,
                             snap=False, air=False):
         """按 Camera.cpp 规则维护一个不影响定位的视窗相机。
@@ -210,6 +260,8 @@ class NavPipeline:
             tx, ty = self._view_camera_target(wx, gy, shape)
             self._view_before = [tx, ty]
             self._view_m = [tx, ty]
+            self._view_hold = None
+            self._view_recent.clear()
             self._view_last_t = time.perf_counter()
             self._view_t = self._view_last_t
             self._view_dt = 1.0 / GAME_FPS
@@ -217,6 +269,7 @@ class NavPipeline:
         self._view_signal = None
         self._view_player_x = wx
         tx, ty = self._view_camera_target(self._view_player_x, gy, shape)
+        tx, ty = self._hold_view_target(tx, ty)
         self._view_before = list(self._view_m)
         dt = time.perf_counter() - getattr(self, "_view_last_t", time.perf_counter())
         self._view_last_t = time.perf_counter()
