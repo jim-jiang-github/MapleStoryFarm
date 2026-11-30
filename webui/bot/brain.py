@@ -1,0 +1,583 @@
+# -*- coding: utf-8 -*-
+"""挂机决策：一个线程按优先级决定「什么时候按哪个键」。"""
+from __future__ import annotations
+
+import threading
+import time
+
+from bot import config
+from bot import geometry
+from bot import tuning
+from inputs import keymap
+from inputs.sender import Sender
+
+
+class Bot:
+    """一个线程 + 一份配置 + 一份状态。
+
+    get_state() 由 server.py 提供，返回：
+        {"fg": bool,            # 游戏窗口是否在前台
+         "hp": float | None,    # 血量百分比 0~100，读不到就是 None
+         "char": [x1,y1,x2,y2] | None,      # 人物名字牌框（全分辨率像素）
+         "size": (w, h) | None,             # 画面尺寸：char 丢了拿它造中心锚点
+         "monsters": [{"name","box","conf"}]}
+    按键通过 self.sender(name, down) 发，测试时可以换成记录器。
+    """
+
+    TICK = 0.02          # 主循环节拍
+    TAP_MS = 55          # 「点一下」的按住时长：够游戏识别成一次按键，又不至于走出一步
+    LOST_FLIP_SEC = 2.0  # 丢定位后往一边走这么久还没认回来 → 掉头往另一边找
+
+    def __init__(self, get_state, sender=None):
+        self.get_state = get_state
+        self.cfg = config.load_cfg()
+        # sender 传进来时是测试用的假出口（只记录事件，不发真按键）；
+        # 不传就按配置开真出口：优先 CH9329 硬件，连不上才软件注入。
+        self.sender = sender or Sender(self.cfg["input"], self.cfg["hid_port"])
+        self._lock = threading.Lock()
+        self._status = {"act": "空闲", "target": "", "hp": None, "face": 0,
+                        "atk": 0, "pot": 0, "pick": 0, "jmp": 0, "err": ""}
+        self._thread = None
+        self._held = 0            # 当前按住的左右方向：-1 / 0 / 1
+        self._down = set()        # 当前真的按住没松的键（别对没按的键发抬起）
+        self._face = 0            # 上一次转向的方向（攻击朝这一侧）
+        self._face_anchor = None  # 朝向观测锚点：人物身体中心的最近参考位置
+        self._last_cx = None      # 最后认到人时的身体中心：丢定位后往回走的方向参考
+        self._lost_since = None   # 丢定位的起始时刻（掉头搜索的节拍）
+        self._lost_dir = 1        # 丢定位期间往哪边走
+        self._t_turn = 0.0        # 上一次转身的时刻：转完要等一帧再打，否则打的是旧朝向
+        self._was_fg = False      # 上一轮游戏是否在前台（重新拿回焦点时朝向不可信）
+        self._t_pot = 0.0
+        self._pot_key = None      # 当前在用的药水键（喝空了会顺着备用链往下换）
+        self._pot_wait = False    # 刚按过药水键，正在等血量回到线以上
+        self._pot_hp0 = 0.0       # 按下那一刻的血量：比它高就算喝到了
+        self._t_mpot = 0.0
+        self._mp_key = None       # 蓝药侧的状态，和上面三个一一对应
+        self._mp_wait = False
+        self._mp_mp0 = 0.0
+        self._t_atk = 0.0
+        self._t_jump = 0.0
+        self._t_sk = {}         # 每个技能上次出手的时刻（键 = 技能键名）
+        self._t_pick = 0.0
+        self._jcast = None      # 跳放空中段：(技能键, 起跳时刻)。非 None = 跳已按、
+                                # 技能键还没按；到点那一轮按出去后清空（详见 _step）
+        self._patrol_dir = 1
+        self._mm_wall = None      # 小地图墙（-1/1/None），每帧按黄点重算
+
+    # ---- 对外 ----
+    def snapshot(self):
+        with self._lock:
+            return dict(self.cfg), dict(self._status)
+
+    def update_cfg(self, patch, save=True):
+        with self._lock:
+            merged = dict(self.cfg)
+            merged.update(patch or {})
+            self.cfg = config.clamp_cfg(merged)
+            cfg = dict(self.cfg)
+        if save:
+            config.save_cfg(cfg)
+        # 换按键出口：先把手上的键松开（硬件那边关串口时会补一帧全零，
+        # 软件注入的键得自己抬），再重连。测试用的假出口没有 configure，就跳过。
+        if hasattr(self.sender, "configure"):
+            self.release_all()
+            try:
+                self.sender.configure(cfg["input"], cfg["hid_port"])
+            except Exception as e:  # noqa: BLE001
+                self._set_status(err=f"切换输入方式失败: {e}")
+        return cfg
+
+    def input_info(self):
+        """面板上「按键出口」那几行：现在实际用的是什么、为什么退到软件。"""
+        s = self.sender
+        if not hasattr(s, "describe"):
+            return {"now": "测试替身", "err": "", "mode": "test", "port": ""}
+        return {"now": s.describe(), "err": s.err, "mode": s.mode,
+                "port": s.hid.port if s.hid is not None else s.req_port}
+
+    def set_on(self, on, save=True):
+        on = bool(on)
+        self.update_cfg({"on": on}, save=save)
+        if on:
+            self._reset_face()        # 刚开：不知道角色现在朝哪，第一下必须转身
+            self._t_turn = 0.0
+            self._ensure_thread()
+        else:
+            self.release_all()
+        return on
+
+    def _ensure_thread(self):
+        if self._thread and self._thread.is_alive():
+            return
+        self._thread = threading.Thread(target=self._loop, name="bot", daemon=True)
+        self._thread.start()
+
+    # ---- 按键封装 ----
+    def _press(self, name):
+        self.sender(name, True)
+        self._down.add(name)
+
+    def _release(self, name):
+        # 只抬真的按着的键：失焦时每轮都会调一次 release_all，无脑发抬起会有两个坏处
+        # ——每 20ms 空转 8 次 SendInput，更糟的是你在别的窗口按着 Ctrl，会被它按掉。
+        if name in self._down:
+            self._down.discard(name)
+            self.sender(name, False)
+
+    def _tap(self, name, ms=None):
+        self._press(name)
+        time.sleep((ms or self.TAP_MS) / 1000.0)
+        self._release(name)
+
+    def _set_dir(self, want):
+        """把「按住的左右」调整到 want（-1 左 / 0 松 / 1 右）。"""
+        if want == self._held:
+            return
+        if self._held == -1:
+            self._release("left")
+        elif self._held == 1:
+            self._release("right")
+        self._held = 0
+        if want == -1:
+            self._press("left")
+        elif want == 1:
+            self._press("right")
+        self._held = want
+
+    def release_all(self):
+        for name in list(self._down):
+            self.sender(name, False)
+            self._down.discard(name)
+        self._held = 0
+        # 空中的跳放连招一并作废：键都松了（失焦/停机/换配置），续招没有意义
+        self._jcast = None
+
+    # ---- 状态 ----
+    def _can_walk(self, side, char, size, roi, chase=0.0):
+        """往 side 再走一步会不会把人物身体中心带出识别区（chase>0 时边界外放）。
+
+        已经站在墙外（比如被击退出去）时反过来判：往里走一律放行，这样它会
+        自己走回来，而不是在墙外继续顶着。
+        """
+        if self._mm_wall == side:
+            return False               # 小地图绝对墙：贴边方向封死，追击余量也放不出去
+        lim = geometry.walk_x_limits(size, roi, chase)
+        if lim is None:
+            return True
+        cx = geometry._cx(char)
+        if side < 0:
+            return cx > lim[0] + 1.0
+        return cx < lim[1] - 1.0
+
+    def _reset_face(self):
+        """朝向记忆作废（死亡/失焦回来/丢定位）：锚点一起清，从当前位移重新攒。"""
+        self._face = 0
+        self._face_anchor = None
+
+    def _watch_face(self, char):
+        """朝向从观察到的位移来：人物在画面上往哪边挪，就朝哪边。
+
+        _face 原来只记「自己按过什么键」——你手动走两步、被击退、复活，
+        记忆就失准了，身前技能的框和判定全跟着错。这里直接看身体中心
+        相对锚点的累计位移：往一边挪过 MOVE_FACE_PX 就算朝那边并把锚点
+        挪过来。匹配抖动（±几像素）永远凑不够阈值，不会误翻；bot 自己
+        走路/巡逻产生的位移和按键记忆是同向的，互相印证不打架。
+        """
+        cx = geometry._cx(char)
+        if self._face_anchor is None:
+            self._face_anchor = cx
+            return
+        d = cx - self._face_anchor
+        if d >= tuning.MOVE_FACE_PX:
+            self._face, self._face_anchor = 1, cx
+        elif d <= -tuning.MOVE_FACE_PX:
+            self._face, self._face_anchor = -1, cx
+
+    def _set_status(self, **kw):
+        with self._lock:
+            self._status.update(kw)
+            # 朝向跟着状态一起出：server 画攻击区域要按真实朝向画单侧，
+            # 不然「正前方」模式画出来的框和实际判定对不上。
+            self._status["face"] = self._face
+
+    def _count(self, key):
+        with self._lock:
+            self._status[key] += 1
+
+    # ---- 主循环 ----
+    def _loop(self):
+        while True:
+            with self._lock:
+                cfg = dict(self.cfg)
+            if not cfg["on"]:
+                self.release_all()
+                # 挂机关着也继续观测朝向：画面上的身前技能框得跟着你手动转向翻
+                st = self.get_state() or {}
+                if st.get("char"):
+                    self._watch_face(st["char"])
+                self._set_status(act="已停止")
+                time.sleep(0.1)
+                continue
+            try:
+                self._step(cfg)
+            except Exception as e:  # noqa: BLE001
+                # 单帧出错不能让整个线程死掉：松键、记下来、下一轮继续
+                self.release_all()
+                self._set_status(act="出错", err=f"{type(e).__name__}: {e}")
+            time.sleep(self.TICK)
+
+    POT_VERIFY_MS = 800      # 按下药水键后等多久确认「血量回来没有」
+
+    def _pot_chain(self, cfg):
+        """喝药尝试顺序：主键在最前，备用 1~4 只留设了值的，去重。"""
+        seen, order = set(), []
+        for k in [cfg["pot_key"], *cfg.get("pot_chain", [])]:
+            if k and k not in seen:
+                seen.add(k)
+                order.append(k)
+        return order or [cfg["pot_key"]]
+
+    def _mp_chain(self, cfg):
+        """喝蓝药尝试顺序：和红药同一套规则。"""
+        seen, order = set(), []
+        for k in [cfg["mp_key"], *cfg.get("mp_chain", [])]:
+            if k and k not in seen:
+                seen.add(k)
+                order.append(k)
+        return order or [cfg["mp_key"]]
+
+    def _pot_step(self, cfg, hp, now):
+        """喝药状态机。
+
+        正常：血量 < 血线且过了喝药间隔 → 按当前药水键，进入 0.8s 验证期。
+        验证：血量比按下那一刻高（哪怕还在血线下）＝喝到了，键不变；
+              到点没涨 ＝ 这一格的药空了 → 立刻换备用键的下一格接着按，
+              不等喝药间隔——药空了还等 3 秒人早没了。
+        兜底：整条链绕完一圈（含主键全空）就停手，回到正常间隔再从头试。
+        """
+        chain = self._pot_chain(cfg)
+        if self._pot_key not in chain:
+            self._pot_key = chain[0]          # 首次 / 配置刚改过
+        thr = cfg["hp_pct"]
+        press = False
+        if self._pot_wait:
+            if hp > self._pot_hp0 + 0.3:      # 回血了＝喝到了，键留用
+                self._pot_wait = False
+                self._set_status(act=f"喝药 {keymap._key_label(self._pot_key)} 生效", err="")
+            elif (now - self._t_pot) * 1000.0 >= self.POT_VERIFY_MS:
+                self._pot_wait = False
+                idx = chain.index(self._pot_key)
+                if idx == len(chain) - 1:     # 到 5 号（或只有主键）还没喝上
+                    self._pot_key = chain[0]  # 整条链空转了一圈，歇完从头再来
+                    self._set_status(act="药水键全按过一轮都没回血，歇一会儿再试", err="药可能喝完了")
+                else:
+                    self._pot_key = chain[idx + 1]
+                    self._set_status(act=f"{keymap._key_label(chain[idx])} 没反应，换 {keymap._key_label(self._pot_key)}", err="")
+                    press = True              # 空瓶不等人，立刻按下一格
+        elif hp < thr and now - self._t_pot >= cfg["pot_sec"]:
+            press = True
+        if press:
+            self._tap(self._pot_key)
+            self._t_pot = now
+            self._pot_hp0 = hp
+            self._pot_wait = True
+            self._count("pot")
+            self._set_status(act=f"喝药 {keymap._key_label(self._pot_key)}", err="")
+
+    def _mpot_step(self, cfg, mp, now):
+        """喝蓝药状态机：和 _pot_step 同一套状态机，只是量的是蓝、按键是 mp_key。
+
+        正常：蓝量 < 蓝线且过了喝药间隔 → 按当前蓝药键，进入 0.8s 验证期。
+        验证：蓝量比按下那一刻高＝喝到了；到点没涨＝这格药空了 → 换备用键接着按。
+        兜底：整条链绕完一圈就停手，回到正常间隔再从头试。
+        """
+        chain = self._mp_chain(cfg)
+        if self._mp_key not in chain:
+            self._mp_key = chain[0]
+        thr = cfg["mp_pct"]
+        press = False
+        if self._mp_wait:
+            if mp > self._mp_mp0 + 0.3:
+                self._mp_wait = False
+                self._set_status(act=f"喝蓝 {keymap._key_label(self._mp_key)} 生效", err="")
+            elif (now - self._t_mpot) * 1000.0 >= self.POT_VERIFY_MS:
+                self._mp_wait = False
+                idx = chain.index(self._mp_key)
+                if idx == len(chain) - 1:
+                    self._mp_key = chain[0]
+                    self._set_status(act="蓝药键全按过一轮都没回蓝，歇一会儿再试", err="蓝药可能喝完了")
+                else:
+                    self._mp_key = chain[idx + 1]
+                    self._set_status(act=f"{keymap._key_label(chain[idx])} 没反应，换 {keymap._key_label(self._mp_key)}", err="")
+                    press = True
+        elif mp < thr and now - self._t_mpot >= cfg["pot_sec"]:
+            press = True
+        if press:
+            self._tap(self._mp_key)
+            self._t_mpot = now
+            self._mp_mp0 = mp
+            self._mp_wait = True
+            self._set_status(act=f"喝蓝 {keymap._key_label(self._mp_key)}", err="")
+
+    def _step(self, cfg, now=None):
+        """跑一轮决策。now 只有测试会传（假时钟），线上留空取真实时间。"""
+        st = self.get_state() or {}
+        hp = st.get("hp")
+        self._set_status(hp=hp)
+        if hp is not None and hp <= 0:
+            # 死了：复活点出生时朝向右，之前的朝向记忆不可信
+            self._reset_face()
+
+        # 失焦：绝对不能发按键（会打进别的窗口），同时把按住的键松开
+        if not st.get("fg"):
+            self.release_all()
+            self._was_fg = False
+            self._set_status(act="游戏不在前台", target="", err="")
+            return
+        if not self._was_fg:
+            # 重新拿回焦点：这期间你可能手动走过、转过，朝向记忆作废，下一轮先转身
+            self._was_fg = True
+            self._reset_face()
+
+        now = time.time() if now is None else float(now)
+
+        # 1) 喝药：低于血线按当前药水键；按完没见血量涨回来就顺着备用键换
+        if hp is not None:
+            self._pot_step(cfg, hp, now)
+
+        # 1.5) 喝蓝：低于蓝线按蓝药键，逻辑和红药完全一致
+        mp = st.get("mp")
+        self._set_status(mp=mp)
+        if mp is not None:
+            self._mpot_step(cfg, mp, now)
+
+        # 2) 拾取：无脑一直按，跟其它动作不冲突（不同键）
+        if cfg["pick"] and (now - self._t_pick) * 1000.0 >= cfg["pick_ms"]:
+            self._tap(cfg["pick_key"], 25)
+            self._t_pick = now
+            self._count("pick")
+
+        # 2.5) 跳放空中段：上一帧（或前几帧）起跳了，现在到点 → 按技能键。
+        #      这 100ms 里循环照常每 20ms 一拍跑（喝药/拾取/失焦检查都不停），
+        #      到点那一轮续招、然后回到正常决策。连招期间不出别的招（人在空中，
+        #      转身/站放都来不及生效），直接 return。
+        if self._jcast is not None:
+            jkey, jt = self._jcast
+            if (now - jt) * 1000.0 >= tuning.JUMP_CAST_MS:
+                self._jcast = None
+                self._tap(jkey)
+                self._t_atk = now
+                self._t_sk[jkey] = now
+                self._count("atk")
+                self._set_status(act=f"跳放 {keymap._key_label(jkey)}", err="")
+            else:
+                self._set_status(act=f"空中待出招 {keymap._key_label(jkey)}", err="")
+            return
+
+        # 小地图限位：黄点贴到允许范围的边，出界方向封死（_can_walk 里查）。
+        # 黄点丢了/没圈范围 = None，只靠识别区那道墙。
+        self._mm_wall = geometry._mm_block(cfg.get("mm_zone"), st.get("dot"))
+
+        size = st.get("size")
+        roi = st.get("roi")           # 人物识别区（归一化 x1,y1,x2,y2）：走位的墙
+        char = st.get("char")
+        if not char:
+            # 识别不到人：大多数时候是人物自己走出了识别区（名字牌被框切掉
+            # 一半，立刻认不出）。不拿「画面正中心」当假锚点继续打——位置是
+            # 猜的，打出去的判定框全是错的。改成往识别区中间走回去，边走
+            # 边等识别恢复；走一阵还没找回来说明方向猜反了，掉头再找。
+            if not size:
+                # 连画面尺寸都没有（窗口没了/最小化）：松手认栽
+                self._set_dir(0)
+                self._reset_face()
+                self._lost_since = None
+                self._set_status(act="找不到人物", target="")
+                return
+            if self._lost_since is None:
+                self._lost_since = now
+                # 走丢的方向其实是知道的：丢失前一刻手上还按着哪个方向，
+                # 人就是往哪边出的界（一直往右走着走着不见了）——反方向
+                # 走回来就行。站着丢的（被击退/手动跑出去）按最后认到的
+                # 位置猜：人在哪半边就往中间走。从来没认到过人就沿用上一
+                # 次的搜索方向。
+                if self._held:
+                    self._lost_dir = -self._held
+                elif self._last_cx is not None:
+                    mid = (roi[0] + roi[2]) / 2.0 * size[0] if roi else size[0] / 2.0
+                    self._lost_dir = 1 if self._last_cx < mid else -1
+            elif now - self._lost_since >= self.LOST_FLIP_SEC:
+                self._lost_dir = -self._lost_dir
+                self._lost_since = now
+            # 朝向记忆作废（丢定位期间每帧作废一次没副作用：没有朝向也不出手）
+            self._reset_face()
+            if cfg["move"]:
+                self._set_dir(self._lost_dir)
+                self._set_status(act="丢定位，往中间走", target="", err="")
+            else:
+                self._set_dir(0)
+                self._set_status(act="丢定位（移动关着，站着等）", target="", err="")
+            return
+        self._lost_since = None
+        self._last_cx = geometry._cx(char)
+        self._watch_face(char)    # 朝向跟实际位移走：手动走两步也能翻框
+
+        # 3) 技能选择：逐个技能算判定框（skill_rects），数框里的怪。
+        #    列表顺序 = 严格优先触发顺序；从第一个罩到怪且 CD 已转好的技能开始，
+        #    前面的技能在 CD 里就顺延到下一个。地面框罩到 = 直接放；只在跳放框里 =
+        #    跳 → 100ms → 技能键。全部技能都罩不到 → 走路 / 巡逻。
+        monsters = st.get("monsters") or []
+        k = geometry.skill_scale(cfg, size)   # 换分辨率/换 DPI 后技能范围等比换算
+        cands = []          # (skill, 地面框, 跳放框, 地面怪, 跳放怪)
+        band = None         # 所有判定框的并集：走路目标的候选带
+        for sk in cfg.get("skills") or []:
+            if not sk.get("key"):
+                continue                     # 还没录按键的技能不参与
+            # 判定框永远按当前朝向算（所见即所打）：正前方技能框翻到哪边就
+            # 打哪边，怪在背后就是够不着——先走过去，走一步朝向翻过来就打到了。
+            st_face = self._face
+            g, j = geometry.skill_rects(sk, char, st_face, k)
+            gm = [m for m in monsters if m.get("box") and geometry._intersects(g, m["box"])]
+            jm = [m for m in monsters if j and m.get("box") and geometry._intersects(j, m["box"])]
+            if gm or jm:
+                cands.append((sk, g, j, gm, jm))
+            for rect in ([g] if j is None else [g, j]):
+                band = rect if band is None else [
+                    min(band[0], rect[0]), min(band[1], rect[1]),
+                    max(band[2], rect[2]), max(band[3], rect[3])]
+
+        if not cands:
+            # 没有技能罩得住的怪：朝最近的目标走 / 巡逻
+            self._set_status(target="")
+            tgt = geometry._band_target(char, monsters, band, cfg["dy_tol"] * k)
+            side, why = 0, ""
+            if tgt:
+                tb = tgt["box"]
+                dx = geometry._cx(tb) - geometry._cx(char)
+                side = 1 if dx >= 0 else -1
+                self._set_status(target=f"{tgt.get('name', '?')} {int(abs(dx))}px")
+                if band[0] < tb[2] and tb[0] < band[2]:
+                    # 水平上已经挨着技能带了，只是高度差太多（下一层/头顶太高）
+                    # → 站住：再走过去也打不着，别白走
+                    side, why = 0, "高度够不着"
+                elif not cfg["move"]:
+                    side, why = 0, "目标太远"
+                elif self._mm_wall == side:
+                    # 目标在小地图范围外：这是绝对墙，追出去这一趔回不来，
+                    # 当它不存在，交给巡逻（别顶着黄点边界站桩）
+                    side, why = 0, "怪在小地图范围外"
+                    self._set_status(target="")
+                elif not geometry._reachable_x(char, tb, band, size, roi):
+                    # 怪在识别区外面，而且走到底（含追击余量）也够不着：追出去
+                    # 只会一路走到墙外、跟丢人，回来还得重新找——当它不存在，
+                    # 交给巡逻，别杵在原地（用户说的「识别区外有怪就傻站着」）
+                    side, why = 0, "怪在识别区外，够不着"
+                    self._set_status(target="")
+                else:
+                    # 够得着就追——走位边界带追击余量，怪在识别区外面一点点也
+                    # 要走过去打，别在墙边站着等
+                    out = not self._can_walk(side, char, size, roi)
+                    self._set_dir(side)
+                    self._face = side
+                    self._set_status(act="追出识别区" if out else "走向目标", err="")
+            if side:
+                return
+            if why == "高度够不着":
+                self._set_dir(0)
+                self._set_status(act=why)
+            elif bool(cfg.get("mm_zone")) and st.get("dot") is not None:
+                # 圈了小地图范围且黄点在跟：扫满整个范围——从左走到右、
+                # 到边才掉头（定时换向只会原地抽搐，扫不完）。
+                # 没圈范围 / 黄点丢了：站住等怪（「守株待兔」）。
+                if not self._can_walk(self._patrol_dir, char, size, roi):
+                    # 撞到边界（识别区或小地图墙）：立刻掉头，别顶着墙一直走
+                    self._patrol_dir = -self._patrol_dir
+                if self._can_walk(self._patrol_dir, char, size, roi):
+                    self._set_dir(self._patrol_dir)
+                    self._face = self._patrol_dir
+                    self._set_status(act="扫范围找怪", err="")
+                else:
+                    self._set_dir(0)
+                    self._set_status(act="扫到头了（小地图边界）" if self._mm_wall is not None
+                                    else "扫到头了（识别区边界）")
+            else:
+                self._set_dir(0)
+                self._set_status(act=why or "守株待兔")
+            return
+
+        # 严格按配置顺序优先触发：cands 已按 cfg["skills"] 顺序排列，选第一个
+        # 罩到怪且自身 CD 已转好的技能；前面的技能没转好就顺延到下一个，
+        # 全部没转好时仍盯第一个，状态栏报「等CD」。
+        def _sk_ready(s):
+            return (now - self._t_sk.get(s["key"], 0.0)) * 1000.0 >= (s.get("cd_ms") or 0)
+
+        def _cd_left(s):
+            return ((s.get("cd_ms") or 0)
+                    - (now - self._t_sk.get(s["key"], 0.0)) * 1000.0) / 1000.0
+
+        ready = [c for c in cands if _sk_ready(c[0])]
+        sk, g, j, gm, jm = (ready or cands)[0]
+
+        mb = geometry._nearest_box(gm or jm, geometry._cx(char))
+        dx = geometry._cx(mb) - geometry._cx(char)
+        side = 1 if dx >= 0 else -1
+        self._set_status(target=f"{keymap._key_label(sk['key'])} 技能 · {int(abs(dx))}px")
+
+        atk_ready = (now - self._t_atk) * 1000.0 >= tuning.ATK_GAP_MS
+        settling = (now - self._t_turn) * 1000.0 < tuning.TURN_SETTLE_MS
+        # 上一次转身之后还没出过手 = 朝向只是「记得对」，不是「刚确认过」。
+        # 被击退、复活、手动走两步都会让记忆失准；范围只盖一边的技能失准就是
+        # 空放，所以单侧技能每刀前都重新点一次方向键对正（转身 50ms + 等 130ms
+        # 塞得进攻击冷却里，几乎不损攻速）。
+        calibrated = self._t_turn > self._t_atk
+        one_sided = (sk.get("dir") or "center") == "front"  # 正前方：出手前先对正
+
+        # 进范围了：先站住，再转向目标，然后出手
+        self._set_dir(0)
+        if gm:
+            # 地面框里有怪：站原地按技能键（转身 → 等朝向生效 → 出手，老流程原样）
+            if self._face != side or (one_sided and atk_ready and not calibrated):
+                # 这个游戏只能靠按方向键转身。轻点一下位置几乎不动，但朝向会变。
+                # 转完这一轮**不打**：转身和攻击挨着发，游戏会按旧朝向出招。
+                self._tap("right" if side > 0 else "left", tuning.TURN_TAP_MS)
+                self._face = side
+                self._t_turn = now
+                self._set_status(act="转身朝目标", err="")
+                return
+            if settling:
+                # 刚转完身，等游戏把朝向渲染出来再出手
+                self._set_status(act="等朝向生效")
+                return
+            if atk_ready and _sk_ready(sk):
+                self._tap(sk["key"])
+                self._t_atk = now
+                self._t_sk[sk["key"]] = now
+                self._count("atk")
+                self._set_status(act=f"放技能 {keymap._key_label(sk['key'])}", err="")
+            elif not atk_ready:
+                self._set_status(act="等冷却")
+            else:
+                self._set_status(act=f"等CD {max(0.0, _cd_left(sk)):.1f}s")
+        else:
+            # 怪只在跳放框里（头顶 / 更远）：起跳 → 空中按技能键。
+            # 以人物为中心的框两边都够，直接跳；正前方先对正再起跳，
+            # 别跳起来打反方向。
+            jump_ready = (now - self._t_jump) * 1000.0 >= tuning.JUMP_COOLDOWN_MS
+            if one_sided and jump_ready and (self._face != side or not calibrated):
+                self._tap("right" if side > 0 else "left", tuning.TURN_TAP_MS)
+                self._face = side
+                self._t_turn = now
+                self._set_status(act="转身朝目标", err="")
+                return
+            if not jump_ready or not atk_ready or not _sk_ready(sk):
+                act = ("等跳跃冷却" if not jump_ready else
+                       "等冷却" if not atk_ready else
+                       f"等CD {max(0.0, _cd_left(sk)):.1f}s")
+                self._set_status(act=act)
+                return
+            self._tap(cfg["jump_key"])
+            self._t_jump = now
+            # 不再 sleep(JUMP_CAST_MS) 卡住整个循环：记下要出的技能键，
+            # 到点后的某一轮（上面的 2.5 段）把它按出去
+            self._jcast = (sk["key"], now)
+            self._count("jmp")
+            self._set_status(act=f"起跳（准备空中放 {keymap._key_label(sk['key'])}）", err="")

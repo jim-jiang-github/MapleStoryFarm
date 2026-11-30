@@ -20,7 +20,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "webui"))
 
 import bot as botmod                      # noqa: E402
-import hidinput as real_hid               # noqa: E402
+import inputs                             # noqa: E402
+from inputs import hid as real_hid        # noqa: E402
+from inputs import sendinput              # noqa: E402
 
 _ok = _fail = 0
 
@@ -36,12 +38,13 @@ def check(cond, label):
 
 
 def install_fake(find_port, keyboard_cls):
-    """把假的 hidinput 塞进 sys.modules，Sender 里 `import hidinput` 就会拿到它。"""
-    fake = types.ModuleType("hidinput")
+    """把假的硬件模块顶替 inputs.hid，Sender 里 `from inputs import hid` 就会拿到它。"""
+    fake = types.ModuleType("inputs.hid")
     fake.HidUnavailable = real_hid.HidUnavailable
     fake.find_port = find_port
     fake.HidKeyboard = keyboard_cls
-    sys.modules["hidinput"] = fake
+    sys.modules["inputs.hid"] = fake
+    inputs.hid = fake
     return fake
 
 
@@ -74,7 +77,7 @@ check(init_ms < 1500, f"构造不卡死（{init_ms:.0f}ms）")
 
 print("[2] 按键走软件注入，且不被串口扫描拖住")
 sent = []
-botmod.send_key = lambda name, down: sent.append((name, down)) or 1
+sendinput.send_key = lambda name, down: sent.append((name, down)) or 1
 ts = []
 for i in range(8):
     t0 = time.perf_counter()
@@ -123,7 +126,7 @@ check("回落" in s2.err, f"err 记录掉线：{s2.err!r}")
 check(s2.hid is None, "句柄已释放")
 
 print("[4] SendInput 被系统拒绝（游戏以管理员运行）")
-botmod.send_key = lambda name, down: 0
+sendinput.send_key = lambda name, down: 0
 s3 = botmod.Sender("soft", "")
 good, via = s3("right", True)
 check(not good and via == "soft", "返回失败，不假装成功")

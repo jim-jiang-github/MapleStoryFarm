@@ -1,0 +1,254 @@
+# -*- coding: utf-8 -*-
+"""挂机配置：默认值、取值范围清洗（clamp_cfg）、读写 botconf.json。"""
+from __future__ import annotations
+
+import json
+
+from infra import paths as apppaths
+from inputs import keymap
+
+
+CONF_FILE = apppaths.data_file("botconf.json")
+
+
+# ---------------- 配置 ----------------
+DEFAULTS = {
+    "on": False,
+    "hp_pct": 40.0,      # 血低于这个百分比就喝药
+    "pot_sec": 3.0,      # 两次喝药的最小间隔（秒）
+    "pot_key": "pot8",   # 用哪个键喝药：pot8 / pot9 / pot0
+    "pot_chain": ["", "", "", ""],
+    # ↑ 备用红药键 1~4：主键按了血量没回到线以上（药空了）就按这个顺序换着喝
+    "mp_pct": 30.0,      # 蓝低于这个百分比就喝蓝药
+    "mp_key": "pot9",    # 用哪个键喝蓝药：pot8 / pot9 / pot0
+    "mp_chain": ["", "", "", ""],
+    # ↑ 备用蓝药键 1~4：主键按了蓝量没回到线以上就按这个顺序换着喝
+    "jump_key": "AltLeft",      # 跳跃键（跳放连招用）
+    "pick_key": "KeyZ",         # 拾取键
+    # 技能列表：最多 5 个，顺序 = 严格优先触发顺序（面板上 ⠿ 拖动排序）。
+    #   key    快捷键（KeyboardEvent.code 名，空 = 还没录，决策时跳过）
+    #   type   aoe 群攻 / single 单体：保留为技能类型标记，不再抢列表顺序
+    #   dir    方向，只有两种：center 以人物为中心（左右对称，人物两侧都打，
+    #          出手前不用转身）/ front 正前方（从人物身体中心往前伸，只打面前
+    #          那半边，出手前先转身对正）。两种都跟着人物朝向翻。
+    #   ground 地面攻击范围 [左, 右, 上, 下]：相对人物身体中心的像素偏移。
+    #          center 恒有 左=右（面板上只填「宽」，宽/2 就是每一边）；front 恒有
+    #          左=0（面板上填的「宽」就是从人物中心往前多少）。这里存的是规范
+    #          形态，面板只是换了个更不容易填反的说法。
+    #   jump   可跳放（空中施放）；jrect 跳放范围：怪在 jrect 内、ground 外
+    #          就按「跳 → 100ms → 技能键」的连招打
+    #   cd_ms  这个技能自己的冷却（毫秒），照游戏里的技能 CD 填。0 = 不单独
+    #          限（只吃 150ms 的按键防抖底线）。没转好的技能顺延到列表里
+    #          下一个转好了的技能，不干站着挨打。
+    "skills": [
+        {"key": "ControlLeft", "type": "aoe", "dir": "center",
+         "ground": [100, 100, 60, 60],
+         "jump": True, "jrect": [100, 100, 200, 60], "cd_ms": 0},
+    ],
+    "pick": True,        # 全程按 Z 拾取
+    "pick_ms": 130,      # 拾取按键间隔（毫秒）
+    # （旧的「定时换向巡逻」已删）找怪只有一种走法：圈了小地图范围就
+    # 从左扫到右、到边掉头；没圈范围就站在原地等怪，怪出现了照常追着打。
+    "move": True,        # 怪在技能范围外时走过去
+    "dy_tol": 150,       # 纵向容差：目标候选带在技能范围并集之下再扩这么多（像素）
+    "base_w": 0,
+    # ↑ 技能范围是按「画面宽度 = base_w」量的基准（0 = 未知，1:1 用）。
+    #   技能够得着的距离在游戏世界里是固定的，像素尺寸却 ∝ 渲染分辨率：换窗口
+    #   大小、换系统缩放（游戏是 DPI-unaware，会被 Windows 位图拉伸）、RDP 重连
+    #   都会改这个宽度。运行时长按 base_w 等比换算，打怪范围才不会缩水或超伸。
+    "input": "auto",     # 按键出口：auto 优先硬件 / hid 只认硬件 / soft 只用软件注入
+    "hid_port": "",      # 硬件串口，留空自动扫描（CH9329 通常挂在 CH343 那个口上）
+    # 小地图限位：mm_zone 圈了范围才启用。mm_box 是小地图在画面上的位置
+    # （归一化 x1,y1,x2,y2，默认就是左上角那块）；mm_zone 是允许人物活动的
+    # 范围（在 mm_box 里的归一化坐标，面板上对着小地图截图圈）。server 每
+    # 100ms 在小地图里找人物黄点喂给 bot（st["dot"]），黄点贴边就把出界方向
+    # 封死——这是世界坐标的绝对墙，追怪/巡逻都不越，和「人物识别区」那道
+    # 画面墙互补（画面墙是相对的，人走它不动，怪引着引着就走出去了）。
+    "mm_box": [0.00, 0.00, 0.17, 0.26],
+    "mm_zone": [],
+}
+
+# 字符串型配置的合法取值，非法就退回默认，免得写进一个谁都不认识的模式
+# 药水键兼容旧的 pot8/pot9/pot0（VK 名），新的都用 KeyboardEvent.code 名
+_KEY_NAMES = tuple(keymap.CODE_VK) + keymap.POT_KEYS
+ENUMS = {"pot_key": _KEY_NAMES, "mp_key": _KEY_NAMES,
+         "jump_key": tuple(keymap.CODE_VK),
+         "pick_key": tuple(keymap.CODE_VK),
+         "input": ("auto", "hid", "soft")}
+
+CLAMP = {
+    "hp_pct": (10.0, 95.0),
+    "mp_pct": (10.0, 95.0),
+    "pot_sec": (0.5, 30.0),
+    "pick_ms": (60, 2000),
+    "dy_tol": (40, 400),
+    "base_w": (0, 8192),
+}
+
+
+def _clamp_rect4(v, dflt):
+    """[左,右,上,下] 四个偏移：坏值退回默认，范围钳到 0~600px。"""
+    if not isinstance(v, (list, tuple)) or len(v) != 4:
+        return list(dflt)
+    out = []
+    for x, d in zip(v, dflt):
+        try:
+            x = float(x)
+        except (TypeError, ValueError):
+            x = float(d)
+        out.append(round(min(600.0, max(0.0, x)), 1))
+    return out
+
+
+SK_DIRS = ("center", "front")
+
+
+def norm_skill_rect(rect, d):
+    """把 [左,右,上,下] 收成这个方向的唯一形态（都是「人物朝右」时量的）。
+
+    center（以人物为中心）：左右必须相等，取大的一边对称展开。面板上只让人填
+    「宽」，宽 / 2 就是每一边。
+    front（正前方）：左恒为 0，从人物身体中心往前量，身后那块不吃这个框。
+
+    以前左、右是两个独立数字，面板上填 左15 右191 说是「身前」，画出来却是
+    ±191（身前又按 max 对称展开了），看着就像填反了。
+    """
+    l, r, u, dn = (float(x) for x in rect)
+    if d == "front":
+        return [0.0, max(l, r), u, dn]
+    h = max(l, r)
+    return [h, h, u, dn]
+
+
+def _skill_dir(raw_dir, rect):
+    """方向取值：只认 center / front，旧配置按语义猜一个最接近的。
+
+    旧版有两个值：both（左右）和 front（身前）。旧 both 里左右相等的其实是
+    「以人物为中心」（全方位），左右不等的（比如左0 右140）其实是只打身前那
+    半边 = 正前方。旧 front 一律按正前方。
+    """
+    d = raw_dir
+    if d in ("left", "right"):
+        return "front"          # 更早的版本还有固定单边：语义最接近正前方
+    if d == "both":
+        return "front" if abs(float(rect[0]) - float(rect[1])) > 1.0 else "center"
+    if d in SK_DIRS:
+        return d
+    return "center"
+
+
+def _clamp_skills(v, dflt):
+    """技能列表：逐项校验，最多 5 个；保留顺序作为优先触发顺序。"""
+    base = dflt[0]
+    out = []
+    if isinstance(v, list):
+        for s in v[:5]:
+            if not isinstance(s, dict):
+                continue
+            key = s.get("key")
+            g = _clamp_rect4(s.get("ground"), base["ground"])
+            d = _skill_dir(s.get("dir"), g)
+            try:                              # CD 是毫秒数：0~30000，非法退 0
+                cd = int(min(30000, max(0, float(s.get("cd_ms") or 0))))
+            except (TypeError, ValueError):
+                cd = 0
+            out.append({
+                "key": key if key in keymap.CODE_VK else "",
+                "type": s.get("type") if s.get("type") in ("aoe", "single") else "aoe",
+                "dir": d,
+                "ground": norm_skill_rect(g, d),
+                "jump": bool(s.get("jump")),
+                "jrect": norm_skill_rect(_clamp_rect4(s.get("jrect"), base["jrect"]), d),
+                "cd_ms": cd,
+            })
+    return out
+
+
+def _clamp_rect01(v, dflt):
+    """归一化矩形 [x1,y1,x2,y2]：4 个 0~1、自动排好 x1<x2 / y1<y2，太窄不要。
+    坏值退回 dflt（mm_zone 传 [] = 关掉限位，mm_box 传默认框）。"""
+    if isinstance(v, list) and len(v) == 4:
+        try:
+            xs = sorted((float(v[0]), float(v[2])))
+            ys = sorted((float(v[1]), float(v[3])))
+            r = [xs[0], ys[0], xs[1], ys[1]]       # 存储格式 [x1,y1,x2,y2]
+            if all(0.0 <= t <= 1.0 for t in r) and xs[1] - xs[0] > 0.02:
+                return [round(t, 3) for t in r]
+        except (TypeError, ValueError):
+            pass
+    return list(dflt) if dflt else []
+
+
+def clamp_cfg(raw):
+    """整理一份配置：非法值退回默认，数值钳到合理区间。"""
+    raw = dict(raw or {})
+    # 旧配置（单一攻击键 + 距离/高度/跳跃高度）自动换成第一个技能，行为不变
+    if "skills" not in raw:
+        rp = float(raw.get("range_px", 100.0) or 100.0)
+        rh = float(raw.get("range_h", 120.0) or 120.0)
+        jr = float(raw.get("jump_reach", 140.0) or 140.0)
+        raw["skills"] = [{
+            "key": raw.get("atk_key") or "ControlLeft",
+            "type": "aoe",
+            "dir": raw.get("range_side") or "center",   # 旧值由 _clamp_skills 归类
+            "ground": [rp, rp, rh / 2.0, rh / 2.0],
+            "jump": True,
+            "jrect": [rp, rp, rh / 2.0 + jr, rh / 2.0],
+        }]
+    out = dict(DEFAULTS)
+    for k, dv in DEFAULTS.items():
+        if k not in raw:
+            continue
+        v = raw[k]
+        if k == "skills":
+            out[k] = _clamp_skills(v, dv)
+            continue
+        if k == "mm_box":
+            out[k] = _clamp_rect01(v, dv)
+            continue
+        if k == "mm_zone":
+            out[k] = _clamp_rect01(v, [])
+            continue
+        if isinstance(dv, bool):
+            out[k] = bool(v)
+        elif isinstance(dv, list):
+            # 药水键链（红/蓝）：最多跟默认一样长，只收认识的键名，不认识的清空
+            n = len(dv)
+            if isinstance(v, list):
+                out[k] = [x if (x == "" or x in keymap.CODE_VK or x in keymap.VK) else ""
+                          for x in (str(s).strip() for s in v)][:n]
+                out[k] += [""] * (n - len(out[k]))
+        elif isinstance(dv, str):
+            if k == "hid_port":
+                out[k] = str(v or "").strip().upper()[:16]
+            else:
+                out[k] = v if v in ENUMS.get(k, ()) else dv
+        else:
+            try:
+                v = float(v)
+            except (TypeError, ValueError):
+                continue
+            if v != v:                      # NaN
+                continue
+            lo, hi = CLAMP.get(k, (dv, dv))
+            out[k] = round(min(hi, max(lo, v)), 2)
+    for k in ("pick_ms", "dy_tol", "base_w"):   # 毫秒/像素：整数更好读
+        out[k] = int(out[k])
+    return out
+
+
+def load_cfg():
+    if CONF_FILE.exists():
+        try:
+            return clamp_cfg(json.loads(CONF_FILE.read_text(encoding="utf-8")))
+        except Exception as e:  # noqa: BLE001
+            print(f"[bot] 读取 {CONF_FILE.name} 失败，用默认值: {e}")
+    return dict(DEFAULTS)
+
+
+def save_cfg(cfg):
+    try:
+        CONF_FILE.write_text(json.dumps(cfg, ensure_ascii=False, indent=2),
+                             encoding="utf-8")
+    except Exception as e:  # noqa: BLE001
+        print(f"[bot] 写 {CONF_FILE.name} 失败: {e}")

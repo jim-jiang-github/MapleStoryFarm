@@ -95,7 +95,7 @@ print("[1c] 过了转身等待期（100ms）才按技能键")
 settle(b)
 c = step(b, m=mon)
 check("这一帧按了技能键", down_keys(c) == [ATK], c)
-check("状态是放技能", b.snapshot()[1]["act"] == f"放技能 {bot._key_label(ATK)}",
+check("状态是放技能", b.snapshot()[1]["act"] == f"放技能 {bot.brain.keymap._key_label(ATK)}",
       b.snapshot()[1])
 
 print("[2] 攻击冷却：紧接着再来一帧不应重复攻击")
@@ -148,7 +148,7 @@ c = step(b, now=100.05, m=top_mon)
 check("空中 100ms 未到：不出招也不干别的", down_keys(c) == [], c)
 c = step(b, now=100.25, m=top_mon)
 check("到点续招按技能键", down_keys(c) == [ATK], c)
-check("状态是跳放", b.snapshot()[1]["act"] == f"跳放 {bot._key_label(ATK)}",
+check("状态是跳放", b.snapshot()[1]["act"] == f"跳放 {bot.brain.keymap._key_label(ATK)}",
       b.snapshot()[1])
 c = step(b, now=100.5, m=top_mon)
 check("跳跃冷却内不再跳", (JUMP, True) not in c, c)
@@ -479,7 +479,7 @@ settle(b)
 c = step(b, m=near + top)
 check("有站放机会 → 站着放 KeyS，不起跳", down_keys(c) == ["KeyS"], c)
 check("状态写的是放技能，不是跳放",
-      b.snapshot()[1]["act"] == f"放技能 {bot._key_label('KeyS')}", b.snapshot()[1])
+      b.snapshot()[1]["act"] == f"放技能 {bot.brain.keymap._key_label('KeyS')}", b.snapshot()[1])
 
 print("[21e] 一个技能都站放不了 → 这才轮到跳放")
 b = make()
@@ -521,7 +521,7 @@ check("单体转好 → 先用 KeyS", down_keys(c) == ["KeyS"], c)
 c = step(b, now=100.8, m=one)             # KeyS 在 CD（到 102.2）→ KeyD 补位
 check("单体在 CD → 群攻 KeyD 补位", down_keys(c) == ["KeyD"], c)
 check("状态是放技能 KeyD",
-      b.snapshot()[1]["act"] == f"放技能 {bot._key_label('KeyD')}", b.snapshot()[1])
+      b.snapshot()[1]["act"] == f"放技能 {bot.brain.keymap._key_label('KeyD')}", b.snapshot()[1])
 c = step(b, now=101.5, m=one)             # KeyS 到 102.2 / KeyD 到 101.8，全在 CD
 check("全在 CD → 不出技能", down_keys(c) == [], c)
 check("状态报等CD", b.snapshot()[1]["act"].startswith("等CD"), b.snapshot()[1]["act"])
@@ -701,7 +701,7 @@ check("画面宽度 = base_w 时范围原样（±100 → 200 宽）",
       round(g1[2] - g1[0]) == 200, g1)
 g2, _ = bot.skill_rects(b.cfg["skills"][0], CHAR, k=1.5)
 check("画面宽了 1.5 倍后范围等比放大（±150 → 300 宽）",
-      round(g2[2] - g2[0]) == 300 and abs(bot._cx(g2) - bot._cx(g1)) < 1e-9, g2)
+      round(g2[2] - g2[0]) == 300 and abs(bot.geometry._cx(g2) - bot.geometry._cx(g1)) < 1e-9, g2)
 check("skill_scale 按当前画面宽度算系数",
       abs(bot.skill_scale(b.cfg, (2049, 1152)) - 1.5) < 1e-6,
       bot.skill_scale(b.cfg, (2049, 1152)))
@@ -785,14 +785,14 @@ check("往回走不受识别区边界拦（人已经在墙外，得让它走回�
 
 print("\n[31] 小地图限位：黄点贴边 = 出界方向封死（世界坐标的绝对墙）")
 Z = [0.2, 0.0, 0.8, 1.0]                 # 允许活动 20%~80%
-check("_mm_block：中间不拦", bot._mm_block(Z, [0.5, 0.5]) is None,
-      bot._mm_block(Z, [0.5, 0.5]))
-check("_mm_block：贴左墙 → 封左", bot._mm_block(Z, [0.15, 0.5]) == -1,
-      bot._mm_block(Z, [0.15, 0.5]))
-check("_mm_block：贴右墙 → 封右", bot._mm_block(Z, [0.85, 0.5]) == 1,
-      bot._mm_block(Z, [0.85, 0.5]))
-check("_mm_block：没圈范围不拦", bot._mm_block([], [0.99, 0.5]) is None)
-check("_mm_block：黄点丢了不拦", bot._mm_block(Z, None) is None)
+check("_mm_block：中间不拦", bot.geometry._mm_block(Z, [0.5, 0.5]) is None,
+      bot.geometry._mm_block(Z, [0.5, 0.5]))
+check("_mm_block：贴左墙 → 封左", bot.geometry._mm_block(Z, [0.15, 0.5]) == -1,
+      bot.geometry._mm_block(Z, [0.15, 0.5]))
+check("_mm_block：贴右墙 → 封右", bot.geometry._mm_block(Z, [0.85, 0.5]) == 1,
+      bot.geometry._mm_block(Z, [0.85, 0.5]))
+check("_mm_block：没圈范围不拦", bot.geometry._mm_block([], [0.99, 0.5]) is None)
+check("_mm_block：黄点丢了不拦", bot.geometry._mm_block(Z, None) is None)
 
 # 怪在右边（识别区外但够得着）：黄点已在右墙 → 不追，转扫范围
 b = make()

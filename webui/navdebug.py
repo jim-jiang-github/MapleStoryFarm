@@ -1213,7 +1213,7 @@ class NavDebugger:
             return (lambda n, d: rec.append((n, bool(d))), lambda: None,
                     "只读（不发真键）", rec)
         if kind == "hid":
-            import hidinput
+            from inputs import hid as hidinput
             p = self.cfg["port"] or hidinput.find_port()
             if not p:
                 raise RuntimeError("没找到应答 CH9329 的串口（小板没插/被别的进程占了？）")

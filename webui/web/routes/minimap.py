@@ -8,7 +8,7 @@ from capture import screen
 from runtime import botrun
 from vision import minimap
 from vision import render
-import bot as botmod
+from bot import config as botconfig
 
 router = APIRouter()
 
@@ -22,7 +22,7 @@ async def mm_get():
 @router.post("/api/mm/box")
 async def mm_set_box(body: dict = Body(...)):
     """设置小地图在画面上的位置（归一化 x1,y1,x2,y2）。换了框黄点跟踪重置。"""
-    box = botmod._clamp_rect01(body.get("box"), list(botmod.DEFAULTS["mm_box"]))
+    box = botconfig._clamp_rect01(body.get("box"), list(botconfig.DEFAULTS["mm_box"]))
     cfg = botrun.game_bot.update_cfg({"mm_box": box})
     return JSONResponse({"ok": True, "box": cfg["mm_box"]})
 
@@ -40,7 +40,7 @@ async def mm_set_zone(body: dict = Body(...)):
             zone = [max(0.0, min(1.0, float(v))) for v in zone]
         except (TypeError, ValueError):
             zone = []
-    zone = botmod._clamp_rect01(zone, [])
+    zone = botconfig._clamp_rect01(zone, [])
     if body.get("zone") and not zone:
         return JSONResponse({"error": "范围拖太小或没圈到小地图上，重圈一次"}, status_code=400)
     cfg = botrun.game_bot.update_cfg({"mm_zone": zone})

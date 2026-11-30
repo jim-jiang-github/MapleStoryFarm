@@ -9,7 +9,7 @@ import threading
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "webui"))
-import hidinput as H  # noqa: E402
+from inputs import hid as H  # noqa: E402
 
 ok = fail = 0
 

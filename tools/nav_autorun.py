@@ -78,7 +78,7 @@ def make_sender(kind, port):
         s = bot.Sender("soft")
         return s, s.release_all, "软件注入 SendInput（要求管理员）", True
     if kind == "hid":
-        import hidinput
+        from inputs import hid as hidinput
         p = port or hidinput.find_port()
         if not p:
             raise RuntimeError("没找到应答 CH9329 的串口（小板没插/驱动没装？）")
