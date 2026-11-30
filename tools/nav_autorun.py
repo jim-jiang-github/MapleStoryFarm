@@ -10,7 +10,7 @@
                不碰窗口、不发系统按键，任何时候都能跑，用来做提交前自测。
 3) (默认) 真机 连游戏窗口，用 bot/hidinput 发真键。默认走**软件注入 SendInput**，
                 **必须以管理员身份启动**（游戏是管理员进程，UIPI 会丢弃低权限注入），
-                双击根目录 go_top.bat 会先 UAC 提权（额外参数原样透传，如 go_top.bat --once）。
+                根目录 启动.bat 选 4（scripts\go_top.bat）会先 UAC 提权，额外参数原样透传。
                 CH9329F 小板当前没应答；若插好小板可 --input hid（硬件 HID 不需管理员）。
 
 安全（和 bot.Bot / AutoRunner 同一套前提）：

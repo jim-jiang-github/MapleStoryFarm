@@ -433,7 +433,7 @@ def main(argv=None):
     paths = a.paths or [str(ROOT / ".image" / "nav")]
     rows, used = load(paths)
     if not rows:
-        print("没找到可用的 track.jsonl。先跑一次真机（go_top.bat）录下轨迹。")
+        print("没找到可用的 track.jsonl。先跑一次真机（启动.bat 选 4）录下轨迹。")
         return 2
     res = calibrate(rows)
     if a.json:
@@ -464,7 +464,7 @@ def main(argv=None):
     print("    没跳到物理极限。填 >= 建议值是安全的；直接填等于可能仍偏小")
     print("    （老轨迹多为保守小跳/失败跳，样本越少低估越多）。")
     print("  · jump_up（垂直跳腾空峰值）才是接近真上限的量，可以直接填。")
-    print("  · 轨迹越新越准：每跑一趟真机（go_top.bat 会写 track.jsonl）再跑")
+    print("  · 轨迹越新越准：每跑一趟真机（启动.bat 选 4，会写 track.jsonl）再跑")
     print("    本工具，样本会累积；专门按下面方法录一段全力跳能把下界顶到真值。")
     print("  · conf=low / none 的项 --apply 不会写入，必须人工判断。")
 
@@ -474,7 +474,7 @@ def main(argv=None):
 
     print("\n怎么录一段干净的标定轨迹（想测跳跃「真上限」而不是下界）：")
     print("  在平坦安全平台上手动做几组：原地垂直跳 ×5、按住左/右全力斜跳")
-    print("  各 ×5、走一小段后松键 ×3；用 go_top.bat 或真机录制留下")
+    print("  各 ×5、走一小段后松键 ×3；用 启动.bat 选 4 或真机录制留下")
     print("  track.jsonl，再跑本工具。腾空峰值不依赖规划器，测出来就是物理上限。")
 
     if a.apply:

@@ -3,7 +3,7 @@
 
 用法：python tools/tunnel.py 8765
 环境变量：
-  PREVIEW_TOKEN  访问口令（外网访问.bat 里设的）
+  PREVIEW_TOKEN  访问口令（scripts\wan.bat 里设的）
   TUNNEL_TOOL    cloudflared / tunnelmole，强制指定；默认有 cloudflared 就用它
 
 为什么优先 cloudflared：

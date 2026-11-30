@@ -16,7 +16,7 @@ rem  To use another port: set PREVIEW_PORT=8766 before starting.
 rem  Close the new window to stop the service.
 rem ============================================================
 setlocal
-cd /d "%~dp0"
+cd /d "%~dp0.."
 
 net session >nul 2>&1
 if not errorlevel 1 goto :elevated

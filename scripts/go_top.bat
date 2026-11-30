@@ -11,7 +11,7 @@ rem          Ctrl-C stops and releases all keys.
 rem  Output: .image\nav\go_top\<timestamp>\  (frames + track.jsonl + report.json)
 rem ============================================================
 setlocal
-cd /d "%~dp0"
+cd /d "%~dp0.."
 
 net session >nul 2>&1
 if not errorlevel 1 goto :elevated

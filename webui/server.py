@@ -124,7 +124,7 @@ if __name__ == "__main__":
             raise SystemExit(1)
 
     # 走到这里才是真正要起服务。预览/识别调试默认普通权限启动，避免 UAC。
-    # 只有确实需要 SendInput 软件注入时，才显式用 navdbg_admin.bat。
+    # 只有确实需要 SendInput 软件注入时，才用管理员启动（启动.bat 选 2）。
     try:
         _admin = bool(ctypes.windll.shell32.IsUserAnAdmin())
     except Exception:                          # noqa: BLE001

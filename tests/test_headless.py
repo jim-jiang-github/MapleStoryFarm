@@ -1261,7 +1261,7 @@ check("页面显示服务权限并推荐软件注入",
       "权限".encode("utf-8") in dh
       and "软件注入 SendInput".encode("utf-8") in dh
       and "navdbg_admin.bat".encode("utf-8") in dh)
-_bats = {n: (ROOT / n).read_bytes() for n in ("go_top.bat", "navdbg_admin.bat")}
+_bats = {n: (ROOT / "scripts" / n).read_bytes() for n in ("go_top.bat", "navdbg_admin.bat")}
 check("go_top.bat 默认走管理员软件注入并 UAC 提权",
       b"--input soft" in _bats["go_top.bat"]
       and b"net session" in _bats["go_top.bat"]
@@ -1358,7 +1358,7 @@ check("页面有 jump_dx 输入框 / 图例 / 步骤上限显示",
       and b"dx_max" in _dh2)
 check("真机脚本 --jump-dx 与 go_top.bat 默认值已接通",
       "--jump-dx" in (ROOT / "tools" / "nav_autorun.py").read_text(encoding="utf-8")
-      and "--jump-dx 105" in (ROOT / "go_top.bat").read_text(encoding="utf-8"))
+      and "--jump-dx 105" in (ROOT / "scripts" / "go_top.bat").read_text(encoding="utf-8"))
 
 # 真跑一次绘制：源码字符串断言挡不住「多边形被保护条件跳过、框其实没画」
 import numpy as np                                        # noqa: E402
@@ -1478,7 +1478,7 @@ check("画面画名字牌框、MIN UP 死区刻度（DIAG=仅斜跳）、落点�
                              "nameplate")))
 check("真机脚本与 go_top.bat 已接 --jump-min-up / --land-inset",
       "--jump-min-up" in (ROOT / "tools" / "nav_autorun.py").read_text(encoding="utf-8")
-      and "--land-inset 20" in (ROOT / "go_top.bat").read_text(encoding="utf-8"))
+      and "--land-inset 20" in (ROOT / "scripts" / "go_top.bat").read_text(encoding="utf-8"))
 
 # ---- 一格标定长度 / 提前松键量（真机「前进一格比标定长一点点」）--------
 from nav.navgraph import SAMPLE                                  # noqa: E402
@@ -1488,7 +1488,7 @@ _na = (ROOT / "tools" / "nav_autorun.py").read_text(encoding="utf-8")
 _ng = (ROOT / "nav" / "navgraph.py").read_text(encoding="utf-8")
 _np = (ROOT / "nav" / "pilot.py").read_text(encoding="utf-8")
 _drv = (ROOT / "nav" / "driver.py").read_text(encoding="utf-8")
-_gb = (ROOT / "go_top.bat").read_text(encoding="utf-8")
+_gb = (ROOT / "scripts" / "go_top.bat").read_text(encoding="utf-8")
 
 check("离线默认值零回归：SAMPLE=40 / walk_lead 默认 0",
       SAMPLE == 40.0
@@ -1640,7 +1640,7 @@ check("takeoff_inset 起跳安全余量全链路：cfg 默认 12 / 夹紧 0~60 /
       and "起跳安全余量".encode("utf-8") in _dh2
       and "--takeoff-inset" in _na
       and '"takeoff_inset": getattr' in _na
-      and "--takeoff-inset 12" in (ROOT / "go_top.bat").read_text(encoding="utf-8"))
+      and "--takeoff-inset 12" in (ROOT / "scripts" / "go_top.bat").read_text(encoding="utf-8"))
 
 check("jump_up_dx 斜跳上限全链路：默认 58 / 夹紧 ≤jump_up / 建图两处透传 / "
       "OUT OF REACH 分跳法 / 页面输入框与 DXUP 刻度",
@@ -2437,7 +2437,7 @@ check("jump_shape 全链路接线：cfg 默认开 / 建图两处透传 / 重建 
       and "jump_shape: $('jumpshape').checked" in _dh2.decode("utf-8")
       and all(x in _na for x in ("--jump-shape", "jump_shape=args.jump_shape",
                                  '"jump_shape": getattr'))
-      and "--jump-shape" in (ROOT / "go_top.bat").read_text(encoding="utf-8"))
+      and "--jump-shape" in (ROOT / "scripts" / "go_top.bat").read_text(encoding="utf-8"))
 
 print(f"\n{'=' * 46}\n无头自测：{ok} ok / {fail} fail"
       + ("" if fail == 0 else f"  ← 有 {fail} 项没过！"))

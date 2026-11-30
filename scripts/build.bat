@@ -1,13 +1,14 @@
 @echo off
+chcp 65001 >nul
 
 rem NOTE: This file MUST stay GBK(ANSI)-encoded with CRLF line endings.
 rem       cmd parses .bat in the system ANSI codepage - saving it as UTF-8
 rem       garbles the Chinese text below and the output breaks.
 setlocal enabledelayedexpansion
-cd /d "%~dp0"
+cd /d "%~dp0.."
 title Build MapleStoryFarm exe
 
-rem ---- ÌôÒ»¸ö´ø PyInstaller µÄ Python£ºÏÈÕÒÏµÍ³ python£¬ÔÙÕÒ±¾»ú¹Ì¶¨°²×°µÄ ----
+rem ---- æŒ‘ä¸€ä¸ªå¸¦ PyInstaller çš„ Pythonï¼šå…ˆæ‰¾ç³»ç»Ÿ pythonï¼Œå†æ‰¾æœ¬æœºå›ºå®šå®‰è£…çš„ ----
 set "PICKED="
 for %%C in ("python" "C:\Users\JimJiang\.workbuddy\binaries\python\versions\3.13.12\python.exe") do (
     if not defined PICKED (
@@ -17,14 +18,14 @@ for %%C in ("python" "C:\Users\JimJiang\.workbuddy\binaries\python\versions\3.13
 )
 
 if not defined PICKED (
-    echo [ERROR] Ã»ÕÒµ½´ø PyInstaller µÄ Python¡£ÏÈÖ´ĞĞ£º pip install pyinstaller ultralytics openvino
+    echo [ERROR] æ²¡æ‰¾åˆ°å¸¦ PyInstaller çš„ Pythonã€‚å…ˆæ‰§è¡Œï¼š pip install pyinstaller ultralytics openvino
     echo.
     pause
     exit /b 1
 )
 
 echo Python : %PICKED%
-echo ¿ªÊ¼´ò°ü£ºÒª¼¸·ÖÖÓµ½Ê®¼¸·ÖÖÓ£¨torch ºÜ´ó£©¡£´°¿Ú±ğ¹Ø¡£
+echo å¼€å§‹æ‰“åŒ…ï¼šè¦å‡ åˆ†é’Ÿåˆ°åå‡ åˆ†é’Ÿï¼ˆtorch å¾ˆå¤§ï¼‰ã€‚çª—å£åˆ«å…³ã€‚
 echo.
 
 "%PICKED%" build_exe.py %*
@@ -32,9 +33,9 @@ set "RC=%errorlevel%"
 
 echo.
 if "%RC%"=="0" (
-    echo ´ò°üÍê³É¡£Õû¸ö dist\MapleStoryFarm ÎÄ¼ş¼ĞÒ»Æğ¿½µ½Ä¿±ê»úÆ÷£¬Ë«»÷ÀïÃæµÄ MapleStoryFarm.exe ¼´¿ÉÔËĞĞ¡£
+    echo æ‰“åŒ…å®Œæˆã€‚æ•´ä¸ª dist\MapleStoryFarm æ–‡ä»¶å¤¹ä¸€èµ·æ‹·åˆ°ç›®æ ‡æœºå™¨ï¼ŒåŒå‡»é‡Œé¢çš„ MapleStoryFarm.exe å³å¯è¿è¡Œã€‚
 ) else (
-    echo ´ò°üÊ§°Ü£¨ÍË³öÂë %RC%£©¡£°Ñ´°¿ÚÀïµÄ±¨´í·¢³öÀ´¿´¿´¡£
+    echo æ‰“åŒ…å¤±è´¥ï¼ˆé€€å‡ºç  %RC%ï¼‰ã€‚æŠŠçª—å£é‡Œçš„æŠ¥é”™å‘å‡ºæ¥çœ‹çœ‹ã€‚
 )
 echo.
 pause
