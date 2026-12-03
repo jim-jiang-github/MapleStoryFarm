@@ -349,6 +349,7 @@
     border: 1px solid var(--border); border-radius: 6px; padding: 1px 4px; cursor: pointer;
     flex: 1 1 auto; min-width: 0;
   }
+  #modelSel { width: 100%; min-width: 140px; text-align: left; }
   /* 识别阈值：滑块占满剩余宽度，右边跟一个当前值 */
   .row.conf { align-items: center; }
   .row.conf .v { display: flex; align-items: center; gap: 7px; flex: 1 1 auto; overflow: visible; }
@@ -978,11 +979,11 @@
               </div>
               <div class="row conf">
                 <span class="k">检测频率</span>
-                <span class="v"><select id="fpsSel" title="每秒最多推理几次。YOLO 的单帧耗时是固定的（速度模式约 66ms），调低只省 CPU 占用，不会让单帧变快——画面上的框本来就只在每次推理后刷新一次"><option value="0">不限（跑满）</option><option value="20">20 帧/秒</option><option value="15">15 帧/秒</option><option value="12">12 帧/秒</option><option value="10">10 帧/秒</option><option value="8">8 帧/秒</option></select></span>
+                <span class="v"><select id="fpsSel" title="每秒最多推理几次。YOLO 的单帧耗时由所选模型决定，调低只省 CPU 占用，不会让单帧变快——画面上的框本来就只在每次推理后刷新一次"><option value="0">不限（跑满）</option><option value="20">20 帧/秒</option><option value="15">15 帧/秒</option><option value="12">12 帧/秒</option><option value="10">10 帧/秒</option><option value="8">8 帧/秒</option></select></span>
               </div>
               <div class="row conf">
                 <span class="k">识别模式</span>
-                <span class="v"><button id="modeBtn" title="速度：小模型（384×672），单帧约 44ms，日常挂机够用；精度：大模型（544×960），单帧约 96ms，小怪、被特效挡住时更稳。切换要现场编译模型，几秒内按钮上会显示进度">速度</button></span>
+                <span class="v"><select id="modelSel" title="按显卡类型选择推理模式：AMD 显卡用 PyTorch + DirectML，英伟达显卡用 PyTorch + CUDA，纯 CPU 用 INT8 OpenVINO，英特尔 GPU 用 FP16 OpenVINO。切换后首次加载会显示进度"><option value="amd_gpu">AMD 显卡</option><option value="nvidia_gpu">英伟达显卡</option><option value="cpu" selected>纯 CPU</option><option value="intel_gpu">英特尔 GPU</option></select></span>
               </div>
               <div class="row conf nav-only">
                 <span class="k">寻路 / 地形标注</span>
@@ -2798,16 +2799,52 @@
     }
   });
 
-  $("modeBtn").addEventListener("click", async () => {
-    $("modeBtn").disabled = true;
+  /* 识别模式：固定按硬件分类，选项来自后端 MODES，选择即切换模型。 */
+  const modelSel = $("modelSel");
+  const BUILTIN_MODELS = [{ key: "amd_gpu", label: "AMD 显卡" },
+                         { key: "nvidia_gpu", label: "英伟达显卡" },
+                         { key: "cpu", label: "纯 CPU" },
+                         { key: "intel_gpu", label: "英特尔 GPU" }];
+  function fillModels(list, mode) {
+    modelSel.replaceChildren(...list.map((m) => {
+      const o = document.createElement("option");
+      o.value = m.key; o.textContent = m.label;
+      return o;
+    }));
+    if (list.some((m) => m.key === mode)) modelSel.value = mode;
+  }
+  async function loadModels() {
     try {
-      const cur = $("modeBtn").textContent.includes("速度") ? "accurate" : "fast";
-      const r = await (await fetch("/api/detect/mode?m=" + cur, { cache: "no-store" })).json();
-      $("modeBtn").textContent = r.label;
-      startDetProg();     // 切到没加载过的模式要现编译模型，进度条得跟着出现
-      $("modeBtn").className = r.mode === "accurate" ? "on" : "";
+      const resp = await fetch("/api/detect/models", { cache: "no-store" });
+      if (!resp.ok) throw new Error(String(resp.status));
+      const r = await resp.json();
+      fillModels(r.models && r.models.length ? r.models : BUILTIN_MODELS, r.mode);
+    } catch (e) {
+      // 服务是旧代码（没有模型清单接口）时，至少保留这四类可选的列表框
+      fillModels(BUILTIN_MODELS, "cpu");
+    }
+  }
+  loadModels();
+  modelSel.addEventListener("change", async () => {
+    modelSel.disabled = true;
+    try {
+      const key = modelSel.value;
+      const resp = await fetch("/api/detect/models?select=" + encodeURIComponent(key),
+                               { cache: "no-store" });
+      if (resp.ok) {
+        const r = await resp.json();
+        if (r.mode && r.mode !== key) modelSel.value = r.mode;
+      } else {
+        const r = await (await fetch("/api/detect/mode?m=" + encodeURIComponent(key),
+                                     { cache: "no-store" })).json();
+        if (r.mode && r.mode !== key) modelSel.value = r.mode;
+      }
+      startDetProg();     // 切到没加载过的模型要现编译，进度条得跟着出现
+      toast("模型已切换：" + modelSel.selectedOptions[0].textContent);
+    } catch (e) {
+      toast("切换失败：" + e);
     } finally {
-      $("modeBtn").disabled = false;
+      modelSel.disabled = false;
     }
   });
 
@@ -3978,8 +4015,9 @@
           window.dispatchEvent(new Event("nav-frame-size"));
         }
       }
-      $("modeBtn").textContent = s.mode_label;
-      $("modeBtn").className = s.mode === "accurate" ? "on" : "";
+      // 轮询回填：后端记录的模型和当前选中不一致（另一端改过/存盘值）时同步回来
+      if (typeof s.mode === "string" && Array.from(modelSel.options).some((o) => o.value === s.mode)
+          && modelSel.value !== s.mode) modelSel.value = s.mode;
       if (maskOn !== s.mask) { maskOn = s.mask; updateMaskUI(); }   // 与后端保持一致
       if (typeof s.max_fps === "number" && Number(fpsSel.value) !== s.max_fps) {
         const opt = Array.from(fpsSel.options).some((o) => Number(o.value) === s.max_fps);

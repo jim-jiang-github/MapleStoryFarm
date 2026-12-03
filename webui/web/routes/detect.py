@@ -74,11 +74,39 @@ async def detect_fps(v: int = -1):
     return JSONResponse({"max_fps": detector.det_state["max_fps"], "det_fps": round(detector.det_state["det_fps"], 1)})
 
 
+@router.get("/api/detect/models")
+async def detect_models(select: str = ""):
+    """列出可选模型并（可选）切换。
+
+    面板固定按硬件分四类：AMD 显卡 / 英伟达显卡 / 纯 CPU / 英特尔 GPU，
+    具体模型路径和推理设备写在 detector.MODES。select 传要切换到的 key。
+    """
+    detector.refresh_models()
+    if select and select in detector.MODES:
+        detector.det_state["mode"] = select
+        detector._save_det_conf()
+        # 切到没加载过的模式要现编译模型（十几秒），此时也得让进度条出现；
+        # 切回已加载过的模式则瞬间生效，不打扰。
+        if detector.det_state["enabled"] and select not in detector.det_models:
+            detector.det_state["loading"] = True
+            detector.det_state["ready"] = False
+            detector.det_state["det_t0"] = time.perf_counter()
+            detector.det_state["stage"] = "load"
+    cur = detector.det_state["mode"]
+    return JSONResponse({
+        "mode": cur,
+        "models": [{"key": k, "label": v["label"], "dir": v["dir"]}
+                   for k, v in detector.MODES.items()],
+    })
+
+
 @router.get("/api/detect/mode")
-async def detect_mode(m: str = "fast"):
-    """切换部署配置：fast=384x672/20+FPS，accurate=544x960/精度优先。"""
+async def detect_mode(m: str = "cpu"):
+    """旧接口：切换部署配置。按 MODES 的 key 切模型。"""
+    detector.refresh_models()
     if m in detector.MODES:
         detector.det_state["mode"] = m
+        detector._save_det_conf()
         # 切到没加载过的模式要现编译模型（十几秒），此时也得让进度条出现；
         # 切回已加载过的模式则瞬间生效，不打扰。
         if detector.det_state["enabled"] and m not in detector.det_models:

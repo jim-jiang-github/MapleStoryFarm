@@ -48,17 +48,49 @@ DET_FPS_DEFAULT = int(os.environ.get("PREVIEW_MAX_FPS") or 15)
 DISPLAY_MAX_MISS = 2
 # 两条轨迹框到同一只怪（检测偶尔分裂 / 类别名不一致）时，IoU 超过它就只留一条
 DUP_TRACK_IOU = 0.55
-# 两种部署配置，实测差异（30 帧真实画面，含 UI 排除+去重，对比 best.pt@960）：
-#   速度: INT8 384x672  ~44ms/22FPS  recall 83.6%  多检 0.8/帧
-#   精度: INT8 544x960  ~96ms/10FPS  recall 89.6%  多检 0.3/帧
+# 面板按硬件分四类，每类对应一份模型和推理设备。换权重时替换 models/ 下
+# 对应的文件/目录即可，界面上的分类文字保持不变。
+#   best.pt                     PyTorch：AMD 用 DirectML，NVIDIA 用 CUDA
+#   best_int8_openvino_model    OpenVINO IR INT8：纯 CPU
+#   best_fp16_openvino_model    OpenVINO IR FP16：Intel 核显 / Arc
 MODES = {
-    "fast": {"dir": "model_int8_fast_openvino_model", "imgsz": (384, 672),
-             "conf": DETECT_CONF, "label": "速度"},
-    "accurate": {"dir": "model_int8_openvino_model", "imgsz": (544, 960),
-                 "conf": DETECT_CONF, "label": "精度"},
+    "amd_gpu": {"dir": "models/best.pt", "imgsz": (736, 736),
+                "conf": DETECT_CONF, "label": "AMD 显卡", "device": "dml"},
+    "nvidia_gpu": {"dir": "models/best.pt", "imgsz": (736, 736),
+                   "conf": DETECT_CONF, "label": "英伟达显卡", "device": "0"},
+    "cpu": {"dir": "models/best_int8_openvino_model", "imgsz": (736, 736),
+            "conf": DETECT_CONF, "label": "纯 CPU", "device": "intel:cpu"},
+    "intel_gpu": {"dir": "models/best_fp16_openvino_model", "imgsz": (736, 736),
+                  "conf": DETECT_CONF, "label": "英特尔 GPU", "device": "intel:gpu"},
 }
-OV_MODEL_DIR = MODES["fast"]["dir"]
-DETECT_IMGSZ = MODES["fast"]["imgsz"]
+DEFAULT_MODE = "cpu"
+OV_MODEL_DIR = MODES[DEFAULT_MODE]["dir"]
+DETECT_IMGSZ = MODES[DEFAULT_MODE]["imgsz"]
+
+
+def refresh_models() -> None:
+    """面板固定四类，路径集中在 MODES；保留此函数供旧接口调用。"""
+    return
+
+
+def resolve_device(mode):
+    """把模式里的设备写法转成 predict 能用的值；缺依赖时给出可直接照做的报错。"""
+    dev = MODES[mode]["device"]
+    if dev == "dml":
+        try:
+            import torch_directml
+            return torch_directml.device()
+        except Exception as e:  # noqa: BLE001  驱动/版本不兼容也要报清楚
+            raise RuntimeError("AMD 显卡模式需要 torch-directml，请安装后重启服务") from e
+    if dev == "0":
+        import torch
+        if not torch.cuda.is_available():
+            raise RuntimeError("英伟达显卡模式需要 CUDA 版 PyTorch 和 NVIDIA 显卡驱动")
+    if dev == "intel:gpu":
+        import openvino as ov
+        if not any(d.startswith("GPU") for d in ov.Core().available_devices):
+            raise RuntimeError("英特尔 GPU 模式需要 OpenVINO GPU 插件和可用的核显/Arc")
+    return dev
 
 
 # ---------------- 检测（OpenVINO） ----------------
@@ -81,7 +113,7 @@ det_state = {
                         # 那几帧全是重复画面（显示端又不每帧刷框），封到 15 省
                         # 三分之一 CPU，确认延迟几乎不变
     "next_infer": 0.0,   # 下一帧推理的计划时刻（节流用，按计划推进以吸收 sleep 误差）
-    "mode": "fast",      # fast(20+FPS) / accurate(精度优先)
+    "mode": DEFAULT_MODE,
     "show_conf": SHOW_CONF_DEFAULT,   # 显示门限：低于它的目标不画框/不计数
     "show_hits": SHOW_HITS_DEFAULT,   # 稳定帧数：累计命中这么多帧才允许第一次出现
     "shown": {},         # tid -> {"first": 首次出现时间, "last": 最近显示时间}，用于最短显示时长
@@ -182,7 +214,9 @@ def _load_det_conf() -> dict:
         raw = json.loads(SHOW_CONF_FILE.read_text("utf-8"))
     except Exception:
         raw = {}
-    return {"show_conf": _clamp_conf(raw.get("show_conf", SHOW_CONF_DEFAULT)),
+    mode = raw.get("mode")
+    return {"mode": mode if mode in MODES else DEFAULT_MODE,
+            "show_conf": _clamp_conf(raw.get("show_conf", SHOW_CONF_DEFAULT)),
             "show_hits": _clamp_hits(raw.get("show_hits", SHOW_HITS_DEFAULT)),
             "max_fps": _clamp_fps(raw.get("max_fps", DET_FPS_DEFAULT))}
 
@@ -190,6 +224,7 @@ def _load_det_conf() -> dict:
 def _save_det_conf() -> None:
     try:
         jsonstore.write_json(SHOW_CONF_FILE, {
+            "mode": det_state["mode"],
             "show_conf": det_state["show_conf"], "show_hits": det_state["show_hits"],
             "max_fps": det_state["max_fps"]}, indent=None)
     except Exception:
@@ -424,7 +459,7 @@ def preload_det():
         # 尺寸无所谓：predict 会按 imgsz 缩放，这里只要把推理引擎建起来
         model.predict(np.zeros((768, 1366, 3), np.uint8), imgsz=cfg["imgsz"],
                       conf=min(cfg["conf"], LOW_DETECT_CONF),
-                      verbose=False, device="cpu")
+                      verbose=False, device=resolve_device(mode))
         det_state["preloaded"] = True
         print(f"detector preloaded ({cfg['dir']})")
     except Exception as e:  # noqa: BLE001
@@ -517,7 +552,7 @@ def detect_loop():
                 infer_src = frame
             res = model.predict(infer_src, imgsz=cfg["imgsz"],
                                 conf=min(cfg["conf"], LOW_DETECT_CONF),
-                                verbose=False, device="cpu")[0]
+                                verbose=False, device=resolve_device(mode))[0]
         except Exception as e:  # noqa: BLE001
             det_state["error"] = f"推理失败: {type(e).__name__}: {e}"
             det_state["loading"] = False

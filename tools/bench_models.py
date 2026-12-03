@@ -47,7 +47,7 @@ def main():
     print(f"frames: {len(frames)}  size: {frames[0].shape[1]}x{frames[0].shape[0]}")
 
     # 参考基准: 原始训练权重 @ 960（用户说"正确率很高"的那个版本）
-    ref_model = YOLO("best.pt")
+    ref_model = YOLO("models/best.pt")
     refs = []
     t0 = time.perf_counter()
     for f in frames:
@@ -59,10 +59,10 @@ def main():
     variants = [
         ("FP32 544x960", "model_544x960_openvino_model", (544, 960), 0.25),
         ("FP32 384x672", "model_384x672_openvino_model", (384, 672), 0.25),
-        ("INT8 544x960", "model_int8_openvino_model", (544, 960), 0.25),
-        ("INT8 384x672", "model_int8_fast_openvino_model", (384, 672), 0.25),
-        ("INT8 384x672 conf.40", "model_int8_fast_openvino_model", (384, 672), 0.40),
-        ("INT8 384x672 conf.50", "model_int8_fast_openvino_model", (384, 672), 0.50),
+        ("INT8 544x960", "models/model_int8_openvino_model", (544, 960), 0.25),
+        ("INT8 384x672", "models/model_int8_fast_openvino_model", (384, 672), 0.25),
+        ("INT8 384x672 conf.40", "models/model_int8_fast_openvino_model", (384, 672), 0.40),
+        ("INT8 384x672 conf.50", "models/model_int8_fast_openvino_model", (384, 672), 0.50),
     ]
 
     print(f"{'variant':22s} {'dets':>5s} {'conf':>5s} {'recall':>7s} {'extra':>6s} {'ms':>6s}")

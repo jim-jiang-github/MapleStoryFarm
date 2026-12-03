@@ -15,7 +15,7 @@ import openvino as ov
 import win32gui
 
 SRC_DIR = "model_544x960_openvino_model"
-OUT_DIR = "model_int8_openvino_model"
+OUT_DIR = "models/model_int8_openvino_model"
 CALIB_DIR = ".image/calib"
 IN_W, IN_H = 960, 544
 N_FRAMES = 60

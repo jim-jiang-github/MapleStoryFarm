@@ -6,7 +6,6 @@
     python build_exe.py               # 目录版，推荐：dist/MapleStoryFarm/
     python build_exe.py --onefile     # 单文件版：只有一个 exe，但每次启动要解压
     python build_exe.py --clean       # 先删掉 build/ 和 dist/ 再打
-    python build_exe.py --no-accurate # 只打"速度"模型，省 20MB
 
 产物：
 
@@ -43,8 +42,9 @@ APP_NAME = "MapleStoryFarm"
 # 复制到 data/，之后用户改的都是 data/ 那份。
 RES_GLOBS = ("*.html", "*.json", "*.png")
 MODELS = [
-    ("model_int8_fast_openvino_model", True),    # 速度模型：必须
-    ("model_int8_openvino_model", False),        # 精度模型：可选
+    ("best.pt", True),                         # AMD / NVIDIA：PyTorch 权重
+    ("best_int8_openvino_model", True),        # 纯 CPU：INT8 IR
+    ("best_fp16_openvino_model", True),        # 英特尔 GPU：FP16 IR
 ]
 
 # ultralytics 靠 entry_points 被静态分析扫到的"顺带依赖"，本项目的推理链路完全用不到。
@@ -63,12 +63,11 @@ EXCLUDE_MODULES = (
     "jupyter",
 )
 
-# openvino 的 --collect-all 会把所有设备插件都收进来，我们固定 device="cpu"，
-# NPU 编译器(96MB)+NPU 插件(7MB)+GPU 插件(33MB) 全是死重量，打包后直接剔掉。
+# openvino 的 --collect-all 会把所有设备插件都收进来。GPU 插件留给「英特尔 GPU」
+# 模式，只剔掉 NPU 编译器/插件和用不到的导入库。
 OPENVINO_DROP = (
     "openvino_intel_npu_compiler.dll",
     "openvino_intel_npu_plugin.dll",
-    "openvino_intel_gpu_plugin.dll",
     "openvino.lib",        # 导入库，只给 C++ 编译期用
     "cache.json",
 )
@@ -111,21 +110,18 @@ def stage_assets():
     log(f"静态资源 {copied} 个 -> build/stage/webui")
 
 
-def model_flags(with_accurate):
+def model_flags():
     flags = []
     for name, required in MODELS:
-        if not required and not with_accurate:
-            log(f"跳过 {name}（--no-accurate）")
-            continue
-        src = ROOT / name
-        if not src.is_dir():
+        src = ROOT / "models" / name
+        if not src.exists():
             if required:
-                sys.exit(f"模型目录不存在：{src}")
-            log(f"跳过 {name}（目录不存在）")
+                sys.exit(f"模型文件不存在：{src}")
             continue
-        size = sum(f.stat().st_size for f in src.rglob("*") if f.is_file())
+        size = (sum(f.stat().st_size for f in src.rglob("*") if f.is_file())
+                if src.is_dir() else src.stat().st_size)
         log(f"模型 {name}  {size / 1048576:.1f} MB")
-        flags += ["--add-data", f"{src}{os.pathsep}{name}"]
+        flags += ["--add-data", f"{src}{os.pathsep}models/{name}"]
     return flags
 
 
@@ -238,7 +234,7 @@ def size_report(out_dir: Path, top=8):
         log(f"  {s / 1048576:7.1f} MB  {n}")
 
 
-def build(onefile, with_accurate, clean, dry_run=False):
+def build(onefile, clean, dry_run=False):
     # 不在脚本里删 build/ 和 dist/：里面是几万个文件，批量删除会被各种安全策略
     # （包括本项目的 safe-delete 钩子）拦下来。目录版靠 prepare_dist() 改名让路，
     # 单文件版只有一个 exe，PyInstaller 直接覆盖。
@@ -262,7 +258,7 @@ def build(onefile, with_accurate, clean, dry_run=False):
         # 静态页面 + 默认配置
         "--add-data", f"{STAGE / 'webui'}{os.pathsep}webui",
     ]
-    cmd += model_flags(with_accurate)
+    cmd += model_flags()
     cmd += optional_pyserial()
     cmd += optional_psutil()
     cmd += tunnel_flags()
@@ -328,13 +324,12 @@ def build(onefile, with_accurate, clean, dry_run=False):
 def main():
     ap = argparse.ArgumentParser(description="打包 MapleStoryFarm 服务")
     ap.add_argument("--onefile", action="store_true", help="单文件 exe（启动要解压，慢）")
-    ap.add_argument("--no-accurate", action="store_true", help="不打包精度模型")
     ap.add_argument("--clean", action="store_true", help="先删 build/ dist/")
     ap.add_argument("--dry-run", action="store_true", help="只组装 PyInstaller 命令，不真的打包")
     a = ap.parse_args()
 
     check_env()
-    build(a.onefile, not a.no_accurate, a.clean, a.dry_run)
+    build(a.onefile, a.clean, a.dry_run)
 
 
 if __name__ == "__main__":

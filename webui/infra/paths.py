@@ -8,7 +8,7 @@
    覆盖就丢。所以可写的一律放 exe 旁边的 `data/`。
 2. **内置资源在 `_MEIPASS`。** html、默认配置、默认人物模板都打进去了，只读。
 3. **模型目录不能靠当前工作目录。** 快捷方式启动时 CWD 可能是 system32，
-   `YOLO("model_int8_fast_openvino_model")` 会找不到 —— 必须基于资源根拼绝对路径。
+   `YOLO("models/model_int8_fast_openvino_model")` 会找不到 —— 必须基于资源根拼绝对路径。
 
 源码运行时 `RES_DIR == DATA_DIR == webui/`（本文件在 webui/infra/ 下，往上退一层）。
 """
