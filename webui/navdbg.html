@@ -370,8 +370,12 @@
             画面防抖（剔除单帧识别跳变 + 帧间平滑）
           </label>
           <label class="full" style="flex-direction:row;align-items:center;gap:8px">
+            <input type="checkbox" id="fusionon" style="width:auto">
+            融合定位（实验功能：定位不可靠时停止寻路）
+          </label>
+          <label class="full" style="flex-direction:row;align-items:center;gap:8px">
             <input type="checkbox" id="nameon" checked style="width:auto">
-            用「煎饼1987」名字牌精定位人物（关掉则回退蓝色称号牌）
+            使用人物名字牌定位
           </label>
           <label class="full" style="flex-direction:row;align-items:center;gap:8px">
             <input type="checkbox" id="ropeanchor" checked style="width:auto">
@@ -529,6 +533,9 @@ function render(d) {
   }
 
   let emsg = d.err || d.sender_err || '';
+  if (!emsg && info.localization && !info.localization.safe) {
+    emsg = '融合定位不可靠：' + info.localization.reason + '，已禁止寻路。';
+  }
   // 只读出口下「点了没动」最常见的误解：键根本没发出去，Pilot 等不到位移
   // 判 stuck 是必然结果，不是规划器坏了。把这句话直接摆在错误区。
   const lastStuck = (info.last_res || {}).state === 'stuck';
@@ -610,6 +617,7 @@ function render(d) {
     $('input').value = d.cfg.input;
     $('port').value = d.cfg.port || '';
     $('stabon').checked = d.cfg.stab_on !== false;
+    $('fusionon').checked = d.cfg.fusion_enabled === true;
     $('nameon').checked = d.cfg.name_on !== false;
     $('ropeanchor').checked = d.cfg.rope_anchor !== false;
     $('ropethru').checked = d.cfg.drop_through !== false;
@@ -683,6 +691,7 @@ function cfgPayload() {
     input: $('input').value,
     port: $('port').value.trim(),
     stab_on: $('stabon').checked,
+    fusion_enabled: $('fusionon').checked,
     name_on: $('nameon').checked,
     rope_anchor: $('ropeanchor').checked,
     drop_through: $('ropethru').checked,

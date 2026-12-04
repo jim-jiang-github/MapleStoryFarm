@@ -153,6 +153,7 @@ def _sample():
                     "view_M",
                     "player_world",
                     "player_source",
+                    "localization",
                     "ground",
                     "air",
                 )

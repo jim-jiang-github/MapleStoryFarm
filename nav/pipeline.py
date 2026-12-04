@@ -31,6 +31,7 @@ import numpy as np
 
 from .locator import Locator
 from .flowlocator import FlowLocator
+from .fusion import PositionFusion
 from .minilocator import MinimapLocator
 from .nameplate import NamePlate, NAME_DX, NAME_DY
 
@@ -146,6 +147,11 @@ class NavPipeline:
         self._ay_ref = None           # 落地锚定时刻的名牌屏幕 y
         self._ground_moved = True     # 落地面变化标记（重锚 / 传送 / 冷启动）
         self.last = {}
+        self.fusion_enabled = False
+        self.fusion = PositionFusion()
+        self._fusion_camera_time = None
+        self._fusion_verify_time = None
+        self._fusion_raw_camera = None
 
     def set_name_offset(self, dx=None, dy=None):
         """页面调 name_dx/name_dy 时实时生效。"""
@@ -393,6 +399,8 @@ class NavPipeline:
             if teleport:
                 hint = dict(hint)
                 hint["force_reseed"] = True
+        if self.fusion_enabled:
+            return self._update_fusion(frame, mini, name, hint, teleport, t0)
         if self.use_mini_camera and mini["ok"]:
             h, w = frame.shape[:2]
             wx, wy = float(mini["world"][0]), float(mini["world"][1])
@@ -620,15 +628,106 @@ class NavPipeline:
             "ground": None if self._ground_world is None else list(self._ground_world),
             "air": self._air_frames,
             "teleport": teleport,
-            "mini_bias": (list(self._mini_bias)
-                          if self._mini_bias is not None
-                          and self._mini_bias_n >= MINI_BIAS_MIN_N else None),
+            "mini_bias": (
+                list(self._mini_bias)
+                if self._mini_bias is not None and self._mini_bias_n >= MINI_BIAS_MIN_N
+                else None
+            ),
             "mini_bias_n": self._mini_bias_n,
         }
         if cam["ok"]:
             st["visible"] = self.md.visible(cam["view"])
         self.last = st
         return st
+
+    def _update_fusion(self, frame, mini, name, hint, teleport, started):
+        now = time.monotonic()
+        if teleport:
+            self.reset_fusion()
+
+        cam = None
+        # A minimap-derived seed is only a search hint, never an independent fix.
+        if self._fusion_verify_time is None or now - self._fusion_verify_time >= 1.0:
+            self._fusion_verify_time = now
+            self.loc.M = (
+                None
+                if self._fusion_raw_camera is None
+                else self._fusion_raw_camera.copy()
+            )
+            candidate = self.loc.locate(frame, hint=hint)
+            matrix = candidate.get("M")
+            if (
+                candidate.get("locked")
+                and candidate.get("M") is not None
+                and candidate.get("conf", 0) >= 0.6
+                and np.allclose(np.asarray(matrix)[:, :2], np.eye(2), atol=0.02)
+            ):
+                cam = dict(candidate, independent=True)
+                self.flow.seed(candidate["M"])
+                self.flow.locate(frame)
+                self._fusion_camera_time = now
+        if cam is None and self._fusion_camera_time is not None:
+            if now - self._fusion_camera_time <= 3.0:
+                tracked = self.flow.locate(frame)
+                if tracked.get("locked") and tracked.get("mode") == "flow":
+                    cam = dict(tracked, independent=True)
+
+        self._fusion_raw_camera = (
+            np.array(cam["M"], dtype=float) if cam is not None else None
+        )
+        if cam is None:
+            cam = {
+                "ok": bool(hint and hint.get("camera_M")),
+                "locked": False,
+                "conf": 0.0,
+                "mode": "coarse",
+                "independent": False,
+                "M": hint.get("camera_M") if hint else None,
+            }
+        fused = self.fusion.update(mini, name, cam, now)
+        if cam.get("M") is not None:
+            M = np.array(cam["M"], dtype=float)
+            M[0, 2] += self.cam_dx
+            M[1, 2] += self.cam_dy
+            self.loc.M = M
+            cam["M"] = np.round(M, 3).tolist()
+            cam["render_offset"] = [self.cam_dx, self.cam_dy]
+            h, w = frame.shape[:2]
+            cam["view"] = self.loc.view_rect(w, h)
+        else:
+            self.loc.M = None
+            cam["view"] = None
+        st = {
+            "ok": cam["ok"],
+            "ms": round((time.perf_counter() - started) * 1000, 2),
+            "mini": mini,
+            "cam": cam,
+            "nameplate": name,
+            "plate": {"ok": False},
+            "player_world": fused["position"],
+            "player_source": fused["source"],
+            "consistent": None,
+            "localization": fused,
+            "mode": cam["mode"],
+            "view_M": None,
+            "view_before_M": None,
+            "ground": None,
+            "air": self._air_frames,
+            "teleport": teleport,
+            "mini_bias": None,
+            "mini_bias_n": 0,
+        }
+        if cam["ok"] and cam.get("view") is not None:
+            st["visible"] = self.md.visible(cam["view"])
+        self.last = st
+        return st
+
+    def reset_fusion(self):
+        self.fusion.reset()
+        self.flow.M = None
+        self.loc.M = None
+        self._fusion_camera_time = self._fusion_verify_time = None
+        self._fusion_raw_camera = None
 
     # 便捷代理
     def to_world(self, sx, sy):

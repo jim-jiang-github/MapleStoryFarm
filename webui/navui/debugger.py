@@ -135,6 +135,7 @@ CFG_BOOLS = ("stab_on", "name_on", "show_frame", "show_annot",
 CFG_BOOLS = CFG_BOOLS + ("use_mini_camera",)
 CFG_BOOLS = CFG_BOOLS + ("model_cam",)
 CFG_BOOLS = CFG_BOOLS + ("use_flow",)
+CFG_BOOLS = CFG_BOOLS + ("fusion_enabled",)
 CFG_STRS = ("input", "port", "map_id")
 
 
@@ -347,6 +348,7 @@ class NavDebugger:
                     "use_mini_camera": False,
                     "model_cam": False,
                     "use_flow": True,
+                    "fusion_enabled": False,
                     "mini_jump": MINI_JUMP_MAX,
                     "mini_edge_on": True,
                     "mini_edge": 0.0,
@@ -425,6 +427,7 @@ class NavDebugger:
         self._last_st = None             # 最近一次 nav.update 的状态，主页复用同一套标注逻辑
         self._last_pw = None             # 最近一次平滑后的玩家世界坐标
         self._last_feet = None
+        self._last_localization_at = 0.0
         self.calib = {"running": False, "stage": "", "progress": "",
                       "results": {}}
 
@@ -438,6 +441,8 @@ class NavDebugger:
 
     # ---- 初始化（懒加载：第一次访问页面才建定位器/图/找窗口） ------------
     def _build_nav(self):
+        self._last_localization_at = 0.0
+        self.info.pop("localization", None)
         data_dir = ROOT / "mapdata" / str(self.map_id)
         if not (data_dir / "annotations.json").exists():
             self._log(f"地图 {self.map_id} 没有导航数据（{data_dir}），"
@@ -458,6 +463,7 @@ class NavDebugger:
         self.nav.use_mini_camera = bool(self.cfg["use_mini_camera"])
         self.nav.model_cam = bool(self.cfg["model_cam"])
         self.nav.use_flow = bool(self.cfg.get("use_flow", True))
+        self.nav.fusion_enabled = bool(self.cfg.get("fusion_enabled", False))
         self.nav.cam_dx = float(self.cfg["cam_dx"])
         self.nav.cam_dy = float(self.cfg["cam_dy"])
         self.graph = NavGraph(self.nav.md,
@@ -645,6 +651,8 @@ class NavDebugger:
                                "切到软件注入（或 HID）再试")
             if not self.ensure():
                 return False, self.err or "初始化失败"
+            if not self._localization_safe():
+                return False, "融合定位不可靠，不能开始标定"
             if self.cfg["input"] == "soft" and wincap.is_admin() is not True:
                 return False, ("软件注入需要管理员权限（UIPI 会拦普通进程的"
                                "SendInput），请用 启动.bat 选 2「管理员启动」重启服务")
@@ -688,11 +696,30 @@ class NavDebugger:
 
     def _calibrate_run(self, sender, release, desc):
         try:
+            last_stamp = None
+            last_frame_time = time.monotonic()
+
             def snap_feet():
+                nonlocal last_stamp, last_frame_time
+                stamp = getattr(self.grabber, "stamp", None)
+                if self.cfg.get("fusion_enabled", False) and callable(stamp):
+                    current_stamp = stamp()
+                    if last_stamp is None or current_stamp > last_stamp:
+                        last_stamp = current_stamp
+                        last_frame_time = time.monotonic()
+                    elif time.monotonic() - last_frame_time > 0.5:
+                        raise RuntimeError("画面已过期，标定已停止")
                 frame = self.grabber.snapshot()
                 if frame is None:
+                    if self.cfg.get("fusion_enabled", False):
+                        raise RuntimeError("抓屏失败，标定已停止")
                     return None
                 st = self.nav.update(frame)
+                if (
+                    self.cfg.get("fusion_enabled", False)
+                    and not st["localization"]["safe"]
+                ):
+                    raise RuntimeError("融合定位不可靠，标定已停止")
                 pw = st.get("player_world")
                 if not pw:
                     return None
@@ -885,7 +912,7 @@ class NavDebugger:
             with self.lock:
                 self.calib["running"] = False
                 self.stop_evt.clear()
-            self.ensure()   # 恢复后台取帧循环
+            self.ensure()  # 恢复后台取帧循环
 
     # ---- 帧间稳定（防抖） ------------------------------------------------
     def _stabilize(self, st):
@@ -903,6 +930,17 @@ class NavDebugger:
         return pw, self.stab.last_rejected, self.stab.teleport
 
     # ---- 规划 -----------------------------------------------------------
+    def _localization_safe(self):
+        if not self.cfg.get("fusion_enabled", False):
+            return True
+        state = self.info.get("localization") or {}
+        return (
+            bool(state.get("safe"))
+            and not self.info.get("stab_bad")
+            and self._last_localization_at > 0
+            and time.monotonic() - self._last_localization_at <= 0.5
+        )
+
     def replan(self, pos=None):
         with self.lock:
             return self._replan_locked(pos)
@@ -910,6 +948,9 @@ class NavDebugger:
     def _replan_locked(self, pos=None):
         """replan 的锁内版本：_tick / 自动连跑里已经持有锁时调用。"""
         self.ensure()
+        if not self._localization_safe():
+            self.err = "融合定位尚不可靠，暂不能规划"
+            return False
         p = pos or self.info.get("feet") or self.info.get("player_world")
         if p is None:
             self.err = "还没定位到人物，等画面出来再点重新规划"
@@ -1243,6 +1284,8 @@ class NavDebugger:
             if self.mode == "running":
                 return False, "上一步还在执行，等它跑完"
             self.ensure()
+            if not self._localization_safe():
+                return False, "融合定位不可靠或画面已过期，不能发键"
             # 软件注入必须服务本身也是管理员（UIPI 会丢掉低完整性进程的按键）。
             # 提前拦，别让人白点一次还以为角色没动是规划器的问题。
             if self.cfg["input"] == "soft" and wincap.is_admin() is not True:
@@ -1365,10 +1408,24 @@ class NavDebugger:
         if callable(stamp):
             ts = stamp()
             if ts <= self._last_grab_ts:
+                with self.lock:
+                    if (self.cfg.get("fusion_enabled", False)
+                            and self.mode in ("running", "settling")
+                            and not self._localization_safe()):
+                        self.auto_run = False
+                        self._auto_next = False
+                        self._halt("画面或定位已过期")
                 return                # 没有新帧，别重复跑定位/渲染
             self._last_grab_ts = ts
         frame = self.grabber.snapshot()
         if frame is None:
+            with self.lock:
+                if (self.cfg.get("fusion_enabled", False)
+                        and self.mode in ("running", "settling")
+                        and not self._localization_safe()):
+                    self.auto_run = False
+                    self._auto_next = False
+                    self._halt("抓屏失败或定位已过期")
             return
         with self.lock:
             now = time.monotonic()
@@ -1381,6 +1438,13 @@ class NavDebugger:
                 self.info["feet"] = None
                 self.info["source"] = "dark"
                 self.info["cam_mode"] = "dark"
+                if self.cfg.get("fusion_enabled", False):
+                    self.nav.reset_fusion()
+                    self._last_localization_at = 0.0
+                    if self.mode in ("running", "settling"):
+                        self.auto_run = False
+                        self._auto_next = False
+                        self._halt("换图黑屏，定位不可用")
                 if self._dark_frames == 1:
                     self._log("检测到换图黑屏，暂停定位")
                 return
@@ -1389,6 +1453,7 @@ class NavDebugger:
                 self._dark_frames = 0
 
             st = self.nav.update(frame)
+            self._last_localization_at = time.monotonic()
 
             pw, rej, tele = self._stabilize(st)
             feet = ((float(pw[0]), float(pw[1]) + self.cfg["anchor_dy"])
@@ -1410,6 +1475,7 @@ class NavDebugger:
                 "player_world": list(pw) if pw else None,
                 "feet": list(feet) if feet else None,
                 "source": st.get("player_source"),
+                "localization": st.get("localization"),
                 "mini_ok": bool(mini.get("ok")),
                 "mini_conf": mini.get("conf"),
                 "mini_hud": mini.get("hud"),
@@ -1474,6 +1540,10 @@ class NavDebugger:
                     self._halt("页面 2.5s 没轮询")
                 elif feet is None:
                     self._halt("人物定位丢失")
+                elif not self._localization_safe():
+                    self.auto_run = False
+                    self._auto_next = False
+                    self._halt("融合定位不可靠")
                 else:
                     res = self.pilot.tick(feet, dt)
                     self.info["last_res"] = res
@@ -1650,7 +1720,7 @@ class NavDebugger:
             # 步间校对：坐标持续刷新，站稳且过了停顿才用**最新** feet 重规划续跑。
             # 不再用步完成那一帧的旧坐标，这正是延迟累积的根治点。
             if self.mode == "settling":
-                if (not fg or feet is None
+                if (not fg or feet is None or not self._localization_safe()
                         or time.monotonic() - self.last_beat > HEARTBEAT_SEC):
                     self.auto_run = False
                     self._auto_next = False
@@ -2716,6 +2786,14 @@ async def config(request: Request):
             dbg.nav.use_mini_camera = bool(dbg.cfg["use_mini_camera"])
             dbg.nav.model_cam = bool(dbg.cfg["model_cam"])
             dbg.nav.use_flow = bool(dbg.cfg.get("use_flow", True))
+            if dbg.nav.fusion_enabled != bool(dbg.cfg.get("fusion_enabled", False)):
+                dbg.nav.reset_fusion()
+                dbg.nav.fusion_enabled = bool(dbg.cfg.get("fusion_enabled", False))
+                dbg._last_localization_at = 0.0
+                if dbg.mode in ("running", "settling"):
+                    dbg.auto_run = False
+                    dbg._auto_next = False
+                    dbg._halt("定位模式已切换")
             dbg.nav.cam_dx = float(dbg.cfg["cam_dx"])
             dbg.nav.cam_dy = float(dbg.cfg["cam_dy"])
         if dbg.stab is not None:

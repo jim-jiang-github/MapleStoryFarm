@@ -30,10 +30,20 @@ def _nav_char_provider():
         box = charfinder.char_state.get("box")
         score = charfinder.char_state.get("score") or 0.0
         enabled = charfinder.char_state.get("enabled", True)
+        seen_at = charfinder.char_state.get("ts") or 0.0
+        misses = charfinder.char_state.get("misses", 0)
+        pending = charfinder.char_state.get("pending")
     name = navfeature.nameplate()
     if not enabled or box is None or name is None:
-        return {"ok": False, "conf": 0.0, "box": None, "screen": None,
-                "scale": None, "ms": 0.0, "tpl": False}
+        return {
+            "ok": False,
+            "conf": 0.0,
+            "box": None,
+            "screen": None,
+            "scale": None,
+            "ms": 0.0,
+            "tpl": False,
+        }
     x1, y1, x2, y2 = (float(v) for v in box)
     cx, cy = (x1 + x2) / 2.0, (y1 + y2) / 2.0
     # nav 模板高度在 REF_SCALE 尺度下对应实际牌高，据此推出当前缩放比
@@ -42,9 +52,19 @@ def _nav_char_provider():
     tpl_h = name.tpl.shape[0] if name.tpl is not None else navfeature.REF_TPL_H
     ref_h = max(1.0, tpl_h * ref_scale)
     k = plate_h / ref_h
-    return {"ok": True, "conf": round(float(score), 3),
-            "box": [int(x1), int(y1), int(x2), int(y2)],
-            "center": [round(cx, 1), round(cy, 1)],
-            "screen": [round(cx + name.name_dx * k, 1),
-                       round(cy + name.name_dy * k, 1)],
-            "scale": round(ref_scale * k, 3), "ms": 0.0, "tpl": True}
+    return {
+        "ok": True,
+        "conf": round(float(score), 3),
+        "box": [int(x1), int(y1), int(x2), int(y2)],
+        "center": [round(cx, 1), round(cy, 1)],
+        "screen": [round(cx + name.name_dx * k, 1), round(cy + name.name_dy * k, 1)],
+        "fresh": bool(
+            seen_at > 0
+            and 0 <= time.time() - seen_at <= 0.3
+            and not misses
+            and not pending
+        ),
+        "scale": round(ref_scale * k, 3),
+        "ms": 0.0,
+        "tpl": True,
+    }
