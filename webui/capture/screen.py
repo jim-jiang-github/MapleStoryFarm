@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """抓屏：BitBlt 游戏窗口的绘制表面，后台线程保留最新一帧。"""
 import ctypes
+import json
 import threading
 import time
 
@@ -10,9 +11,12 @@ import numpy as np
 import win32gui
 
 from capture import window
+from infra import jsonstore
+from infra import paths as apppaths
 
 
 SCREENSHOT = getattr(mss, "MSS", None) or getattr(mss, "mss")
+CAPTURE_CONF_FILE = apppaths.data_file("captureconf.json")
 
 
 def placeholder(msg=b"NO WINDOW"):
@@ -124,9 +128,26 @@ class Grabber(threading.Thread):
         self.error = ""
         self.running = True
         self.mode = "window"      # window = 读窗口绘制表面（原生像素）；screen = 退回抓屏幕
+        self.prefer = "auto"      # auto=按上面的兼容逻辑；window=强制窗口；screen=强制屏幕区域
         self.win_fails = 0        # 窗口抓取连续失败次数
         self.win_error = ""       # 窗口抓取为什么失败（和屏幕的错误分开记，好排查）
         self.screen_until = 0.0   # 在这之前不再试窗口抓取（避免每帧白折腾）
+
+    def set_prefer(self, value):
+        """切换抓屏来源：auto / window / screen。"""
+        value = value if value in ("auto", "window", "screen") else "auto"
+        self.prefer = value
+        self.win_fails = 0
+        self.screen_until = 0.0
+        try:
+            jsonstore.write_json(CAPTURE_CONF_FILE, {
+                "prefer": value,
+                "vm_offset_x": window.VM_REGION_OFFSET_X,
+                "vm_offset_y": window.VM_REGION_OFFSET_Y,
+            }, indent=None)
+        except Exception:
+            pass
+        return value
 
     def snapshot(self):
         with self.lock:
@@ -153,19 +174,28 @@ class Grabber(threading.Thread):
         只有它连续失败（窗口没在渲染 / 被反作弊挡）才退回屏幕抓取，2 秒后再试。
         """
         now = time.time()
-        if now >= self.screen_until:
+        # screen 模式：mss 抓的是屏幕上的物理像素，会把叠在游戏上的外部
+        # 覆盖层一起采进来；代价是 DPI 拉伸后的分辨率（150% 下 2049x1152）。
+        if self.prefer == "screen":
+            try:
+                raw = sct.grab(region)
+                return np.asarray(raw)[:, :, :3].copy(), "screen"
+            except Exception as e:  # noqa: BLE001
+                self.error = f"屏幕抓取失败：{type(e).__name__}: {e}"
+                time.sleep(0.2)
+                return None
+        if self.prefer in ("auto", "window") and now >= self.screen_until:
             try:
                 frame = grab_window(hwnd)
-                # 全黑 = 窗口没在画（最小化、切场景、或反作弊拦了），别当成好帧
                 if int(frame[::8, ::8].max()) >= 8:
                     self.win_fails = 0
                     self.win_error = ""
                     return frame, "window"
                 self.win_error = "窗口画面全黑（游戏没在渲染？）"
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 self.win_error = f"{type(e).__name__}: {e}"
             self.win_fails += 1
-            if self.win_fails >= 30:      # 连续失败半秒以上，先歇 2 秒再试
+            if self.win_fails >= 30:
                 self.win_fails = 0
                 self.screen_until = now + 2.0
 
@@ -238,6 +268,25 @@ class Grabber(threading.Thread):
 grabber = Grabber()
 
 
+def _load_capture_conf():
+    try:
+        raw = json.loads(CAPTURE_CONF_FILE.read_text("utf-8"))
+    except Exception:
+        raw = {}
+    grabber.prefer = raw.get("prefer") if raw.get("prefer") in ("auto", "window", "screen") else "auto"
+    # 允许在 captureconf.json 里微调虚拟机画面的起点：
+    #   vm_offset_x / vm_offset_y（相对 VM 窗口客户区左上角）
+    try:
+        window.VM_REGION_OFFSET_X = int(raw.get("vm_offset_x", window.VM_REGION_OFFSET_X))
+    except Exception:
+        pass
+    try:
+        window.VM_REGION_OFFSET_Y = int(raw.get("vm_offset_y", window.VM_REGION_OFFSET_Y))
+    except Exception:
+        pass
+
+
 def start():
     """启动抓屏线程（由 server.py 在装配阶段调用）。"""
+    _load_capture_conf()
     grabber.start()

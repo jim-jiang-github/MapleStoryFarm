@@ -656,6 +656,24 @@
     outline: none;
   }
   .filterrow input:focus { border-color: #a8a29e; }
+  .lierow {
+    margin-top: 10px; display: flex; align-items: center; gap: 8px;
+    font-size: 12px; color: var(--text);
+  }
+  .lierow .switch { flex: 0 0 auto; }
+  .lierow span:last-child { margin-left: auto; color: var(--hint); }
+  #lieLogPanel {
+    margin-top: 8px; border: 1px solid var(--border); border-radius: 7px;
+    background: #fff; overflow: hidden;
+  }
+  #lieLogPanel summary {
+    padding: 6px 9px; font-size: 12px; cursor: pointer; user-select: none;
+  }
+  #lieLog {
+    margin: 0; max-height: 180px; overflow: auto; padding: 0 9px 8px;
+    font: 11.5px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    white-space: pre-wrap; color: var(--text);
+  }
   /* 宽屏时按钮/输入框别拉成一整条，贴着左边排成一行更清爽 */
   @media (min-width: 720px) {
     .actions button { flex: 0 0 auto; min-width: 104px; padding: 7px 16px; }
@@ -978,8 +996,16 @@
                 <span class="v"><input id="hitRange" class="rng" type="range" min="1" max="12" step="1" value="6" title="累计命中这么多帧才允许第一次出现。调大更干净，调小更快但容易闪出假框"><b id="hitVal">6</b></span>
               </div>
               <div class="row conf">
+                <span class="k">采集画面</span>
+                <span class="v"><select id="captureSel" title="游戏窗口 = 读窗口绘制表面，原生像素，抓不到其它程序叠在游戏上的内容。屏幕区域 = 直接抓屏幕，能采到叠加在游戏画面上的外部内容，但分辨率会受系统 DPI 影响"><option value="auto">自动</option><option value="window">游戏窗口</option><option value="screen">屏幕区域</option></select></span>
+              </div>
+              <div class="row conf">
                 <span class="k">检测频率</span>
                 <span class="v"><select id="fpsSel" title="每秒最多推理几次。YOLO 的单帧耗时由所选模型决定，调低只省 CPU 占用，不会让单帧变快——画面上的框本来就只在每次推理后刷新一次"><option value="0">不限（跑满）</option><option value="20">20 帧/秒</option><option value="15">15 帧/秒</option><option value="12">12 帧/秒</option><option value="10">10 帧/秒</option><option value="8">8 帧/秒</option></select></span>
+              </div>
+              <div class="row conf">
+                <span class="k">只识别怪物</span>
+                <span class="v"><label class="switch" title="只把 mob/boss 当可攻击目标；掉落、玩家等类别不画框、不计数、不参与挂机锁定"><input id="onlyMobSwitch" type="checkbox"><span class="knob"></span></label></span>
               </div>
               <div class="row conf">
                 <span class="k">识别模式</span>
@@ -1137,6 +1163,10 @@
         <div class="actions">
           <button id="toggle">暂停</button>
           <button id="botBtn" title="自动打怪：血低喝药、打范围内的怪、全程按 Z 拾取。只有游戏窗口在前台时才会发按键">挂机: 关</button>
+          <button id="lieBtn" title="开启/关闭测谎开始画面自动接管">测谎: 关</button>
+          <button id="lieStartBtn" title="手动启动测谎（不用等开始画面）">启动测谎</button>
+          <button id="lieStopBtn" title="停止测谎鼠标跟随">停止测谎</button>
+          <button id="lieLogBtn" title="查看/收起测谎日志">测谎日志</button>
           <button id="bgBtn" title="预览里要不要显示游戏画面。关 = 黑底上只留标注（识别框、人物标记、状态条框、地形线）；框选小地图 / 范围时会临时显示画面。只影响这个页面的预览，识别和挂机照常">画面: 关</button>
           <button id="exportBtn" title="导出调试包：把最近约 1 秒的游戏画面、各项识别结果、配置和日志打成一个 zip 下载下来，出问题时直接把这个文件发出去。截图里有角色名">导出调试包</button>
           <button id="focusBtn" title="把游戏窗口抬到最前并给焦点（截图前必做）">前置游戏</button>
@@ -1153,6 +1183,18 @@
         <div class="filterrow">
           <input id="filter" placeholder="只识别某类，如 Stump（留空 = 全部）" spellcheck="false" />
         </div>
+        <div class="lierow">
+          <label class="switch" title="测谎接管期间暂停怪物识别，把算力让给测谎模型">
+            <input id="liePauseDetect" type="checkbox" checked>
+            <span class="knob"></span>
+          </label>
+          <span>测谎时暂停怪物识别</span>
+          <span id="lieStat">待机</span>
+        </div>
+        <details id="lieLogPanel" hidden>
+          <summary>测谎日志</summary>
+          <pre id="lieLog"></pre>
+        </details>
         <div class="wanline" id="wanLine"></div>
       </div>
     </div>
@@ -2850,6 +2892,32 @@
 
   /* 检测频率：给检测循环踩刹车。省的 CPU 占用，不是单帧耗时——单帧还是 66ms，
      只是不再一秒跑 15 次。刹车期间画面保持上一次的框，本来就只在推理后刷新。 */
+  const onlyMobSwitch = $("onlyMobSwitch");
+  onlyMobSwitch.addEventListener("change", async () => {
+    onlyMobSwitch.disabled = true;
+    try {
+      const r = await (await fetch("/api/detect/onlymob?on=" + (onlyMobSwitch.checked ? 1 : 0),
+                                   { cache: "no-store" })).json();
+      onlyMobSwitch.checked = r.only_mob;
+      toast(r.only_mob ? "只识别怪物（mob/boss）" : "识别全部类别");
+    } catch (e) { toast("设置失败: " + e, true); }
+    finally { onlyMobSwitch.disabled = false; }
+  });
+
+  const captureSel = $("captureSel");
+  captureSel.addEventListener("change", async () => {
+    captureSel.disabled = true;
+    try {
+      const r = await (await fetch("/api/capture/mode?m=" + captureSel.value,
+                                   { cache: "no-store" })).json();
+      captureSel.value = r.prefer;
+      toast(r.prefer === "screen" ? "采集已切到屏幕区域（含叠加层）"
+          : r.prefer === "window" ? "采集已切到游戏窗口（原生像素）"
+          : "采集已切回自动");
+    } catch (e) { toast("切换失败: " + e, true); }
+    finally { captureSel.disabled = false; }
+  });
+
   const fpsSel = $("fpsSel");
   fpsSel.addEventListener("change", async () => {
     fpsSel.disabled = true;
@@ -2865,7 +2933,79 @@
     }
   });
 
-  /* ================= 挂机（自动打怪） =================
+    /* ================= 测谎仪 ================= */
+  const lieBtn = $("lieBtn"), lieStartBtn = $("lieStartBtn"), lieStopBtn = $("lieStopBtn");
+  const lieLogBtn = $("lieLogBtn");
+  const liePauseDetect = $("liePauseDetect"), lieStat = $("lieStat");
+  const lieLogPanel = $("lieLogPanel"), lieLog = $("lieLog");
+  let lieState = null;
+  function paintLie(s) {
+    if (!s) return;
+    lieState = s;
+    lieBtn.textContent = s.running ? "测谎: 运行中" : (s.auto ? "测谎: 开" : "测谎: 关");
+    lieBtn.className = (s.auto || s.running) ? "on" : "";
+    lieStartBtn.disabled = s.running;
+    lieStopBtn.disabled = !s.running;
+    liePauseDetect.checked = !!s.pause_detect;
+    lieStat.textContent = s.running
+      ? (s.stage === "loading" ? "加载模型" : (s.stage === "stopping" ? "停止中" : "跟踪中"))
+      : (s.error ? ("错误: " + s.error) : (s.auto ? "监听中" : "待机"));
+    if (!lieLogPanel.hidden) {
+      lieLog.textContent = (s.log || []).join("\n");
+      lieLog.scrollTop = lieLog.scrollHeight;
+    }
+  }
+  async function pollLie() {
+    try {
+      const s = await (await fetch("/api/lie/status", { cache: "no-store" })).json();
+      paintLie(s);
+    } catch (e) { lieStat.textContent = "服务断开"; }
+  }
+  lieBtn.addEventListener("click", async () => {
+    lieBtn.disabled = true;
+    try {
+      const s = await postJSON("/api/lie/set", { auto: !(lieState && lieState.auto) });
+      paintLie(s);
+    } catch (e) { toast("设置失败: " + e, true); }
+    finally { lieBtn.disabled = false; }
+  });
+  lieStartBtn.addEventListener("click", async () => {
+    lieStartBtn.disabled = true;
+    try {
+      const r = await postJSON("/api/lie/start", {});
+      if (!r.ok) toast(r.msg || "启动失败", true); else toast("测谎已启动");
+    } catch (e) { toast("启动失败: " + e, true); }
+    finally { lieStartBtn.disabled = false; }
+  });
+  lieStopBtn.addEventListener("click", async () => {
+    lieStopBtn.disabled = true;
+    try {
+      await postJSON("/api/lie/stop", {});
+      toast("已请求停止测谎");
+    } catch (e) { toast("停止失败: " + e, true); }
+    finally { lieStopBtn.disabled = false; }
+  });
+  liePauseDetect.addEventListener("change", async () => {
+    liePauseDetect.disabled = true;
+    try {
+      const s = await postJSON("/api/lie/set", { pause_detect: liePauseDetect.checked });
+      paintLie(s);
+    } catch (e) { toast("设置失败: " + e, true); }
+    finally { liePauseDetect.disabled = false; }
+  });
+  lieLogBtn.addEventListener("click", () => {
+    lieLogPanel.hidden = !lieLogPanel.hidden;
+    if (!lieLogPanel.hidden) lieLogPanel.open = true;
+    lieLogBtn.textContent = lieLogPanel.hidden ? "测谎日志" : "收起日志";
+    if (!lieLogPanel.hidden) pollLie();
+  });
+  lieLogPanel.addEventListener("toggle", () => {
+    if (!lieLogPanel.hidden) lieLogBtn.textContent = lieLogPanel.open ? "收起日志" : "测谎日志";
+  });
+  pollLie();
+  setInterval(pollLie, 1000);
+
+/* ================= 挂机（自动打怪） =================
      后端 /api/bot 拿参数和状态；滑块拖动只改显示，停手才发请求。
      状态行（挂机 · 攻击 Stump 140px）每 500ms 刷一次，节拍比 /api/stats 快一档，
      因为打怪动作变得比统计信息频繁得多。 */
@@ -4019,6 +4159,12 @@
       if (typeof s.mode === "string" && Array.from(modelSel.options).some((o) => o.value === s.mode)
           && modelSel.value !== s.mode) modelSel.value = s.mode;
       if (maskOn !== s.mask) { maskOn = s.mask; updateMaskUI(); }   // 与后端保持一致
+      if (typeof s.only_mob === "boolean" && onlyMobSwitch.checked !== s.only_mob) {
+        onlyMobSwitch.checked = s.only_mob;
+      }
+      if (typeof s.capture_prefer === "string" && captureSel.value !== s.capture_prefer) {
+        captureSel.value = s.capture_prefer;
+      }
       if (typeof s.max_fps === "number" && Number(fpsSel.value) !== s.max_fps) {
         const opt = Array.from(fpsSel.options).some((o) => Number(o.value) === s.max_fps);
         fpsSel.value = opt ? String(s.max_fps) : "0";   // 存盘里是自定义值时退回「不限」

@@ -7,7 +7,16 @@ import win32con
 import win32gui
 
 
-WINDOW_TITLE = "冒险岛怀旧服"
+# 抓屏目标改为 Hyper-V 虚拟机窗口。窗口没激活时也能抓：
+# Hyper-V 的窗口 DC/PrintWindow 实测会返回全黑，所以必须走屏幕区域抓取。
+WINDOW_TITLE = "Clone_1 on JIMJIANGWIN11 - Virtual Machine Connection"
+
+VM_REGION_WIDTH = 1366
+VM_REGION_HEIGHT = 768
+# 以虚拟机窗口客户区左上角为原点，先裁掉窗口边框/工具栏，再取虚拟机画面。
+# 实测 Hyper-V 默认布局是 (1, 52)；换 DPI/工具栏状态后可在 captureconf.json 调。
+VM_REGION_OFFSET_X = 1
+VM_REGION_OFFSET_Y = 52
 
 
 def find_window():
@@ -30,10 +39,15 @@ def client_region(hwnd):
     if win32gui.IsIconic(hwnd):
         return None
     l, t, r, b = win32gui.GetClientRect(hwnd)
-    if r - l < 64 or b - t < 64:
+    if r - l < VM_REGION_WIDTH or b - t < VM_REGION_HEIGHT:
         return None
     x, y = win32gui.ClientToScreen(hwnd, (0, 0))
-    return {"left": x, "top": y, "width": r - l, "height": b - t}
+    return {
+        "left": x + VM_REGION_OFFSET_X,
+        "top": y + VM_REGION_OFFSET_Y,
+        "width": VM_REGION_WIDTH,
+        "height": VM_REGION_HEIGHT,
+    }
 
 
 def _wait_foreground(hwnd, timeout=0.6):

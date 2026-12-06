@@ -1,6 +1,6 @@
 {
   "on": false,
-  "hp_pct": 30.0,
+  "hp_pct": 55.0,
   "pot_sec": 3.0,
   "pot_key": "pot8",
   "pot_chain": [
@@ -9,12 +9,12 @@
     "Digit7",
     "Digit8"
   ],
-  "mp_pct": 25.0,
+  "mp_pct": 45.0,
   "mp_key": "pot9",
   "mp_chain": [
     "Digit9",
     "Digit0",
-    "",
+    "Minus",
     ""
   ],
   "jump_key": "AltLeft",
@@ -22,39 +22,20 @@
   "skills": [
     {
       "key": "KeyX",
-      "type": "aoe",
-      "dir": "center",
-      "ground": [
-        150.0,
-        150.0,
-        50.0,
-        40.0
-      ],
-      "jump": false,
-      "jrect": [
-        210.0,
-        210.0,
-        120.0,
-        40.0
-      ],
-      "cd_ms": 0
-    },
-    {
-      "key": "KeyE",
       "type": "single",
       "dir": "front",
       "ground": [
         0.0,
-        92.0,
-        11.0,
-        30.0
+        75.0,
+        50.0,
+        40.0
       ],
       "jump": false,
       "jrect": [
         0.0,
-        92.0,
-        50.0,
-        37.0
+        210.0,
+        120.0,
+        40.0
       ],
       "cd_ms": 0
     },
@@ -102,18 +83,13 @@
   "move": true,
   "dy_tol": 150,
   "base_w": 1366,
-  "input": "auto",
+  "input": "soft",
   "hid_port": "",
   "mm_box": [
-    0.005,
-    0.095,
-    0.187,
-    0.223
+    0.055,
+    0.128,
+    0.087,
+    0.163
   ],
-  "mm_zone": [
-    0.221,
-    0.155,
-    0.471,
-    0.613
-  ]
+  "mm_zone": []
 }

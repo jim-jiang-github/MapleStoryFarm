@@ -57,6 +57,15 @@ async def detect_mask(on: int = 1):
     return JSONResponse({"mask": detector.det_state["mask"]})
 
 
+@router.get("/api/detect/onlymob")
+async def detect_only_mob(on: int = -1):
+    """只把 mob/boss 当可攻击目标；drop/player 等其它类别直接不进检测列表。"""
+    if on >= 0:
+        detector.det_state["only_mob"] = bool(on)
+        detector._save_det_conf()
+    return JSONResponse({"only_mob": detector.det_state["only_mob"]})
+
+
 @router.get("/api/detect/fps")
 async def detect_fps(v: int = -1):
     """推理帧率上限：0 = 不限（跑满），5~30 按目标帧率给检测循环踩刹车。

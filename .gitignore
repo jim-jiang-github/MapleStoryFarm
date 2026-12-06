@@ -244,9 +244,17 @@ webui/ui.json
 # 可能含非只读按键出口，入库会让无头自测复制到非默认值，所以不跟踪）
 webui/navdbg.json
 webui/navdbg.tmp
+# 测谎仪：运行日志 / 自动接管配置（默认开启，纯本机偏好）
+webui/lie.log
+webui/lie.old.log
+webui/lieconf.json
+webui/captureconf.json
 
 # 测谎仪分析临时产物
 data_sim/
 .tmp_sim/
 .tmp_frames/
 /mapdata
+/webui/lie_debug/20261204-204833
+/webui/lie_debug
+/.tmp_vm_capture

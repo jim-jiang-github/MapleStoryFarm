@@ -31,6 +31,13 @@ async def api_motion():
         })
 
 
+@router.get("/api/capture/mode")
+async def capture_mode(m: str = "auto"):
+    """切换抓屏来源：auto=优先窗口，window=强制窗口，screen=强制屏幕区域。"""
+    val = screen.grabber.set_prefer(m)
+    return JSONResponse({"prefer": val, "mode": screen.grabber.mode})
+
+
 @router.get("/api/stats")
 async def stats():
     age = (time.time() - screen.grabber.last_frame_ts) * 1000 if screen.grabber.last_frame_ts else -1
@@ -48,6 +55,7 @@ async def stats():
         "window_title": window.WINDOW_TITLE,
         "client_size": list(screen.grabber.client_size),
         "capture_mode": screen.grabber.mode,
+        "capture_prefer": screen.grabber.prefer,
         "capture_fps": round(screen.grabber.capture_fps, 1),
         "stream_fps": stream_fps,
         "frame_age_ms": round(age, 0),
@@ -80,6 +88,7 @@ async def stats():
         "mode_label": detector.MODES.get(detector.det_state["mode"],
                                          detector.MODES[detector.DEFAULT_MODE])["label"],
         "mask": detector.det_state["mask"],
+        "only_mob": detector.det_state["only_mob"],
         "bars": dict(statusbars.bar_state["values"]),
         "bars_fps": round(statusbars.bar_state["fps"], 1),
         "char": {

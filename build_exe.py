@@ -125,6 +125,19 @@ def model_flags():
     return flags
 
 
+def lie_flags():
+    """测谎模板/权重/追踪核心也一起打包，缺了就不带（还能跑别的功能）。"""
+    flags = []
+    for rel in ("lie_detector/track_core.py", "lie_detector/best_ft3.pt",
+                "lie_detector_assets/start.png"):
+        src = ROOT / rel
+        if not src.exists():
+            log(f"缺少测谎资源（跳过）：{src}")
+            continue
+        flags += ["--add-data", f"{src}{os.pathsep}{rel.replace('/', os.sep)}"]
+    return flags
+
+
 def optional_pyserial():
     """装了 pyserial 就一起打进去：CH9329 硬件按键要用，没有也能跑软件注入。"""
     try:
@@ -259,6 +272,7 @@ def build(onefile, clean, dry_run=False):
         "--add-data", f"{STAGE / 'webui'}{os.pathsep}webui",
     ]
     cmd += model_flags()
+    cmd += lie_flags()
     cmd += optional_pyserial()
     cmd += optional_psutil()
     cmd += tunnel_flags()

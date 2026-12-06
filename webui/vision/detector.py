@@ -34,6 +34,7 @@ SHOW_HITS_DEFAULT = int(os.environ.get("PREVIEW_MIN_HITS") or 3)
 SHOW_CONF_FILE = apppaths.data_file("detconf.json")
 # 推理帧率默认封顶（detconf.json 里没存过这个键时用；0=不限仍可通过页面选回）
 DET_FPS_DEFAULT = int(os.environ.get("PREVIEW_MAX_FPS") or 15)
+MOB_CLASS_NAMES = {"mob", "boss"}
 # ---- 显示稳定（解决「冒出来一两帧又消失」）----
 # 置信度高不等于目标真实：误检偶尔也会连着两帧拿到 0.7。原来「连续 2 帧」就确认，
 # 于是这种误检会被画两帧再消失。现在显示端另加三道闸：
@@ -104,6 +105,7 @@ det_state = {
     "det_fps": 0.0,
     "counts": {},
     "filter": "",        # 类别过滤：空串=全部；非空=只画名字包含该词的目标
+    "only_mob": False,   # 只识别怪物类（mob/boss）；掉落、玩家等不画、不锁定、不参与挂机
     "lock": None,        # 锁定目标 {"tid","name","conf"} 或 None
     "lock_box": None,    # 上次锁定的框：目标短暂丢失时用它就近接回，而不是跳去别的怪
     "lock_ts": 0.0,      # 最后一次锁上的时间（超过 3 秒就不再用 lock_box 找）
@@ -218,7 +220,8 @@ def _load_det_conf() -> dict:
     return {"mode": mode if mode in MODES else DEFAULT_MODE,
             "show_conf": _clamp_conf(raw.get("show_conf", SHOW_CONF_DEFAULT)),
             "show_hits": _clamp_hits(raw.get("show_hits", SHOW_HITS_DEFAULT)),
-            "max_fps": _clamp_fps(raw.get("max_fps", DET_FPS_DEFAULT))}
+            "max_fps": _clamp_fps(raw.get("max_fps", DET_FPS_DEFAULT)),
+            "only_mob": bool(raw.get("only_mob", False))}
 
 
 def _save_det_conf() -> None:
@@ -226,7 +229,7 @@ def _save_det_conf() -> None:
         jsonstore.write_json(SHOW_CONF_FILE, {
             "mode": det_state["mode"],
             "show_conf": det_state["show_conf"], "show_hits": det_state["show_hits"],
-            "max_fps": det_state["max_fps"]}, indent=None)
+            "max_fps": det_state["max_fps"], "only_mob": det_state["only_mob"]}, indent=None)
     except Exception:
         pass          # 落盘失败不影响当前会话，只是重启后回到旧值
 
@@ -577,6 +580,8 @@ def detect_loop():
         for xyxy, conf, cls in zip(res.boxes.xyxy.tolist(), res.boxes.conf.tolist(),
                                    res.boxes.cls.tolist()):
             name = names[int(cls)].split("_", 1)[-1]
+            if det_state["only_mob"] and name not in MOB_CLASS_NAMES:
+                continue
             if flt_l and flt_l not in name.lower():
                 continue
             box = xyxy
@@ -603,7 +608,8 @@ def detect_loop():
             prev_box = None
 
         vis = pick_visible(tracks, shown, now, show_conf, show_hits, prev)
-
+        # 攻击目标和显示目标分开：掉落/玩家可以照常显示，但永远不进挂机目标池。
+        # 以前它们一旦被画出来就可能被锁定/追击，走路时会被掉落物“吸引”过去。
         # 和人物完全重叠的怪不当目标：人挡怪/怪挡人时 YOLO 的框会乱抖，锁定和
         # 挂机跟着乱选。过滤放在「这一帧画谁」这一层——显示、计数、锁定、挂机
         # 挑目标用的都是同一份 vis，不会出现「画面上没有、挂机却在打」的分裂。
@@ -616,13 +622,15 @@ def detect_loop():
             vis = [tr for tr in vis
                    if overlap_min(tr["box"], cbody) < charfinder.CHAR_OVERLAP_HIDE]
 
-        locked_tid = pick_lock(vis, prev, prev_box)
+        attack_vis = [tr for tr in vis if tr["name"] in MOB_CLASS_NAMES]
+
+        locked_tid = pick_lock(attack_vis, prev, prev_box)
 
         counts = {}
-        for tr in vis:
+        for tr in attack_vis:
             counts[tr["name"]] = counts.get(tr["name"], 0) + 1
         lock_info, lock_box = None, None
-        for tr in vis:
+        for tr in attack_vis:
             if tr["tid"] == locked_tid:
                 lock_info = {"tid": tr["tid"], "name": tr["name"],
                              "conf": round(tr["conf"], 2)}
@@ -640,7 +648,7 @@ def detect_loop():
             # 轨迹 dict 塞进来（里面有卡尔曼状态，每帧拷贝没必要）
             det_state["vis"] = [{"tid": tr["tid"], "name": tr["name"],
                                  "box": [round(float(v), 1) for v in tr["box"]],
-                                 "conf": round(float(tr["conf"]), 3)} for tr in vis]
+                                 "conf": round(float(tr["conf"]), 3)} for tr in attack_vis]
             det_state["lock"] = lock_info
             if lock_box is not None:   # 锁上了才更新；丢了保留最后位置，便于下次接回同一只
                 det_state["lock_box"] = lock_box

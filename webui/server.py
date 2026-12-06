@@ -56,6 +56,7 @@ import settings  # noqa: E402
 from capture import screen, window  # noqa: E402
 from infra import bootstrap  # noqa: E402
 from runtime import botrun, navbridge, uistate  # noqa: E402,F401
+from runtime import lie  # noqa: E402,F401
 from vision import (charfinder, detector, explog, masks, minimap,  # noqa: E402,F401
                     motion, render, statusbars)
 from web import app as webapp  # noqa: E402
@@ -65,6 +66,7 @@ from web.routes import bot as r_bot  # noqa: E402
 from web.routes import char as r_char  # noqa: E402
 from web.routes import debug as r_debug  # noqa: E402
 from web.routes import detect as r_detect  # noqa: E402
+from web.routes import lie as r_lie  # noqa: E402
 from web.routes import masks as r_masks  # noqa: E402
 from web.routes import minimap as r_minimap  # noqa: E402
 from web.routes import pages as r_pages  # noqa: E402
@@ -84,6 +86,7 @@ motion.start()
 minimap.start()
 charfinder.start()
 detector.start()
+lie.start()
 
 # ---- 路由 ----
 app.include_router(r_tunnel.router)
@@ -92,7 +95,7 @@ navfeature.bind(screen.grabber, render.encode, window.bring_to_front,
 for _nav_router in navfeature.routers():
     app.include_router(_nav_router)
 for _mod in (r_pages, r_status, r_bars, r_detect, r_bot, r_minimap, r_masks,
-             r_char, r_stream, r_debug):
+             r_char, r_stream, r_debug, r_lie):
     app.include_router(_mod.router)
 
 
