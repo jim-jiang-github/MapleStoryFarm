@@ -53,7 +53,8 @@ async def snapshot(focus: int = 0, fresh: int = 1, bars: int = 0,
 
 
 @router.get("/stream")
-async def stream(bars: int = 0, w: int = 0, q: int = 0, nav: int = 0, bg: int = 1):
+async def stream(bars: int = 0, w: int = 0, q: int = 0, nav: int = 0,
+                bg: int = 1, fps: int = 0):
     """MJPEG 实时画面（本地 / 局域网用）。
 
     w / q 由前端按"实际显示尺寸"给：原始画面 1366x768 每帧 200KB 以上，
@@ -65,6 +66,7 @@ async def stream(bars: int = 0, w: int = 0, q: int = 0, nav: int = 0, bg: int = 
     async def gen():
         count, t0 = 0, time.perf_counter()
         width = w if 320 <= w <= 4096 else None
+        target_fps = fps if 1 <= fps <= 60 else settings.DEFAULT_FPS
         quality = q if 40 <= q <= 95 else settings.JPEG_STREAM_Q
         # 按目标时间戳排帧：以前是"编完再睡 1/30"，编码本身的 5~8ms 白搭进去，
         # 26fps 上不去。改成先算好下一帧该发的时刻，耗时就补差值，能稳在 30。
@@ -84,10 +86,12 @@ async def stream(bars: int = 0, w: int = 0, q: int = 0, nav: int = 0, bg: int = 
                 src = await asyncio.to_thread(statusbars.bars_overlay_frame, src)
             if nav:
                 src = await asyncio.to_thread(navfeature.terrain_overlay, src)
-            if not bg:
-                src = await asyncio.to_thread(render.annotations_only, src, base)
             # 编解码放线程：cv2 会释放 GIL，别把事件循环堵住（否则血条/统计请求排队）
-            jpg = await asyncio.to_thread(render.encode, src, width, quality)
+            if not bg:
+                jpg = await asyncio.to_thread(render.encode_annotations_only,
+                                              src, base, width, quality)
+            else:
+                jpg = await asyncio.to_thread(render.encode, src, width, quality)
             yield (b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
                    + str(len(jpg)).encode() + b"\r\n\r\n" + jpg + b"\r\n")
             screen.grabber.note_sent()
@@ -95,11 +99,13 @@ async def stream(bars: int = 0, w: int = 0, q: int = 0, nav: int = 0, bg: int = 
             dt = time.perf_counter() - t0
             if dt >= 1.0:
                 screen.grabber.stream_fps, count, t0 = count / dt, 0, time.perf_counter()
-            nxt += 1.0 / settings.DEFAULT_FPS
+            nxt += 1.0 / target_fps
             delay = nxt - time.perf_counter()
             if delay > 0:
                 await asyncio.sleep(delay)
             else:
                 nxt = time.perf_counter()      # 落后了就别补帧，重新对齐
 
-    return StreamingResponse(gen(), media_type="multipart/x-mixed-replace; boundary=frame")
+    return StreamingResponse(gen(), media_type="multipart/x-mixed-replace; boundary=frame",
+                             headers={"Cache-Control": "no-cache",
+                                      "X-Accel-Buffering": "no"})

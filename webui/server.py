@@ -73,6 +73,7 @@ from web.routes import pages as r_pages  # noqa: E402
 from web.routes import status as r_status  # noqa: E402
 from web.routes import stream as r_stream  # noqa: E402
 from web.routes import tunnel as r_tunnel  # noqa: E402
+from web.routes import vminput as r_vminput  # noqa: E402
 # 寻路依赖 mapdata/ 地图数据，是可选功能：统一经 navfeature 加载，缺数据时
 # 拿到的是空实现（见 navui/feature.py），其余功能照常。
 from navui import feature as navfeature  # noqa: E402
@@ -95,7 +96,7 @@ navfeature.bind(screen.grabber, render.encode, window.bring_to_front,
 for _nav_router in navfeature.routers():
     app.include_router(_nav_router)
 for _mod in (r_pages, r_status, r_bars, r_detect, r_bot, r_minimap, r_masks,
-             r_char, r_stream, r_debug, r_lie):
+             r_char, r_stream, r_debug, r_lie, r_vminput):
     app.include_router(_mod.router)
 
 

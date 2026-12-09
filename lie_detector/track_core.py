@@ -7,14 +7,71 @@
 """
 import math
 
+import cv2
+import numpy as np
+
+# Final validated config for best_ft3_seg_v2.pt: 198/200 at 8fps.
+MODEL_IMGSZ = 640
+MODEL_CONF = 0.05
+MODEL_DEVICE = "cpu"
+TRACK_FPS = 8.0
+ACQUIRE_CONF = 0.15
+CENTER_NEW_CONF = 0.25
+HC_CONF = 0.30
+HIJACK_CONF = 0.40
+COAST_LOCK_CONF = 0.15
+
+
+def _polygon_geometry(poly):
+    # OpenCV silently mis-parses float64 contours on this host.
+    pts = np.asarray(poly).reshape(-1, 1, 2).astype(np.float32)
+    xs, ys = pts[:, 0, 0], pts[:, 0, 1]
+    x1, y1 = float(xs.min()), float(ys.min())
+    x2, y2 = float(xs.max()), float(ys.max())
+    mts = cv2.moments(pts)
+    if mts["m00"] > 0:
+        cx = float(mts["m10"] / mts["m00"])
+        cy = float(mts["m01"] / mts["m00"])
+    else:
+        cx, cy = float(xs.mean()), float(ys.mean())
+    return cx, cy, x1, y1, x2, y2
+
+
+def detections_from_result(result):
+    """Keep classes 0/1 and use mask centroid, falling back to box center."""
+    boxes = getattr(result, "boxes", None)
+    if boxes is None or len(boxes) == 0:
+        return []
+    masks = getattr(result, "masks", None)
+    polygons = masks.xy if masks is not None and len(masks) else None
+    dets = []
+    for i, box in enumerate(boxes):
+        cls = int(box.cls[0])
+        if cls not in (0, 1):
+            continue
+        conf = float(box.conf[0])
+        poly = polygons[i] if polygons is not None and i < len(polygons) else None
+        if poly is None or len(poly) < 3:
+            x1, y1, x2, y2 = [float(v) for v in box.xyxy[0].tolist()]
+            cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
+        else:
+            cx, cy, x1, y1, x2, y2 = _polygon_geometry(poly)
+        dets.append((cx, cy, x2 - x1, y2 - y1, conf, cls))
+    return dets
+
 
 class YoloTracker:
-    def __init__(self, fps=10.0, vmax=200.0):
-        self.fps = fps
-        self.vmax_f = vmax / fps          # px/帧
+    def __init__(self, fps=TRACK_FPS, vmax=200.0):
+        self.fps = float(fps)
+        self.vmax = vmax
+        self.vmax_f = vmax / self.fps
         self.chase_need = 0.5             # 追赶: 期望速度 = need * 落后距离
         self.chase_cap = 1.8              # 追赶上限倍数 (滑行期 2.2)
-        self.hijack_conf = 0.78           # 全局劫持置信度阈值
+        self.hijack_conf = HIJACK_CONF           # 全局劫持置信度阈值
+        self.acquire_conf = ACQUIRE_CONF          # 新局重捕/滑行期重锁阈值 (seg 低置信模型可调低)
+        self.center_new_conf = CENTER_NEW_CONF       # 新局中心强检测阈值
+        self.hc_conf = HC_CONF               # 门内高置信直通阈值
+        self.coast_lock_conf = COAST_LOCK_CONF        # 滑行期重锁阈值
         self.state = "INIT"
         self.pos = None
         self.vel = (0.0, 0.0)
@@ -31,6 +88,10 @@ class YoloTracker:
         self.prev_dets = []               # 上一帧全部主类检测中心 (持续性过滤用)
 
     # ---------- 工具 ----------
+    def set_fps(self, fps):
+        self.fps = max(1.0, float(fps))
+        self.vmax_f = self.vmax / self.fps
+
     @staticmethod
     def _dist(a, b):
         return math.hypot(a[0] - b[0], a[1] - b[1])
@@ -51,10 +112,10 @@ class YoloTracker:
 
         # 新局重捕: 高置信白团(vortex 也算)出现在中心 30% 区域
         cx0, cy0, R = 375.0, 250.0, 130.0
-        cands = [d for d in main if d[4] >= 0.55
+        cands = [d for d in main if d[4] >= self.acquire_conf
                  and self._dist((d[0], d[1]), (cx0, cy0)) <= R]
         # 新局规则: 每局图形在正中生成 -> 中心 80px 内持久 2 帧的强检测直接接管
-        center_new = [d for d in main if d[4] >= 0.70
+        center_new = [d for d in main if d[4] >= self.center_new_conf
                       and self._dist((d[0], d[1]), (cx0, cy0)) <= 80.0
                       and any(self._dist((d[0], d[1]), p) <= 25.0 for p in self.prev_dets)]
         if self.state in ("INIT", "LOST") or center_new or (self.pos and
@@ -96,7 +157,7 @@ class YoloTracker:
 
         # 高置信旁路: 分三级
         #  A) 门内 conf>=0.7: 直接信任 (近目标强检测)
-        hc = [d for d in main if d[4] >= 0.70
+        hc = [d for d in main if d[4] >= self.hc_conf
               and self._dist((d[0], d[1]), pred) <= 1.2 * gate]
         if hc:
             best = max(hc, key=lambda d: d[4])
@@ -117,7 +178,7 @@ class YoloTracker:
             # 滑行期重锁: 半径随滑行时长扩张 (误差可能已累积)
             if self.coast >= 2:
                 rad = min(60.0 + 12.0 * self.coast, 260.0)
-                hc = [d for d in main if d[4] >= 0.5
+                hc = [d for d in main if d[4] >= self.coast_lock_conf
                       and self._dist((d[0], d[1]), self.pos) <= rad]
                 if hc:
                     best = max(hc, key=lambda d: d[4])

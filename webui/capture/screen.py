@@ -2,6 +2,8 @@
 """抓屏：BitBlt 游戏窗口的绘制表面，后台线程保留最新一帧。"""
 import ctypes
 import json
+import socket
+import struct
 import threading
 import time
 
@@ -17,6 +19,8 @@ from infra import paths as apppaths
 
 SCREENSHOT = getattr(mss, "MSS", None) or getattr(mss, "mss")
 CAPTURE_CONF_FILE = apppaths.data_file("captureconf.json")
+CONF_LOCK = threading.Lock()
+UDP_PORT = 9999
 
 
 def placeholder(msg=b"NO WINDOW"):
@@ -112,7 +116,7 @@ def grab_window(hwnd):
 class Grabber(threading.Thread):
     """持续抓取游戏客户区，保留最新一帧供 Web 层取用。"""
 
-    def __init__(self, target_fps=90):
+    def __init__(self, target_fps=50):
         super().__init__(daemon=True)
         self.interval = 1.0 / target_fps
         self.lock = threading.Lock()
@@ -126,28 +130,73 @@ class Grabber(threading.Thread):
         self.frames_sent = 0
         self.last_frame_ts = 0.0
         self.error = ""
+        self.udp_peer = ""    # UDP 推流发送端的地址，VM 输入代理拿它自动找 VM
         self.running = True
-        self.mode = "window"      # window = 读窗口绘制表面（原生像素）；screen = 退回抓屏幕
-        self.prefer = "auto"      # auto=按上面的兼容逻辑；window=强制窗口；screen=强制屏幕区域
+        self.mode = "window"      # window = VM 窗口 DC 裁剪；screen = 退回桌面区域
+        self.prefer = "screen"    # 固定抓 1366×768 VM 区域，保留字段兼容旧接口
         self.win_fails = 0        # 窗口抓取连续失败次数
         self.win_error = ""       # 窗口抓取为什么失败（和屏幕的错误分开记，好排查）
         self.screen_until = 0.0   # 在这之前不再试窗口抓取（避免每帧白折腾）
 
     def set_prefer(self, value):
-        """切换抓屏来源：auto / window / screen。"""
-        value = value if value in ("auto", "window", "screen") else "auto"
-        self.prefer = value
+        """udp=VM 内推流；window=屏幕上的游戏窗口；game_shot=游戏绘制表面；screen=屏幕区域。"""
+        if value == "udp":
+            self.prefer = "udp"
+        elif value in ("auto", "window"):   # auto 是旧接口的兼容值，归到游戏窗口
+            self.prefer = "window"
+        elif value == "game_shot":
+            self.prefer = "game_shot"
+        elif value == "screen":
+            self.prefer = value
+        else:
+            self.prefer = "window"
+        self.mode = self.prefer
+        self.window_found = False
+        self.error = ""
+        self.capture_fps = 0.0
         self.win_fails = 0
         self.screen_until = 0.0
-        try:
-            jsonstore.write_json(CAPTURE_CONF_FILE, {
-                "prefer": value,
-                "vm_offset_x": window.VM_REGION_OFFSET_X,
-                "vm_offset_y": window.VM_REGION_OFFSET_Y,
-            }, indent=None)
-        except Exception:
-            pass
-        return value
+        self._save_conf()
+        return self.prefer
+
+    def set_vm_offset(self, x, y):
+        """微调虚拟机画面起点，立即生效并写回 captureconf.json。"""
+        x = max(-200, min(200, int(x)))
+        y = max(-200, min(200, int(y)))
+        window.VM_REGION_OFFSET_X = x
+        window.VM_REGION_OFFSET_Y = y
+        self._save_conf()
+        return {"offset_x": x, "offset_y": y}
+
+    def set_screen_offset(self, x, y):
+        """屏幕区域左上角的绝对坐标，立即生效并写回 captureconf.json。"""
+        x = max(-4096, min(8192, int(x)))
+        y = max(-4096, min(8192, int(y)))
+        window.SCREEN_REGION_X = x
+        window.SCREEN_REGION_Y = y
+        self._save_conf()
+        return {"offset_x": x, "offset_y": y}
+
+    def set_vm_window(self, title):
+        """切换抓屏目标 VM，立即生效并自动保存。"""
+        if not window.set_vm_window(title):
+            return None
+        self._save_conf()
+        return window.capture_info()
+
+    def _save_conf(self):
+        with CONF_LOCK:
+            try:
+                jsonstore.write_json(CAPTURE_CONF_FILE, {
+                    "prefer": self.prefer,
+                    "screen_x": window.SCREEN_REGION_X,
+                    "screen_y": window.SCREEN_REGION_Y,
+                    "vm_title": window.WINDOW_TITLE,
+                    "vm_offset_x": window.VM_REGION_OFFSET_X,
+                    "vm_offset_y": window.VM_REGION_OFFSET_Y,
+                }, indent=None)
+            except Exception:
+                pass
 
     def snapshot(self):
         with self.lock:
@@ -167,75 +216,150 @@ class Grabber(threading.Thread):
         return False
 
     def _grab(self, sct, hwnd, region):
-        """抓一帧：先读窗口绘制表面（原生像素），不行再退回抓屏幕。
-
-        返回 (frame, "window" | "screen")；两条路都失败返回 None 并写好 self.error。
-        窗口这条路是首选：不受完整性级别限制、给的是原生像素、跟 DPI 无关。
-        只有它连续失败（窗口没在渲染 / 被反作弊挡）才退回屏幕抓取，2 秒后再试。
-        """
-        now = time.time()
-        # screen 模式：mss 抓的是屏幕上的物理像素，会把叠在游戏上的外部
-        # 覆盖层一起采进来；代价是 DPI 拉伸后的分辨率（150% 下 2049x1152）。
-        if self.prefer == "screen":
+        """按 prefer 抓游戏窗口 DC 或屏幕上的固定 1366x768 区域。"""
+        if self.prefer == "game_shot":
             try:
-                raw = sct.grab(region)
-                return np.asarray(raw)[:, :, :3].copy(), "screen"
+                ghwnd = window.find_game_window()
+                if not ghwnd:
+                    raise RuntimeError("未找到游戏窗口")
+                frame = grab_window(ghwnd)
+                if int(frame[::8, ::8].max()) < 8:
+                    raise RuntimeError("游戏窗口画面全黑")
+                self.win_error = ""
+                return frame, "game_shot"
             except Exception as e:  # noqa: BLE001
-                self.error = f"屏幕抓取失败：{type(e).__name__}: {e}"
+                self.win_error = f"{type(e).__name__}: {e}"
+                self.error = f"抓屏失败｜游戏截图：{self.win_error}"
                 time.sleep(0.2)
                 return None
-        if self.prefer in ("auto", "window") and now >= self.screen_until:
-            try:
-                frame = grab_window(hwnd)
-                if int(frame[::8, ::8].max()) >= 8:
-                    self.win_fails = 0
-                    self.win_error = ""
-                    return frame, "window"
-                self.win_error = "窗口画面全黑（游戏没在渲染？）"
-            except Exception as e:
-                self.win_error = f"{type(e).__name__}: {e}"
-            self.win_fails += 1
-            if self.win_fails >= 30:
-                self.win_fails = 0
-                self.screen_until = now + 2.0
 
+        if self.prefer == "window":
+            ghwnd = window.find_game_window()
+            if not ghwnd:
+                self.error = "未找到游戏窗口"
+                time.sleep(0.2)
+                return None
+            # 低延迟优先：直接抓窗口客户区所在的屏幕位置（桌面合成器即时输出）。
+            # BitBlt 窗口 DC 对 DirectX 游戏要经 GDI 重定向，滞后 1~2 个合成周期。
+            region = window.game_client_region(ghwnd)
+            if region:
+                try:
+                    raw = sct.grab(region)
+                    frame = np.asarray(raw)[:, :, :3].copy()
+                    w, h = native_client_size(ghwnd)
+                    if frame.shape[1] != w or frame.shape[0] != h:
+                        frame = cv2.resize(frame, (w, h), interpolation=cv2.INTER_LINEAR)
+                    if int(frame[::8, ::8].max()) >= 8:
+                        self.win_error = ""
+                        return frame, "window"
+                except Exception as e:  # noqa: BLE001
+                    self.win_error = f"屏幕：{type(e).__name__}: {e}"
+            # 兜底：窗口被完全遮挡/最小化时屏幕上没有它的内容，退回读窗口 DC。
+            try:
+                frame = grab_window(ghwnd)
+                if int(frame[::8, ::8].max()) < 8:
+                    raise RuntimeError("游戏窗口画面全黑")
+                self.win_error = ""
+                return frame, "window"
+            except Exception as e:  # noqa: BLE001
+                self.win_error = (self.win_error + "｜" if self.win_error else "") + f"窗口：{type(e).__name__}: {e}"
+                self.error = f"抓屏失败｜{self.win_error}"
+                time.sleep(0.2)
+                return None
+
+        if self.prefer == "screen":
+            try:
+                raw = sct.grab(window.screen_region())
+                return np.asarray(raw)[:, :, :3].copy(), "screen"
+            except Exception as e:  # noqa: BLE001
+                self.error = f"抓屏失败｜屏幕：{type(e).__name__}: {e}"
+                time.sleep(0.2)
+                return None
+
+        self.error = f"未知抓屏模式：{self.prefer}"
+        time.sleep(0.2)
+        return None
+
+    def _run_udp(self):
+        """收 UDP 帧，sender 跑在 VM 内。协议见 tools/udp_game_stream.py。"""
+        with self.lock:
+            self.mode = "udp"
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 * 1024 * 1024)
+        sock.bind(("0.0.0.0", UDP_PORT))
+        sock.settimeout(1.0)
+        print(f"udp capture -> listening on :{UDP_PORT}", flush=True)
+
+        header = struct.Struct("<4sIIII")
+        frame_id = None
+        chunks = {}
+        last_packet = time.time()
+        count, t0 = 0, time.perf_counter()
         try:
-            raw = sct.grab(region)
-            return np.asarray(raw)[:, :, :3].copy(), "screen"
-        except Exception as e:  # noqa: BLE001
-            self.error = (f"抓屏失败｜窗口：{self.win_error or '未尝试'}"
-                          f"｜屏幕：{type(e).__name__}: {e}")
-            time.sleep(0.2)
-            return None
+            while self.running and self.prefer == "udp":
+                try:
+                    data, addr = sock.recvfrom(65535)
+                    self.udp_peer = addr[0]
+                except socket.timeout:
+                    if time.time() - last_packet > 2.0:
+                        with self.lock:
+                            self.window_found = False
+                            self.error = "UDP 抓屏：超过 2 秒没收到帧"
+                    continue
+                last_packet = time.time()
+                if len(data) < header.size or data[:4] != b"MSF1":
+                    continue
+                _, fid, idx, total, plen = header.unpack(data[:header.size])
+                payload = data[header.size:]
+                if fid != frame_id:
+                    frame_id = fid
+                    chunks = {}
+                if idx >= total:
+                    continue
+                chunks[idx] = payload
+                if len(chunks) != total:
+                    continue
+                if sum(map(len, chunks.values())) != plen:
+                    continue
+                payload = b"".join(chunks[i] for i in range(total))
+                img = cv2.imdecode(np.frombuffer(payload, np.uint8),
+                                   cv2.IMREAD_COLOR)
+                chunks = {}
+                if img is None:
+                    continue
+                with self.lock:
+                    self.frame = img
+                    self.window_found = True
+                    self.window_minimized = False
+                    self.client_size = (img.shape[1], img.shape[0])
+                    self.mode = "udp"
+                    self.last_frame_ts = time.time()
+                    self.error = ""
+                count += 1
+                now = time.perf_counter()
+                if now - t0 >= 1.0:
+                    self.capture_fps, count, t0 = count / (now - t0), 0, now
+        finally:
+            sock.close()
 
     def run(self):
+        while self.running:
+            if self.prefer == "udp":
+                self._run_udp()
+            else:
+                self._run_screen()
+
+    def _run_screen(self):
         with SCREENSHOT() as sct:
             count, t0 = 0, time.perf_counter()
-            while self.running:
+            while self.running and self.prefer != "udp":
                 tick = time.perf_counter()
-                hwnd = window.find_window()
-                region = window.client_region(hwnd) if hwnd else None
-                if region is None:
-                    self.window_found = False
-                    # 三种情况差别很大，别混成一句「客户区尺寸异常」：
-                    # 窗口没了 / 窗口最小化（能一键还原）/ 窗口在但尺寸不可用
-                    if not hwnd:
-                        self.window_minimized = False
-                        self.error = "未找到游戏窗口（标题含「冒险岛」）"
-                    elif win32gui.IsIconic(hwnd):
-                        self.window_minimized = True
-                        self.error = "游戏窗口已最小化，还原后才有画面"
-                    else:
-                        self.window_minimized = False
-                        self.error = "游戏客户区尺寸异常（窗口可能被完全遮住或还在加载）"
-                    with self.lock:
-                        self.frame = placeholder()
-                        self.client_size = (0, 0)
-                    time.sleep(0.25)
-                    continue
-
-                got = self._grab(sct, hwnd, region)
+                got = self._grab(sct, None, None)
                 if got is None:
+                    with self.lock:
+                        self.window_found = False
+                        self.client_size = (0, 0)
                     continue
                 frame, mode = got
 
@@ -243,10 +367,7 @@ class Grabber(threading.Thread):
                     self.frame = frame
                     self.window_found = True
                     self.window_minimized = False
-                    # 客户区尺寸以**实际抓到的帧**为准：窗口抓取给的是原生像素
-                    # （1366x768），屏幕抓取给的是被 DPI 拉伸后的（2049x1152）。
-                    # 下游（人物中心兜底、技能范围等比、前端画框）都吃这个值，
-                    # 三者必须同源，否则「看到的就是打不到的」。
+                    # 客户区尺寸以实际抓到的帧为准：窗口抓取给原生像素，屏幕抓取给 DPI 拉伸后的尺寸。
                     self.client_size = (frame.shape[1], frame.shape[0])
                     self.mode = mode
                     self.last_frame_ts = time.time()
@@ -269,13 +390,32 @@ grabber = Grabber()
 
 
 def _load_capture_conf():
-    try:
-        raw = json.loads(CAPTURE_CONF_FILE.read_text("utf-8"))
-    except Exception:
-        raw = {}
-    grabber.prefer = raw.get("prefer") if raw.get("prefer") in ("auto", "window", "screen") else "auto"
+    with CONF_LOCK:
+        try:
+            raw = json.loads(CAPTURE_CONF_FILE.read_text("utf-8"))
+        except Exception:
+            raw = {}
+    # udp = VM 内 sender 推帧；auto/window/screen = 宿主机抓窗口的兼容策略。
+    prefer = raw.get("prefer")
+    if prefer == "udp":
+        grabber.prefer = "udp"
+    elif prefer in ("auto", "window", "screen", "game_shot"):
+        grabber.prefer = prefer
+    else:
+        grabber.prefer = "screen"
+    vm_title = raw.get("vm_title")
+    if isinstance(vm_title, str) and vm_title:
+        window.set_vm_window(vm_title)
     # 允许在 captureconf.json 里微调虚拟机画面的起点：
     #   vm_offset_x / vm_offset_y（相对 VM 窗口客户区左上角）
+    try:
+        window.SCREEN_REGION_X = int(raw.get("screen_x", window.SCREEN_REGION_X))
+    except Exception:
+        pass
+    try:
+        window.SCREEN_REGION_Y = int(raw.get("screen_y", window.SCREEN_REGION_Y))
+    except Exception:
+        pass
     try:
         window.VM_REGION_OFFSET_X = int(raw.get("vm_offset_x", window.VM_REGION_OFFSET_X))
     except Exception:
@@ -284,6 +424,10 @@ def _load_capture_conf():
         window.VM_REGION_OFFSET_Y = int(raw.get("vm_offset_y", window.VM_REGION_OFFSET_Y))
     except Exception:
         pass
+
+
+# 直接导入 web.routes.status 做测试 / 其它入口装配时，也要带上存盘里的采集参数。
+_load_capture_conf()
 
 
 def start():

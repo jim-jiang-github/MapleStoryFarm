@@ -432,6 +432,7 @@ def bars_debug_frame(frame):
 bar_state = {
     "enabled": True,
     "values": {k: None for k in BAR_KINDS},
+    "display_values": {k: None for k in BAR_KINDS},
     "updated": 0.0,
     "error": "",
     "note": "",          # 自检/自动定位的结果说明，给前端显示
@@ -442,6 +443,9 @@ _bar_thread_started = [False]
 
 BAR_CHECK_EVERY = 20        # 每 20 帧（约 2s）做一次自检
 BAR_RETRY_SEC = 5.0         # 自检不过时，最多每 5s 重定位一次，别把 CPU 吃满
+BAR_DROP_CONFIRM = 3        # HP/MP 掉血要连续这么多帧确认，挡单帧误识别导致的乱喝药
+BAR_DISPLAY_DROP_CONFIRM = 5  # 面板显示用的掉血确认，比挂机决策更保守
+BAR_DISPLAY_RISE_CONFIRM = 3  # 面板显示用的回血确认，避免慢慢往回滚
 
 
 def maybe_autolocate(frame):
@@ -469,8 +473,58 @@ def maybe_autolocate(frame):
     return ok2
 
 
+def _stable_display_value(kind, value, prev, drop_streak, rise_streak):
+    """面板显示值：HP/MP 掉和回都多确认几帧，避免跟着闪烁回滚。
+
+    挂机决策继续读 bar_state["values"]，这里只产出给前端画的值。
+    单帧读不到时保留上一次显示值，免得面板一闪变成「—」。
+    """
+    if kind not in ("hp", "mp"):
+        if value is not None:
+            prev[kind] = value
+        return prev.get(kind)
+
+    if value is None:
+        return prev.get(kind)
+
+    old = prev.get(kind)
+    if old is None:
+        prev[kind] = value
+        drop_streak.pop(kind, None)
+        rise_streak.pop(kind, None)
+        return value
+
+    if value < old:
+        rise_streak.pop(kind, None)
+        n = drop_streak.get(kind, 0) + 1
+        if n >= BAR_DISPLAY_DROP_CONFIRM:
+            prev[kind] = value
+            drop_streak.pop(kind, None)
+        else:
+            drop_streak[kind] = n
+        return prev[kind]
+
+    if value > old:
+        drop_streak.pop(kind, None)
+        n = rise_streak.get(kind, 0) + 1
+        if n >= BAR_DISPLAY_RISE_CONFIRM:
+            prev[kind] = value
+            rise_streak.pop(kind, None)
+        else:
+            rise_streak[kind] = n
+        return prev[kind]
+
+    drop_streak.pop(kind, None)
+    rise_streak.pop(kind, None)
+    return old
+
+
 def bars_loop():
     prev = {}
+    drop_streak = {}
+    display_prev = {}
+    display_drop_streak = {}
+    display_rise_streak = {}
     n, t0 = 0, time.perf_counter()
     tick = 0
     while True:
@@ -483,11 +537,15 @@ def bars_loop():
             try:
                 if maybe_autolocate(frame):
                     prev.clear()
+                    display_prev.clear()
+                    display_drop_streak.clear()
+                    display_rise_streak.clear()
                     continue           # 换了一套坐标，这一帧作废，下一帧用新坐标算
             except Exception as e:  # noqa: BLE001
                 bar_state["error"] = f"autolocate: {type(e).__name__}: {e}"
         cfg = bar_snapshot()
         vals = {}
+        display_vals = {}
         for kind in BAR_KINDS:
             rect = cfg.get(kind)
             try:
@@ -499,13 +557,27 @@ def bars_loop():
                 last = prev.get(kind)
                 # 掉血要立刻反映（alpha 大），回血慢慢跟上（alpha 小）
                 alpha = 0.9 if last is None or p < last else 0.35
-                p = p if last is None else last + (p - last) * alpha
-                prev[kind] = p
-                vals[kind] = round(p * 100, 1)
+                smooth = p if last is None else last + (p - last) * alpha
+                if kind in ("hp", "mp") and last is not None and smooth < last:
+                    # 单帧误读（槽边高光/UI 遮挡）会把读数瞬间拉低，进而触发乱喝药。
+                    # 掉血连续确认 BAR_DROP_CONFIRM 帧才采信；这期间维持上一次读数。
+                    n_drop = drop_streak.get(kind, 0) + 1
+                    drop_streak[kind] = n_drop
+                    if n_drop < BAR_DROP_CONFIRM:
+                        smooth = last
+                else:
+                    drop_streak[kind] = 0
+                prev[kind] = smooth
+                vals[kind] = round(smooth * 100, 1)
             else:
+                drop_streak[kind] = 0
                 vals[kind] = None
+            display_vals[kind] = _stable_display_value(
+                kind, vals[kind], display_prev,
+                display_drop_streak, display_rise_streak)
         with bar_lock:
             bar_state["values"] = vals
+            bar_state["display_values"] = display_vals
             bar_state["updated"] = time.time()
         explog.exp_record(vals.get("exp"))
         n += 1

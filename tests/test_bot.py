@@ -160,13 +160,13 @@ c = step(b, m=high_mon)
 check("不跳不出手", (JUMP, True) not in c and ATK not in down_keys(c), c)
 check("状态去巡逻了", b.snapshot()[1]["act"] in ("巡逻找怪", "守株待兔"), b.snapshot()[1])
 
-print("[6d] 正下方下一层的怪 → 站住提示高度够不着，不走不跳不打")
+print("[6d] 正下方下一层的怪 → 当成可接近目标，走过去（可能掉到下一层）")
 b = make()
 low_mon = [{"name": "Snail", "box": [690, 320, 750, 380], "conf": 0.8}]  # 怪顶 320 > 攻击区底 312.5
 c = step(b, m=low_mon)
 check("不出手不跳", ATK not in down_keys(c) and (JUMP, True) not in c, c)
-check("不按方向", not any(k in ("left", "right") for k in down_keys(c)), c)
-check("状态是高度够不着", b.snapshot()[1]["act"] == "高度够不着", b.snapshot()[1])
+check("按方向走过去", "right" in down_keys(c), c)
+check("状态是走向下方目标", b.snapshot()[1]["act"] == "走向下方目标", b.snapshot()[1])
 
 print("[7] 血低于 40% → 喝 8")
 b = make()
@@ -240,8 +240,8 @@ check("ground 逐项钳位（坏值退默认，center 再收成左右相等）",
       sc["ground"] == [600.0, 600.0, 60.0, 60.0], sc["ground"])
 check("jrect 不是 4 个数退回默认",
       sc["jrect"] == bot.DEFAULTS["skills"][0]["jrect"], sc["jrect"])
-check("技能超过 8 个截断",
-      len(bot.clamp_cfg({"skills": [{"key": "KeyA"}] * 20})["skills"]) == 8)
+check("技能超过 5 个截断",
+      len(bot.clamp_cfg({"skills": [{"key": "KeyA"}] * 20})["skills"]) == 5)
 check("旧配置（atk_key+距离/高度）自动换成第一个技能",
       bot.clamp_cfg({"atk_key": "KeyX", "range_px": 80, "range_h": 100,
                      "jump_reach": 120})["skills"] ==
@@ -412,7 +412,7 @@ check("对正后起跳", down_keys(c) == [JUMP], c)
 c = step(b, now=5000.5, m=top_left)
 check("空中到点续招技能键", down_keys(c) == ["KeyA"], c)
 
-print("[21] 怪多优先群攻、单只优先单体、同类型排前面的先用")
+print("[21] 技能严格按列表顺序优先，类型只是标记")
 b = make()
 b.cfg["skills"] = [
     {"key": "KeyS", "type": "single", "ground": [200, 200, 60, 60],
@@ -425,7 +425,7 @@ two = [{"name": "A", "box": [690, 300, 750, 360], "conf": 0.9},
 c = step(b, m=two)
 settle(b)
 c = step(b, m=two)
-check("两只怪 → 群攻 KeyD", down_keys(c) == ["KeyD"], c)
+check("两只怪 → 用列表第一个 KeyS", down_keys(c) == ["KeyS"], c)
 one = [two[0]]
 c = step(b, m=one)
 check("目标换到另一边 → 先转身（face=-1 → 右）", down_keys(c) == ["right"], c)
@@ -851,5 +851,39 @@ c3 = step(b3, m=[], size=(1366, 768), roi=None, dot=[0.5, 0.5], now=time.time())
 check("没圈范围：站住等怪，不乱走", b3._held == 0 and down_keys(c3) == [],
       (b3._held, c3))
 
-print(f"\n通过 {ok} / {ok + fail}")
+print("[单怪降频] 只有一只怪时拉长出手间隔")
+b = make()
+b.cfg["single_slow"] = True
+b.cfg["single_slow_ms"] = 600
+one = [{"name": "Stump", "box": [690, 300, 750, 360], "conf": 0.9}]
+sk = dict(b.cfg["skills"][0])
+sk["dir"] = "center"                  # 两侧技能：省掉转身等待，直接看出手节奏
+b.cfg["skills"] = [sk]
+b._face = 1                           # 目标在右，先记住朝向，跳过转身那一步
+b._was_fg = True                      # 别被「重新拿回焦点」逻辑清掉朝向
+c = step(b, now=1000.0, m=one)
+check("第一发正常出手", ATK in down_keys(c), c)
+check("状态标出单怪降频", "单怪降频" in b.snapshot()[1]["act"], b.snapshot()[1])
+c = step(b, now=1000.3, m=one)
+check("600ms 内不出第二发", ATK not in down_keys(c), c)
+c = step(b, now=1000.7, m=one)
+check("过了降频间隔再出手", ATK in down_keys(c), c)
+
+print("[单怪降频] 多只怪时不降频")
+b = make()
+b.cfg["single_slow"] = True
+b.cfg["single_slow_ms"] = 600
+two = [{"name": "Stump", "box": [690, 300, 750, 360], "conf": 0.9},
+       {"name": "Snail", "box": [700, 300, 760, 360], "conf": 0.8}]
+sk = dict(b.cfg["skills"][0])
+sk["dir"] = "center"
+b.cfg["skills"] = [sk]
+b._face = 1
+b._was_fg = True
+c = step(b, now=1000.0, m=two)
+check("群怪第一发出手", ATK in down_keys(c), c)
+c = step(b, now=1000.3, m=two)
+check("群怪 300ms 后照常出手（只吃 ATK_GAP_MS）", ATK in down_keys(c), c)
+
+print("\n通过 {} / {}".format(ok, ok + fail))
 sys.exit(1 if fail else 0)

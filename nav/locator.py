@@ -33,7 +33,8 @@ MIN_MEAN_CONF_ACQUIRE = 0.62      # 冷启动 2 块一致时要求更高置信
 MINI_HINT_CONF = 0.60            # 小地图置信高于此时，可直接采信其 camera_M
 SEED_PAD_RETRY = 192             # seed 首次跟踪失败后的大半径重试
 LOST_FRAMES = 3                   # 连续几帧不达标才判跟丢（避免抖动就重定位）
-RELOCATE_EVERY = 3               # 跟丢期间每 N 帧才做一次 ORB 全局重定位，避免 20Hz 跑满 CPU
+RELOCATE_EVERY = 3               # 有小地图 hint 时每 N 帧一次 ORB 全局重定位
+RELOCATE_EVERY_NOMINI = 12       # 没有小地图 hint 时降到每 12 帧一次（30Hz 下约 2.5Hz）
 RELOCATE_HOLD = 30               # ORB 成功后暂时不回退到小地图 seed，避免立刻冲掉正确 M
 MAX_JUMP = 260                    # 单帧相机位移超过此值视为瞬移/传送，直接重定位
 # 动态内容闸门：画面里的其他玩家/NPC/特效会污染模板匹配。与上一帧相比
@@ -381,7 +382,8 @@ class Locator:
         if not ok:
             hinted = False
             self._lost += 1
-            due = ((self._lost - LOST_FRAMES) % RELOCATE_EVERY == 0)
+            interval = RELOCATE_EVERY if (hint is not None and hint.get("ok")) else RELOCATE_EVERY_NOMINI
+            due = ((self._lost - LOST_FRAMES) % interval == 0)
             if self.M is None or (self._lost >= LOST_FRAMES and due):
                 if self._relocate(gray):
                     ok = True

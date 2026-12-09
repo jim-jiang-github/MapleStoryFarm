@@ -262,7 +262,7 @@ def _merge_saved(cfg, raw):
                 cfg["hud_box_manual"] = vals
         except (TypeError, ValueError):
             pass
-    if cfg.get("input") not in ("none", "hid", "soft", "auto"):
+    if cfg.get("input") not in ("none", "hid", "soft", "vm", "auto"):
         cfg["input"] = "none"
     return _clamp_cfg(cfg)
 
@@ -1223,6 +1223,18 @@ class NavDebugger:
             # （被系统拒时把原因写进 .err），比裸 send_key 好。
             s = bot.Sender("soft")
             return s, s.release_all, "软件注入 SendInput（管理员）", None
+        if kind == "vm":
+            import bot
+            s = bot.Sender("vm")
+            if s.vm is None or s.vm.admin is None:
+                raise RuntimeError(
+                    "VM 输入代理没应答：虚拟机里先跑 python tools/vm_input_agent.py，"
+                    "并保证画面 UDP 推流在跑（否则不知道 VM 的地址）")
+            warn = "" if s.vm.admin else "（代理不是管理员，按键可能被 UIPI 拦）"
+            if s.vm.backend == "sendinput":
+                warn += ("（代理走 SendInput，带注入标记；在 VM 里装 Interception "
+                         "驱动可消除，见 tools/vm_input_agent.py 头部注释）")
+            return s, s.release_all, f"VM 输入代理{warn}", None
         # auto：优先硬件 HID，扫不到才回落软件注入
         import bot
         s = bot.Sender("auto", self.cfg["port"] or None)
@@ -1339,15 +1351,17 @@ class NavDebugger:
                               + traceback.format_exc())
                     self._halt("后台异常")
                     self.mode = "error"
-            # 空闲节流：没在跑寻路且没有实时标注消费者时 10Hz 就够，
-            # 省下 ~2/3 的抓屏+定位 CPU；只要 /stream?nav=1 或 /navdbg
-            # 还在看，就保持 30Hz，否则跳跃时的黄十字会明显低帧率。
+            # 定位管线比推流贵得多：没有消费者时 10Hz，只有主页 /stream?nav=1
+            # 看标注时 10Hz 就够；真在跑寻路或打开 /navdbg 页才保持 30Hz。
             with self.lock:
                 now0 = time.monotonic()
+                stream_only = (self.mode == "idle" and not self.auto_run
+                               and now0 - self._stream_nav_t < 2.0
+                               and now0 - self._navdbg_page_t >= 2.0)
                 idle = (self.mode == "idle" and not self.auto_run
                         and now0 - self._stream_nav_t >= 2.0
                         and now0 - self._navdbg_page_t >= 2.0)
-            tick = TICK * 3 if idle else TICK
+            tick = TICK * 3 if idle or stream_only else TICK
             time.sleep(max(0.0, tick - (time.perf_counter() - t0)))
 
     def _tick(self, dt):
@@ -2410,7 +2424,7 @@ def _draw_edge_zone(out, shape):
     return out
 
 
-def nav_terrain_overlay(frame):
+def _nav_terrain_overlay_full(frame):
     """主页 /stream 用：只画地形/绳梯 + 人物标记，直接叠在调用方给的帧上。
 
     与 /navdbg 页那套 _render/_annotate（含路线箭头、跳跃标尺、轨迹）是
@@ -2515,6 +2529,36 @@ def nav_terrain_overlay(frame):
         except Exception:                                    # noqa: BLE001
             pass
         return frame
+
+
+# /stream 每帧都要叠地形层；完整重画会随导航状态 30Hz 重算地图可见段、坐标变换
+# 和所有标注。这里把「画出来的像素」缓存 100ms，期间只把缓存图层贴到新帧上。
+_NAV_OVERLAY_REFRESH = 0.20
+_nav_overlay_cache = {}
+
+
+def nav_terrain_overlay(frame):
+    dbg.mark_stream()
+    cfg = dbg.cfg
+    # 寻路开关关掉时，/stream?nav=1 不应该继续走完整标注管线。
+    if not cfg.get("nav_enabled", True):
+        return frame
+    box = cfg.get("hud_box_manual")
+    key = (frame.shape, id(dbg.ov), id(getattr(dbg, "nav", None)),
+           bool(cfg.get("nav_enabled", True)),
+           tuple(box) if isinstance(box, (list, tuple)) else None)
+    now = time.monotonic()
+    cached = _nav_overlay_cache.get(key)
+    if cached is None or now - cached["t"] >= _NAV_OVERLAY_REFRESH:
+        layer = _nav_terrain_overlay_full(np.zeros_like(frame))
+        mask = np.any(layer != 0, axis=2)
+        cached = {"layer": layer.copy(), "mask": mask, "t": now}
+        _nav_overlay_cache.clear()
+        _nav_overlay_cache[key] = cached
+    out = frame.copy()
+    out[cached["mask"]] = cached["layer"][cached["mask"]]
+    return out
+
 
 
 async def _body(request):
@@ -2949,11 +2993,33 @@ async def navdbg_set_hud_box(request: Request):
     dbg.touch()
     d = await _body(request)
     box = d.get("box")
+    src_frame = d.get("frame")
+    frame = None
+    frame_size = None
+    if box is not None and dbg.grabber is not None:
+        try:
+            frame = dbg.grabber.snapshot()
+            if frame is not None:
+                frame_size = [frame.shape[1], frame.shape[0]]
+        except Exception:                                  # noqa: BLE001
+            frame = None
+    if (box is not None and frame_size is not None
+            and isinstance(src_frame, (list, tuple)) and len(src_frame) == 2):
+        try:
+            rw, rh = float(src_frame[0]), float(src_frame[1])
+            w, h = frame_size
+            if rw > 0 and rh > 0 and (abs(rw - w) >= 1 or abs(rh - h) >= 1):
+                box = [int(round(float(v) * w / rw)) if i % 2 == 0
+                       else int(round(float(v) * h / rh))
+                       for i, v in enumerate(box)]
+        except (TypeError, ValueError):
+            pass
     msg = ""
     err = ""
     with dbg.lock:
         if box is None:
             dbg.cfg["hud_box_manual"] = None
+            dbg.cfg["hud_box_frame"] = None
             dbg.cfg["map_id"] = ""
             dbg.map_id = ""
             dbg._halt("删除小地图框选，等待重新匹配")
@@ -2979,6 +3045,7 @@ async def navdbg_set_hud_box(request: Request):
                 return JSONResponse({"ok": False, "msg": "box 需要 [x0,y0,x1,y1]"})
             box = [x0, y0, x1, y1]
             dbg.cfg["hud_box_manual"] = box
+            dbg.cfg["hud_box_frame"] = frame_size
             dbg.cfg["map_id"] = ""
             dbg.map_id = ""
             dbg._halt("重新框选小地图，等待重新匹配")

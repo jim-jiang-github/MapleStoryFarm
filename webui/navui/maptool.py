@@ -23,7 +23,7 @@ from infra import jsonstore                                      # noqa: E402
 from infra import paths as apppaths                                          # noqa: E402
 from nav.mapdata import fullmap_path                             # noqa: E402
 from nav.mapid import MapIdentifier                               # noqa: E402
-from nav import wincap                                            # noqa: E402
+from capture import screen                                       # noqa: E402
 from nav.minilocator import HUD_REF_SIZE, refine_hud_box           # noqa: E402
 
 PAGE = _WEBUI / "maptool.html"
@@ -63,10 +63,44 @@ def _as_box(value):
     return [x0, y0, x1, y1]
 
 
+def _current_frame():
+    """用 WebUI 当前帧，UDP / 虚拟机窗口抓屏都走同一条链路。"""
+    try:
+        img = screen.grabber.snapshot()
+    except Exception as e:  # noqa: BLE001
+        return None, f"抓帧失败：{e}"
+    if img is None:
+        return None, "当前没有可用画面"
+    return img, None
+
+
+def _frame_size(frame):
+    return [frame.shape[1], frame.shape[0]]
+
+
+def _scale_box(box, frame, cfg):
+    """框选是浏览器预览坐标，匹配时用当前帧尺寸换算。"""
+    ref = cfg.get("hud_box_frame")
+    if not isinstance(ref, (list, tuple)) or len(ref) != 2:
+        return box
+    try:
+        rw, rh = float(ref[0]), float(ref[1])
+    except (TypeError, ValueError):
+        return box
+    h, w = frame.shape[:2]
+    if rw <= 0 or rh <= 0 or (abs(rw - w) < 1 and abs(rh - h) < 1):
+        return box
+    return _as_box([box[0] * w / rw, box[1] * h / rh,
+                    box[2] * w / rw, box[3] * h / rh]) or box
+
+
 def _sync_refined_box(box):
     box = [int(v) for v in box]
     cfg = _load_cfg()
     cfg["hud_box_manual"] = box
+    frame, err = _current_frame()
+    if not err:
+        cfg["hud_box_frame"] = _frame_size(frame)
     _save_cfg(cfg)
     try:
         from navui import debugger as navdbg_module
@@ -109,15 +143,9 @@ async def index():
 
 @router.get("/api/maptool/frame")
 async def frame():
-    hwnd = wincap.find_window()
-    if not hwnd:
-        return JSONResponse({"ok": False, "msg": "没有找到游戏窗口"}, status_code=400)
-    try:
-        img = wincap.grab_frame(hwnd)
-    except Exception as e:                                # noqa: BLE001
-        return JSONResponse({"ok": False, "msg": f"抓帧失败：{e}"}, status_code=400)
-    if img is None:
-        return JSONResponse({"ok": False, "msg": "抓帧失败"}, status_code=400)
+    img, err = _current_frame()
+    if err:
+        return JSONResponse({"ok": False, "msg": err}, status_code=400)
     ok, buf = cv2.imencode(".jpg", img, [int(cv2.IMWRITE_JPEG_QUALITY), 88])
     if not ok:
         return JSONResponse({"ok": False, "msg": "编码失败"}, status_code=500)
@@ -132,15 +160,11 @@ async def match(request: Request):
     box = _as_box(d.get("box"))
     if box is None:
         return JSONResponse({"ok": False, "msg": "请先框选小地图深色内容区"}, status_code=400)
-    hwnd = wincap.find_window()
-    if not hwnd:
-        return JSONResponse({"ok": False, "msg": "没有找到游戏窗口"}, status_code=400)
-    try:
-        img = wincap.grab_frame(hwnd)
-    except Exception as e:                                # noqa: BLE001
-        return JSONResponse({"ok": False, "msg": f"抓帧失败：{e}"}, status_code=400)
-    if img is None:
-        return JSONResponse({"ok": False, "msg": "抓帧失败"}, status_code=400)
+    img, err = _current_frame()
+    if err:
+        return JSONResponse({"ok": False, "msg": err}, status_code=400)
+    cfg = _load_cfg()
+    box = _scale_box(box, img, cfg)
     refined = _as_box(refine_hud_box(
         img, box,
         scan_x=HUD_REF_SIZE[0] + 32,
@@ -148,6 +172,8 @@ async def match(request: Request):
     match_box = refined or box
     if match_box != box:
         _sync_refined_box(match_box)
+    cfg["hud_box_frame"] = _frame_size(img)
+    _save_cfg(cfg)
     try:
         crop, _ = get_mapid().hud_crop(img, box=match_box, normalize=False)
         if crop is None:

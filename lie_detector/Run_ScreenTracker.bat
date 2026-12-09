@@ -5,8 +5,8 @@ rem   Drag a box on the screen snapshot:  ENTER/SPACE = confirm, C = cancel
 rem   F12 = quit anytime     F2 = re-select region
 cd /d "%~dp0"
 
-if not exist "best_ft3.pt" (
-  echo [ERROR] weights not found: best_ft3.pt
+if not exist "best_ft3_seg_v2.pt" (
+  echo [ERROR] weights not found: best_ft3_seg_v2.pt
   pause
   exit /b 1
 )
@@ -17,7 +17,7 @@ if not exist "screen_tracker.py" (
 )
 
 echo ================================================
-echo  Screen Region Tracker  (ft3 YOLO + smooth mouse)
+echo  Screen Region Tracker  (v2 YOLO-seg + smooth mouse)
 echo  1. Drag a box on the screen (ENTER to confirm, C to cancel)
 echo     - best if the box is close to 750x500 / 3:2 ratio
 echo  2. Put the target content inside the box; the mouse

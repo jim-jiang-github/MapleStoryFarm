@@ -167,10 +167,11 @@ def annotations_only(drawn, base):
     """
     if base is None or base.shape != drawn.shape:
         return drawn
-    out = np.zeros_like(drawn)
-    changed = (drawn != base).any(axis=2)
-    out[changed] = drawn[changed]
-    return out
+    diff = cv2.absdiff(drawn, base)
+    mask = cv2.bitwise_or(diff[:, :, 0], diff[:, :, 1])
+    mask = cv2.bitwise_or(mask, diff[:, :, 2])
+    mask = cv2.threshold(mask, 0, 255, cv2.THRESH_BINARY)[1]
+    return cv2.bitwise_and(drawn, drawn, mask=mask)
 
 
 def encode(frame, width=None, quality=settings.JPEG_QUALITY):
@@ -179,3 +180,14 @@ def encode(frame, width=None, quality=settings.JPEG_QUALITY):
         frame = cv2.resize(frame, (width, int(h * width / w)), interpolation=cv2.INTER_AREA)
     ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, quality])
     return buf.tobytes() if ok else b""
+
+
+def encode_annotations_only(drawn, base, width=None, quality=settings.JPEG_QUALITY):
+    """先按推流宽度缩图，再做标注差分，避免每帧对 1366×768 全图做逐像素比较。"""
+    if width and drawn.shape[1] > width:
+        h, w = drawn.shape[:2]
+        nh = max(1, int(h * width / w))
+        drawn = cv2.resize(drawn, (width, nh), interpolation=cv2.INTER_AREA)
+        if base is not None and base.shape == (h, w, 3):
+            base = cv2.resize(base, (width, nh), interpolation=cv2.INTER_AREA)
+    return encode(annotations_only(drawn, base), None, quality)

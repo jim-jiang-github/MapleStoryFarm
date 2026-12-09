@@ -1,6 +1,6 @@
 {
   "on": false,
-  "hp_pct": 55.0,
+  "hp_pct": 30.0,
   "pot_sec": 3.0,
   "pot_key": "pot8",
   "pot_chain": [
@@ -9,7 +9,7 @@
     "Digit7",
     "Digit8"
   ],
-  "mp_pct": 45.0,
+  "mp_pct": 10.0,
   "mp_key": "pot9",
   "mp_chain": [
     "Digit9",
@@ -20,6 +20,82 @@
   "jump_key": "AltLeft",
   "pick_key": "KeyZ",
   "skills": [
+    {
+      "key": "KeyX",
+      "type": "single",
+      "dir": "front",
+      "ground": [
+        0.0,
+        296.0,
+        63.0,
+        27.0
+      ],
+      "jump": false,
+      "jrect": [
+        0.0,
+        210.0,
+        120.0,
+        40.0
+      ],
+      "cd_ms": 0
+    },
+    {
+      "key": "",
+      "type": "aoe",
+      "dir": "center",
+      "ground": [
+        150.0,
+        150.0,
+        50.0,
+        40.0
+      ],
+      "jump": false,
+      "jrect": [
+        210.0,
+        210.0,
+        120.0,
+        40.0
+      ],
+      "cd_ms": 0
+    },
+    {
+      "key": "",
+      "type": "aoe",
+      "dir": "center",
+      "ground": [
+        150.0,
+        150.0,
+        50.0,
+        40.0
+      ],
+      "jump": false,
+      "jrect": [
+        210.0,
+        210.0,
+        120.0,
+        40.0
+      ],
+      "cd_ms": 0
+    },
+    {
+      "key": "",
+      "type": "aoe",
+      "dir": "center",
+      "ground": [
+        150.0,
+        150.0,
+        50.0,
+        40.0
+      ],
+      "jump": false,
+      "jrect": [
+        210.0,
+        210.0,
+        120.0,
+        40.0
+      ],
+      "cd_ms": 0
+    },
     {
       "key": "KeyX",
       "type": "single",
@@ -38,53 +114,19 @@
         40.0
       ],
       "cd_ms": 0
-    },
-    {
-      "key": "",
-      "type": "aoe",
-      "dir": "center",
-      "ground": [
-        150.0,
-        150.0,
-        50.0,
-        40.0
-      ],
-      "jump": false,
-      "jrect": [
-        210.0,
-        210.0,
-        120.0,
-        40.0
-      ],
-      "cd_ms": 0
-    },
-    {
-      "key": "",
-      "type": "aoe",
-      "dir": "center",
-      "ground": [
-        150.0,
-        150.0,
-        50.0,
-        40.0
-      ],
-      "jump": false,
-      "jrect": [
-        210.0,
-        210.0,
-        120.0,
-        40.0
-      ],
-      "cd_ms": 0
     }
   ],
   "pick": true,
   "pick_ms": 130,
+  "single_slow": true,
+  "single_slow_ms": 600,
   "move": true,
+  "patrol": true,
   "dy_tol": 150,
   "base_w": 1366,
-  "input": "soft",
-  "hid_port": "",
+  "input": "hid",
+  "hid_port": "COM5",
+  "vm_host": "",
   "mm_box": [
     0.055,
     0.128,

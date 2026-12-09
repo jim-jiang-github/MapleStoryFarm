@@ -35,7 +35,7 @@ def _game_foreground():
     但桌面上谁也没拿焦点。这种时候按键打不到别人的窗口（压根没人接收），
     却正是最需要挂机的时候。以前一刀切判成「不在前台」，一断远程就整段停摆。
     """
-    hwnd = window.find_window()
+    hwnd = window.find_game_window() or window.find_window()
     if not hwnd:
         return False
     try:

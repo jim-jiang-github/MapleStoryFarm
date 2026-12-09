@@ -3,7 +3,7 @@
 
 缓存后参数扫描秒级完成, 无需反复推理.
 兼容两种遥测格式: 拍平 {idx,phase,gx,gy} 与原始 {idx,tel{game,mainShape}}.
-用法: python tools/build_dets_cache.py --weights kaggle_out/ft3/best_ft3.pt \
+用法: python tools/build_dets_cache.py --weights best_ft3_seg_v2.pt \
         --dir kaggle_out/fps_exp --stride 3 --out dets_cache_ft3.jsonl
 """
 import argparse
@@ -16,6 +16,8 @@ import cv2
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
+sys.path.insert(0, ROOT)
+from track_core import MODEL_CONF, MODEL_DEVICE, MODEL_IMGSZ, detections_from_result
 
 
 def flatten(r):
@@ -31,9 +33,9 @@ def flatten(r):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--weights", default=os.path.join(ROOT, "kaggle_out", "n2", "best.pt"))
+    ap.add_argument("--weights", default=os.path.join(ROOT, "best_ft3_seg_v2.pt"))
     ap.add_argument("--dir", default=os.path.join(ROOT, "kaggle_out", "fps_exp"))
-    ap.add_argument("--conf", type=float, default=0.10)
+    ap.add_argument("--conf", type=float, default=MODEL_CONF)
     ap.add_argument("--stride", type=int, default=3)
     ap.add_argument("--out", default="dets_cache.jsonl")
     args = ap.parse_args()
@@ -61,14 +63,9 @@ def main():
             img = cv2.imread(img_path)
             if img is None:
                 continue
-            res = model.predict(img, imgsz=640, conf=args.conf, verbose=False)[0]
-            dets = []
-            for b in res.boxes:
-                cls = int(b.cls[0])
-                if cls in (0, 1):
-                    x1, y1, x2, y2 = b.xyxy[0].tolist()
-                    dets.append(((x1 + x2) / 2, (y1 + y2) / 2, x2 - x1, y2 - y1,
-                                 float(b.conf[0]), cls))
+            res = model.predict(img, imgsz=MODEL_IMGSZ, conf=args.conf,
+                                device=MODEL_DEVICE, verbose=False)[0]
+            dets = detections_from_result(res)
             fp.write(json.dumps(dict(idx=idx, phase=ph, gx=gx, gy=gy, round=rnd,
                                      dets=dets), ensure_ascii=False) + "\n")
             n += 1

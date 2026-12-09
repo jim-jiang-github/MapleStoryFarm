@@ -21,9 +21,13 @@ import cv2
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from collect_dataset import find_hwnd_by_pid, print_window, user32
 from record_rounds import StreamClient
-from track_core import YoloTracker
+from track_core import (ACQUIRE_CONF, CENTER_NEW_CONF, COAST_LOCK_CONF,
+                        HC_CONF, HIJACK_CONF, MODEL_CONF, MODEL_DEVICE,
+                        MODEL_IMGSZ, TRACK_FPS, YoloTracker,
+                        detections_from_result)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -31,6 +35,7 @@ EXE = os.path.join(ROOT, "Builds", "LieDetector", "LieDetector.exe")
 W, H = 750, 500
 NEAR = 25.0
 VK_QUIT = 0x7B        # F12 退出 (Q 会在用户打字时误触)
+DEFAULT_WEIGHTS = os.path.join(os.path.dirname(HERE), "best_ft3_seg_v2.pt")
 
 
 class POINT(ctypes.Structure):
@@ -156,10 +161,19 @@ class GameSession:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--weights", default=os.path.join(ROOT, "kaggle_out", "ft3v6", "best_ft3.pt"))
+    ap.add_argument("--weights", default=DEFAULT_WEIGHTS)
     ap.add_argument("--port", type=int, default=17787)
     ap.add_argument("--rounds", type=int, default=200)
     ap.add_argument("--out", default=os.path.join(ROOT, "kaggle_out", "mouse_eval_200"))
+    ap.add_argument("--imgsz", type=int, default=MODEL_IMGSZ)
+    ap.add_argument("--conf", type=float, default=MODEL_CONF)
+    ap.add_argument("--device", default=MODEL_DEVICE)
+    ap.add_argument("--acquire-conf", type=float, default=ACQUIRE_CONF)
+    ap.add_argument("--center-new-conf", type=float, default=CENTER_NEW_CONF)
+    ap.add_argument("--hc-conf", type=float, default=HC_CONF)
+    ap.add_argument("--hijack-conf", type=float, default=HIJACK_CONF)
+    ap.add_argument("--coast-lock-conf", type=float, default=COAST_LOCK_CONF)
+    ap.add_argument("--fps", type=float, default=TRACK_FPS)
     args = ap.parse_args()
 
     os.makedirs(args.out, exist_ok=True)
@@ -191,7 +205,12 @@ def main():
                 ox, oy = client_origin(gs.hwnd)
                 mover.ox, mover.oy = ox, oy
             time.sleep(0.3)
-            trk = YoloTracker(fps=10.0)
+            trk = YoloTracker(fps=args.fps)
+            trk.acquire_conf = args.acquire_conf
+            trk.center_new_conf = args.center_new_conf
+            trk.hc_conf = args.hc_conf
+            trk.hijack_conf = args.hijack_conf
+            trk.coast_lock_conf = args.coast_lock_conf
             verdict = None
             t_v = None
             hid_n = hid_hit = 0
@@ -212,13 +231,9 @@ def main():
                     tel = None
                 ph = (tel or {}).get("game", {}).get("phase", "?")
 
-                r = model.predict(img, imgsz=640, conf=0.10, verbose=False)[0]
-                dets = []
-                for b in r.boxes:
-                    cls = int(b.cls[0])
-                    x1, y1, x2, y2 = b.xyxy[0].tolist()
-                    dets.append(((x1 + x2) / 2, (y1 + y2) / 2, x2 - x1, y2 - y1,
-                                 float(b.conf[0]), cls))
+                r = model.predict(img, imgsz=args.imgsz, conf=args.conf,
+                                  device=args.device, verbose=False)[0]
+                dets = detections_from_result(r)
                 st = trk.update(dets)
                 nf += 1
 
@@ -244,7 +259,7 @@ def main():
                     # 兜底: verdict 出来 8 秒后还没到 done 也结束
                     if verdict is not None and (ph == "done" or time.time() - t_v > 8):
                         break
-                time.sleep(0.045)
+                time.sleep(max(0.0, 1.0 / args.fps - 0.055))
 
             wins = sum(1 for x in results if x["verdict"] == "success")
             rate = hid_hit / max(1, hid_n) * 100

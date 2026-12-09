@@ -21,12 +21,14 @@ router = APIRouter()
 async def bars_get():
     with statusbars.bar_lock:
         vals = dict(statusbars.bar_state["values"])
+        display_vals = dict(statusbars.bar_state.get("display_values", vals))
         source = statusbars.BAR_META.get("source", "auto")
     with explog.exp_lock:
         exp_last = list(explog.exp_hist[-1]) if explog.exp_hist else None
     return JSONResponse({
         "bars": statusbars.bar_snapshot(),
         "values": vals,
+        "display_values": display_vals,
         "enabled": statusbars.bar_state["enabled"],
         "fps": round(statusbars.bar_state["fps"], 1),
         "updated": round(statusbars.bar_state["updated"], 3),

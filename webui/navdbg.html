@@ -360,6 +360,7 @@
               <option value="soft">软件注入 SendInput（推荐·需管理员）</option>
               <option value="auto">自动（优先硬件 HID）</option>
               <option value="hid">CH9329 硬件 HID</option>
+              <option value="vm">VM 输入代理</option>
             </select>
           </label>
           <label>串口（留空自动扫）
@@ -430,7 +431,8 @@
 const $ = id => document.getElementById(id);
 let lastStep = -1, cfgLoaded = false, busy = false, lastCfg = null;
 const INPUT_LABEL = {none: '只读（不发真键）', soft: '软件注入 SendInput',
-                     auto: '自动（优先硬件 HID）', hid: 'CH9329 硬件 HID'};
+                     auto: '自动（优先硬件 HID）', hid: 'CH9329 硬件 HID',
+                     vm: 'VM 输入代理'};
 
 function esc(s) {
   return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));

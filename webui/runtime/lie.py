@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
-"""测谎仪自动接管：全屏找 start.png -> 自动跑 best_ft3.pt + 鼠标跟随。
+"""测谎仪自动接管：全屏找 start.png -> 自动跑 best_ft3_seg_v2.pt + 鼠标跟随。
 
 只在「测谎开始画面」出现时接管鼠标，平时不碰画面、不发按键。识别模板就是
 lie_detector_assets/start.png 这一张，其它素材图不参与。追踪复用
-lie_detector/track_core.py 的 YoloTracker（白团/漩涡匀速跟踪），鼠标用 150Hz
-临界阻尼弹簧平滑跟随目标。
+lie_detector/track_core.py 的 YoloTracker（白团/漩涡匀速跟踪），识别中心来自
+YOLO-seg 掩码的 float32 轮廓矩质心，鼠标用 150Hz 临界阻尼弹簧平滑跟随目标。
 """
 import ctypes
 import ctypes.wintypes
@@ -27,25 +27,33 @@ from vision import detector
 
 
 ROOT = apppaths.RES_DIR.parent
-WEIGHTS = ROOT / "lie_detector" / "best_ft3.pt"
+WEIGHTS = ROOT / "lie_detector" / "best_ft3_seg_v2.pt"
 TRACK_CORE = ROOT / "lie_detector" / "track_core.py"
+END_TEMPLATE = ROOT / "lie_detector_assets" / "end.png"
 TEMPLATE = ROOT / "lie_detector_assets" / "start.png"
+FAIL_TEMPLATE = ROOT / "lie_detector_assets" / "die_failed.png"
 LOG_FILE = apppaths.DATA_DIR / "lie.log"
 CONF_FILE = apppaths.data_file("lieconf.json")
 
 DET_THRESH = 0.82
-DET_SCALES = (0.65, 0.80, 1.00, 1.25, 1.50, 1.75)
+DET_SCALES = (0.65, 0.80, 1.00, 1.25, 1.50, 1.75, 2.00, 2.25, 2.50, 2.75, 3.00)
+START_CLEAR_THRESH = 0.70       # 低于这个分才算开始对话框真的消失
+START_WAIT_TIMEOUT_S = 15.0     # 等开始对话框消失的最长时间
 WATCH_INTERVAL = 0.30
 CONFIRM_HITS = 2
 COOLDOWN_S = 6.0
 TRACK_W, TRACK_H = 750, 500
-TRACK_IMGSZ = 640
-TRACK_CONF = 0.10
-TRACK_FPS = 60.0
+GAME_LIE_ROI = (0.22, 0.11, 0.78, 0.90)  # 绿框相对游戏客户区的归一化范围
+END_MATCH_THRESH = 0.86        # end.png 匹配阈值，低了会把开始对话框认成结束
+END_CONFIRM_HITS = 2           # 连续命中这么多次才点确认
+END_ORANGE_MIN = 40            # 没有橙色确认按钮就不算结束对话框
+FAIL_MATCH_THRESH = 0.90       # die_failed.png 匹配阈值
+FAIL_CONFIRM_HITS = 2          # 连续命中这么多次才判定失败
+FAIL_YELLOW_MIN = 80           # 失败图下半部的黄色名字最少像素数
 AUTO_STOP_LOST_S = 6.0
 VK_F12 = 0x7B
 DEBUG_DIR = apppaths.DATA_DIR / "lie_debug"
-DEBUG_FRAMES = 30
+DEBUG_JPEG_QUALITY = 92
 
 
 def _load_cfg():
@@ -84,11 +92,19 @@ _log_lines = deque(maxlen=80)
 _watch_thread = None
 _track_thread = None
 _stop_track = threading.Event()
+_movers = set()                 # 所有还活着的鼠标跟随线程；停止时必须全部收掉
+_movers_lock = threading.Lock()
 _start_lock = threading.Lock()
 _model = None
 _model_lock = threading.Lock()
 _tpl = None
-_debug_frames = deque(maxlen=DEBUG_FRAMES)
+_frame_lock = threading.Lock()
+# 每一帧先编码成 JPEG 放进内存，测谎结束后一次性批量写盘。
+# 热路径里不碰磁盘，避免 imwrite 把 8fps 的跟进拖慢。
+_debug_frames = []                 # [bytes, ...] 每帧一张 JPEG
+_debug_meta = []                   # 每帧对应的跟踪状态/检测信息
+_debug_events = []                 # 丢失、自动停止等关键事件
+_debug_session = {"id": "", "start": 0.0, "reason": "", "result": ""}
 
 
 def _log(msg):
@@ -122,20 +138,83 @@ def clear_log():
         pass
 
 
-def _dump_debug_frames(reason):
-    """失败/丢失时把最近几帧图和当前帧一起落盘，方便定位是哪一帧开始出问题。"""
+def _begin_debug_session(reason):
+    """一局测谎开始：清空上一局缓冲，准备逐帧记录到内存。"""
+    sid = time.strftime("%Y%m%d-%H%M%S") + f"-{int(time.time() * 1000) % 1000:03d}"
+    with _frame_lock:
+        _debug_frames.clear()
+        _debug_meta.clear()
+        _debug_events.clear()
+        _debug_session.update(id=sid, start=time.time(),
+                              start_reason=str(reason), result="running")
+
+
+def _set_debug_session_info(**kw):
+    with _frame_lock:
+        _debug_session.update(kw)
+
+
+def _debug_event(reason):
+    """只把关键事件记进内存，不写盘。"""
+    with _frame_lock:
+        _debug_events.append({
+            "t": round(time.time() - float(_debug_session["start"] or time.time()), 3),
+            "event": str(reason),
+        })
+
+
+def _record_frame(frame, meta, raw_frame=None):
+    """把一帧编码成 JPEG 放进内存。追踪热路径里不做任何磁盘 I/O。"""
     try:
-        DEBUG_DIR.mkdir(parents=True, exist_ok=True)
-        out = DEBUG_DIR / time.strftime("%Y%m%d-%H%M%S")
-        out.mkdir(parents=True, exist_ok=True)
-        with _log_lock:
+        out = raw_frame if raw_frame is not None else frame
+        ok, enc = cv2.imencode(".jpg", out,
+                               [int(cv2.IMWRITE_JPEG_QUALITY), DEBUG_JPEG_QUALITY])
+        if not ok:
+            return
+        with _frame_lock:
+            idx = len(_debug_frames) + 1
+            _debug_frames.append(enc.tobytes())
+            m = dict(meta)
+            m["idx"] = idx
+            m["t"] = round(time.time() - float(_debug_session["start"] or time.time()), 3)
+            _debug_meta.append(m)
+    except Exception:
+        # 取证失败绝不能影响追踪/鼠标跟随
+        pass
+
+
+def _flush_debug_session(result, reason):
+    """测谎结束（成功/失败/手动/异常）后，一次性把整局帧和元数据写盘。"""
+    try:
+        with _frame_lock:
+            _debug_session["result"] = str(result)
             frames = list(_debug_frames)
-        for i, frame in enumerate(frames, 1):
-            cv2.imwrite(str(out / f"frame-{i:03d}.jpg"), frame,
-                        [int(cv2.IMWRITE_JPEG_QUALITY), 85])
-        _log(f"{reason}：已保存最近 {len(frames)} 帧取证图 -> {out}")
+            metas = list(_debug_meta)
+            events = list(_debug_events)
+            session = dict(_debug_session)
+            _debug_frames.clear()
+            _debug_meta.clear()
+            _debug_events.clear()
+        if not frames:
+            return
+        out = DEBUG_DIR / (session["id"] or time.strftime("%Y%m%d-%H%M%S"))
+        out.mkdir(parents=True, exist_ok=True)
+        for i, data in enumerate(frames, 1):
+            (out / f"frame-{i:06d}.jpg").write_bytes(data)
+        with (out / "frames.jsonl").open("w", encoding="utf-8") as f:
+            for m in metas:
+                item = dict(m)
+                item["file"] = f"frame-{int(item.get('idx', 0)):06d}.jpg"
+                f.write(json.dumps(item, ensure_ascii=False) + chr(10))
+        summary = dict(session)
+        summary.update(result=str(result), reason=str(reason), frames=len(frames),
+                       events=events)
+        (out / "session.json").write_text(
+            json.dumps(summary, ensure_ascii=False, indent=2) + chr(10),
+            encoding="utf-8")
+        _log(f"{reason}：已批量保存 {len(frames)} 帧取证图 -> {out}")
     except Exception as e:
-        _log(f"取证图保存失败：{type(e).__name__}: {e}")
+        _log(f"批量保存取证图失败：{type(e).__name__}: {e}")
 
 
 def save_cfg():
@@ -153,6 +232,11 @@ def set_config(patch):
             if key in patch:
                 _state[key] = bool(patch[key])
         auto, pause = _state["auto"], _state["pause_detect"]
+        # 用户重新操作测谎开关时，旧失败信息已经没有意义；留着会让
+        # 面板显示旧错误，前端也可能把它当成这次请求失败。
+        if not _state["running"]:
+            _state["error"] = ""
+            _state["stage"] = "watching" if auto else "idle"
     save_cfg()
     _log("配置更新 auto=" + str(auto) + " pause_detect=" + str(pause))
     return status()
@@ -165,6 +249,7 @@ def status():
     d["log"] = recent_log()
     d["log_file"] = str(LOG_FILE)
     d["weights_ok"] = WEIGHTS.exists()
+    d["weights"] = WEIGHTS.name
     d["template_ok"] = TEMPLATE.exists()
     return d
 
@@ -218,6 +303,8 @@ class _SmoothMouse:
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._loop, daemon=True, name="lie-mouse")
         self._thread.start()
+        with _movers_lock:
+            _movers.add(self)
 
     def set_target(self, x, y):
         self.tx, self.ty = float(x), float(y)
@@ -230,6 +317,8 @@ class _SmoothMouse:
             self.vy += ay * self.dt
             self.x += self.vx * self.dt
             self.y += self.vy * self.dt
+            if self._stop.is_set():
+                break
             ctypes.windll.user32.SetCursorPos(
                 int(round(self.ox + self.x * self.sx)),
                 int(round(self.oy + self.y * self.sy)))
@@ -237,14 +326,34 @@ class _SmoothMouse:
 
     def stop(self):
         self._stop.set()
-        self._thread.join(timeout=0.5)
+        # 必须真的等线程退出；daemon 线程 join 超时后还会继续改鼠标。
+        deadline = time.monotonic() + 2.0
+        while self._thread.is_alive() and time.monotonic() < deadline:
+            self._thread.join(0.05)
+        with _movers_lock:
+            _movers.discard(self)
+
+
+def _stop_all_movers():
+    """停掉所有残留的鼠标跟随线程，避免测谎结束后鼠标还被控制。"""
+    with _movers_lock:
+        movers = list(_movers)
+    for mover in movers:
+        try:
+            mover.stop()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def _abs_box_from_client(box, frame_shape):
-    hwnd = window.find_window()
-    if not hwnd:
-        return None
-    region = window.client_region(hwnd)
+    prefer = screen.grabber.prefer
+    if prefer == "screen":
+        region = window.screen_region()
+    elif prefer in ("game_shot", "window", "auto"):
+        region = window.game_client_region()
+    else:
+        hwnd = window.find_window()
+        region = window.client_region(hwnd) if hwnd else None
     if not region:
         return None
     h, w = frame_shape[:2]
@@ -263,6 +372,57 @@ def _roi_from_abs_box(abs_box, mon):
     left = max(mon["left"], min(int(round(cx - w / 2)), mon["left"] + mon["width"] - w))
     top = max(mon["top"], min(int(round(cy - h / 2)), mon["top"] + mon["height"] - h))
     return {"left": left, "top": top, "width": int(w), "height": int(h)}
+
+
+def _clamp_roi_to_monitor(roi, mon):
+    left = max(mon["left"], min(int(roi["left"]), mon["left"] + mon["width"] - 2))
+    top = max(mon["top"], min(int(roi["top"]), mon["top"] + mon["height"] - 2))
+    right = max(left + 2, min(int(roi["left"] + roi["width"]),
+                              mon["left"] + mon["width"]))
+    bottom = max(top + 2, min(int(roi["top"] + roi["height"]),
+                              mon["top"] + mon["height"]))
+    return {"left": left, "top": top,
+            "width": right - left, "height": bottom - top}
+
+
+def _lie_roi_from_game_frame(frame, mon):
+    """从游戏客户区里裁出测谎小游戏那一块，保留原始像素。"""
+    h, w = frame.shape[:2]
+    if w < 200 or h < 120:
+        return None
+    x1, y1, x2, y2 = GAME_LIE_ROI
+    left = int(w * x1)
+    top = int(h * y1)
+    right = int(w * x2)
+    bottom = int(h * y2)
+    region = window.game_client_region()
+    if region:
+        sx, sy = region["width"] / w, region["height"] / h
+        roi = {"left": region["left"] + left * sx,
+               "top": region["top"] + top * sy,
+               "width": (right - left) * sx,
+               "height": (bottom - top) * sy}
+        return _clamp_roi_to_monitor(roi, mon)
+    return None
+
+
+def _wait_start_dialog_gone():
+    """等开始说明图消失，期间不创建鼠标跟随线程。"""
+    t0 = time.time()
+    while not _stop_track.is_set():
+        if _key_pressed(VK_F12):
+            return "manual"
+        frame = screen.grabber.snapshot()
+        if frame is not None and min(frame.shape[:2]) >= 120:
+            if _match_fail_screen_frame(frame):
+                return "fail"
+            score, _ = _match_start(frame)
+            if score < START_CLEAR_THRESH:
+                return "gone"
+        if time.time() - t0 >= START_WAIT_TIMEOUT_S:
+            return "timeout"
+        time.sleep(0.1)
+    return "stopped"
 
 
 def _load_track_core():
@@ -307,19 +467,164 @@ def _suspend_bot_and_detector():
             _log("已暂停怪物识别（给测谎模型让出算力）")
 
 
-def _restore_detector():
+def _restore_bot_and_detector():
     with _state_lock:
-        was = _state["detector_was_on"]
-    if was:
+        was_det = _state["detector_was_on"]
+        was_bot = _state["bot_was_on"]
+    if was_det:
         with detector.det_lock:
             detector.det_state["enabled"] = True
             detector.det_state["next_infer"] = 0.0
         _log("已恢复怪物识别")
+    if was_bot:
+        # 测谎结束后把挂机切回测谎前的状态（测谎开始前是开的就继续开）。
+        botrun.game_bot.set_on(True)
+        _log("已恢复挂机")
 
+
+# ---------------- 结束对话框：识别 end.png 并点掉确认按钮 ----------------
+_end_tpl_cache = None
+
+
+# 读入 end.png，按需要转灰度；读不到返回 None。
+def _end_template(gray=True):
+    global _end_tpl_cache
+    if _end_tpl_cache is None:
+        tpl = cv2.imread(str(END_TEMPLATE))
+        if tpl is None:
+            return None
+        _end_tpl_cache = tpl
+    if gray:
+        return cv2.cvtColor(_end_tpl_cache, cv2.COLOR_BGR2GRAY)
+    return _end_tpl_cache
+
+
+# 全屏找结束对话框。命中返回 (确认按钮绝对坐标, 匹配分)，否则 None。
+def _match_end_dialog_frame(img):
+    tpl_color = _end_template(gray=False)
+    if tpl_color is None:
+        return None
+    tpl_gray = cv2.cvtColor(tpl_color, cv2.COLOR_BGR2GRAY)
+    g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    best = None
+    # DPI 缩放会让对话框在屏幕上变大/变小，多试几档模板缩放。
+    for scale in (1.0, 0.667, 0.8, 1.25, 1.5):
+        th = max(24, int(tpl_gray.shape[0] * scale))
+        tw = max(24, int(tpl_gray.shape[1] * scale))
+        if th >= g.shape[0] or tw >= g.shape[1]:
+            continue
+        interp = cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR
+        t = cv2.resize(tpl_gray, (tw, th), interpolation=interp)
+        res = cv2.matchTemplate(g, t, cv2.TM_CCOEFF_NORMED)
+        _, score, _, loc = cv2.minMaxLoc(res)
+        if best is None or score > best[0]:
+            best = (score, loc, tw, th)
+    if best is None or best[0] < END_MATCH_THRESH:
+        return None
+    score, (x, y), tw, th = best
+    sub = img[y:y + th, x:x + tw]
+    # 确认按钮是右下角的橙色高亮块：在模板右下 40% 区域内找同色像素质心。
+    qy, qx = int(th * 0.6), int(tw * 0.6)
+    roi_btn = sub[qy:, qx:]
+    b, gr, r = (roi_btn[:, :, 0].astype(int),
+                roi_btn[:, :, 1].astype(int),
+                roi_btn[:, :, 2].astype(int))
+    mask = (r > 140) & (r - b > 40) & (gr > 90)
+    ys, xs = np.where(mask)
+    if len(xs) < END_ORANGE_MIN:      # 没有橙色确认按钮，基本就是误匹配
+        return None
+    cx = x + qx + int(xs.mean())
+    cy = y + qy + int(ys.mean())
+    return (cx, cy), score
+
+
+def _match_end_dialog(sct, mon):
+    img = np.asarray(sct.grab(mon))[:, :, :3]
+    return _match_end_dialog_frame(img)
+
+
+def _frame_to_screen_point(x, y, frame):
+    """把识别帧里的点换算回屏幕绝对坐标，用来点结束对话框。"""
+    prefer = screen.grabber.prefer
+    if prefer == "screen":
+        region = window.screen_region()
+    elif prefer in ("game_shot", "window", "auto"):
+        region = window.game_client_region()
+    else:
+        hwnd = window.find_window()
+        region = window.client_region(hwnd) if hwnd else None
+    if not region or frame is None:
+        return int(x), int(y)
+    h, w = frame.shape[:2]
+    if not w or not h:
+        return int(x), int(y)
+    return (int(round(region["left"] + x * region["width"] / w)),
+            int(round(region["top"] + y * region["height"] / h)))
+
+
+# ---------------- 失败画面：识别 die_failed.png ----------------
+_fail_tpl_cache = None
+
+
+def _load_fail_template():
+    global _fail_tpl_cache
+    if _fail_tpl_cache is None:
+        tpl = cv2.imread(str(FAIL_TEMPLATE))
+        if tpl is None:
+            raise RuntimeError("读不到失败模板 " + str(FAIL_TEMPLATE))
+        _fail_tpl_cache = tpl
+    return _fail_tpl_cache
+
+
+def _match_fail_screen_frame(img):
+    """当前帧是不是失败画面，返回匹配分，否则 None。"""
+    try:
+        if img is None or min(img.shape[:2]) < 120:
+            return None
+        tpl = _load_fail_template()
+        g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+        tg = cv2.cvtColor(tpl, cv2.COLOR_BGR2GRAY)
+        th0, tw0 = tg.shape
+        best = None
+        for scale in DET_SCALES:
+            th, tw = int(th0 * scale), int(tw0 * scale)
+            if th >= g.shape[0] or tw >= g.shape[1]:
+                continue
+            interp = cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR
+            t = cv2.resize(tg, (tw, th), interpolation=interp)
+            res = cv2.matchTemplate(g, t, cv2.TM_CCOEFF_NORMED)
+            _, score, _, loc = cv2.minMaxLoc(res)
+            if best is None or score > best[0]:
+                best = (float(score), loc, tw, th)
+        if best is None or best[0] < FAIL_MATCH_THRESH:
+            return None
+        score, (x, y), tw, th = best
+        # 下半部必须有黄色名字，避免纯黑底/暗色 UI 因为模板接近而误判。
+        sub = img[y:y + th, x:x + tw]
+        hsv = cv2.cvtColor(sub[int(th * 0.55):], cv2.COLOR_BGR2HSV)
+        yellow = ((hsv[:, :, 0] >= 20) & (hsv[:, :, 0] <= 36)
+                  & (hsv[:, :, 1] > 120) & (hsv[:, :, 2] > 140))
+        need = max(FAIL_YELLOW_MIN, int(tw * th * 0.0012))
+        if int(yellow.sum()) < need:
+            return None
+        return round(score, 3)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+# 把鼠标移过去点一下左键（结束对话框在屏幕上，直接点即可）。
+def _click_confirm(x, y):
+    u32 = ctypes.windll.user32
+    u32.SetCursorPos(int(x), int(y))
+    time.sleep(0.05)
+    u32.mouse_event(0x0002, 0, 0, 0, 0)   # LEFTDOWN
+    time.sleep(0.06)
+    u32.mouse_event(0x0004, 0, 0, 0, 0)   # LEFTUP
 
 def _track_loop(abs_box):
     mover = None
     sct = None
+    finish = {"result": "stopped", "reason": "前端/服务停止"}
     try:
         with _state_lock:
             _state["stage"] = "loading"
@@ -328,60 +633,132 @@ def _track_loop(abs_box):
         _log("测谎模型已加载 " + WEIGHTS.name)
         sct = mss.mss()
         mon = sct.monitors[0]
-        roi = (_roi_from_abs_box(abs_box, mon) if abs_box
-               else {"left": mon["left"], "top": mon["top"],
-                     "width": mon["width"], "height": mon["height"]})
+        game_frame = screen.grabber.snapshot()
+        roi = None
+        if screen.grabber.prefer in ("game_shot", "window", "auto"):
+            roi = _lie_roi_from_game_frame(game_frame, mon)
+        if roi is None and abs_box:
+            roi = _roi_from_abs_box(abs_box, mon)
+        if roi is None:
+            roi = {"left": mon["left"], "top": mon["top"],
+                   "width": mon["width"], "height": mon["height"]}
+        roi = _clamp_roi_to_monitor(roi, mon)
+        _set_debug_session_info(roi=[roi["left"], roi["top"],
+                                     roi["width"], roi["height"]],
+                                track_fps=core.TRACK_FPS, abs_box=abs_box)
+
+        with _state_lock:
+            _state["stage"] = "waiting_start"
+        _log("等待开始对话框消失，期间不接管鼠标")
+        _debug_event("等待开始对话框消失")
+        waited = _wait_start_dialog_gone()
+        if waited != "gone":
+            if waited == "manual":
+                finish = {"result": "manual", "reason": "F12 按下"}
+            elif waited == "fail":
+                score = _match_fail_screen_frame(screen.grabber.snapshot())
+                _debug_event(f"检测到失败画面 score={score}")
+                _log(f"检测到失败画面（score={score}），测谎失败")
+                finish = {"result": "fail", "reason": "检测到失败画面"}
+            elif waited == "timeout":
+                finish = {"result": "fail", "reason": "开始对话框一直没消失"}
+            else:
+                finish = {"result": "stopped", "reason": "前端/服务停止"}
+            return
+        _debug_event("开始对话框消失")
+
         sx = roi["width"] / TRACK_W
         sy = roi["height"] / TRACK_H
         mover = _SmoothMouse(roi["left"], roi["top"], sx, sy)
-        trk = core.YoloTracker(fps=TRACK_FPS)
+        trk = core.YoloTracker(fps=core.TRACK_FPS)
         with _state_lock:
             _state["stage"] = "tracking"
             _state["roi"] = [roi["left"], roi["top"], roi["width"], roi["height"]]
-        _log("鼠标跟随已启动 roi=" + str(roi["left"]) + "," + str(roi["top"]) + " "
-             + str(roi["width"]) + "x" + str(roi["height"]) + "（F12 或面板停止）")
-        period = 1.0 / TRACK_FPS
+        _log("测谎小游戏区域就绪，鼠标跟随开始 roi=" + str(roi["left"]) + ","
+             + str(roi["top"]) + " " + str(roi["width"]) + "x" + str(roi["height"])
+             + "（F12 或面板停止）")
+        period = 1.0 / core.TRACK_FPS
         nxt = time.perf_counter()
         prev = nxt
-        fps = TRACK_FPS
+        fps = core.TRACK_FPS
         t_stat, n_frame, n_det = time.time(), 0, 0
+        t_end_check = 0.0
+        end_hits = 0
+        fail_hits = 0
         lost_since = None
         while not _stop_track.is_set():
             if _key_pressed(VK_F12):
                 _log("F12 按下，停止测谎")
+                finish = {"result": "manual", "reason": "F12 按下"}
                 break
             now = time.perf_counter()
             if now < nxt:
                 _stop_track.wait(min(nxt - now, 0.25))
                 continue
             nxt = max(nxt + period, now)
+            if time.time() - t_end_check >= 0.5:
+                t_end_check = time.time()
+                gf = screen.grabber.snapshot()
+                if gf is not None and min(gf.shape[:2]) >= 120:
+                    fail_score = _match_fail_screen_frame(gf)
+                    if fail_score is not None:
+                        fail_hits += 1
+                        if fail_hits >= FAIL_CONFIRM_HITS:
+                            _debug_event(f"检测到失败画面 score={fail_score}")
+                            _log(f"检测到失败画面（score={fail_score}），测谎失败")
+                            finish = {"result": "fail", "reason": "检测到失败画面"}
+                            break
+                    else:
+                        fail_hits = 0
+                    hit = _match_end_dialog_frame(gf)
+                    if hit:
+                        end_hits += 1
+                        if end_hits >= END_CONFIRM_HITS:
+                            (cx, cy), score = hit
+                            ax, ay = _frame_to_screen_point(cx, cy, gf)
+                            _debug_event(f"结束对话框确认 score={score:.2f}")
+                            _log(f"检测到结束对话框（score={score:.2f}），点击确认后结束测谎")
+                            finish = {"result": "success", "reason": "检测到结束对话框"}
+                            _click_confirm(ax, ay)
+                            break
+                    else:
+                        end_hits = 0
             raw = sct.grab(roi)
-            frame = np.asarray(raw)[:, :, :3]
+            raw_frame = np.asarray(raw)[:, :, :3].copy()
+            frame = raw_frame
             if frame.shape[1] != TRACK_W or frame.shape[0] != TRACK_H:
                 frame = cv2.resize(frame, (TRACK_W, TRACK_H))
-            with _log_lock:
-                _debug_frames.append(frame.copy())
-            res = model.predict(frame, imgsz=TRACK_IMGSZ, conf=TRACK_CONF,
-                                verbose=False, device="cpu")[0]
-            dets = []
-            for b in res.boxes:
-                x1, y1, x2, y2 = b.xyxy[0].tolist()
-                dets.append(((x1 + x2) / 2, (y1 + y2) / 2, x2 - x1, y2 - y1,
-                             float(b.conf[0]), int(b.cls[0])))
+            res = model.predict(frame, imgsz=core.MODEL_IMGSZ,
+                                conf=core.MODEL_CONF, verbose=False,
+                                device=core.MODEL_DEVICE)[0]
+            dets = core.detections_from_result(res)
             st = trk.update(dets)
             now = time.perf_counter()
             dt = max(1e-3, now - prev)
             prev = now
             fps = 0.9 * fps + 0.1 * (1.0 / dt)
-            trk.fps = fps
+            trk.set_fps(fps)
             if trk.pos is not None:
                 mover.set_target(trk.pos[0], trk.pos[1])
+            pos_raw = ([roi["left"] + trk.pos[0] * roi["width"] / TRACK_W,
+                        roi["top"] + trk.pos[1] * roi["height"] / TRACK_H]
+                       if trk.pos is not None else None)
             with _state_lock:
                 _state["fps"] = round(fps, 1)
                 _state["pos"] = ([round(float(trk.pos[0]), 1),
                                   round(float(trk.pos[1]), 1)]
                                  if trk.pos is not None else None)
                 _state["tracker_state"] = st
+            _record_frame(frame, {
+                "state": st,
+                "pos": ([round(float(trk.pos[0]), 1), round(float(trk.pos[1]), 1)]
+                        if trk.pos is not None else None),
+                "pos_raw": ([round(float(v), 1) for v in pos_raw]
+                            if pos_raw is not None else None),
+                "fps": round(fps, 1),
+                "det_count": len(dets),
+                "dets": [[round(float(v), 2) for v in d] for d in dets],
+            }, raw_frame=raw_frame)
             n_frame += 1
             n_det += len(dets)
             if time.time() - t_stat >= 2.0:
@@ -391,23 +768,25 @@ def _track_loop(abs_box):
             if st == "lost":
                 if lost_since is None:
                     lost_since = time.time()
-                    _dump_debug_frames("目标丢失")
+                    _debug_event("目标丢失")
                 elif time.time() - lost_since >= AUTO_STOP_LOST_S:
                     _log("目标连续丢失，自动停止")
-                    _dump_debug_frames("自动停止前")
+                    _debug_event("自动停止前")
+                    finish = {"result": "fail", "reason": "目标连续丢失"}
                     break
             else:
                 lost_since = None
     except Exception as e:
         msg = type(e).__name__ + ": " + str(e)
-        _dump_debug_frames("测谎失败")
+        _debug_event("测谎失败：" + msg)
+        finish = {"result": "error", "reason": "测谎失败：" + msg}
         with _state_lock:
             _state["error"] = msg
             _state["stage"] = "error"
         _log("测谎失败：" + msg)
     finally:
-        if mover:
-            mover.stop()
+        _flush_debug_session(finish["result"], finish["reason"])
+        _stop_all_movers()          # 连残留的旧 mover 一起停，别只停当前这个
         if sct:
             sct.close()
         with _state_lock:
@@ -419,8 +798,8 @@ def _track_loop(abs_box):
             _state["roi"] = None
             _state["last_stop"] = time.time()
             _state["cooldown_until"] = time.time() + COOLDOWN_S
-        _restore_detector()
-        _log("测谎已停止（挂机保持关闭，需要时手动重开）")
+        _restore_bot_and_detector()
+        _log("测谎已停止（挂机已恢复到测谎前的状态）")
 
 
 def start_tracker(reason="手动启动", abs_box=None):
@@ -428,6 +807,7 @@ def start_tracker(reason="手动启动", abs_box=None):
     with _start_lock:
         if os.environ.get("MAPLE_HEADLESS") == "1":
             return {"ok": False, "msg": "无头自测不接管鼠标"}
+        _stop_all_movers()          # 新测谎启动前先清干净旧的鼠标线程
         with _state_lock:
             if _state["running"]:
                 return {"ok": False, "msg": "测谎已经在运行"}
@@ -437,6 +817,7 @@ def start_tracker(reason="手动启动", abs_box=None):
             _state["last_start"] = time.time()
         _stop_track.clear()
         _log(reason + "：启动测谎 box=" + str(abs_box))
+        _begin_debug_session(reason)
         _suspend_bot_and_detector()
         th = threading.Thread(target=_track_loop, args=(abs_box,),
                               daemon=True, name="lie-track")
@@ -452,6 +833,7 @@ def stop_tracker(reason="前端停止"):
             _state["stage"] = "stopping"
     if running:
         _stop_track.set()
+        _stop_all_movers()          # 立即停鼠标，不等跟踪循环下一轮
         _log(reason + "：请求停止测谎")
     return {"ok": True, "running": running}
 

@@ -23,16 +23,18 @@ class Sender:
     RETRY_SEC = 5.0      # 硬件掉线后多久再试着连一次
     RETRY_MAX_SEC = 60.0  # 一直连不上就退避到这个间隔，别每 5 秒扫一遍串口
 
-    def __init__(self, mode="auto", port=""):
+    def __init__(self, mode="auto", port="", vm_host=""):
         self._lock = threading.Lock()
         self.mode = mode
         self.req_port = port or ""      # 配置里要求的串口（可能为空＝自动找）
+        self.vm_host = vm_host or ""    # VM 输入代理地址（空＝从 UDP 抓屏自动发现）
         self.hid = None                 # 真的连上了才有，端口号从 self.hid.port 读
+        self.vm = None                  # mode="vm" 时才有
         self.err = ""
         self._next_try = 0.0
         self._wait = self.RETRY_SEC
         self._retry_thread = None
-        self._apply(mode, self.req_port)
+        self._apply(mode, self.req_port, self.vm_host)
         self._start_retry()
 
     # ---- 硬件 ----
@@ -49,7 +51,7 @@ class Sender:
             raise
         return k
 
-    def _apply(self, mode, port):
+    def _apply(self, mode, port, vm_host=None):
         with self._lock:
             if self.hid is not None:
                 try:
@@ -57,10 +59,21 @@ class Sender:
                 except Exception:  # noqa: BLE001
                     pass
                 self.hid = None
+            self.vm = None
             self.mode, self.req_port = mode, port or ""
+            self.vm_host = vm_host if vm_host is not None else self.vm_host
             self.err = ""
             self._wait = self.RETRY_SEC
             if mode == "soft":
+                return
+            if mode == "vm":
+                from inputs import vmagent
+                try:
+                    self.vm = vmagent.VmAgent(self.vm_host)
+                    self.err = self.vm.err
+                except Exception as e:  # noqa: BLE001
+                    # 起不来也别让 Sender 构造炸掉：按键路径会回落软件注入
+                    self.err = str(e)
                 return
             try:
                 self.hid = self._open_hid()
@@ -108,20 +121,31 @@ class Sender:
                     except Exception:  # noqa: BLE001
                         pass
 
-    def configure(self, mode, port):
+    def configure(self, mode, port, vm_host=None):
         """切换出口。配置没变就什么都不做——不能因为改了个血线就重连串口。"""
         port = port or ""
-        if mode == self.mode and port == self.req_port:
+        if (mode == self.mode and port == self.req_port
+                and (vm_host is None or vm_host == self.vm_host)):
             return False
-        self._apply(mode, port)
+        self._apply(mode, port, vm_host)
         return True
 
     # ---- 对外 ----
     def __call__(self, name, down):
+        if self.vm is not None:
+            try:
+                if self.vm(name, down):
+                    return True, "vm"
+            except Exception as e:  # noqa: BLE001
+                # 代理没了（进程退出/VM 地址未知）。不能像硬件那样回落软件注入——
+                # 那会把按键打进宿主机而不是虚拟机。记下原因，下一帧自动重试。
+                self.err = f"VM 代理不可用: {e}"
+                return False, "vm"
         k = self.hid
         if k is not None:
             try:
                 k(name, down)
+                self.err = ""       # 硬件恢复正常，清掉之前软件注入被拦的旧报错
                 return True, "hid"
             except Exception as e:  # noqa: BLE001
                 # 硬件没了（拔线/串口被抢）。回落软件注入，并记下来让面板看得见。
@@ -141,9 +165,15 @@ class Sender:
             # 必须报出来，不然面板还显示「软件注入」像在正常工作。
             self.err = "软件注入被系统拦下：游戏以管理员身份运行，请用管理员身份启动服务"
             return False, "soft"
+        self.err = ""
         return True, "soft"
 
     def release_all(self):
+        if self.vm is not None:
+            try:
+                self.vm.release_all()
+            except Exception:  # noqa: BLE001
+                pass
         k = self.hid
         if k is not None:
             try:
@@ -153,8 +183,10 @@ class Sender:
 
     def describe(self):
         """面板上显示「现在到底在用哪个出口」。"""
+        if self.vm is not None:
+            return self.vm.describe()
         if self.hid is not None:
-            return f"硬件 {self.hid.port}"
+            return f"CH9329F {self.hid.port}"
         if self.mode == "soft":
             return "软件注入"
         return "软件注入（未检测到 CH9329）"

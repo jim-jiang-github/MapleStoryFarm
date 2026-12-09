@@ -33,7 +33,8 @@ except ImportError:
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 user32 = ctypes.windll.user32
-from track_core import YoloTracker
+from track_core import (MODEL_CONF, MODEL_DEVICE, MODEL_IMGSZ, TRACK_FPS,
+                        YoloTracker, detections_from_result)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 W, H = 750, 500          # 模型标准画布
@@ -131,16 +132,18 @@ def run_tracker(model, region, preview=False):
     x, y, w, h = region
     sx, sy = w / W, h / H                              # 画布 -> 屏幕 缩放
     mover = SmoothMouse(x, y, sx, sy)
-    trk = YoloTracker(fps=15.0)
+    trk = YoloTracker(fps=TRACK_FPS)
     mon = {"left": x, "top": y, "width": w, "height": h}
     print(f"[区域] ({x},{y}) {w}x{h}  (识别画布 {W}x{H})")
     print("[追踪] 鼠标已接管, F12=退出  F2=重新框选")
     sct = mss.mss()
-    dt_ema = 1 / 15.0
+    dt_ema = 1 / TRACK_FPS
+    period = 1 / TRACK_FPS
     t_stat = time.time()
     n_frame = n_det = 0
     try:
         while not QUIT["flag"]:
+            frame_start = time.perf_counter()
             if key_pressed(VK_RESEL):
                 print("[重选] F2 -> 重新框选")
                 return "reselect"
@@ -149,19 +152,15 @@ def run_tracker(model, region, preview=False):
             if frame.shape[1] != W or frame.shape[0] != H:
                 frame = cv2.resize(frame, (W, H))
             # YOLO 检测
-            r = model.predict(frame, imgsz=640, conf=0.10, verbose=False)[0]
-            dets = []
-            for b in r.boxes:
-                cls = int(b.cls[0])
-                x1, y1, x2, y2 = b.xyxy[0].tolist()
-                dets.append(((x1 + x2) / 2, (y1 + y2) / 2, x2 - x1, y2 - y1,
-                             float(b.conf[0]), cls))
+            r = model.predict(frame, imgsz=MODEL_IMGSZ, conf=MODEL_CONF,
+                              verbose=False, device=MODEL_DEVICE)[0]
+            dets = detections_from_result(r)
             st = trk.update(dets)
             # 追踪器实际帧率自适应 (速度量纲 px/帧 依赖 fps)
             t_now = time.time()
             dt_ema = 0.9 * dt_ema + 0.1 * max(1e-3, t_now - getattr(run_tracker, "_t_prev", t_now - dt_ema))
             run_tracker._t_prev = t_now
-            trk.fps = 1.0 / dt_ema
+            trk.set_fps(1.0 / dt_ema)
             if trk.pos is not None:
                 mover.set_target(trk.pos[0], trk.pos[1])
             n_frame += 1
@@ -189,6 +188,7 @@ def run_tracker(model, region, preview=False):
                                    (0, 255, 255), cv2.MARKER_CROSS, 22, 2)
                 cv2.imshow("preview (F12 quit)", vis)
                 cv2.waitKey(1)
+            time.sleep(max(0.0, period - (time.perf_counter() - frame_start)))
     finally:
         mover.stop()
     return "quit"
@@ -196,7 +196,7 @@ def run_tracker(model, region, preview=False):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--weights", default=os.path.join(HERE, "best_ft3.pt"))
+    ap.add_argument("--weights", default=os.path.join(HERE, "best_ft3_seg_v2.pt"))
     ap.add_argument("--preview", action="store_true", help="显示识别预览小窗 (默认关)")
     args = ap.parse_args()
 

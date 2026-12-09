@@ -45,6 +45,50 @@ CODE = {
     "pick": 0x1D,                                          # Z
     "pot8": 0x25, "pot9": 0x26, "pot0": 0x27,              # 8 / 9 / 0
 }
+MOD_EXT = {                                             # 可配置键名里的修饰键
+    "ControlLeft": 0x01, "ControlRight": 0x10,
+    "AltLeft": 0x04, "AltRight": 0x40,
+    "ShiftLeft": 0x02, "ShiftRight": 0x20,
+}
+# USB HID Usage ID（Keyboard/Keypad 页）：键位可自由配置，不能只认旧表。
+# 数字主键盘区 1..9,0；字母 A..Z 在 Digit/Key 名里都可能出现。
+_HID_DIGITS = {"Digit1": 0x1E, "Digit2": 0x1F, "Digit3": 0x20,
+               "Digit4": 0x21, "Digit5": 0x22, "Digit6": 0x23,
+               "Digit7": 0x24, "Digit8": 0x25, "Digit9": 0x26,
+               "Digit0": 0x27}
+_HID_LETTERS = {f"Key{chr(65 + i)}": 0x04 + i for i in range(26)}   # KeyA=0x04
+_HID_FKEYS = {f"F{i}": 0x39 + i for i in range(1, 13)}             # F1=0x3A
+_HID_OTHER = {   # Insert=0x49, Delete=0x4A, Home=0x4B, End=0x4C, PgUp=0x4D, PgDn=0x4E
+    "Space": 0x2C, "Enter": 0x28, "Backspace": 0x2A, "Tab": 0x2B,
+    "Minus": 0x2D, "Equal": 0x2E, "BracketLeft": 0x2F, "BracketRight": 0x30,
+    "Backslash": 0x31, "Semicolon": 0x33, "Quote": 0x34, "Backquote": 0x35,
+    "Comma": 0x36, "Period": 0x37, "Slash": 0x38,
+    "Insert": 0x49, "Delete": 0x4A, "Home": 0x4B, "End": 0x4C,
+    "PageUp": 0x4D, "PageDown": 0x4E,
+    "Escape": 0x29, "CapsLock": 0x39, "ScrollLock": 0x47,
+    "Pause": 0x48, "PrintScreen": 0x46, "NumLock": 0x53, "ContextMenu": 0x65,
+    "IntlBackslash": 0x64, "IntlRo": 0x87, "IntlYen": 0x89,
+    "Lang1": 0x90, "Lang2": 0x91,
+}
+# 小键盘：NumLock=0x53，/=0x54，*=0x55，-=0x56，+=0x57，Enter=0x58，
+# 1..9=0x59..0x61，0=0x62，.=0x63。
+_HID_NUMPAD = {f"Numpad{i}": 0x58 + i for i in range(1, 10)}
+_HID_NUMPAD.update({"Numpad0": 0x62, "NumpadAdd": 0x57,
+                    "NumpadSubtract": 0x56, "NumpadMultiply": 0x55,
+                    "NumpadDivide": 0x54, "NumpadDecimal": 0x63,
+                    "NumpadEnter": 0x58, "NumLock": 0x53})
+HID_CODE = {**_HID_DIGITS, **_HID_LETTERS, **_HID_FKEYS, **_HID_OTHER,
+            **_HID_NUMPAD,
+            # 冒险岛默认快捷槽 1~8：Shift / Ctrl / Ins / Home / PgUp / End / Del / PgDn
+            "slot3": 0x49, "slot4": 0x4B, "slot5": 0x4D,
+            "slot6": 0x4C, "slot7": 0x4A, "slot8": 0x4E}
+MOD_EXT.update({"slot1": 0x02, "slot2": 0x01})   # Shift / Ctrl
+NAMES = tuple(MOD) + tuple(CODE) + tuple(MOD_EXT) + tuple(HID_CODE)
+
+
+def hid_code(name):
+    """键名 → USB HID 键码；查不到返回 None。旧名 / 可配置键名都能查。"""
+    return CODE.get(name) or HID_CODE.get(name)
 NAMES = tuple(MOD) + tuple(CODE)
 
 # 常见串口芯片的 VID:PID。CH343 是这块小板的串口端，优先试它。
@@ -129,8 +173,8 @@ class HidKeyboard:
         # 按名字排序：set 的遍历顺序不固定，不排的话同样一组键会发出不同字节序的帧，
         # 测试就没法断言了（对芯片来说两者等价，但可复现更重要）。
         for name in sorted(self._down):
-            ctrl |= MOD.get(name, 0)
-            c = CODE.get(name)
+            ctrl |= MOD.get(name, 0) | MOD_EXT.get(name, 0)
+            c = hid_code(name)
             if c is not None and c not in codes:
                 codes.append(c)
         if len(codes) > 6:
@@ -138,7 +182,7 @@ class HidKeyboard:
         self._write(keyboard_frame(ctrl, codes))
 
     def __call__(self, name, down):
-        """sender 接口：name 见 NAMES，down=True 按下。"""
+        """sender 接口：name 见 NAMES（含可配置键名），down=True 按下。"""
         with self._lock:
             if down:
                 if name in self._down:

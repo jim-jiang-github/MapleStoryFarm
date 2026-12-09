@@ -33,7 +33,8 @@ class Bot:
         self.cfg = config.load_cfg()
         # sender 传进来时是测试用的假出口（只记录事件，不发真按键）；
         # 不传就按配置开真出口：优先 CH9329 硬件，连不上才软件注入。
-        self.sender = sender or Sender(self.cfg["input"], self.cfg["hid_port"])
+        self.sender = sender or Sender(self.cfg["input"], self.cfg["hid_port"],
+                                       self.cfg.get("vm_host", ""))
         self._lock = threading.Lock()
         self._status = {"act": "空闲", "target": "", "hp": None, "face": 0,
                         "atk": 0, "pot": 0, "pick": 0, "jmp": 0, "err": ""}
@@ -82,9 +83,13 @@ class Bot:
         if hasattr(self.sender, "configure"):
             self.release_all()
             try:
-                self.sender.configure(cfg["input"], cfg["hid_port"])
+                self.sender.configure(cfg["input"], cfg["hid_port"],
+                                      cfg.get("vm_host"))
             except Exception as e:  # noqa: BLE001
                 self._set_status(err=f"切换输入方式失败: {e}")
+            # 换出口后必须把本地「按住中」状态也清掉：否则 bot 以为方向键
+            # 还按着，_set_dir 不会再发按下帧，新出口（尤其 CH9329）收不到键。
+            self.release_all()
         return cfg
 
     def input_info(self):
@@ -99,6 +104,7 @@ class Bot:
         on = bool(on)
         self.update_cfg({"on": on}, save=save)
         if on:
+            self.release_all()        # 启动时清掉所有残留按键状态，重发第一帧
             self._reset_face()        # 刚开：不知道角色现在朝哪，第一下必须转身
             self._t_turn = 0.0
             self._ensure_thread()
@@ -448,53 +454,77 @@ class Bot:
         if not cands:
             # 没有技能罩得住的怪：朝最近的目标走 / 巡逻
             self._set_status(target="")
-            tgt = geometry._band_target(char, monsters, band, cfg["dy_tol"] * k)
-            side, why = 0, ""
+            # 一个目标够不着不代表没人可打：把它剔除后继续找下一个。
+            # 典型场景：怪就在面前但低一层——技能带横向压着它，
+            # 纵向差太多，走过去也打不到；以前这里直接站住，现在换目标。
+            remaining = list(monsters)
+            tgt, why, tgt_below = None, "", False
+            while remaining:
+                cand = geometry._band_target(char, remaining, band, cfg["dy_tol"] * k)
+                if cand is None:
+                    break
+                tb = cand["box"]
+                dx = geometry._cx(tb) - geometry._cx(char)
+                side = 1 if dx >= 0 else -1
+                if band[0] < tb[2] and tb[0] < band[2]:
+                    # 水平已经挨着技能带，只差纵向：
+                    # - 怪在下方（下一层）：走过去可能掉下去够到，保留为可接近目标
+                    # - 怪在上方：走过去也打不到，换下一只
+                    if tb[3] <= band[1]:
+                        why = "高度够不着"
+                        remaining.remove(cand)
+                        continue
+                    below = tb[1] >= band[3]
+                else:
+                    below = False
+                if not cfg["move"]:
+                    why = "目标太远"
+                    break
+                if self._mm_wall == side:
+                    why = "怪在小地图范围外"
+                    remaining.remove(cand)
+                    continue
+                if not geometry._reachable_x(char, tb, band, size, roi):
+                    why = "怪在识别区外，够不着"
+                    remaining.remove(cand)
+                    continue
+                tgt = cand
+                tgt_below = below
+                break
+            side = 0
             if tgt:
                 tb = tgt["box"]
                 dx = geometry._cx(tb) - geometry._cx(char)
                 side = 1 if dx >= 0 else -1
                 self._set_status(target=f"{tgt.get('name', '?')} {int(abs(dx))}px")
-                if band[0] < tb[2] and tb[0] < band[2]:
-                    # 水平上已经挨着技能带了，只是高度差太多（下一层/头顶太高）
-                    # → 站住：再走过去也打不着，别白走
-                    side, why = 0, "高度够不着"
-                elif not cfg["move"]:
-                    side, why = 0, "目标太远"
-                elif self._mm_wall == side:
-                    # 目标在小地图范围外：这是绝对墙，追出去这一趔回不来，
-                    # 当它不存在，交给巡逻（别顶着黄点边界站桩）
-                    side, why = 0, "怪在小地图范围外"
-                    self._set_status(target="")
-                elif not geometry._reachable_x(char, tb, band, size, roi):
-                    # 怪在识别区外面，而且走到底（含追击余量）也够不着：追出去
-                    # 只会一路走到墙外、跟丢人，回来还得重新找——当它不存在，
-                    # 交给巡逻，别杵在原地（用户说的「识别区外有怪就傻站着」）
-                    side, why = 0, "怪在识别区外，够不着"
-                    self._set_status(target="")
-                else:
-                    # 够得着就追——走位边界带追击余量，怪在识别区外面一点点也
-                    # 要走过去打，别在墙边站着等
-                    out = not self._can_walk(side, char, size, roi)
-                    self._set_dir(side)
-                    self._face = side
-                    self._set_status(act="追出识别区" if out else "走向目标", err="")
+                # 够得着就追——走位边界带追击余量，怪在识别区外面一点点也
+                # 要走过去打，别在墙边站着等
+                out = not self._can_walk(side, char, size, roi)
+                self._set_dir(side)
+                self._face = side
+                act = "追出识别区" if out else (
+                    "走向下方目标" if tgt_below else "走向目标")
+                self._set_status(act=act, err="")
             if side:
                 return
-            if why == "高度够不着":
-                self._set_dir(0)
-                self._set_status(act=why)
-            elif bool(cfg.get("mm_zone")) and st.get("dot") is not None:
-                # 圈了小地图范围且黄点在跟：扫满整个范围——从左走到右、
-                # 到边才掉头（定时换向只会原地抽搐，扫不完）。
-                # 没圈范围 / 黄点丢了：站住等怪（「守株待兔」）。
+            patrol_on = bool(cfg.get("patrol"))
+            dot = st.get("dot")
+            if patrol_on or (bool(cfg.get("mm_zone")) and dot is not None):
+                if patrol_on and dot is not None and len(dot) >= 2:
+                    # 黄点走到小地图最左/最右就掉头：整张地图来回扫，
+                    # 不再只在 mm_zone 圈出来的一小块里打转。
+                    u = max(0.0, min(1.0, float(dot[0])))
+                    if u >= 1.0 - tuning.PATROL_U_EDGE and self._patrol_dir > 0:
+                        self._patrol_dir = -1
+                    elif u <= tuning.PATROL_U_EDGE and self._patrol_dir < 0:
+                        self._patrol_dir = 1
                 if not self._can_walk(self._patrol_dir, char, size, roi):
-                    # 撞到边界（识别区或小地图墙）：立刻掉头，别顶着墙一直走
+                    # 撞到识别区/小地图墙：立刻掉头，别顶着墙一直走
                     self._patrol_dir = -self._patrol_dir
                 if self._can_walk(self._patrol_dir, char, size, roi):
                     self._set_dir(self._patrol_dir)
                     self._face = self._patrol_dir
-                    self._set_status(act="扫范围找怪", err="")
+                    self._set_status(act="小地图巡逻" if patrol_on else "扫范围找怪", err="")
                 else:
                     self._set_dir(0)
                     self._set_status(act="扫到头了（小地图边界）" if self._mm_wall is not None
@@ -507,22 +537,37 @@ class Bot:
         # 严格按配置顺序优先触发：cands 已按 cfg["skills"] 顺序排列，选第一个
         # 罩到怪且自身 CD 已转好的技能；前面的技能没转好就顺延到下一个，
         # 全部没转好时仍盯第一个，状态栏报「等CD」。
-        def _sk_ready(s):
-            return (now - self._t_sk.get(s["key"], 0.0)) * 1000.0 >= (s.get("cd_ms") or 0)
+        def _cand_targets(c):
+            # 同一只怪可能同时落在地面框和跳放框里，按对象去重
+            return len({id(m) for m in c[3] + c[4]})
 
-        def _cd_left(s):
-            return ((s.get("cd_ms") or 0)
-                    - (now - self._t_sk.get(s["key"], 0.0)) * 1000.0) / 1000.0
+        def _eff_cd_ms(c):
+            cd = float(c[0].get("cd_ms") or 0)
+            if cfg.get("single_slow") and _cand_targets(c) == 1:
+                cd = max(cd, float(cfg.get("single_slow_ms") or 0))
+            return cd
 
-        ready = [c for c in cands if _sk_ready(c[0])]
-        sk, g, j, gm, jm = (ready or cands)[0]
+        def _sk_ready(c):
+            return (now - self._t_sk.get(c[0]["key"], 0.0)) * 1000.0 >= _eff_cd_ms(c)
+
+        ready = [c for c in cands if _sk_ready(c)]
+        sel = (ready or cands)[0]
+        sk, g, j, gm, jm = sel
+        eff_cd_ms = _eff_cd_ms(sel)
+        single_slow_on = bool(cfg.get("single_slow")) and _cand_targets(sel) == 1
+
+        def _cd_left_s():
+            return max(0.0, eff_cd_ms
+                       - (now - self._t_sk.get(sk["key"], 0.0)) * 1000.0) / 1000.0
 
         mb = geometry._nearest_box(gm or jm, geometry._cx(char))
         dx = geometry._cx(mb) - geometry._cx(char)
         side = 1 if dx >= 0 else -1
         self._set_status(target=f"{keymap._key_label(sk['key'])} 技能 · {int(abs(dx))}px")
 
-        atk_ready = (now - self._t_atk) * 1000.0 >= tuning.ATK_GAP_MS
+        # 单怪降频用全局上次出手时间兜底，换技能也绕不过这个间隔
+        atk_gap_ms = max(tuning.ATK_GAP_MS, eff_cd_ms) if single_slow_on else tuning.ATK_GAP_MS
+        atk_ready = (now - self._t_atk) * 1000.0 >= atk_gap_ms
         settling = (now - self._t_turn) * 1000.0 < tuning.TURN_SETTLE_MS
         # 上一次转身之后还没出过手 = 朝向只是「记得对」，不是「刚确认过」。
         # 被击退、复活、手动走两步都会让记忆失准；范围只盖一边的技能失准就是
@@ -531,14 +576,20 @@ class Bot:
         calibrated = self._t_turn > self._t_atk
         one_sided = (sk.get("dir") or "center") == "front"  # 正前方：出手前先对正
 
-        # 进范围了：先站住，再转向目标，然后出手
-        self._set_dir(0)
+        # 进范围了：普通技能先站住。单侧技能要一直按着方向键到技能出手那一刻，
+        # 游戏是看「按技能的瞬间」方向键决定朝向的；提前松开再打就会朝反方向放。
+        if not one_sided:
+            self._set_dir(0)
         if gm:
-            # 地面框里有怪：站原地按技能键（转身 → 等朝向生效 → 出手，老流程原样）
+            # 地面框里有怪：转身 → 等朝向生效 → 出手
             if self._face != side or (one_sided and atk_ready and not calibrated):
                 # 这个游戏只能靠按方向键转身。轻点一下位置几乎不动，但朝向会变。
                 # 转完这一轮**不打**：转身和攻击挨着发，游戏会按旧朝向出招。
-                self._tap("right" if side > 0 else "left", tuning.TURN_TAP_MS)
+                if one_sided:
+                    # 正前方技能：按住方向键一直等到技能按下，松手太早会打反方向
+                    self._set_dir(side)
+                else:
+                    self._tap("right" if side > 0 else "left", tuning.TURN_TAP_MS)
                 self._face = side
                 self._t_turn = now
                 self._set_status(act="转身朝目标", err="")
@@ -547,16 +598,22 @@ class Bot:
                 # 刚转完身，等游戏把朝向渲染出来再出手
                 self._set_status(act="等朝向生效")
                 return
-            if atk_ready and _sk_ready(sk):
+            if atk_ready and _sk_ready(sel):
                 self._tap(sk["key"])
+                if one_sided:
+                    self._set_dir(0)      # 技能已经按下，方向键到此为止
                 self._t_atk = now
                 self._t_sk[sk["key"]] = now
                 self._count("atk")
-                self._set_status(act=f"放技能 {keymap._key_label(sk['key'])}", err="")
+                act = f"放技能 {keymap._key_label(sk['key'])}"
+                if single_slow_on:
+                    act += "（单怪降频）"
+                self._set_status(act=act, err="")
             elif not atk_ready:
                 self._set_status(act="等冷却")
             else:
-                self._set_status(act=f"等CD {max(0.0, _cd_left(sk)):.1f}s")
+                self._set_status(act=("单怪降频等CD " if single_slow_on else "等CD ")
+                                 + f"{_cd_left_s():.1f}s")
         else:
             # 怪只在跳放框里（头顶 / 更远）：起跳 → 空中按技能键。
             # 以人物为中心的框两边都够，直接跳；正前方先对正再起跳，
@@ -568,10 +625,11 @@ class Bot:
                 self._t_turn = now
                 self._set_status(act="转身朝目标", err="")
                 return
-            if not jump_ready or not atk_ready or not _sk_ready(sk):
+            if not jump_ready or not atk_ready or not _sk_ready(sel):
                 act = ("等跳跃冷却" if not jump_ready else
-                       "等冷却" if not atk_ready else
-                       f"等CD {max(0.0, _cd_left(sk)):.1f}s")
+                       ("单怪降频等冷却" if single_slow_on else "等冷却") if not atk_ready else
+                       ("单怪降频等CD " if single_slow_on else "等CD ")
+                       + f"{_cd_left_s():.1f}s")
                 self._set_status(act=act)
                 return
             self._tap(cfg["jump_key"])

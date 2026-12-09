@@ -48,17 +48,22 @@ DEFAULTS = {
     ],
     "pick": True,        # 全程按 Z 拾取
     "pick_ms": 130,      # 拾取按键间隔（毫秒）
+    "single_slow": False,      # 攻击范围内只有 1 只怪时降低出手频率，等确认它真的死了
+    "single_slow_ms": 600,     # 单怪降频时的最小出手间隔（毫秒）
     # （旧的「定时换向巡逻」已删）找怪只有一种走法：圈了小地图范围就
     # 从左扫到右、到边掉头；没圈范围就站在原地等怪，怪出现了照常追着打。
     "move": True,        # 怪在技能范围外时走过去
+    "patrol": False,     # 视窗里没有可打目标时，按小地图黄点从一端走到另一端来回巡逻
     "dy_tol": 150,       # 纵向容差：目标候选带在技能范围并集之下再扩这么多（像素）
     "base_w": 0,
     # ↑ 技能范围是按「画面宽度 = base_w」量的基准（0 = 未知，1:1 用）。
     #   技能够得着的距离在游戏世界里是固定的，像素尺寸却 ∝ 渲染分辨率：换窗口
     #   大小、换系统缩放（游戏是 DPI-unaware，会被 Windows 位图拉伸）、RDP 重连
     #   都会改这个宽度。运行时长按 base_w 等比换算，打怪范围才不会缩水或超伸。
-    "input": "auto",     # 按键出口：auto 优先硬件 / hid 只认硬件 / soft 只用软件注入
+    "input": "auto",     # 按键出口：auto 优先硬件 / hid 只认硬件 / soft 只用软件注入 /
+                         # vm 发给虚拟机里的输入代理（tools/vm_input_agent.py）
     "hid_port": "",      # 硬件串口，留空自动扫描（CH9329 通常挂在 CH343 那个口上）
+    "vm_host": "",       # VM 输入代理地址，留空＝从画面 UDP 推流的源地址自动发现
     # 小地图限位：mm_zone 圈了范围才启用。mm_box 是小地图在画面上的位置
     # （归一化 x1,y1,x2,y2，默认就是左上角那块）；mm_zone 是允许人物活动的
     # 范围（在 mm_box 里的归一化坐标，面板上对着小地图截图圈）。server 每
@@ -75,13 +80,14 @@ _KEY_NAMES = tuple(keymap.CODE_VK) + keymap.POT_KEYS
 ENUMS = {"pot_key": _KEY_NAMES, "mp_key": _KEY_NAMES,
          "jump_key": tuple(keymap.CODE_VK),
          "pick_key": tuple(keymap.CODE_VK),
-         "input": ("auto", "hid", "soft")}
+         "input": ("auto", "hid", "soft", "vm")}
 
 CLAMP = {
     "hp_pct": (10.0, 95.0),
     "mp_pct": (10.0, 95.0),
     "pot_sec": (0.5, 30.0),
     "pick_ms": (60, 2000),
+    "single_slow_ms": (200, 2000),
     "dy_tol": (40, 400),
     "base_w": (0, 8192),
 }
@@ -233,7 +239,7 @@ def clamp_cfg(raw):
                 continue
             lo, hi = CLAMP.get(k, (dv, dv))
             out[k] = round(min(hi, max(lo, v)), 2)
-    for k in ("pick_ms", "dy_tol", "base_w"):   # 毫秒/像素：整数更好读
+    for k in ("pick_ms", "single_slow_ms", "dy_tol", "base_w"):   # 毫秒/像素：整数更好读
         out[k] = int(out[k])
     return out
 

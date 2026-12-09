@@ -93,7 +93,8 @@ def mm_loop():
             cfg = _bot_cfg()
             zone = cfg.get("mm_zone") or []
             box = cfg.get("mm_box") or []
-            if not zone or len(box) != 4 or not screen.grabber.window_found:
+            patrol = bool(cfg.get("patrol"))
+            if not (zone or patrol) or len(box) != 4 or not screen.grabber.window_found:
                 with mm_lock:
                     mm_state["dot"] = None
                     mm_state["px"] = None

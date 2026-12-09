@@ -301,8 +301,15 @@ class NavPipeline:
     def update(self, frame):
         """跑一帧，返回完整状态 dict。"""
         t0 = time.perf_counter()
-        # 1) 小地图粗定位
-        mini = self.mini.locate(frame)
+        # 1) 小地图粗定位：没框过小地图的地图模式完全跳过这条链路。
+        # 有些场景只靠名牌/全景跟踪，不需要小地图，也不该为它花 CPU。
+        if self.mini._manual_box is None:
+            mini = {"ok": False, "conf": 0.0, "ms": 0.0,
+                    "world": None, "camera_M": None, "hud": None,
+                    "win": None, "dot": None, "canvas": None,
+                    "source": "minimap"}
+        else:
+            mini = self.mini.locate(frame)
         # 黄点连续性闸门：世界坐标瞬移超限 = 这帧黄点认错了，整帧不采信。
         mini_ok = bool(mini.get("ok"))
         if mini_ok and mini.get("camera_M"):
