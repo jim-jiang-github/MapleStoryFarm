@@ -31,11 +31,9 @@ BAR_JUMP_MIN = 12       # 相邻列中位色的跳变阈值（BGR 三通道差�
 # 注意存的必须是"整条槽"而不是彩色填充的范围——满血时填充会一直顶到槽底，
 # 只框填充的话分母会偏小，读数永远 100%（这就是 HP 95.9% 读成 100% 的原因）。
 # measure_bar 里还有一层自动外扩兜底，标定时只框住填充也能自动补齐。
-DEFAULT_BARS = {
-    "hp": {"x1": 0.3404, "y1": 0.9727, "x2": 0.4619, "y2": 0.9935, "hue": 1},
-    "mp": {"x1": 0.4634, "y1": 0.9727, "x2": 0.5849, "y2": 0.9935, "hue": 103},
-    "exp": {"x1": 0.5922, "y1": 0.9727, "x2": 0.7138, "y2": 0.9935, "hue": 33},
-}
+DEFAULT_BARS = json.loads(
+    apppaths.default_config_file("bars.json").read_text(encoding="utf-8")
+)["bars"]
 
 bar_lock = threading.Lock()
 BAR_CFG = {}

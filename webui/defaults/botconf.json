@@ -1,0 +1,32 @@
+{
+  "on": false,
+  "hp_pct": 40.0,
+  "pot_sec": 3.0,
+  "pot_key": "pot8",
+  "pot_chain": ["", "", "", ""],
+  "mp_pct": 30.0,
+  "mp_key": "pot9",
+  "mp_chain": ["", "", "", ""],
+  "jump_key": "AltLeft",
+  "pick_key": "KeyZ",
+  "skills": [
+    {
+      "key": "ControlLeft",
+      "type": "aoe",
+      "dir": "center",
+      "ground": [100, 100, 60, 60],
+      "jump": true,
+      "jrect": [100, 100, 200, 60],
+      "cd_ms": 0
+    }
+  ],
+  "pick": true,
+  "pick_ms": 130,
+  "move": true,
+  "dy_tol": 150,
+  "base_w": 0,
+  "input": "auto",
+  "hid_port": "",
+  "mm_box": [0.0, 0.0, 0.17, 0.26],
+  "mm_zone": []
+}

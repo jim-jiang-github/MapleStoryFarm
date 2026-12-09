@@ -1,9 +1,12 @@
 # -*- coding: utf-8 -*-
 """排除区配置接口（框选 / 选择 / 删除 / 持久化）。"""
+import json
+
 from fastapi import Body
 from fastapi.responses import JSONResponse
 from fastapi import APIRouter
 
+from infra import paths as apppaths
 from vision import detector
 from vision import masks
 
@@ -88,12 +91,19 @@ async def masks_clear():
 @router.post("/api/masks/reset")
 async def masks_reset():
     """恢复内置的一整套默认区域（小地图/灯泡列/底栏/快捷栏/任务提示）。"""
-    with masks.mask_lock:
-        masks.UI_MASKS[:] = [dict(m) for m in masks.DEFAULT_MASKS]
-        snap = [dict(x) for x in masks.UI_MASKS]
     try:
-        masks.save_masks(snap)
-    except Exception as e:  # noqa: BLE001
-        return JSONResponse({"error": f"写入 {masks.MASK_FILE.name} 失败: {e}", "masks": snap},
-                            status_code=500)
+        data = json.loads(
+            apppaths.default_config_file("masks.json").read_text(encoding="utf-8")
+        )
+        snap = [masks._clean_mask(m) for m in data["masks"]]
+        if any(m is None for m in snap) or len({m["id"] for m in snap}) != len(snap):
+            raise ValueError("默认屏蔽区无效")
+        with masks.mask_lock:
+            masks.save_masks(snap)
+            masks.UI_MASKS[:] = snap
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        return JSONResponse(
+            {"error": f"重置屏蔽区失败: {e}", "masks": masks.mask_snapshot()},
+            status_code=500,
+        )
     return JSONResponse({"masks": snap})

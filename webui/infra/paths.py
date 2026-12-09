@@ -57,6 +57,15 @@ def _pick_data_dir():
 
 DATA_DIR = _pick_data_dir()
 
+DEFAULT_CONFIGS = frozenset({"bars.json", "masks.json", "botconf.json", "detconf.json"})
+
+
+def default_config_file(name):
+    """打包内的只读配置模板。"""
+    if name not in DEFAULT_CONFIGS:
+        raise ValueError(f"未知的默认配置: {name}")
+    return RES_DIR / "defaults" / name
+
 
 def data_file(name):
     """可写文件（配置/标定/模板）。
@@ -66,7 +75,9 @@ def data_file(name):
     """
     dst = DATA_DIR / name
     if not dst.exists():
-        src = RES_DIR / name
+        src = default_config_file(name) if name in DEFAULT_CONFIGS else RES_DIR / name
+        if name in DEFAULT_CONFIGS and not src.is_file():
+            raise FileNotFoundError(f"默认配置不存在: {src}")
         if src.exists() and src.resolve() != dst.resolve():
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(src, dst)

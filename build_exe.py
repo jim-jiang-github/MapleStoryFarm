@@ -103,9 +103,15 @@ def stage_assets():
     copied = 0
     for pattern in RES_GLOBS:
         for src in WEBUI.glob(pattern):
-            if src.is_file():
+            if src.is_file() and src.name not in {
+                "bars.json",
+                "masks.json",
+                "botconf.json",
+                "detconf.json",
+            }:
                 shutil.copy2(src, STAGE / "webui" / src.name)
                 copied += 1
+    shutil.copytree(WEBUI / "defaults", STAGE / "webui" / "defaults")
     if not (STAGE / "webui" / "index.html").exists():
         sys.exit("webui/index.html 没找到，路径不对？")
     log(f"静态资源 {copied} 个 -> build/stage/webui")

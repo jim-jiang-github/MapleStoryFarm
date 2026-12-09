@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """状态条（HP / MP / EXP）接口。"""
 import asyncio
+import json
 import time
 
 from fastapi import Body
@@ -9,6 +10,8 @@ from fastapi import APIRouter
 
 from capture import screen
 from capture import window
+from infra import jsonstore
+from infra import paths as apppaths
 from vision import explog
 from vision import render
 from vision import statusbars
@@ -80,11 +83,33 @@ async def bars_set(payload: dict = Body(...)):
 
 @router.post("/api/bars/reset")
 async def bars_reset():
-    with statusbars.bar_lock:
-        statusbars.BAR_CFG.clear()
-        statusbars.BAR_CFG.update({k: dict(v) for k, v in statusbars.DEFAULT_BARS.items()})
-    statusbars.mark_bars(source="auto", res=None)
-    statusbars.save_bars()
+    try:
+        data = json.loads(
+            apppaths.default_config_file("bars.json").read_text(encoding="utf-8")
+        )
+        cfg = {}
+        for kind in statusbars.BAR_KINDS:
+            item = data["bars"][kind]
+            rect = statusbars._clean_rect(item)
+            if rect is None:
+                raise ValueError(f"默认状态条坐标无效: {kind}")
+            cfg[kind] = {**rect, "hue": statusbars._clean_hue(item.get("hue"))}
+        if data["source"] not in ("auto", "manual"):
+            raise ValueError("默认状态条来源无效")
+        res = data["res"]
+        if res is not None and (not isinstance(res, list) or len(res) != 2):
+            raise ValueError("默认状态条分辨率无效")
+        with statusbars.bar_lock:
+            jsonstore.write_json(
+                statusbars.BAR_FILE, {"bars": cfg, "source": data["source"], "res": res}
+            )
+            statusbars.BAR_CFG.clear()
+            statusbars.BAR_CFG.update(cfg)
+            statusbars.BAR_META.update(source=data["source"], res=res)
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        return JSONResponse(
+            {"ok": False, "msg": f"重置状态条失败: {e}"}, status_code=500
+        )
     return JSONResponse({"ok": True, "bars": statusbars.bar_snapshot()})
 
 
