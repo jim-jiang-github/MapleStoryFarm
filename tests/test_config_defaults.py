@@ -114,6 +114,14 @@ class ConfigDefaultsTest(unittest.TestCase):
             for name in paths.DEFAULT_CONFIGS:
                 self.assertFalse((stage / "webui" / name).exists())
                 self.assertTrue((stage / "webui" / "defaults" / name).is_file())
+            for name in (
+                "charconf.json",
+                "chartpl.png",
+                "navdbg.json",
+                "ui.json",
+                "profiles.json",
+            ):
+                self.assertFalse((stage / "webui" / name).exists())
 
 
 if __name__ == "__main__":

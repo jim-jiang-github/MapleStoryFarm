@@ -1,0 +1,69 @@
+"""角色配置目录与下次启动的选择。"""
+
+import json
+import re
+import threading
+import uuid
+from pathlib import Path
+
+from infra import jsonstore
+
+_lock = threading.RLock()
+_ID = re.compile(r"^[0-9a-f]{32}$")
+
+
+def _read(root):
+    file = Path(root) / "profiles.json"
+    if not file.exists():
+        return {"selected": "default", "profiles": {"default": "默认角色"}}
+    data = json.loads(file.read_text(encoding="utf-8"))
+    profiles = data["profiles"]
+    if not isinstance(profiles, dict) or profiles.get("default") is None:
+        raise ValueError("角色配置列表无效")
+    if any(
+        (key != "default" and not _ID.fullmatch(key)) or not isinstance(name, str)
+        for key, name in profiles.items()
+    ):
+        raise ValueError("角色配置列表无效")
+    if data["selected"] not in profiles:
+        raise ValueError("选中的角色不存在")
+    return data
+
+
+def read(root):
+    with _lock:
+        return _read(root)
+
+
+def directory(root, profile_id):
+    if profile_id == "default":
+        return Path(root)
+    if not _ID.fullmatch(profile_id):
+        raise ValueError("角色编号无效")
+    return Path(root) / "profiles" / profile_id
+
+
+def create(root, name):
+    name = name.strip()
+    if not name or len(name) > 40:
+        raise ValueError("角色名称须为 1 到 40 个字符")
+    with _lock:
+        data = _read(root)
+        if name in data["profiles"].values():
+            raise ValueError("角色名称已存在")
+        profile_id = uuid.uuid4().hex
+        directory(root, profile_id).mkdir(parents=True, exist_ok=False)
+        data["profiles"][profile_id] = name
+        jsonstore.write_json(Path(root) / "profiles.json", data)
+        return profile_id
+
+
+def select(root, profile_id):
+    with _lock:
+        data = _read(root)
+        if profile_id not in data["profiles"]:
+            raise ValueError("角色不存在")
+        if not directory(root, profile_id).is_dir():
+            raise FileNotFoundError("角色配置目录不存在")
+        data["selected"] = profile_id
+        jsonstore.write_json(Path(root) / "profiles.json", data)

@@ -108,6 +108,11 @@ def stage_assets():
                 "masks.json",
                 "botconf.json",
                 "detconf.json",
+                "profiles.json",
+                "charconf.json",
+                "chartpl.png",
+                "navdbg.json",
+                "ui.json",
             }:
                 shutil.copy2(src, STAGE / "webui" / src.name)
                 copied += 1

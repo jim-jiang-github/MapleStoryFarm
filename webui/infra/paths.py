@@ -19,6 +19,8 @@ import shutil
 import sys
 from pathlib import Path
 
+from infra import profiles
+
 FROZEN = bool(getattr(sys, "frozen", False))
 
 if FROZEN:
@@ -49,13 +51,19 @@ def _pick_data_dir():
         probe.unlink()
         return cand
     except OSError:
-        fallback = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "MapleStoryFarm"
+        fallback = (
+            Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "MapleStoryFarm"
+        )
         fallback.mkdir(parents=True, exist_ok=True)
         print(f"[paths] {cand} 不可写，配置改放 {fallback}")
         return fallback
 
 
-DATA_DIR = _pick_data_dir()
+DATA_ROOT = _pick_data_dir()
+ACTIVE_PROFILE = profiles.read(DATA_ROOT)["selected"]
+DATA_DIR = profiles.directory(DATA_ROOT, ACTIVE_PROFILE)
+if not DATA_DIR.is_dir():
+    raise FileNotFoundError(f"角色配置目录不存在: {DATA_DIR}")
 
 DEFAULT_CONFIGS = frozenset({"bars.json", "masks.json", "botconf.json", "detconf.json"})
 
@@ -75,6 +83,8 @@ def data_file(name):
     """
     dst = DATA_DIR / name
     if not dst.exists():
+        if ACTIVE_PROFILE != "default" and name in {"charconf.json", "chartpl.png"}:
+            return dst
         src = default_config_file(name) if name in DEFAULT_CONFIGS else RES_DIR / name
         if name in DEFAULT_CONFIGS and not src.is_file():
             raise FileNotFoundError(f"默认配置不存在: {src}")

@@ -68,9 +68,11 @@ from web.routes import detect as r_detect  # noqa: E402
 from web.routes import masks as r_masks  # noqa: E402
 from web.routes import minimap as r_minimap  # noqa: E402
 from web.routes import pages as r_pages  # noqa: E402
+from web.routes import profiles as r_profiles  # noqa: E402
 from web.routes import status as r_status  # noqa: E402
 from web.routes import stream as r_stream  # noqa: E402
 from web.routes import tunnel as r_tunnel  # noqa: E402
+
 # 寻路依赖 mapdata/ 地图数据，是可选功能：统一经 navfeature 加载，缺数据时
 # 拿到的是空实现（见 navui/feature.py），其余功能照常。
 from navui import feature as navfeature  # noqa: E402
@@ -87,12 +89,28 @@ detector.start()
 
 # ---- 路由 ----
 app.include_router(r_tunnel.router)
-navfeature.bind(screen.grabber, render.encode, window.bring_to_front,
-                navbridge._nav_char_provider, navbridge._nav_force_char_reacquire)
+navfeature.bind(
+    screen.grabber,
+    render.encode,
+    window.bring_to_front,
+    navbridge._nav_char_provider,
+    navbridge._nav_force_char_reacquire,
+)
 for _nav_router in navfeature.routers():
     app.include_router(_nav_router)
-for _mod in (r_pages, r_status, r_bars, r_detect, r_bot, r_minimap, r_masks,
-             r_char, r_stream, r_debug):
+for _mod in (
+    r_pages,
+    r_status,
+    r_bars,
+    r_detect,
+    r_bot,
+    r_minimap,
+    r_masks,
+    r_char,
+    r_stream,
+    r_debug,
+    r_profiles,
+):
     app.include_router(_mod.router)
 
 
@@ -151,8 +169,24 @@ if __name__ == "__main__":
             print("手机(同 WiFi) -> 没找到可用地址（电脑没连 WiFi / 网线？）")
     if want_open:
         threading.Timer(1.2, lambda: webbrowser.open(open_url)).start()
+    server = uvicorn.Server(
+        uvicorn.Config(
+            app,
+            host=settings.HOST,
+            port=settings.PORT,
+            log_level="warning",
+            timeout_graceful_shutdown=3,
+        )
+    )
+    restart_requested = threading.Event()
+
+    def request_restart():
+        restart_requested.set()
+        threading.Timer(0.5, lambda: setattr(server, "should_exit", True)).start()
+
+    r_profiles.restart_service = request_restart
     try:
-        uvicorn.run(app, host=settings.HOST, port=settings.PORT, log_level="warning")
+        server.run()
     except KeyboardInterrupt:
         bootstrap._log("收到 Ctrl+C，正常退出")
         raise
@@ -165,4 +199,11 @@ if __name__ == "__main__":
     else:
         # uvicorn 优雅返回 = 收到了 Ctrl+C / 关闭信号，或者有代码调了 sys.exit。
         # 前面没有异常记录的话，基本就是窗口里按过 Ctrl+C（或 Ctrl+Break）。
+        if restart_requested.is_set():
+            bootstrap._log("正在重启服务")
+            os.environ["PREVIEW_PORT"] = str(settings.PORT)
+            args = [arg for arg in sys.argv[1:] if arg != "--open"]
+            if not getattr(sys, "frozen", False):
+                args.insert(0, str(Path(__file__).resolve()))
+            os.execv(sys.executable, [sys.executable, *args])
         bootstrap._log("uvicorn 正常返回（收到中断信号），进程结束")

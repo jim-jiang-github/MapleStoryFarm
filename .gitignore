@@ -234,6 +234,9 @@ webui/masks.json.tmp
 /webui/masks.json
 /webui/botconf.json
 /webui/detconf.json
+/webui/profiles/
+/webui/profiles.json
+/webui/profiles.json.tmp
 # 人物定位：模板是这台机器框/传出来的，配置是本机调的门限，都不入库
 webui/chartpl.png
 webui/charconf.json
