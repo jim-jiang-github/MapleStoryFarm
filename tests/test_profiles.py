@@ -34,7 +34,11 @@ class ProfilesTest(unittest.TestCase):
                 "import json; from infra import paths; "
                 "print(json.dumps([paths.ACTIVE_PROFILE, str(paths.DATA_DIR), "
                 "paths.data_file('botconf.json').read_text(encoding='utf-8'), "
-                "paths.data_file('chartpl.png').exists()]))"
+                "paths.data_file('chartpl.png').exists(), "
+                "paths.data_file('chartpl.png').read_bytes().decode('latin1') "
+                "if paths.data_file('chartpl.png').exists() else None, "
+                "paths.data_file('charconf.json').read_text(encoding='utf-8') "
+                "if paths.data_file('charconf.json').exists() else None]))"
             )
             env = dict(
                 os.environ, MAPLE_DATA_DIR=str(root), PYTHONPATH=str(ROOT / "webui")
@@ -51,8 +55,33 @@ class ProfilesTest(unittest.TestCase):
             self.assertEqual(Path(directory), root / "profiles" / first)
             self.assertFalse(has_template)
             self.assertFalse(json.loads(bot)["on"])
-            (Path(directory) / "botconf.json").write_text(
-                '{"role": 1}', encoding="utf-8"
+            first_dir = Path(directory)
+            first_bot = {
+                "skills": [{"key": "KeyA"}],
+                "jump_key": "KeyQ",
+                "pick_key": "KeyW",
+            }
+            first_char = {"thresh": 0.91, "roi": [0.1, 0.2, 0.8, 0.9]}
+            (first_dir / "botconf.json").write_text(
+                json.dumps(first_bot), encoding="utf-8"
+            )
+            (first_dir / "chartpl.png").write_bytes(b"first role nameplate")
+            (first_dir / "charconf.json").write_text(
+                json.dumps(first_char), encoding="utf-8"
+            )
+            second_dir = profiles.directory(root, second)
+            second_bot = {
+                "skills": [{"key": "KeyB"}],
+                "jump_key": "KeyE",
+                "pick_key": "KeyR",
+            }
+            second_char = {"thresh": 0.84, "roi": [0.2, 0.1, 0.9, 0.8]}
+            (second_dir / "botconf.json").write_text(
+                json.dumps(second_bot), encoding="utf-8"
+            )
+            (second_dir / "chartpl.png").write_bytes(b"second role nameplate")
+            (second_dir / "charconf.json").write_text(
+                json.dumps(second_char), encoding="utf-8"
             )
             profiles.select(root, second)
             result = subprocess.run(
@@ -62,8 +91,28 @@ class ProfilesTest(unittest.TestCase):
                 text=True,
                 check=True,
             )
-            self.assertEqual(json.loads(result.stdout)[0], second)
-            self.assertNotEqual(json.loads(result.stdout)[2], '{"role": 1}')
+            active, _, other_bot, has_template, other_template, other_char = (
+                json.loads(result.stdout)
+            )
+            self.assertEqual(active, second)
+            self.assertEqual(json.loads(other_bot), second_bot)
+            self.assertTrue(has_template)
+            self.assertEqual(other_template.encode("latin1"), b"second role nameplate")
+            self.assertEqual(json.loads(other_char), second_char)
+            profiles.select(root, first)
+            result = subprocess.run(
+                [sys.executable, "-c", code],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            active, _, bot, has_template, template, char = json.loads(result.stdout)
+            self.assertEqual(active, first)
+            self.assertEqual(json.loads(bot), first_bot)
+            self.assertTrue(has_template)
+            self.assertEqual(template.encode("latin1"), b"first role nameplate")
+            self.assertEqual(json.loads(char), first_char)
             profiles.select(root, "default")
             self.assertEqual(
                 (root / "botconf.json").read_text(encoding="utf-8"), '{"local": true}'

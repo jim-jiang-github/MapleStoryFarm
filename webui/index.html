@@ -1817,7 +1817,7 @@
   }
   $("profileSelect").addEventListener("change", async e => {
     const target = e.target.value;
-    if (!confirm("角色配置将在重启服务后生效。请先停止挂机和寻路，再重启服务。")) {
+    if (!confirm("切换后会加载该角色独立的名牌、技能和按键设置，重启服务后生效。请先停止挂机和寻路。")) {
       if (profileData) e.target.value = profileData.selected;
       return;
     }
@@ -5132,34 +5132,17 @@
   window.addEventListener("nav-del-map", async () => {
     try {
       guideRightClicked = false;
-      let r = await fetch("/api/navdbg/clear_map", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: "{}", cache: "no-store"
-      });
-      let d = r.ok ? await r.json().catch(() => ({})) : null;
-      if (r.status === 404 || !d || !d.ok) {
-        const box = lastNavState && lastNavState.cfg && lastNavState.cfg.hud_box_manual;
-        if (Array.isArray(box) && box.length === 4) {
-          r = await fetch("/api/navdbg/hud_box", {
-            method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ box }), cache: "no-store"
-          });
-          d = await r.json().catch(() => ({}));
-        }
-        if (!r.ok || !d.ok) {
-          r = await fetch("/api/navdbg/config", {
-            method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ map_id: "" }), cache: "no-store"
-          });
-          d = await r.json().catch(() => ({}));
-        }
-      }
-      await fetch("/api/navdbg/hud_box", {
+      const r = await fetch("/api/navdbg/hud_box", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ box: null }), cache: "no-store"
       });
+      const d = await r.json().catch(() => ({}));
       if (!r.ok || !d.ok) throw new Error(d.msg || "删除失败");
-      await refreshSetup();
+      if (lastNavState && d.cfg) {
+        paintSetup({ ...lastNavState, cfg: d.cfg });
+      } else {
+        await refreshSetup();
+      }
       if (window.toast) window.toast(d.msg || "已删除地图匹配，请重新匹配");
     } catch (e) {
       if (window.toast) window.toast(e.message || "删除失败", true);
