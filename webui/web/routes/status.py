@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""运行状态接口：/api/stats、/api/motion。"""
+"""运行状态接口：/api/stats、/api/startup、/api/motion。"""
+import os
 import time
 
 from fastapi.responses import JSONResponse
@@ -17,6 +18,35 @@ import bot as botmod
 from navui import feature as navfeature
 
 router = APIRouter()
+
+# 同一个服务进程内保持不变；页面刷新不会重复计入“启动耗时”样本。
+_APP_INSTANCE = f"{os.getpid()}-{time.time_ns()}"
+
+
+@router.get("/api/startup")
+async def startup_status():
+    """首屏加载页使用的真实启动状态。"""
+    started = detector.det_state["preload_t0"]
+    elapsed_ms = ((time.perf_counter() - started) * 1000) if started else 0
+    stage = detector.det_state["stage"]
+    return JSONResponse({
+        "instance": _APP_INSTANCE,
+        "detector": {
+            "started": detector.det_state["preload_started"],
+            "done": detector.det_state["preload_done"],
+            "preloaded": detector.det_state["preloaded"],
+            "stage": stage,
+            "label": detector.DET_STAGES.get(stage, "准备中"),
+            "elapsed_ms": round(elapsed_ms),
+            "error": detector.det_state["preload_error"],
+        },
+        "capture": {
+            "frame_ready": screen.grabber.last_frame_ts > 0,
+            "window_found": screen.grabber.window_found,
+        },
+        "motion_ready": motion.motion_state["ready"],
+        "nav_available": navfeature.info().get("available", False),
+    })
 
 
 @router.get("/api/motion")
@@ -36,6 +66,20 @@ async def capture_mode(m: str = "auto"):
     """udp=VM 内推流；auto/window/screen=宿主机抓窗口的兼容策略。"""
     val = screen.grabber.set_prefer(m)
     return JSONResponse({"prefer": val, "mode": screen.grabber.mode})
+
+
+@router.get("/api/capture/fps")
+async def capture_fps_limit(v: int = -1):
+    """限制抓屏线程帧率，立即生效并写回 captureconf.json。"""
+    if v >= 0:
+        try:
+            cfg = screen.grabber.set_capture_fps(v)
+        except ValueError as e:
+            return JSONResponse({"ok": False, "msg": str(e)}, status_code=400)
+    else:
+        cfg = {"capture_fps_limit": int(screen.grabber.target_fps)}
+    return JSONResponse({"ok": True, **cfg,
+                         "stream_fps_limit": int(screen.grabber.stream_fps_limit)})
 
 
 @router.get("/api/capture/offset")
@@ -89,7 +133,9 @@ async def stats():
         "vm_capture": window.capture_info(),
         "vm_windows": window.list_vm_windows(),
         "capture_fps": round(screen.grabber.capture_fps, 1),
+        "capture_fps_limit": int(screen.grabber.target_fps),
         "stream_fps": stream_fps,
+        "stream_fps_limit": int(screen.grabber.stream_fps_limit),
         "frame_age_ms": round(age, 0),
         "error": screen.grabber.error,
         "detect_enabled": detector.det_state["enabled"],

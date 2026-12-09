@@ -199,7 +199,14 @@ async def mouse_events(request: Request, after: int = Query(0, ge=0)):
         return _debug_mode_required()
     session = _get_session()
     if session is None or not _valid_target(session):
-        return JSONResponse({"error": "测试会话无效，请重新连接模拟器"}, status_code=409)
+        # 这是轮询中的正常等待状态，不应在浏览器控制台产生一串 409。
+        return JSONResponse({
+            "ok": False,
+            "waiting": True,
+            "error": "测试会话无效，请重新连接模拟器",
+            "events": [],
+            "cursor": _mouse_event_id,
+        })
     with _session_lock:
         events = [event for event in _mouse_events if event["id"] > after]
         cursor = _mouse_event_id

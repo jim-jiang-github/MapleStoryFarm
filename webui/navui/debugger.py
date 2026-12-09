@@ -419,6 +419,8 @@ class NavDebugger:
         self.last_beat = time.monotonic()
         self.thread = None
         self.stop_evt = threading.Event()
+        self.calib_thread = None
+        self.calib_stop_evt = threading.Event()
         self._prev_t = None
         self._auto_plan_done = False     # 首次定位成功时自动出一次计划
         self.map_id = MAP_ID             # 当前流水线用的地图
@@ -645,6 +647,8 @@ class NavDebugger:
         with self.lock:
             if self.calib["running"]:
                 return False, "标定已经在跑了，等它结束"
+            if self.calib_thread is not None and self.calib_thread.is_alive():
+                return False, "标定正在停止，请稍后再试"
             if self.mode == "running":
                 return False, "正在执行路线，先「停止」再标定"
             if self.cfg["input"] == "none":
@@ -676,15 +680,19 @@ class NavDebugger:
                 return False, f"按键出口起不来：{e}"
             self.calib.update({"running": True, "stage": "准备",
                                "progress": "", "results": {}})
+            self.calib_stop_evt.clear()
             # 暂停后台 _loop：标定线程自己抓帧喂 nav.update，两条线程同时
             # 跑会互相污染稳定器和定位结果。
             self.stop_evt.set()
             if self.thread is not None:
                 self.thread.join(timeout=0.5)
             self.sender_desc = desc
-            threading.Thread(target=self._calibrate_run,
-                             args=(sender, release, desc),
-                             daemon=True, name="navdbg-calib").start()
+            self.calib_thread = threading.Thread(
+                target=self._calibrate_run,
+                args=(sender, release, desc),
+                daemon=True, name="navdbg-calib",
+            )
+            self.calib_thread.start()
             self._log(f"一键标定开始（{desc}）：角色会向右走一段并原地/平跳各一次")
             return True, f"标定开始（{desc}），请别动鼠标键盘、别切窗口"
 
@@ -695,6 +703,10 @@ class NavDebugger:
                 self.calib["progress"] = progress
             self._log(f"[标定] {stage}" + (f"：{progress}" if progress else ""))
 
+    def _check_calib_stop(self):
+        if self.calib_stop_evt.is_set():
+            raise RuntimeError("标定已取消")
+
     def _calibrate_run(self, sender, release, desc):
         try:
             last_stamp = None
@@ -702,6 +714,7 @@ class NavDebugger:
 
             def snap_feet():
                 nonlocal last_stamp, last_frame_time
+                self._check_calib_stop()
                 stamp = getattr(self.grabber, "stamp", None)
                 if self.cfg.get("fusion_enabled", False) and callable(stamp):
                     current_stamp = stamp()
@@ -859,6 +872,7 @@ class NavDebugger:
                                  if "jump_up_dx" in results else ""))
 
             with self.lock:
+                self._check_calib_stop()
                 if "speed_brake" in results:
                     self.cfg["speed_brake"] = results["speed_brake"]
                 if "anchor_dy" in results:
@@ -900,9 +914,13 @@ class NavDebugger:
             self._log(f"一键标定完成：{self.calib['progress']}（已写入参数）")
         except Exception as e:                               # noqa: BLE001
             with self.lock:
-                self.calib["stage"] = "失败"
-                self.calib["progress"] = f"{type(e).__name__}: {e}"
-            self._log(f"[标定] 失败：{type(e).__name__}: {e}")
+                if self.calib_stop_evt.is_set():
+                    self.calib["stage"] = "已取消"
+                    self.calib["progress"] = "切换角色时已自动停止"
+                else:
+                    self.calib["stage"] = "失败"
+                    self.calib["progress"] = f"{type(e).__name__}: {e}"
+                    self._log(f"[标定] 失败：{type(e).__name__}: {e}")
         finally:
             try:
                 sender("right", False)
@@ -914,6 +932,23 @@ class NavDebugger:
                 self.calib["running"] = False
                 self.stop_evt.clear()
             self.ensure()  # 恢复后台取帧循环
+
+    def force_stop_for_profile_switch(self):
+        """切换角色前的同步停机：寻路、自动跑、标定全部停掉。"""
+        with self.lock:
+            self._halt("切换角色：自动停止寻路")
+            self.auto_run = False
+            self._auto_next = False
+            self.settle_deadline = 0.0
+            self.settle_until = 0.0
+            self.calib_stop_evt.set()
+            if self.calib["running"]:
+                self.calib["running"] = False
+                self.calib["stage"] = "已取消"
+                self.calib["progress"] = "切换角色时已自动停止"
+            calib_thread = self.calib_thread
+        if calib_thread and calib_thread.is_alive():
+            calib_thread.join(timeout=2.0)
 
     # ---- 帧间稳定（防抖） ------------------------------------------------
     def _stabilize(self, st):

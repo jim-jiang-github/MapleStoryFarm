@@ -183,14 +183,24 @@ if __name__ == "__main__":
         threading.Timer(1.2, lambda: webbrowser.open(open_url)).start()
     if (screen.grabber.debug_frames is not None
             and not getattr(sys, "frozen", False)):
-        simulator = (
-            Path(__file__).resolve().parent.parent
-            / "tools" / "input_simulator.py"
+        root = Path(__file__).resolve().parent.parent
+        simulator_source = root / "tools" / "input_simulator.py"
+        simulator_exe = (
+            root / "dist" / "MapleStoryFarmSimulator"
+            / "MapleStoryFarmSimulator.exe"
         )
+        build_script = root / "build_simulator.py"
+        source_time = max(
+            path.stat().st_mtime
+            for path in (simulator_source, build_script)
+            if path.exists()
+        )
+        if simulator_exe.is_file() and simulator_exe.stat().st_mtime >= source_time:
+            simulator_cmd = [str(simulator_exe), local]
+        else:
+            simulator_cmd = [sys.executable, str(simulator_source), local]
         try:
-            subprocess.Popen([
-                sys.executable, str(simulator), local,
-            ])
+            subprocess.Popen(simulator_cmd, cwd=str(root))
         except OSError as e:
             print(f"输入调试窗体启动失败: {e}")
     server = uvicorn.Server(
@@ -202,13 +212,6 @@ if __name__ == "__main__":
             timeout_graceful_shutdown=3,
         )
     )
-    restart_requested = threading.Event()
-
-    def request_restart():
-        restart_requested.set()
-        threading.Timer(0.5, lambda: setattr(server, "should_exit", True)).start()
-
-    r_profiles.restart_service = request_restart
     try:
         server.run()
     except KeyboardInterrupt:
@@ -223,11 +226,4 @@ if __name__ == "__main__":
     else:
         # uvicorn 优雅返回 = 收到了 Ctrl+C / 关闭信号，或者有代码调了 sys.exit。
         # 前面没有异常记录的话，基本就是窗口里按过 Ctrl+C（或 Ctrl+Break）。
-        if restart_requested.is_set():
-            bootstrap._log("正在重启服务")
-            os.environ["PREVIEW_PORT"] = str(settings.PORT)
-            args = [arg for arg in sys.argv[1:] if arg != "--open"]
-            if not getattr(sys, "frozen", False):
-                args.insert(0, str(Path(__file__).resolve()))
-            os.execv(sys.executable, [sys.executable, *args])
         bootstrap._log("uvicorn 正常返回（收到中断信号），进程结束")

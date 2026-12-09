@@ -77,13 +77,13 @@ class DebugWindowCaptureTest(unittest.TestCase):
         self.assertEqual(result[1:], ("debug_simulator", "输入模拟器", 1, 1))
         self.assertEqual(result[0].shape, (90, 130, 3))
 
-    def test_debug_mode_falls_back_to_saved_frames_without_simulator(self):
+    def test_debug_mode_keeps_simulator_source_without_window(self):
         grabber = screen.Grabber()
         grabber.debug_frames = self.EmptyFrames()
         with patch.object(screen.window, "find_debug_window", return_value=None):
             result = grabber._next_debug_frame()
 
-        self.assertEqual(result[1:], ("debug_frames", "空白画面", 1, 1))
+        self.assertEqual(result[1:], ("debug_simulator", "输入模拟器", 1, 1))
 
     def test_debug_client_is_not_mistaken_for_real_game_window(self):
         def enum_windows(callback, extra):

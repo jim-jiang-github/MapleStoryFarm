@@ -20,8 +20,9 @@ async def lie_set(payload: dict = Body(...)):
 
 
 @router.post("/api/lie/start")
-async def lie_start():
-    return JSONResponse(lie.start_tracker("前端启动"))
+async def lie_start(force: int = 1):
+    # 前端「启动测谎」主要用于测试：默认强制触发，跳过开始画面等待。
+    return JSONResponse(lie.start_tracker("前端启动", force=bool(force)))
 
 
 @router.post("/api/lie/stop")

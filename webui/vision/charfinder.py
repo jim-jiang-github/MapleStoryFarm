@@ -40,6 +40,9 @@ CHAR_OVERLAP_HIDE = 0.8
 # 0.88 这条线足够区分「真找到了、只是尺度差了 2%」和「画面里压根没有人」。
 CHAR_SCALE_MIN_SCORE = 0.88
 CHAR_SCALE_COARSE_MIN = 0.80    # 半分辨率粗扫的采信线（会回全图复核）
+CHAR_SCALE_ACCEPT = 0.82        # 全尺度扫描采纳新尺度的实际底线：
+                                # 名字牌被特效/称号压住一角时常只有 0.84~0.86，
+                                # 仍远高于面板阈值；旧代码固定 0.88 会把正确尺度丢掉。
 
 # 人物只可能出现在画面中部的一条**横向带**里：左右能顶满，上下范围很小（脚下有
 # 平台、上面是小地图/任务栏）。把匹配收窄到这条带：上下 HUD 里那些同名字样天然
@@ -373,8 +376,11 @@ def _char_scale_sweep(gray, frame_gray):
             got = _probe_scale(fw, gray, round(best[1] + d, 3))
             if got is not None and got[0] > best[0]:
                 best = got
-    if best[0] < CHAR_SCALE_MIN_SCORE:
-        return best[0], 1.0              # 峰不够突出 / 分数不够硬：保持 1:1
+    # 采纳线取「固定底线」和「面板阈值」里更严的那个，但不再无脑卡 0.88：
+    # 0.84 的峰在阈值 0.79 下已经是可靠命中，退回 1:1 反而彻底认不出。
+    accept = max(CHAR_SCALE_ACCEPT, float(char_state["thresh"]) + 0.02)
+    if best[0] < accept:
+        return best[0], 1.0
     return best[0], round(best[1], 3)
 
 
@@ -794,7 +800,8 @@ def _auto_recalibrate(frame):
         if char_state["sweep_fails"] >= 3:
             return False
     score, scale = _char_scale_sweep(tpl, gray)
-    if score < max(CHAR_SCALE_MIN_SCORE, thresh) or abs(scale - old_scale) <= 0.02:
+    accept = max(CHAR_SCALE_ACCEPT, thresh + 0.02)
+    if score < accept or abs(scale - old_scale) <= 0.02:
         with char_lock:
             char_state["sweep_fails"] += 1
             if char_state["sweep_fails"] >= 3:

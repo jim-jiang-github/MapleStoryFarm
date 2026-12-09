@@ -20,6 +20,9 @@ CENTER_NEW_CONF = 0.25
 HC_CONF = 0.30
 HIJACK_CONF = 0.40
 COAST_LOCK_CONF = 0.15
+ROTATION_BONUS = 0.35       # 持续旋转目标的加分；不旋转但位置/置信度更好时仍可胜出
+ROTATION_DELTA = 0.12       # 单帧主轴角变化达到约 7° 就算明显旋转
+ROTATION_ANISO_MIN = 0.08   # mask 太接近圆形时主轴角不可信
 
 
 def _polygon_geometry(poly):
@@ -35,6 +38,26 @@ def _polygon_geometry(poly):
     else:
         cx, cy = float(xs.mean()), float(ys.mean())
     return cx, cy, x1, y1, x2, y2
+
+
+def _polygon_axis(poly):
+    """返回分割区域主轴角(0~pi)和各向异性(0~1)；接近圆形时角度不可信。"""
+    pts = np.asarray(poly).reshape(-1, 1, 2).astype(np.float32)
+    if len(pts) < 3:
+        return 0.0, 0.0
+    xy = pts[:, 0, :]
+    x = xy[:, 0] - float(xy[:, 0].mean())
+    y = xy[:, 1] - float(xy[:, 1].mean())
+    cxx = float(np.mean(x * x))
+    cyy = float(np.mean(y * y))
+    cxy = float(np.mean(x * y))
+    tr = cxx + cyy
+    if tr <= 1e-6:
+        return 0.0, 0.0
+    disc = math.sqrt(max(0.0, (cxx - cyy) ** 2 + 4.0 * cxy * cxy))
+    l1, l2 = (tr + disc) / 2.0, (tr - disc) / 2.0
+    angle = (0.5 * math.atan2(2.0 * cxy, cxx - cyy)) % math.pi
+    return float(angle), float(max(0.0, (l1 - l2) / tr))
 
 
 def detections_from_result(result):
@@ -54,9 +77,11 @@ def detections_from_result(result):
         if poly is None or len(poly) < 3:
             x1, y1, x2, y2 = [float(v) for v in box.xyxy[0].tolist()]
             cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
+            angle, aniso = 0.0, 0.0
         else:
             cx, cy, x1, y1, x2, y2 = _polygon_geometry(poly)
-        dets.append((cx, cy, x2 - x1, y2 - y1, conf, cls))
+            angle, aniso = _polygon_axis(poly)
+        dets.append((cx, cy, x2 - x1, y2 - y1, conf, cls, angle, aniso))
     return dets
 
 

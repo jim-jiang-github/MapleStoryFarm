@@ -35,12 +35,6 @@ def _is_lan(host):
 
 @app.middleware("http")
 async def _token_gate(request, call_next):
-    if (
-        getattr(request.app.state, "restart_pending", False)
-        and request.url.path.startswith("/api/")
-        and not (request.url.path == "/api/profiles" and request.method == "GET")
-    ):
-        return Response("服务正在重启", status_code=503)
     if not settings.PREVIEW_TOKEN or _is_lan(getattr(request.client, "host", "")):
         return await call_next(request)
     if request.query_params.get("k") == settings.PREVIEW_TOKEN:

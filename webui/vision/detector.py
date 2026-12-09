@@ -127,6 +127,9 @@ det_state = {
     "stage": "idle",     # idle / import / load / warmup / ready / error
     "det_t0": 0.0,       # 这次冷启动的开始时刻（perf_counter）
     "preloaded": False,  # 服务启动时的后台预热是否已完成（点开就秒出）
+    "preload_started": False,
+    "preload_done": False,
+    "preload_t0": 0.0,
     # 预热是静默的（失败不影响点开时再试），但「为什么没预热成」要留痕：
     # 打包成 exe 后最容易缺的就是动态库，没有这条只能靠猜。
     "preload_error": "",
@@ -503,6 +506,7 @@ def preload_det():
         det_state["preload_error"] = f"{type(e).__name__}: {e}"
         print(f"preload failed: {det_state['preload_error']}")
     finally:
+        det_state["preload_done"] = True
         if not det_state["enabled"]:
             _det_stage("idle")
 
@@ -715,4 +719,10 @@ def detect_loop():
 def start():
     if (os.environ.get("MAPLE_HEADLESS") != "1"
             and os.environ.get("MAPLE_NO_ADMIN") != "1"):
+        det_state["preload_started"] = True
+        det_state["preload_done"] = False
+        det_state["preload_t0"] = time.perf_counter()
         threading.Thread(target=preload_det, daemon=True, name="det-preload").start()
+    else:
+        # 自测模式不碰真实模型，首屏加载也不该一直等一个不会启动的任务。
+        det_state["preload_done"] = True

@@ -81,6 +81,18 @@
     font-size: 11px; color: #f5f5f4;
     backdrop-filter: blur(2px);
   }
+  .fpsbadge {
+    position: absolute; right: 8px; top: 8px; display: none;
+    padding: 3px 7px; border-radius: 0;
+    background: rgba(12,10,9,.62);
+    font-size: 11px; color: #f5f5f4;
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+    backdrop-filter: blur(2px);
+  }
+  .fpsbadge .r { display: flex; justify-content: space-between; gap: 12px; line-height: 1.55; }
+  .fpsbadge .k { color: rgba(255,255,255,.72); font-size: 10px; }
+  .fpsbadge .v { color: #fff; font-size: 11px; }
   .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--hint); }
   .dot.on { background: #22c55e; box-shadow: 0 0 0 3px rgba(34,197,94,.22); }
   .dot.off { background: #ef4444; }
@@ -486,16 +498,6 @@
   .expfoot span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   button:disabled { opacity: .55; cursor: default; }
   button.on { background: #eaf3de; border-color: #b5cf8f; }
-  /* 识别冷启动进度：按钮底色按 --p 从左往右填（不用伪元素，避免压住文字）。
-     导入推理库 / 编译模型 / 首帧检测要几秒到十几秒，这段时间画面上一个框都没有，
-     光看「识别: 开」会以为点了没反应。 */
-  #detect.loading {
-    background: linear-gradient(90deg, rgba(245,158,11,.34) 0 var(--p, 0%),
-                rgba(255,255,255,0) var(--p, 0%) 100%);
-    border-color: #e2c08d;
-    color: #8a5300;
-  }
-  #detect { white-space: nowrap; }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; }
   /* 外网穿透：按钮下面那行公网地址（点一下复制完整链接） */
   .wanline {
@@ -555,6 +557,28 @@
     background: rgba(28,25,23,.35);
   }
   .cbox.open { display: flex; }
+  #profileBusy {
+    position: fixed; inset: 0; z-index: 200; display: none;
+    align-items: center; justify-content: center;
+    background: rgba(12,10,9,.42);
+    backdrop-filter: blur(2px);
+    cursor: wait;
+  }
+  #profileBusy.show { display: flex; }
+  .profile-busy-card {
+    display: flex; align-items: center; gap: 12px;
+    padding: 14px 20px; border-radius: 10px;
+    background: rgba(20,18,16,.92); color: #f5f5f4;
+    font-size: 14px; box-shadow: 0 10px 32px rgba(0,0,0,.3);
+  }
+  .profile-busy-spin {
+    width: 18px; height: 18px; border-radius: 50%;
+    border: 2px solid rgba(255,255,255,.25);
+    border-top-color: #fff;
+    animation: profile-busy-spin .8s linear infinite;
+  }
+  @keyframes profile-busy-spin { to { transform: rotate(360deg); } }
+  body.profile-busy, body.profile-busy * { cursor: wait !important; }
   .cbox-card {
     width: 300px; padding: 18px; border-radius: 12px;
     background: #fff; box-shadow: 0 18px 44px rgba(0,0,0,.2);
@@ -929,9 +953,272 @@
   #skillModal .skjump, #skillModal .skcd, #skillModal .sktag,
   #skillModal .sksum, #skillModal .gsum, #skillModal .skhnd { color:var(--muted); }
   #skillModal .skhnd { cursor:default; }
+
+  /* 首屏启动遮罩：先露出这一层，后台继续初始化所有功能。 */
+  body.app-loading { overflow:hidden; background:#f7f7f6; }
+  body.app-loading > :not(#startupLoading):not(script):not(style) {
+    visibility:hidden;
+    pointer-events:none;
+  }
+  #startupLoading {
+    position:fixed; inset:0; z-index:10000;
+    display:grid; place-items:center; padding:24px;
+    background:
+      radial-gradient(circle at 50% 18%, rgba(22,163,74,.09), transparent 34%),
+      #f7f7f6;
+    color:#1c1917;
+    transition:opacity .32s ease, visibility .32s ease;
+  }
+  #startupLoading.done { opacity:0; visibility:hidden; pointer-events:none; }
+  .startup-card {
+    width:min(440px, 100%);
+    padding:28px 28px 24px;
+    border:1px solid #e7e5e4;
+    border-radius:18px;
+    background:rgba(255,255,255,.96);
+    box-shadow:0 18px 60px rgba(41,37,36,.10);
+  }
+  .startup-brand { display:flex; align-items:center; gap:12px; }
+  .startup-mark {
+    display:grid; place-items:center; width:36px; height:36px; flex:none;
+    border-radius:11px; background:#1c1917; color:#fff;
+    font:800 16px/1 ui-monospace, SFMono-Regular, Consolas, monospace;
+  }
+  .startup-brand b { display:block; font-size:14px; letter-spacing:.01em; }
+  .startup-brand span { display:block; margin-top:2px; color:#a8a29e; font-size:11px; }
+  .startup-title { margin-top:28px; font-size:22px; line-height:1.25; font-weight:800; }
+  .startup-copy { min-height:22px; margin-top:7px; color:#78716c; font-size:13px; line-height:1.6; }
+  .startup-track {
+    position:relative; height:8px; margin-top:22px; overflow:hidden;
+    border-radius:999px; background:#ece9e7;
+  }
+  .startup-fill {
+    position:absolute; inset:0 auto 0 0; width:0%; border-radius:inherit;
+    background:linear-gradient(90deg,#15803d,#22c55e);
+    box-shadow:0 0 16px rgba(34,197,94,.28);
+    transition:width .24s ease;
+  }
+  .startup-meta {
+    display:flex; justify-content:space-between; gap:16px; margin-top:9px;
+    color:#57534e; font-size:11px; font-variant-numeric:tabular-nums;
+  }
+  .startup-percent { color:#15803d; font-weight:800; }
+  .startup-detail {
+    margin-top:20px; padding-top:14px; border-top:1px solid #f1efee;
+    color:#a8a29e; font-size:11px; line-height:1.55;
+  }
+  @media (max-width:480px) {
+    .startup-card { padding:24px 20px 20px; }
+    .startup-title { margin-top:24px; font-size:20px; }
+  }
 </style>
 </head>
-<body>
+<body class="app-loading">
+<div id="startupLoading" role="status" aria-live="polite" aria-busy="true">
+  <div class="startup-card">
+    <div class="startup-brand">
+      <div class="startup-mark" aria-hidden="true">M</div>
+      <div><b>MapleStory Farm</b><span>WebUI 启动</span></div>
+    </div>
+    <div class="startup-title">正在准备功能界面</div>
+    <div class="startup-copy" id="startupCopy">正在连接本地服务…</div>
+    <div class="startup-track" role="progressbar" aria-label="WebUI 加载进度"
+         aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+      <div class="startup-fill" id="startupFill"></div>
+    </div>
+    <div class="startup-meta">
+      <span class="startup-percent" id="startupPercent">0%</span>
+      <span id="startupTiming">正在记录首次启动耗时</span>
+    </div>
+    <div class="startup-detail" id="startupDetail">首次运行会记录初始化时间，后续启动按历史耗时估算进度。</div>
+  </div>
+</div>
+<script>
+(() => {
+  "use strict";
+  const root = document.getElementById("startupLoading");
+  const fill = document.getElementById("startupFill");
+  const percent = document.getElementById("startupPercent");
+  const timing = document.getElementById("startupTiming");
+  const copy = document.getElementById("startupCopy");
+  const detail = document.getElementById("startupDetail");
+  const progressbar = root.querySelector('[role="progressbar"]');
+  const HISTORY_KEY = "webuiStartupDurationsV1";
+  const RECORDED_KEY = "webuiStartupRecordedInstanceV1";
+  const DEFAULT_EXPECTED_MS = 20000;
+  const OPTIONAL_GRACE_MS = 30000;
+  const startedAt = performance.now();
+  const required = new Map([
+    ["/api/profiles", false],
+    ["/api/detect/models", false],
+    ["/api/masks", false],
+    ["/api/bars", false],
+    ["/api/bot", false],
+    ["/api/lie/status", false],
+    ["/api/stats", false],
+    ["/api/navdbg/state", false],
+  ]);
+  let backend = null;
+  let backendFailed = false;
+  let legacyBackend = false;
+  let rendererReady = false;
+  let finished = false;
+  let lastProgress = 0;
+
+  function readHistory() {
+    try {
+      const values = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
+      return Array.isArray(values)
+        ? values.filter((v) => Number.isFinite(v) && v >= 800 && v <= 300000).slice(-5)
+        : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  const history = readHistory();
+  const expectedMs = history.length
+    ? history.reduce((sum, value) => sum + value, 0) / history.length
+    : DEFAULT_EXPECTED_MS;
+
+  const rawFetch = window.fetch.bind(window);
+  window.fetch = async function startupTrackedFetch(input, init) {
+    const response = await rawFetch(input, init);
+    try {
+      const raw = typeof input === "string"
+        ? input
+        : (input instanceof Request ? input.url : String(input));
+      const path = new URL(raw, location.href).pathname;
+      if (response.ok && required.has(path)) required.set(path, true);
+    } catch (_) { /* 不影响原请求 */ }
+    return response;
+  };
+
+  function paint(progress, message, note) {
+    const value = Math.max(lastProgress, Math.min(100, Math.round(progress)));
+    lastProgress = value;
+    fill.style.width = value + "%";
+    percent.textContent = value + "%";
+    progressbar.setAttribute("aria-valuenow", String(value));
+    if (message) copy.textContent = message;
+    if (note) detail.textContent = note;
+  }
+
+  function recordDuration(instance) {
+    if (!instance || instance.startsWith("legacy:")) return;
+    try {
+      if (localStorage.getItem(RECORDED_KEY) === instance) return;
+      const duration = Math.round(performance.now() - startedAt);
+      const values = readHistory();
+      values.push(duration);
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(values.slice(-5)));
+      localStorage.setItem(RECORDED_KEY, instance);
+    } catch (_) { /* 隐私模式 */ }
+  }
+
+  function finish() {
+    if (finished) return;
+    finished = true;
+    recordDuration(backend && backend.instance);
+    paint(100, "加载完成", "功能模块已经就绪。");
+    timing.textContent = "完成 · " + ((performance.now() - startedAt) / 1000).toFixed(1) + "s";
+    root.classList.add("done");
+    root.setAttribute("aria-busy", "false");
+    document.body.classList.remove("app-loading");
+    document.body.classList.add("app-ready");
+    setTimeout(() => root.remove(), 380);
+  }
+
+  function coreEndpointsReady() {
+    return required.get("/api/profiles") && required.get("/api/stats");
+  }
+
+  async function readLegacyStartupStatus() {
+    const response = await rawFetch("/api/stats", { cache: "no-store" });
+    if (!response.ok) throw new Error("stats " + response.status);
+    const stats = await response.json();
+    const busy = ["import", "load", "warmup"].includes(stats.detect_stage);
+    required.set("/api/stats", true);
+    return {
+      instance: "legacy:" + location.host,
+      detector: {
+        done: !busy,
+        error: stats.detect_preload_error || "",
+        label: stats.detect_stage_label || "加载识别资源",
+      },
+      nav_available: !!(stats.nav && stats.nav.available),
+    };
+  }
+
+  async function poll() {
+    const elapsed = performance.now() - startedAt;
+    if (!finished) {
+      const virtual = Math.min(94, 4 + elapsed / expectedMs * 90);
+      let message = "正在连接本地服务…";
+      let note = history.length
+        ? "按最近 " + history.length + " 次启动记录估算，实际就绪后会进入界面。"
+        : "首次运行会记录初始化时间，后续启动按历史耗时估算进度。";
+      if (backendFailed) message = "本地服务正在启动…";
+      if (backend) {
+        const det = backend.detector || {};
+        if (!det.done) {
+          const stageLabel = det.label && det.label !== "准备中" ? det.label : "加载识别资源";
+          message = "正在" + stageLabel + "…";
+          note = "YOLO 模型会在进入界面前完成预热，加载一次后使用更快。";
+        } else if (![...required.values()].every(Boolean)) {
+          message = "正在初始化功能模块…";
+          note = "角色、识别、血条、挂机和寻路配置正在读取。";
+        } else if (!rendererReady) {
+          message = "正在布置界面…";
+          note = "即将进入主控制台。";
+        }
+        if (det.error) note = "识别模型预热失败，进入界面后会再次尝试。";
+      }
+      paint(virtual, message, note);
+      timing.textContent = (elapsed / 1000).toFixed(1) + "s / 预计 "
+        + (expectedMs / 1000).toFixed(1) + "s";
+
+      const navAvailable = backend && backend.nav_available;
+      if (backend && !navAvailable) required.set("/api/navdbg/state", true);
+      const allRequired = [...required.values()].every(Boolean);
+      const backendReady = backend && backend.detector && backend.detector.done;
+      const graceReady = elapsed >= OPTIONAL_GRACE_MS && backendReady && coreEndpointsReady();
+      if (rendererReady && backendReady && (allRequired || graceReady)) finish();
+    }
+
+    if (!finished) {
+      let delay = 300;
+      try {
+        if (legacyBackend) {
+          backend = await readLegacyStartupStatus();
+        } else {
+          const response = await rawFetch("/api/startup", { cache: "no-store" });
+          if (response.status === 404) {
+            legacyBackend = true;
+            backend = await readLegacyStartupStatus();
+            delay = 3000;
+          } else {
+            if (!response.ok) throw new Error("startup status " + response.status);
+            backend = await response.json();
+          }
+        }
+        backendFailed = false;
+      } catch (_) {
+        backendFailed = true;
+        delay = 1500;
+      }
+      setTimeout(poll, finished ? 1000 : delay);
+      return;
+    }
+    setTimeout(poll, 1000);
+  }
+
+  window.startupLoading = {
+    rendererReady() { rendererReady = true; },
+  };
+  poll();
+})();
+</script>
 <!-- 主页面按约定不设页头/导航，调试页入口用右下角一枚低调的悬浮按钮 -->
 <button id="navToggle" type="button"
      title="展开/收起自动寻路控制面板"
@@ -1010,6 +1297,12 @@
       <div class="tile" id="tile">
         <img id="view" alt="游戏画面预览" />
         <div class="badge"><span class="dot" id="dot"></span><span id="badge">等待画面</span></div>
+        <div class="fpsbadge" id="fpsBadge" title="YOLO实际帧率、截图帧率、推送帧率、帧延迟">
+          <div class="r"><span class="k">YOLO实际</span><span class="v" id="detLiveFps">—</span></div>
+          <div class="r"><span class="k">截图帧率</span><span class="v" id="capFps">—</span></div>
+          <div class="r"><span class="k">推送帧率</span><span class="v" id="pushFps">—</span></div>
+          <div class="r"><span class="k">帧延迟</span><span class="v" id="fpsAge">—</span></div>
+        </div>
         <div id="detDock">
           <button id="detDockBtn" type="button" title="点击或悬停展开识别设置">⚙ 识别</button>
           <div id="detDockPanel">
@@ -1017,8 +1310,12 @@
               <summary><b>识别</b><span class="gsum" id="sumDet">—</span></summary>
               <div class="gbody">
               <div class="row conf">
-                <span class="k">识别开关</span>
-                <span class="v"><button id="detect" title="开关怪物识别。第一次打开要加载模型（冷启动 10 秒上下，按钮上有进度条），预热完成后秒开">识别: 关</button></span>
+                <span class="k">YOLO检测</span>
+                <span class="v"><label class="switch" title="开关 YOLO 怪物检测。第一次打开要加载模型，加载进度显示在下方 YOLO实际帧率 和检测耗时里"><input id="yoloDetectSwitch" type="checkbox"><span class="knob"></span></label></span>
+              </div>
+              <div class="row conf">
+                <span class="k">YOLO实际帧率</span>
+                <span class="v"><b class="sub" id="detFpsActual">—</b></span>
               </div>
               <div class="row conf">
                 <span class="k">识别阈值</span>
@@ -1030,7 +1327,7 @@
               </div>
               <div class="row conf">
                 <span class="k">画面来源</span>
-                <span class="v"><select id="captureSourceSel" title="UDP画面 = 接收虚拟机内推流程序发来的游戏画面；游戏窗口 = 按窗口位置抓屏幕；游戏截图 = 直接读游戏绘制表面；屏幕区域 = 抓屏幕上的固定 1366×768 区域"><option value="udp">UDP画面</option><option value="window">游戏窗口</option><option value="game_shot">游戏截图</option><option value="screen">屏幕区域</option></select><b class="sub" id="debugFrameInfo" hidden></b></span>
+<span class="v"><select id="captureSourceSel" title="UDP画面 = 接收虚拟机内推流程序发来的游戏画面；游戏窗口 = 按窗口位置抓屏幕；游戏截图 = 直接读游戏绘制表面；屏幕区域 = 抓屏幕上的固定 1366×768 区域；模拟器截图 = 调试模式下直接抓输入模拟器窗口"><option value="udp">UDP画面</option><option value="window">游戏窗口</option><option value="game_shot">游戏截图</option><option value="screen">屏幕区域</option><option value="simulator" hidden>模拟器截图</option></select><b class="sub" id="debugFrameInfo" hidden></b></span>
               </div>
               <div class="row conf" id="screenRegionRow">
                 <span class="k">屏幕区域</span>
@@ -1046,8 +1343,16 @@
                 </span>
               </div>
               <div class="row conf">
-                <span class="k">检测频率</span>
-                <span class="v"><select id="fpsSel" title="每秒最多推理几次。YOLO 的单帧耗时由所选模型决定，调低只省 CPU 占用，不会让单帧变快——画面上的框本来就只在每次推理后刷新一次"><option value="0">不限（跑满）</option><option value="20">20 帧/秒</option><option value="15">15 帧/秒</option><option value="12">12 帧/秒</option><option value="10">10 帧/秒</option><option value="8">8 帧/秒</option></select></span>
+                <span class="k">YOLO帧率</span>
+                <span class="v"><select id="fpsSel" title="YOLO 推理帧率上限。实际帧率还受模型单帧耗时限制，调低只省 CPU 占用"><option value="0">不限（跑满）</option><option value="30">30 帧/秒</option><option value="20">20 帧/秒</option><option value="15">15 帧/秒</option><option value="12">12 帧/秒</option><option value="10">10 帧/秒</option><option value="8">8 帧/秒</option><option value="5">5 帧/秒</option></select></span>
+              </div>
+              <div class="row conf">
+                <span class="k">截图帧率</span>
+                <span class="v"><select id="captureFpsSel" title="限制后端抓屏线程每秒最多抓多少帧，立即生效并自动保存"><option value="60">60 帧/秒</option><option value="50" selected>50 帧/秒</option><option value="40">40 帧/秒</option><option value="30">30 帧/秒</option><option value="25">25 帧/秒</option><option value="20">20 帧/秒</option><option value="15">15 帧/秒</option><option value="12">12 帧/秒</option><option value="10">10 帧/秒</option><option value="8">8 帧/秒</option><option value="5">5 帧/秒</option></select></span>
+              </div>
+              <div class="row conf">
+                <span class="k">推送帧率</span>
+                <span class="v"><select id="streamFpsSel" title="限制浏览器预览每秒最多收到多少帧 MJPEG，立即生效并自动保存"><option value="60">60 帧/秒</option><option value="50">50 帧/秒</option><option value="40">40 帧/秒</option><option value="30" selected>30 帧/秒</option><option value="25">25 帧/秒</option><option value="20">20 帧/秒</option><option value="15">15 帧/秒</option><option value="12">12 帧/秒</option><option value="10">10 帧/秒</option><option value="8">8 帧/秒</option><option value="5">5 帧/秒</option></select></span>
               </div>
               <div class="row conf">
                 <span class="k">只识别怪物</span>
@@ -1156,7 +1461,7 @@
             <div class="profile-controls">
               <label for="profileSelect">角色</label>
               <select id="profileSelect" aria-label="角色配置"></select>
-              <div class="profile-actions"><button id="profileAdd" class="mini" type="button">新建</button><button id="restartService" class="mini" type="button">重启服务</button></div>
+              <div class="profile-actions"><button id="profileAdd" class="mini" type="button">新建</button><button id="profileDel" class="mini" type="button">删除</button></div>
             </div>
             <div id="profileStatus" class="chstat" role="status"></div>
             <!-- 人物模板的入口就放在血条上方这块空白里：没模板是提示块，有模板是缩略图；
@@ -1250,7 +1555,7 @@
           <button id="botBtn" title="自动打怪：血低喝药、打范围内的怪、全程按 Z 拾取。只有游戏窗口在前台时才会发按键">挂机: 关</button>
           <button id="lieBtn" title="开启/关闭测谎开始画面自动接管">测谎: 关</button>
           <button id="lieStartBtn" title="手动启动测谎（不用等开始画面）">启动测谎</button>
-          <button id="lieStopBtn" title="停止测谎鼠标跟随">停止测谎</button>
+          <button id="lieStopBtn" title="停止测谎鼠标跟随。鼠标被接管时按 F12 或 Ctrl+Alt+S 也能停止；把鼠标从程序放置的位置拽开 >80px 也会让出控制">停止测谎</button>
           <button id="vmMouseBtn" title="开启后：直接在预览画面上点击/拖动，鼠标动作会转发到虚拟机里的游戏窗口（左键/右键都支持）。需要虚拟机里跑着 启动.bat">VM鼠标: 关</button>
           <button id="lieLogBtn" title="查看/收起测谎日志">测谎日志</button>
           <button id="bgBtn" title="预览里要不要显示游戏画面。关 = 黑底上只留标注（识别框、人物标记、状态条框、地形线）；框选小地图 / 范围时会临时显示画面。只影响这个页面的预览，识别和挂机照常">画面: 关</button>
@@ -1276,6 +1581,7 @@
           </label>
           <span>测谎时暂停怪物识别</span>
           <span id="lieStat">待机</span>
+          <span id="lieDebug" title="测谎取证保存位置和已保存帧数" style="color:#94a3b8;font-size:12px;word-break:break-all">取证：无</span>
         </div>
         <details id="lieLogPanel" hidden>
           <summary>测谎日志</summary>
@@ -1353,6 +1659,24 @@
   </div>
 </div>
 
+<div class="cbox" id="profileConfirmBox">
+  <div class="cbox-card">
+    <div class="cbox-t">删除当前角色？</div>
+    <div class="cbox-d" id="profileDeleteDesc"></div>
+    <div class="cbox-btns">
+      <button id="profileDelCancel">取消</button>
+      <button id="profileDelOk" class="danger">删除</button>
+    </div>
+  </div>
+</div>
+
+<div id="profileBusy" aria-live="polite" aria-busy="true">
+  <div class="profile-busy-card">
+    <div class="profile-busy-spin"></div>
+    <span id="profileBusyText">正在切换角色…</span>
+  </div>
+</div>
+
 <div class="pastebox" id="pasteBox">
   <div class="paste-card">
     <div class="paste-t">截图找人物：用名字牌的小图当模板</div>
@@ -1379,7 +1703,7 @@
 
      经内网穿透时隧道会把 MJPEG 的长连接憋住（一个字节都不给），所以从公网打开
      本页会直接转到手机页 /m —— 那里是 640px 缩略图、两秒一张、约 50 kbps，
-     隧道再烂也看得动。本页的编辑功能（屏蔽区、标定条、识别开关）本来就是给
+     隧道再烂也看得动。本页的编辑功能（屏蔽区、标定条、YOLO检测）本来就是给
      坐在电脑前的你用的；真要在公网上强行开本页，加 ?full=1。 */
   const TUNNEL_HOST = /(^|\.)(trycloudflare\.com|ngrok[^.]*\.(app|io)|tunnelmole\.(net|com)|loca\.lt|serveo\.net|localhost\.run|lhr\.life)$/i;
   const isTunnel = TUNNEL_HOST.test(location.hostname);
@@ -1410,7 +1734,7 @@
       && (window.navAnnotReady || window.navHudBoxNorm)
       && !(typeof mmCal !== "undefined" && Boolean(mmCal)) ? "&nav=1" : "");
     return "/stream?w=" + curStreamW + "&q=" + quality
-      + "&fps=" + (hidden ? 15 : 0) + "&bg=" + (hidden ? 0 : 1)
+      + "&bg=" + (hidden ? 0 : 1)
       + "&t=" + Date.now() + (overlayOn ? "&bars=1" : "") + navQ;
   }
 
@@ -1841,6 +2165,29 @@
   }
 
   let profileData = null;
+  const profileBusy = $("profileBusy"), profileBusyText = $("profileBusyText");
+  let profileBusyOn = false;
+  function setProfileBusy(on, text) {
+    profileBusyOn = !!on;
+    if (profileBusyOn) {
+      profileBusyText.textContent = text || "正在处理角色…";
+      profileBusy.classList.add("show");
+      document.body.classList.add("profile-busy");
+    } else {
+      profileBusy.classList.remove("show");
+      document.body.classList.remove("profile-busy");
+    }
+  }
+  function blockProfileInput(e) {
+    if (!profileBusyOn) return;
+    e.preventDefault();
+    e.stopPropagation();
+  }
+  window.addEventListener("keydown", blockProfileInput, true);
+  window.addEventListener("keyup", blockProfileInput, true);
+  window.addEventListener("pointerdown", blockProfileInput, true);
+  window.addEventListener("wheel", blockProfileInput, { capture: true, passive: false });
+
   function paintProfiles(data) {
     profileData = data;
     const select = $("profileSelect");
@@ -1853,6 +2200,11 @@
     select.value = data.selected;
     const active = data.profiles.find(p => p.id === data.active);
     const selected = data.profiles.find(p => p.id === data.selected);
+    const delBtn = $("profileDel");
+    delBtn.disabled = data.selected === "default";
+    delBtn.title = data.selected === "default"
+      ? "默认角色不能删除"
+      : "删除角色「" + (selected ? selected.name : data.selected) + "」";
     $("profileStatus").textContent = data.active === data.selected
       ? `当前角色：${active.name}`
       : `当前仍是 ${active.name}；正在切换为 ${selected.name}。`;
@@ -1864,23 +2216,29 @@
   }
   $("profileSelect").addEventListener("change", async e => {
     const target = e.target.value;
-    if (!confirm("将立即加载该角色独立的名牌、技能和按键设置，不会重启服务。请先停止挂机、寻路和测谎接管。")) {
-      if (profileData) e.target.value = profileData.selected;
-      return;
-    }
+    setProfileBusy(true, "正在切换角色…");
     try {
-      paintProfiles(await postJSON("/api/profiles/select", { id: target }));
-      toast("角色已切换");
+      const result = await postJSON("/api/profiles/select", { id: target });
+      paintProfiles(result);
+      await refreshCharAfterProfile();
+      toast(result.stopped && result.stopped.length
+        ? "已自动停止" + result.stopped.join("、") + "并切换角色"
+        : "角色已切换");
     } catch (err) {
       toast(err.message, true);
       if (profileData) e.target.value = profileData.selected;
+    } finally {
+      setProfileBusy(false);
     }
   });
   $("profileAdd").addEventListener("click", async () => {
     const name = prompt("请输入新角色名称");
     if (name === null) return;
+    setProfileBusy(true, "正在创建并切换角色…");
     try {
-      paintProfiles(await postJSON("/api/profiles", { name }));
+      const result = await postJSON("/api/profiles", { name });
+      paintProfiles(result);
+      await refreshCharAfterProfile();
       toast("角色已创建并切换");
     } catch (err) {
       try {
@@ -1890,32 +2248,48 @@
         return;
       }
       toast(err.message, true);
+    } finally {
+      setProfileBusy(false);
     }
   });
-  $("restartService").addEventListener("click", async () => {
-    if (!confirm("重启服务会中断预览。请先停止挂机、寻路和标定，确定重启？")) return;
+  let pendingProfileDelete = null;
+  function closeProfileConfirm() {
+    pendingProfileDelete = null;
+    $("profileConfirmBox").classList.remove("open");
+  }
+  $("profileDel").addEventListener("click", () => {
+    const id = profileData && profileData.selected;
+    if (!id || id === "default") {
+      toast("默认角色不能删除", true);
+      return;
+    }
+    const selected = profileData.profiles.find(p => p.id === id);
+    $("profileDeleteDesc").textContent =
+      "将删除角色「" + (selected ? selected.name : id) + "」及其全部独立配置，并自动切回默认角色。";
+    pendingProfileDelete = id;
+    $("profileConfirmBox").classList.add("open");
+  });
+  $("profileDelCancel").addEventListener("click", closeProfileConfirm);
+  $("profileConfirmBox").addEventListener("click", (e) => {
+    if (e.target === $("profileConfirmBox")) closeProfileConfirm();
+  });
+  $("profileDelOk").addEventListener("click", async () => {
+    const id = pendingProfileDelete;
+    closeProfileConfirm();
+    if (!id) return;
+    setProfileBusy(true, "正在删除角色…");
     try {
-      await postJSON("/api/service/restart");
-      $("restartService").disabled = true;
-      $("profileStatus").textContent = "服务正在重启，等待重新连接…";
-      const started = Date.now();
-      const wait = setInterval(async () => {
-        if (Date.now() - started > 60000) {
-          clearInterval(wait);
-          $("profileStatus").textContent = "重启超时，请检查服务窗口并手动启动。";
-          $("restartService").disabled = false;
-          return;
-        }
-        try {
-          const response = await fetch("/api/profiles", { cache: "no-store" });
-          if (!response.ok) return;
-          const data = await response.json();
-          if (profileData && data.instance === profileData.instance) return;
-          clearInterval(wait);
-          location.reload();
-        } catch (_) { /* 等待服务重新启动 */ }
-      }, 1000);
-    } catch (err) { toast(err.message, true); }
+      const result = await postJSON("/api/profiles/delete", { id });
+      paintProfiles(result);
+      await refreshCharAfterProfile();
+      toast(result.stopped && result.stopped.length
+        ? "已自动停止" + result.stopped.join("、") + "并删除角色"
+        : "角色已删除");
+    } catch (err) {
+      toast(err.message, true);
+    } finally {
+      setProfileBusy(false);
+    }
   });
   refreshProfiles().catch(err => { $("profileStatus").textContent = err.message; });
 
@@ -1940,14 +2314,21 @@
 
   /* 识别设置入口：悬停展开，点击固定/收起 */
   const detDock = document.getElementById("detDock");
+  const DET_DOCK_PIN_KEY = "detDockPinned";
+  let detDockPinned = null;
+  try { detDockPinned = localStorage.getItem(DET_DOCK_PIN_KEY); } catch (e) { /* 隐私模式 */ }
+  if (detDockPinned === null || detDockPinned === "1") {
+    detDock.classList.add("open", "pinned");
+  }
   detDock.addEventListener("mouseenter", () => detDock.classList.add("open"));
   detDock.addEventListener("mouseleave", () => {
     if (!detDock.classList.contains("pinned")) detDock.classList.remove("open");
   });
   document.getElementById("detDockBtn").addEventListener("click", () => {
-    detDock.classList.toggle("pinned");
-    if (!detDock.classList.contains("pinned")) detDock.classList.remove("open");
-    else detDock.classList.add("open");
+    const pinned = detDock.classList.toggle("pinned");
+    if (pinned) detDock.classList.add("open");
+    else detDock.classList.remove("open");
+    try { localStorage.setItem(DET_DOCK_PIN_KEY, pinned ? "1" : "0"); } catch (e) { /* 隐私模式 */ }
   });
 
   async function setMaskOn(on) {
@@ -2071,19 +2452,46 @@
   }
 
   let charTplVer = 0;             // 缩略图 URL 的版本号，换模板后强刷缓存
-  function showCharTpl(has) {
+  function waitImageLoad(img, timeoutMs = 3000) {
+    if (!img || !img.src || (img.complete && img.naturalWidth > 0)) {
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        img.removeEventListener("load", finish);
+        img.removeEventListener("error", finish);
+        clearTimeout(timer);
+        resolve();
+      };
+      img.addEventListener("load", finish);
+      img.addEventListener("error", finish);
+      const timer = setTimeout(finish, timeoutMs);
+    });
+  }
+  async function refreshCharAfterProfile() {
+    try {
+      const c = await (await fetch("/api/char", { cache: "no-store" })).json();
+      const loaded = c.has_tpl ? waitImageLoad($("charImg")) : Promise.resolve();
+      paintChar(c, true);          // 即使两个角色都有模板，也要换成新角色的图片
+      await loaded;
+    } catch (e) { /* 角色已经切换成功，图片刷新失败不挡住用户 */ }
+  }
+  function showCharTpl(has, force = true) {
     charHasTpl = has;
     $("charTpl").hidden = !has;
     $("charNeed").hidden = has;
     if (has) {
       charTplVer++;
-      $("charImg").src = `/api/char/template.png?v=${charTplVer}`;
+      $("charImg").src = "/api/char/template.png?v=" + charTplVer;
     } else {
       $("charImg").removeAttribute("src");
     }
   }
 
-  function paintChar(c) {
+  function paintChar(c, forceTpl = false) {
     if (!c) return;
     // 搜索范围以后端为准（换设备/清缓存后也能对上）；正在拖动时不抢，免得跳回去
     if (Array.isArray(c.roi) && !roiCal) {
@@ -2097,7 +2505,7 @@
       }
       if (r) paintRoi();
     }
-    if (!!c.has_tpl !== charHasTpl) showCharTpl(!!c.has_tpl);
+    if (!!c.has_tpl !== charHasTpl || forceTpl) showCharTpl(!!c.has_tpl);
     paintCharStat(c);
     if (!charHasTpl) return;
     if (Date.now() > charLockUntil) {
@@ -2866,6 +3274,10 @@
       if (e.key === "Escape") closeConfirm();
       return;
     }
+    if ($("profileConfirmBox").classList.contains("open")) {
+      if (e.key === "Escape") closeProfileConfirm();
+      return;
+    }
     if (e.key === "Escape") {
       if (mmCal) { stopMmCal(false); return; }
       if (roiCal) { stopRoiCal(true); return; }
@@ -3018,37 +3430,48 @@
     }, 250);
   });
 
-  /* ---------- 识别冷启动进度 ----------
-     点开「识别」不等于马上有框：要先导入 ultralytics、加载/编译 OpenVINO 模型、
-     再跑通第一帧，几秒到十几秒。这段空窗期以前只显示「识别: 开」，看着像点了没反应。
-     现在按钮文字和底色直接当进度条用，旁边（检测耗时那格）显示阶段 + 已用秒数。 */
+  /* ---------- YOLO 冷启动进度 ----------
+     打开 YOLO 检测不等于马上有框：要先导入 ultralytics、加载/编译 OpenVINO 模型、
+     再跑通第一帧，几秒到十几秒。这段进度显示在「YOLO实际帧率」和检测耗时里。 */
   let detProgTimer = null;
+  const YOLO_ENABLED_KEY = "yoloDetectEnabled";
+  try {
+    const savedYolo = localStorage.getItem(YOLO_ENABLED_KEY);
+    const savedSwitch = $("yoloDetectSwitch");
+    if (savedYolo !== null && savedSwitch) savedSwitch.checked = savedYolo === "1";
+  } catch (e) { /* 隐私模式 */ }
 
   function paintDet(p) {
-    const btn = $("detect");
+    const yoloSwitch = $("yoloDetectSwitch");
+    const actual = $("detFpsActual");
     if (!p) return;
+    if (yoloSwitch && typeof p.enabled === "boolean") {
+      yoloSwitch.checked = p.enabled;
+      try { localStorage.setItem(YOLO_ENABLED_KEY, p.enabled ? "1" : "0"); } catch (e) { /* 隐私模式 */ }
+    }
     const busy = !!p.enabled && (p.loading || p.stage === "error");
     if (busy) {
       const fail = p.stage === "error";
-      // 模型好了但游戏窗口不在：后端会把进度按在 40% 不再涨（建模已完成、
-      // 卡在抓不到画面这一步），按钮直说在等窗口，别让人以为马上就好
       const waiting = !fail && !!p.waiting;
       const pct = Math.max(0, Math.min(99, p.pct || 0));
-      btn.textContent = fail ? "识别: 失败" : (waiting ? "识别: 等窗口" : `识别: ${pct}%`);
-      btn.title = p.waiting || `${p.label || "启动中"}（${pct}%，估算）`;
-      btn.style.setProperty("--p", pct + "%");
       const secs = ((p.elapsed_ms || 0) / 1000).toFixed(1);
+      if (yoloSwitch) {
+        yoloSwitch.title = fail
+          ? (p.waiting || "YOLO检测失败")
+          : (p.waiting || ((p.label || "启动中") + "（" + pct + "%，估算）"));
+      }
+      if (actual) actual.textContent = fail ? (p.waiting || "失败") : "加载中";
       $("dms").textContent = fail
         ? (p.waiting || "启动失败")
-        : (waiting ? `${p.waiting} · ${secs}s`
-                   : `${p.label || "启动中"}… ${secs}s`);
+        : (waiting ? (p.waiting + " · " + secs + "s")
+                   : ((p.label || "启动中") + "… " + secs + "s"));
       $("dms").className = "v" + (fail ? " warn" : "");
     } else {
-      btn.style.removeProperty("--p");
-      btn.textContent = p.enabled ? "识别: 开" : "识别: 关";
-      btn.title = p.waiting || "";
+      if (yoloSwitch) {
+        yoloSwitch.title = p.enabled ? "YOLO检测已开启" : "YOLO检测已关闭";
+      }
+      if (actual && !p.enabled) actual.textContent = "—";
     }
-    btn.className = (p.enabled ? "on" : "") + (busy ? " loading" : "");
   }
 
   async function pollDetProg() {
@@ -3067,16 +3490,20 @@
     if (detProgTimer) { clearInterval(detProgTimer); detProgTimer = null; }
   }
 
-  $("detect").addEventListener("click", async () => {
-    $("detect").disabled = true;
+  async function toggleDetect() {
+    const yoloSwitch = $("yoloDetectSwitch");
+    if (!yoloSwitch || yoloSwitch.disabled) return;
+    yoloSwitch.disabled = true;
     try {
       const r = await (await fetch("/api/detect/toggle", { cache: "no-store" })).json();
       paintDet(r);
+      try { localStorage.setItem(YOLO_ENABLED_KEY, r.enabled ? "1" : "0"); } catch (e) { /* 隐私模式 */ }
       if (r.loading) startDetProg(); else stopDetProg();
     } finally {
-      $("detect").disabled = false;
+      yoloSwitch.disabled = false;
     }
-  });
+  }
+  $("yoloDetectSwitch").addEventListener("change", toggleDetect);
 
   /* 识别模式：固定按硬件分类，选项来自后端 MODES，选择即切换模型。 */
   const modelSel = $("modelSel");
@@ -3263,7 +3690,7 @@
       const r = await (await fetch("/api/detect/fps?v=" + fpsSel.value,
                                    { cache: "no-store" })).json();
       fpsSel.value = String(r.max_fps);
-      toast(r.max_fps ? `检测频率上限 ${r.max_fps} 帧/秒` : "检测频率不限（跑满）");
+      toast(r.max_fps ? "YOLO帧率上限 " + r.max_fps + " 帧/秒" : "YOLO帧率不限（跑满）");
     } catch (e) {
       toast("设置失败：" + e);
     } finally {
@@ -3271,10 +3698,41 @@
     }
   });
 
+  const captureFpsSel = $("captureFpsSel"), streamFpsSel = $("streamFpsSel");
+  captureFpsSel.addEventListener("change", async () => {
+    captureFpsSel.disabled = true;
+    try {
+      const r = await (await fetch("/api/capture/fps?v=" + captureFpsSel.value,
+                                   { cache: "no-store" })).json();
+      if (!r.ok) throw new Error(r.msg || "设置失败");
+      captureFpsSel.value = String(r.capture_fps_limit);
+      toast("截图帧率上限 " + r.capture_fps_limit + " 帧/秒");
+    } catch (e) {
+      toast("设置失败：" + e);
+    } finally {
+      captureFpsSel.disabled = false;
+    }
+  });
+  streamFpsSel.addEventListener("change", async () => {
+    streamFpsSel.disabled = true;
+    try {
+      const r = await (await fetch("/api/stream/fps?v=" + streamFpsSel.value,
+                                   { cache: "no-store" })).json();
+      if (!r.ok) throw new Error(r.msg || "设置失败");
+      streamFpsSel.value = String(r.stream_fps_limit);
+      toast("推送帧率上限 " + r.stream_fps_limit + " 帧/秒");
+      refresh();
+    } catch (e) {
+      toast("设置失败：" + e);
+    } finally {
+      streamFpsSel.disabled = false;
+    }
+  });
+
     /* ================= 测谎仪 ================= */
   const lieBtn = $("lieBtn"), lieStartBtn = $("lieStartBtn"), lieStopBtn = $("lieStopBtn");
   const lieLogBtn = $("lieLogBtn");
-  const liePauseDetect = $("liePauseDetect"), lieStat = $("lieStat");
+  const liePauseDetect = $("liePauseDetect"), lieStat = $("lieStat"), lieDebug = $("lieDebug");
   const lieLogPanel = $("lieLogPanel"), lieLog = $("lieLog");
   let lieState = null;
   function paintLie(s) {
@@ -3286,8 +3744,19 @@
     lieStopBtn.disabled = !s.running;
     liePauseDetect.checked = !!s.pause_detect;
     lieStat.textContent = s.running
-      ? (s.stage === "loading" ? "加载模型" : (s.stage === "stopping" ? "停止中" : "跟踪中"))
+      ? (s.stage === "loading" ? "加载模型"
+        : (s.stage === "stopping" ? "停止中"
+          : (s.forced ? "强制跟踪取证中" : "跟踪中")))
       : (s.error ? ("错误: " + s.error) : (s.auto ? "监听中" : "待机"));
+    if (s.debug_session_id || s.debug_frames > 0) {
+      const full = String(s.debug_dir || "");
+      const short = full.replace(/\\/g, "/").split("/").slice(-2).join("/");
+      lieDebug.textContent = "取证 " + Number(s.debug_frames || 0) + " 帧：" + (short || "-");
+      lieDebug.title = full;
+    } else {
+      lieDebug.textContent = "取证：无";
+      lieDebug.title = "";
+    }
     if (!lieLogPanel.hidden) {
       lieLog.textContent = (s.log || []).join("\n");
       lieLog.scrollTop = lieLog.scrollHeight;
@@ -4445,6 +4914,7 @@
   let debugEventCursor = 0;
   let debugEventTimer = null;
   let debugEventsBusy = false;
+  let debugEventsRetryAt = 0;
 
   function appendDebugEvent(event) {
     const row = document.createElement("tr");
@@ -4469,7 +4939,7 @@
   }
 
   async function pollDebugEvents() {
-    if (!debugPanelActive || debugEventsBusy) return;
+    if (!debugPanelActive || debugEventsBusy || Date.now() < debugEventsRetryAt) return;
     debugEventsBusy = true;
     try {
       const response = await fetch(
@@ -4479,13 +4949,16 @@
       const data = await response.json();
       if (!response.ok || !data.ok) {
         $("debugInputState").textContent = data.error || "模拟窗体尚未连接";
+        debugEventsRetryAt = Date.now() + 5000;
         return;
       }
       $("debugInputState").textContent = "模拟窗体已连接";
+      debugEventsRetryAt = 0;
       for (const event of data.events || []) appendDebugEvent(event);
       debugEventCursor = data.cursor || debugEventCursor;
     } catch (error) {
       $("debugInputState").textContent = `读取失败：${error.message}`;
+      debugEventsRetryAt = Date.now() + 5000;
     } finally {
       debugEventsBusy = false;
     }
@@ -4499,7 +4972,7 @@
       $("debugWindowState").textContent = usingSimulator
         ? "已抓取" : "等待模拟窗体";
       $("debugCaptureSource").textContent = usingSimulator
-        ? "模拟客户端窗体" : "预设截图";
+        ? "模拟器截图" : "模拟器截图（未连接）";
       $("debugFrameName").textContent = stats.debug_frame || "—";
       const size = stats.client_size || [];
       $("debugFrameSize").textContent = size[0] && size[1]
@@ -4531,19 +5004,33 @@
       // 必须显式说出来，否则会误判成「人物识别不到」去调模板。
       const stalled = found && (!!s.error || s.frame_age_ms > 1500);
       grabberReady = found && !stalled;
+      const capFps = Number(s.capture_fps || 0);
+      const pushFps = Number(s.stream_fps || 0);
+      const fpsAge = Number(s.frame_age_ms || 0);
+      const detLiveFps = Number(s.det_fps || 0);
+      $("fpsBadge").style.display = found ? "block" : "none";
+      $("detLiveFps").textContent = !s.detect_enabled
+        ? "—"
+        : (s.detect_loading ? "加载中" : detLiveFps.toFixed(1) + " FPS");
+      $("capFps").textContent = capFps.toFixed(1) + " FPS";
+      $("pushFps").textContent = pushFps.toFixed(1) + " FPS";
+      $("fpsAge").textContent = fpsAge >= 0 ? Math.round(fpsAge) + " ms" : "—";
       $("dot").className = "dot " + (found && !stalled ? "on" : "off");
       captureSourceSel.disabled = debugFrames;
+      const simulatorSourceOpt = captureSourceSel.querySelector("option[value=simulator]");
+      if (simulatorSourceOpt) simulatorSourceOpt.hidden = !debugFrames;
+      const debugSourceLabel = s.capture_mode === "debug_simulator" ? "模拟器截图" : "调试图片";
       $("debugFrameInfo").hidden = !debugFrames;
       $("debugFrameInfo").textContent = debugFrames
-        ? `调试图片 ${s.debug_frame_index}/${s.debug_frame_count} · ${s.debug_frame}` : "";
+        ? debugSourceLabel + " " + s.debug_frame_index + "/" + s.debug_frame_count + " · " + s.debug_frame : "";
       if (!paused) {
         $("badge").textContent = found
-          ? (debugFrames ? "调试图片" : (stalled ? "抓屏失败" : "实时"))
+          ? (debugFrames ? debugSourceLabel : (stalled ? "抓屏失败" : "实时"))
           : (mini ? "窗口最小化" : "无信号");
       }
       // 窗口标题 / 报错信息改成角标上的悬浮提示，页面上不再占一行文字
       $("badge").title = debugFrames
-        ? `预设截图 ${s.debug_frame_index}/${s.debug_frame_count} · ${s.debug_frame}`
+        ? debugSourceLabel + " " + s.debug_frame_index + "/" + s.debug_frame_count + " · " + s.debug_frame
         : (found && !stalled)
         ? `窗口「${s.window_title}」· ${s.capture_mode === "window" ? "窗口直读（原生像素）" : "屏幕抓取"}`
         : (s.error || "未找到游戏窗口") + (mini ? "\n点这里还原窗口" : "");
@@ -4562,6 +5049,11 @@
                  stage: s.detect_stage, label: s.detect_stage_label,
                  pct: s.detect_progress, elapsed_ms: s.detect_elapsed_ms,
                  waiting: s.detect_waiting });
+      $("detFpsActual").textContent = !s.detect_enabled
+        ? "—"
+        : (s.detect_loading ? "加载中"
+          : (s.detect_stage === "error" ? "失败"
+             : Number(s.det_fps || 0).toFixed(1) + " 帧/秒"));
       paintGroupSums();   // 收起的分组标题摘要跟着轮询刷新
       if (s.detect_loading) startDetProg(); else stopDetProg();
       $("targets").textContent = s.detect_enabled ? s.targets : "—";
@@ -4575,6 +5067,12 @@
           hitRange.value = s.show_hits;
           paintHits(s.show_hits);
         }
+      }
+      if (document.activeElement !== captureFpsSel && typeof s.capture_fps_limit === "number") {
+        captureFpsSel.value = String(s.capture_fps_limit);
+      }
+      if (document.activeElement !== streamFpsSel && typeof s.stream_fps_limit === "number") {
+        streamFpsSel.value = String(s.stream_fps_limit);
       }
       paintChar(s.char);          // 人物定位状态（有无模板 / 匹配分 / 是否已定位）
       paintMm(s.mm);              // 小地图限位：当前位置 / 范围 / 黄点丢没丢
@@ -4596,7 +5094,10 @@
         onlyMobSwitch.checked = s.only_mob;
       }
       if (s.screen_capture) paintScreenRegion(s.screen_capture);
-      if (typeof s.capture_prefer === "string") {
+      if (debugFrames) {
+        if (captureSourceSel.value !== "simulator") captureSourceSel.value = "simulator";
+        updateCapturePanels();
+      } else if (typeof s.capture_prefer === "string") {
         const pref = ["udp", "window", "game_shot", "screen"].includes(s.capture_prefer) ? s.capture_prefer : "screen";
         if (captureSourceSel.value !== pref) captureSourceSel.value = pref;
         updateCapturePanels();
@@ -5055,6 +5556,7 @@
   let viewAnimDur = 500;
   let viewRaf = null;
   let lastMiniPoll = 0;
+  let miniDotBusy = false;
   let guideRightClicked = false;
   let hudMaskRetryTimer = null;
   let hudMaskRetryCount = 0;
@@ -5159,6 +5661,13 @@
   }
   async function pollMiniDot() {
     if (window.navAvailable === false) return;
+    if (window.navEnabled === false) return;
+    if (!hudMask.classList.contains("ng-on")) return;
+    if (document.hidden || miniDotBusy) return;
+    const pollAt = performance.now();
+    if (pollAt - lastMiniPoll < 200) return;   // 5Hz 足够画小地图视窗，别把连接池打满
+    lastMiniPoll = pollAt;
+    miniDotBusy = true;
     try {
       const d = await (await fetch("/api/navdbg/mini_dot", { cache: "no-store" })).json();
       const now = performance.now();
@@ -5192,6 +5701,8 @@
     } catch (e) {
       hudDot.style.display = "none";
       hudView.style.display = "none";
+    } finally {
+      miniDotBusy = false;
     }
   }
   const show = on => {
@@ -5293,7 +5804,7 @@
   });
   refreshSetup();
   setInterval(refreshSetup, 5000);
-  setInterval(pollMiniDot, 33);
+  setInterval(pollMiniDot, 200);
   window.paintNavSetup = paintSetup;
 })();
 </script>
@@ -5452,5 +5963,6 @@
 })();
 </script>
 
+<script>window.startupLoading?.rendererReady();</script>
 </body>
 </html>

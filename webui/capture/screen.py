@@ -17,6 +17,7 @@ from capture import window
 from capture.debugframes import DebugFrameSequence
 from infra import jsonstore
 from infra import paths as apppaths
+from settings import DEFAULT_FPS as STREAM_FPS_DEFAULT
 
 
 SCREENSHOT = getattr(mss, "MSS", None) or getattr(mss, "mss")
@@ -136,6 +137,8 @@ class Grabber(threading.Thread):
         self.client_size = (0, 0)
         self.capture_fps = 0.0
         self.stream_fps = 0.0
+        self.target_fps = float(target_fps)
+        self.stream_fps_limit = int(STREAM_FPS_DEFAULT)
         self.last_sent_wall = 0.0
         self.frames_sent = 0
         self.last_frame_ts = 0.0
@@ -218,6 +221,31 @@ class Grabber(threading.Thread):
         self._save_conf()
         return window.capture_info()
 
+    def set_capture_fps(self, value):
+        """限制抓屏线程每秒最多抓多少帧，立即生效并自动保存。"""
+        try:
+            val = int(value)
+        except (TypeError, ValueError):
+            raise ValueError("截图帧率必须是 1~120 的整数")
+        if not 1 <= val <= 120:
+            raise ValueError("截图帧率必须是 1~120 的整数")
+        self.target_fps = val
+        self.interval = 1.0 / val
+        self._save_conf()
+        return {"capture_fps_limit": val}
+
+    def set_stream_fps(self, value):
+        """限制 MJPEG 预览每秒最多推多少帧，立即生效并自动保存。"""
+        try:
+            val = int(value)
+        except (TypeError, ValueError):
+            raise ValueError("推送帧率必须是 1~120 的整数")
+        if not 1 <= val <= 120:
+            raise ValueError("推送帧率必须是 1~120 的整数")
+        self.stream_fps_limit = val
+        self._save_conf()
+        return {"stream_fps_limit": val}
+
     def _save_conf(self):
         with CONF_LOCK:
             try:
@@ -228,6 +256,8 @@ class Grabber(threading.Thread):
                     "vm_title": window.WINDOW_TITLE,
                     "vm_offset_x": window.VM_REGION_OFFSET_X,
                     "vm_offset_y": window.VM_REGION_OFFSET_Y,
+                    "capture_fps": int(self.target_fps),
+                    "stream_fps": int(self.stream_fps_limit),
                 }, indent=None)
             except Exception:
                 pass
@@ -419,9 +449,24 @@ class Grabber(threading.Thread):
                 self.win_error = "输入模拟器画面为空"
             except Exception as e:  # noqa: BLE001
                 self.win_error = f"{type(e).__name__}: {e}"
-
-        frame, name, index, count = self.debug_frames.next_frame()
-        return frame, "debug_frames", name, index, count
+        else:
+            self.win_error = "找不到输入模拟器窗口"
+        blank = np.full(
+            (window.SCREEN_REGION_HEIGHT, window.SCREEN_REGION_WIDTH, 3),
+            24,
+            np.uint8,
+        )
+        cv2.putText(
+            blank,
+            "NO SIMULATOR",
+            (40, 190),
+            cv2.FONT_HERSHEY_DUPLEX,
+            1.0,
+            (120, 120, 120),
+            1,
+            cv2.LINE_AA,
+        )
+        return blank, "debug_simulator", "输入模拟器", 1, 1
 
     def _run_screen(self):
         with SCREENSHOT() as sct:
@@ -500,6 +545,19 @@ def _load_capture_conf():
         pass
     try:
         window.VM_REGION_OFFSET_Y = int(raw.get("vm_offset_y", window.VM_REGION_OFFSET_Y))
+    except Exception:
+        pass
+    try:
+        cap_fps = int(raw.get("capture_fps", grabber.target_fps))
+        if 1 <= cap_fps <= 120:
+            grabber.target_fps = cap_fps
+            grabber.interval = 1.0 / cap_fps
+    except Exception:
+        pass
+    try:
+        stream_fps = int(raw.get("stream_fps", grabber.stream_fps_limit))
+        if 1 <= stream_fps <= 120:
+            grabber.stream_fps_limit = stream_fps
     except Exception:
         pass
 

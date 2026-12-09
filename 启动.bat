@@ -20,7 +20,7 @@ if "%PICK%"=="0" exit /b 0
 echo.
 if "%PICK%"=="1" call "scripts\start.bat"
 if "%PICK%"=="2" call "scripts\navdbg_admin.bat" --open
-if "%PICK%"=="3" call "scripts\start.bat" --debug-frames
+if "%PICK%"=="3" call "scripts\debug.bat"
 if "%PICK%"=="4" call "scripts\build.bat"
 if "%PICK%"=="5" powershell -NoProfile -ExecutionPolicy Bypass -File "scripts\install_python.ps1"
 if "%~1"=="" goto :menu

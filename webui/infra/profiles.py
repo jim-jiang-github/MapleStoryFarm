@@ -114,6 +114,22 @@ def create(root, name):
         return profile_id
 
 
+def delete(root, profile_id):
+    if profile_id == "default":
+        raise ValueError("默认角色不能删除")
+    with _lock:
+        data = _read(root)
+        if profile_id not in data["profiles"]:
+            raise ValueError("角色不存在")
+        target = directory(root, profile_id)
+        if target.is_dir():
+            shutil.rmtree(target)
+        del data["profiles"][profile_id]
+        if data["selected"] == profile_id:
+            data["selected"] = "default"
+        jsonstore.write_json(Path(root) / "profiles.json", data)
+
+
 def select(root, profile_id):
     with _lock:
         data = _read(root)

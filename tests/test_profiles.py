@@ -162,7 +162,7 @@ class ProfilesTest(unittest.TestCase):
             patch.object(paths, "DATA_ROOT", Path(tmp)),
             patch.object(paths, "ACTIVE_PROFILE", "default"),
             patch.object(paths, "DATA_DIR", Path(tmp) / "profiles" / "default"),
-            patch.object(profile_runtime, "ensure_switchable"),
+            patch.object(profile_runtime, "prepare_profile_switch", return_value=[]),
             patch.object(profile_runtime, "_reload_profile_state"),
         ):
             profiles.ensure_default_directory(tmp)
@@ -194,7 +194,7 @@ class ProfilesTest(unittest.TestCase):
                 patch.object(paths, "DATA_ROOT", root),
                 patch.object(paths, "ACTIVE_PROFILE", "default"),
                 patch.object(paths, "DATA_DIR", profiles.directory(root, "default")),
-                patch.object(profile_runtime, "ensure_switchable"),
+                patch.object(profile_runtime, "prepare_profile_switch", return_value=[]),
                 patch.object(
                     profile_runtime,
                     "_reload_profile_state",
@@ -206,6 +206,56 @@ class ProfilesTest(unittest.TestCase):
                 self.assertEqual(paths.ACTIVE_PROFILE, "default")
                 self.assertEqual(profiles.read(root)["selected"], "default")
                 self.assertFalse(paths.PROFILE_SWITCHING)
+
+    def test_delete_active_profile_switches_to_default(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            profiles.ensure_default_directory(root)
+            profile_id = profiles.create(root, "待删除")
+            profiles.select(root, profile_id)
+            with (
+                patch.object(paths, "DATA_ROOT", root),
+                patch.object(paths, "ACTIVE_PROFILE", profile_id),
+                patch.object(paths, "DATA_DIR", profiles.directory(root, profile_id)),
+                patch.object(profile_runtime, "prepare_profile_switch", return_value=["挂机"]),
+                patch.object(profile_runtime, "_reload_profile_state"),
+            ):
+                stopped = profile_runtime.delete_profile(profile_id)
+                active = paths.ACTIVE_PROFILE
+            self.assertEqual(stopped, ["挂机"])
+            self.assertEqual(active, "default")
+            data = profiles.read(root)
+            self.assertEqual(data["selected"], "default")
+            self.assertNotIn(profile_id, data["profiles"])
+            self.assertFalse(profiles.directory(root, profile_id).exists())
+
+    def test_prepare_profile_switch_stops_all_automation(self):
+        calls = []
+        lie = types.SimpleNamespace(
+            _track_thread=None,
+            stop_tracker=lambda reason: calls.append("lie"),
+            _stop_all_movers=lambda: calls.append("movers"),
+        )
+        bot = types.SimpleNamespace(
+            set_on=lambda on, save: calls.append(("bot", on, save)),
+            release_all=lambda: calls.append("release"),
+        )
+        navdbg = types.SimpleNamespace(
+            dbg=types.SimpleNamespace(
+                force_stop_for_profile_switch=lambda: calls.append("nav"),
+            ),
+        )
+        runtime = types.ModuleType("runtime")
+        runtime.lie = lie
+        runtime.botrun = types.SimpleNamespace(game_bot=bot)
+        navui = types.ModuleType("navui")
+        navui.feature = types.SimpleNamespace(available=True, navdbg=navdbg)
+        with patch.dict(sys.modules, {"runtime": runtime, "navui": navui}):
+            stopped = profile_runtime.prepare_profile_switch()
+        self.assertEqual(calls, [
+            "lie", "movers", "nav", ("bot", False, False), "release",
+        ])
+        self.assertEqual(stopped, ["测谎接管", "寻路和标定", "挂机"])
 
     def test_hot_switch_reloads_character_settings_in_process(self):
         code = """
@@ -257,7 +307,7 @@ print(json.dumps({
                 Path(tmp) / "profiles" / data["active"] / "chartpl.png",
             )
 
-    def test_api_rejects_creation_while_automation_is_active(self):
+    def test_api_creation_auto_stops_automation(self):
         app = FastAPI()
         app.include_router(routes.router)
         with (
@@ -267,14 +317,15 @@ print(json.dumps({
             patch.object(paths, "DATA_DIR", Path(tmp) / "profiles" / "default"),
             patch.object(
                 profile_runtime,
-                "ensure_switchable",
-                side_effect=profile_runtime.ProfileSwitchBusy("请先停止挂机"),
+                "prepare_profile_switch",
+                return_value=["挂机"],
             ),
+            patch.object(profile_runtime, "_reload_profile_state"),
         ):
             response = TestClient(app).post("/api/profiles", json={"name": "测试"})
-            self.assertEqual(response.status_code, 409)
-            self.assertEqual(response.json()["error"], "请先停止挂机")
-            self.assertEqual(profiles.read(tmp)["profiles"], {"default": "默认角色"})
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json()["stopped"], ["挂机"])
+            self.assertEqual(len(profiles.read(tmp)["profiles"]), 2)
 
     def test_corrupt_registry_fails_explicitly(self):
         with tempfile.TemporaryDirectory() as tmp:

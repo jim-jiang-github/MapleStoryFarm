@@ -22,7 +22,9 @@ BAR_FILE = apppaths.data_file("bars.json")
 BAR_KINDS = ("hp", "mp", "exp")
 BAR_LABEL = {"hp": "HP", "mp": "MP", "exp": "EXP"}
 BAR_HUE_TOL = 30        # 色相容差（OpenCV 色相 0~180，对应 0~360°）
-BAR_S_MIN, BAR_V_MIN = 90, 90   # 填充色一定"够艳够亮"，空槽是浅灰(S≈0)或深色(V<80)
+BAR_S_MIN, BAR_V_MIN = 50, 25   # 填充色看"够艳"，受伤变暗时 V 会掉到 50 左右
+BAR_TEXT_GAP_RATIO = 0.03       # 条上文字会打断几列，允许合并的小断口
+BAR_LEAD_GAP_RATIO = 0.12       # 左侧文字/边框最多遮住这么多宽度，仍算填充起点
 BAR_EDGE_V = 110        # 槽内（含右侧浅灰空槽）V>=150，槽外 HUD 底板 V≈68，取中间值
 BAR_JUMP_MIN = 12       # 相邻列中位色的跳变阈值（BGR 三通道差之和），用来判断"是不是一条槽"
 
@@ -337,24 +339,43 @@ def measure_bar(frame, rect, hue=None):
     if hue is not None:
         d = np.abs(Hh - int(round(hue)))
         m &= np.minimum(d, 180 - d) <= BAR_HUE_TOL
-    col = m.mean(axis=0) > 0.5
+    col = m.mean(axis=0) > 0.35
 
     n = len(col)
     if n == 0:
         return None
-    filled, gap, started = 0, 0, False
-    for v in col:
-        if v:
-            if started:
-                filled += gap          # 断口两侧都是填充 -> 断口本身也算填充
-            started = True
-            filled += 1
-            gap = 0
-        elif started:
-            gap += 1
-            if gap > 2:
-                break
-    return min(1.0, filled / n)
+
+    # 把"亮红/暗红/亮蓝/暗蓝"都当成同一类填充：判据是饱和度 + 色相，不再看绝对亮度。
+    # 条上的白色文字会把填充切成几段，所以先把足够小的断口合并，再取最左边那段。
+    runs = []
+    start = None
+    for i, v in enumerate(col):
+        if bool(v) and start is None:
+            start = i
+        elif not v and start is not None:
+            runs.append([start, i - 1])
+            start = None
+    if start is not None:
+        runs.append([start, n - 1])
+    if not runs:
+        return 0.0
+
+    gap_limit = max(4, int(n * BAR_TEXT_GAP_RATIO))
+    merged = []
+    for s, e in runs:
+        if not merged or s - merged[-1][1] - 1 > gap_limit:
+            merged.append([s, e])
+        else:
+            merged[-1][1] = e
+
+    lead_limit = max(8, int(n * BAR_LEAD_GAP_RATIO))
+    candidates = [r for r in merged if r[0] <= n * 0.85]
+    if not candidates:
+        return 0.0
+    run = min(candidates, key=lambda r: r[0])
+    fill_start = 0 if run[0] <= lead_limit else run[0]
+    fill_end = run[1] + 1
+    return min(1.0, max(0.0, (fill_end - fill_start) / n))
 
 
 def bars_valid(frame, cfg=None):
@@ -460,8 +481,8 @@ _bar_thread_started = [False]
 BAR_CHECK_EVERY = 20        # 每 20 帧（约 2s）做一次自检
 BAR_RETRY_SEC = 5.0         # 自检不过时，最多每 5s 重定位一次，别把 CPU 吃满
 BAR_DROP_CONFIRM = 3        # HP/MP 掉血要连续这么多帧确认，挡单帧误识别导致的乱喝药
-BAR_DISPLAY_DROP_CONFIRM = 5  # 面板显示用的掉血确认，比挂机决策更保守
-BAR_DISPLAY_RISE_CONFIRM = 3  # 面板显示用的回血确认，避免慢慢往回滚
+BAR_DISPLAY_WINDOW_SEC = 2.0  # WebUI 血条只看最近 2 秒，过滤受伤时约 1 秒的闪动
+BAR_DISPLAY_DEADBAND = 0.7    # 小于约 1 像素的百分比变化不更新显示
 
 
 def maybe_autolocate(frame):
@@ -489,8 +510,8 @@ def maybe_autolocate(frame):
     return ok2
 
 
-def _stable_display_value(kind, value, prev, drop_streak, rise_streak):
-    """面板显示值：HP/MP 掉和回都多确认几帧，避免跟着闪烁回滚。
+def _stable_display_value(kind, value, prev, samples, now):
+    """面板显示值：HP/MP 使用最近两秒的中位数，避免短时闪烁。
 
     挂机决策继续读 bar_state["values"]，这里只产出给前端画的值。
     单帧读不到时保留上一次显示值，免得面板一闪变成「—」。
@@ -503,44 +524,29 @@ def _stable_display_value(kind, value, prev, drop_streak, rise_streak):
     if value is None:
         return prev.get(kind)
 
+    queue = samples.setdefault(kind, [])
+    queue.append((now, float(value)))
+    cutoff = now - BAR_DISPLAY_WINDOW_SEC
+    while queue and queue[0][0] < cutoff:
+        queue.pop(0)
+    ordered = sorted(v for _, v in queue)
+    mid = len(ordered) // 2
+    median = (ordered[mid] if len(ordered) % 2
+              else (ordered[mid - 1] + ordered[mid]) / 2.0)
+
     old = prev.get(kind)
     if old is None:
-        prev[kind] = value
-        drop_streak.pop(kind, None)
-        rise_streak.pop(kind, None)
-        return value
-
-    if value < old:
-        rise_streak.pop(kind, None)
-        n = drop_streak.get(kind, 0) + 1
-        if n >= BAR_DISPLAY_DROP_CONFIRM:
-            prev[kind] = value
-            drop_streak.pop(kind, None)
-        else:
-            drop_streak[kind] = n
-        return prev[kind]
-
-    if value > old:
-        drop_streak.pop(kind, None)
-        n = rise_streak.get(kind, 0) + 1
-        if n >= BAR_DISPLAY_RISE_CONFIRM:
-            prev[kind] = value
-            rise_streak.pop(kind, None)
-        else:
-            rise_streak[kind] = n
-        return prev[kind]
-
-    drop_streak.pop(kind, None)
-    rise_streak.pop(kind, None)
-    return old
+        prev[kind] = median
+    elif abs(median - old) >= BAR_DISPLAY_DEADBAND:
+        prev[kind] = median
+    return prev.get(kind)
 
 
 def bars_loop():
     prev = {}
     drop_streak = {}
     display_prev = {}
-    display_drop_streak = {}
-    display_rise_streak = {}
+    display_samples = {}
     profile_generation = _profile_generation
     n, t0 = 0, time.perf_counter()
     tick = 0
@@ -553,8 +559,7 @@ def bars_loop():
             prev.clear()
             drop_streak.clear()
             display_prev.clear()
-            display_drop_streak.clear()
-            display_rise_streak.clear()
+            display_samples.clear()
         if not bar_state["enabled"] or not screen.grabber.window_found:
             time.sleep(0.25)
             continue
@@ -565,14 +570,14 @@ def bars_loop():
                 if maybe_autolocate(frame):
                     prev.clear()
                     display_prev.clear()
-                    display_drop_streak.clear()
-                    display_rise_streak.clear()
+                    display_samples.clear()
                     continue           # 换了一套坐标，这一帧作废，下一帧用新坐标算
             except Exception as e:  # noqa: BLE001
                 bar_state["error"] = f"autolocate: {type(e).__name__}: {e}"
         cfg = bar_snapshot()
         vals = {}
         display_vals = {}
+        now = time.monotonic()
         for kind in BAR_KINDS:
             rect = cfg.get(kind)
             try:
@@ -600,8 +605,7 @@ def bars_loop():
                 drop_streak[kind] = 0
                 vals[kind] = None
             display_vals[kind] = _stable_display_value(
-                kind, vals[kind], display_prev,
-                display_drop_streak, display_rise_streak)
+                kind, vals[kind], display_prev, display_samples, now)
         if profile_generation != _profile_generation:
             continue
         with bar_lock:

@@ -52,6 +52,20 @@ async def snapshot(focus: int = 0, fresh: int = 1, bars: int = 0,
                              "X-Focus": state})
 
 
+@router.get("/api/stream/fps")
+async def stream_fps_limit(v: int = -1):
+    """限制 MJPEG 预览帧率，立即生效并写回 captureconf.json。"""
+    if v >= 0:
+        try:
+            cfg = screen.grabber.set_stream_fps(v)
+        except ValueError as e:
+            return JSONResponse({"ok": False, "msg": str(e)}, status_code=400)
+    else:
+        cfg = {"stream_fps_limit": int(screen.grabber.stream_fps_limit)}
+    return JSONResponse({"ok": True, **cfg,
+                         "capture_fps_limit": int(screen.grabber.target_fps)})
+
+
 @router.get("/stream")
 async def stream(bars: int = 0, w: int = 0, q: int = 0, nav: int = 0,
                 bg: int = 1, fps: int = 0):
@@ -66,7 +80,7 @@ async def stream(bars: int = 0, w: int = 0, q: int = 0, nav: int = 0,
     async def gen():
         count, t0 = 0, time.perf_counter()
         width = w if 320 <= w <= 4096 else None
-        target_fps = fps if 1 <= fps <= 60 else settings.DEFAULT_FPS
+        target_fps = fps if 1 <= fps <= 120 else screen.grabber.stream_fps_limit
         quality = q if 40 <= q <= 95 else settings.JPEG_STREAM_Q
         # 按目标时间戳排帧：以前是"编完再睡 1/30"，编码本身的 5~8ms 白搭进去，
         # 26fps 上不去。改成先算好下一帧该发的时刻，耗时就补差值，能稳在 30。

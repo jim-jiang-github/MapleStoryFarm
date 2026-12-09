@@ -1,7 +1,10 @@
 # -*- coding: utf-8 -*-
 """游戏窗口：查找、客户区位置、抬到前台。"""
 import ctypes
+from ctypes import wintypes
+import tempfile
 import time
+from pathlib import Path
 
 import win32con
 import win32gui
@@ -25,7 +28,8 @@ VM_REGION_OFFSET_Y = DEFAULT_VM_REGION_OFFSET_Y
 # 游戏本体窗口：画面来源选「游戏窗口」时直接 BitBlt 它的绘制表面。
 GAME_WINDOW_TITLE = "冒险岛怀旧服"
 GAME_TITLE_HINTS = ("冒险岛", "MapleStory", "Maple", "mxdc")
-DEBUG_WINDOW_TITLE = "MapleStoryFarm Debug Client"
+DEBUG_WINDOW_TITLE = "冒险岛怀旧服"
+SIM_PID_FILE = Path(tempfile.gettempdir()) / "maplestoryfarm-simulator.pid"
 
 # 屏幕区域：画面来源选「屏幕区域」时抓的固定 1366×768 区域，
 # X/Y 是屏幕左上角的绝对坐标，可在面板手动微调（自动保存）。
@@ -39,31 +43,72 @@ SCREEN_REGION_Y = DEFAULT_SCREEN_REGION_Y
 
 def find_game_window():
     """找到游戏本体窗口；找不到返回 None。"""
+    sim_pid = _simulator_pid()
     hwnd = win32gui.FindWindow(None, GAME_WINDOW_TITLE)
-    if hwnd and win32gui.IsWindowVisible(hwnd):
+    if hwnd and win32gui.IsWindowVisible(hwnd) and not _is_simulator(hwnd, sim_pid):
         return hwnd
     hits = []
 
     def cb(h, _):
         if not win32gui.IsWindowVisible(h):
             return
-        title = win32gui.GetWindowText(h)
-        if title == DEBUG_WINDOW_TITLE:
+        if _is_simulator(h, sim_pid):
             return
+        title = win32gui.GetWindowText(h)
         if not any(k.casefold() in title.casefold() for k in GAME_TITLE_HINTS):
             return
         l, t, r, b = win32gui.GetClientRect(h)
-        hits.append((max(0, (r - l) * (b - t)), h))
+        area = max(0, (r - l) * (b - t))
+        exact = 1 if title == GAME_WINDOW_TITLE else 0
+        hits.append((exact, area, h))
 
     win32gui.EnumWindows(cb, None)
-    return max(hits)[1] if hits else None
+    return max(hits)[2] if hits else None
+
+
+def _simulator_pid():
+    try:
+        return int(SIM_PID_FILE.read_text(encoding="ascii").strip())
+    except (OSError, ValueError):
+        return 0
+
+
+def _window_pid(hwnd):
+    pid = ctypes.wintypes.DWORD()
+    try:
+        ctypes.windll.user32.GetWindowThreadProcessId(
+            wintypes.HWND(hwnd), ctypes.byref(pid))
+    except Exception:  # noqa: BLE001
+        return 0
+    return int(pid.value)
+
+
+def _is_simulator(hwnd, sim_pid=None):
+    sim_pid = sim_pid if sim_pid is not None else _simulator_pid()
+    if not sim_pid or _window_pid(hwnd) != sim_pid:
+        return False
+    try:
+        return win32gui.GetClassName(hwnd) == "TkTopLevel"
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def find_debug_window():
     """Find the fake game client used by debug mode."""
-    hwnd = win32gui.FindWindow(None, DEBUG_WINDOW_TITLE)
-    if hwnd and win32gui.IsWindowVisible(hwnd):
-        return hwnd
+    sim_pid = _simulator_pid()
+    if not sim_pid:
+        return None
+    found = []
+
+    def cb(h, _):
+        if (win32gui.IsWindowVisible(h)
+                and win32gui.GetWindowText(h) == DEBUG_WINDOW_TITLE
+                and _is_simulator(h, sim_pid)):
+            found.append(h)
+
+    win32gui.EnumWindows(cb, None)
+    if found:
+        return found[0]
     return None
 
 

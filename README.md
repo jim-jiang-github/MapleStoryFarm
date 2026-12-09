@@ -16,13 +16,13 @@
 |---|---|---|
 | 1 普通权限启动 | 普通权限启动服务并打开页面（预览 / 识别 / 硬件按键挂机） | `scripts\start.bat` |
 | 2 管理员权限启动 | 软件注入按键、寻路调试需要（会弹 UAC） | `scripts\navdbg_admin.bat --open` |
-| 3 调试模式启动 | 启动白色模拟客户端窗体并在 WebUI 显示画面，无需启动冒险岛客户端 | `启动.bat 3` |
+| 3 调试模式启动 | 检查并增量构建「冒险岛怀旧服」视频模拟器，然后启动调试服务 | `启动.bat 3` |
 | 4 打包脚本 | 运行 PyInstaller 生成 exe | `scripts\build.bat` |
 | 5 安装 Python 环境 | 安装 Python 和运行依赖到项目本地虚拟环境 | `scripts\install_python.ps1` |
 
 也可以带参数跳过菜单：`启动.bat 1`、`启动.bat 2`、`启动.bat 4` 或 `启动.bat 5`。外网访问、寻路和校准脚本仍可从 `scripts\` 单独运行。
 
-选择「3 调试模式启动」时会打开白色模拟客户端窗体，服务端会抓取这个窗体，WebUI 预览直接显示它的画面。调试模式专属的 Debug Panel 会展示抓屏来源、画面尺寸和鼠标脚本接收记录。服务启动后点击窗体中的「连接服务」，经过 `/api/vminput/mouse` 的坐标、按钮状态和原始数据会显示在模拟画面及 Debug Panel 中；键盘测试按钮通过当前配置的输入出口发键。测试前请先停止挂机，并让模拟窗体保持前台。VM 代理模式可查看鼠标数据，但不能通过本机窗体测试按键；普通模式不会抓取这个模拟窗体。
+选择「3 调试模式启动」时会先运行 build_simulator.py --if-needed，把 tools/input_simulator.py 打成 dist/MapleStoryFarmSimulator/MapleStoryFarmSimulator.exe。源码和构建脚本都没变时会直接复用已有 exe。随后调试服务优先打开这个 exe，服务端会抓取这个窗体，WebUI 预览直接显示它的画面。把 mp4 / avi / mkv / mov / webm 等视频直接放在应用目录（或 videos / sim_videos 子目录）即可，播放器按文件名顺序循环播放，窗体客户区会自动变成视频原始尺寸。视频上叠加红色鼠标点和最近收到的按键名称；鼠标数据来自 `/api/vminput/mouse`，按键来自模拟窗体收到的键盘事件。播放器会自动连接调试服务，测试前请先停止挂机并让模拟窗体保持前台。普通模式不会抓取这个模拟窗体。
 
 首次运行或看到「No usable Python found」时选 5：安装 Python 3.13.12（仅当前 Windows 用户），在项目目录创建 `.venv` 并安装服务运行依赖。安装完成后再选 1 或 3 启动；构建 exe 所需的 PyInstaller、ultralytics 和 OpenVINO 仍需按下方打包说明单独安装。
 
