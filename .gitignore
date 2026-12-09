@@ -250,3 +250,4 @@ data_sim/
 .tmp_sim/
 .tmp_frames/
 /mapdata
+/.workbuddy/memory/
