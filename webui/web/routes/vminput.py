@@ -11,6 +11,7 @@ from fastapi import APIRouter, Body
 from fastapi.responses import JSONResponse
 
 from capture import screen
+from web.routes.input_test import record_mouse_event
 
 router = APIRouter()
 _agent = None
@@ -44,6 +45,7 @@ async def vminput_mouse(payload: dict = Body(...)):
     if not isinstance(x, (int, float)) or not isinstance(y, (int, float)):
         return JSONResponse({"ok": False, "err": "bad coords"}, status_code=400)
     w, h = screen.grabber.client_size
+    record_mouse_event(payload, w, h)
     if not w or not h:
         return JSONResponse({"ok": False, "err": "画面还没就绪"}, status_code=409)
     try:

@@ -8,15 +8,16 @@ cd /d "%~dp0.."
 title Capture Preview
 
 set "PICKED="
-for %%C in ("python" "C:\Users\JimJiang\.workbuddy\binaries\python\versions\3.13.12\python.exe") do (
+for %%C in (".venv\Scripts\python.exe" "python" "C:\Users\JimJiang\.workbuddy\binaries\python\versions\3.13.12\python.exe") do (
     if not defined PICKED (
-        %%~C -c "import mss,cv2,fastapi,uvicorn,win32gui,numpy" >nul 2>nul
+        %%~C -c "import sys; assert sys.version_info >= (3,10); import mss,cv2,fastapi,uvicorn,win32gui,numpy,scipy" >nul 2>nul
         if not errorlevel 1 set "PICKED=%%~C"
     )
 )
 
 if not defined PICKED (
-    echo [ERROR] No usable Python found ^(need 3.10+ with mss, opencv-python, fastapi, uvicorn, pywin32^).
+    echo [ERROR] No usable Python found ^(need 3.10+ with mss, opencv-python, fastapi, uvicorn, pywin32, numpy, scipy^).
+    echo         Run the launcher and choose option 5 to install the environment.
     echo.
     pause
     exit /b 1
@@ -27,7 +28,7 @@ echo Service: http://127.0.0.1:8765
 echo Close this window to stop the service.
 echo.
 
-"%PICKED%" "webui\server.py" --open
+"%PICKED%" "webui\server.py" --open %*
 
 rem ---- post-mortem: exact exit time + full process list at that moment ----
 rem python's own records in service.log stop at startup; how it died is not visible there.

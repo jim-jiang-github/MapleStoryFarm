@@ -18,6 +18,7 @@ FastAPI 应用上、按顺序拉起后台线程。功能本身在各自的包里
 """
 import ctypes
 import os
+import subprocess
 import sys
 import threading
 import webbrowser
@@ -66,6 +67,7 @@ from web.routes import bot as r_bot  # noqa: E402
 from web.routes import char as r_char  # noqa: E402
 from web.routes import debug as r_debug  # noqa: E402
 from web.routes import detect as r_detect  # noqa: E402
+from web.routes import input_test as r_input_test  # noqa: E402
 from web.routes import lie as r_lie  # noqa: E402
 from web.routes import masks as r_masks  # noqa: E402
 from web.routes import minimap as r_minimap  # noqa: E402
@@ -83,6 +85,9 @@ from navui import feature as navfeature  # noqa: E402
 app = webapp.app
 
 # ---- 后台线程：抓屏最先起，其余各自轮询最新帧 ----
+if "--debug-frames" in sys.argv:
+    count = screen.grabber.enable_debug_frames()
+    print(f"debug frames -> {count} image(s), 1 second each")
 screen.start()
 statusbars.start()
 motion.start()
@@ -107,6 +112,7 @@ for _mod in (
     r_status,
     r_bars,
     r_detect,
+    r_input_test,
     r_bot,
     r_minimap,
     r_masks,
@@ -126,7 +132,8 @@ if __name__ == "__main__":
     want_open = ("--open" in sys.argv) or getattr(sys, "frozen", False)
 
     if bootstrap.port_busy("127.0.0.1", settings.PORT):
-        if bootstrap._is_our_instance(settings.PORT):
+        existing_instance = bootstrap._is_our_instance(settings.PORT)
+        if existing_instance and screen.grabber.debug_frames is None:
             # 占口的是自家的老实例（双击两次/上次没退干净）：再起一个只会
             # 互相抢屏抢按键，照旧行为——开个页面指过去，自己退出。
             local = f"http://127.0.0.1:{settings.PORT}"
@@ -134,12 +141,11 @@ if __name__ == "__main__":
             if want_open:
                 webbrowser.open(local)
             raise SystemExit(0)
-        # 别的程序占了口：往后找空位（8766、8767…最多让 20 个），别让一个
-        # 无关进程把整个面板憋死。隧道命令、启动横幅都是运行时才读 PORT，
-        # 这里改了它们自动跟上。
+        # 端口被占用时往后找空位；调试模式即使已有普通实例也要另起服务。
         for cand in range(settings.PORT + 1, settings.PORT + 21):
             if not bootstrap.port_busy("127.0.0.1", cand):
-                print(f"端口 {settings.PORT} 被别的程序占了 -> 换 {cand}（记住浏览器里"
+                owner = "已有服务" if existing_instance else "别的程序"
+                print(f"端口 {settings.PORT} 被{owner}占了 -> 换 {cand}（记住浏览器里"
                       f"的地址以实际打印的为准）")
                 settings.PORT = cand
                 break
@@ -175,6 +181,18 @@ if __name__ == "__main__":
             print("手机(同 WiFi) -> 没找到可用地址（电脑没连 WiFi / 网线？）")
     if want_open:
         threading.Timer(1.2, lambda: webbrowser.open(open_url)).start()
+    if (screen.grabber.debug_frames is not None
+            and not getattr(sys, "frozen", False)):
+        simulator = (
+            Path(__file__).resolve().parent.parent
+            / "tools" / "input_simulator.py"
+        )
+        try:
+            subprocess.Popen([
+                sys.executable, str(simulator), local,
+            ])
+        except OSError as e:
+            print(f"输入调试窗体启动失败: {e}")
     server = uvicorn.Server(
         uvicorn.Config(
             app,

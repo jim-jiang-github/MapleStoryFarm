@@ -39,4 +39,12 @@ def _save_ui_state():
         print(f"[ui] 写 {UI_FILE.name} 失败: {e}")
 
 
+def reload_profile():
+    global UI_FILE
+    UI_FILE = apppaths.DATA_DIR / "ui.json"
+    with ui_lock:
+        ui_state["skill_focus"] = -1
+    _load_ui_state()
+
+
 _load_ui_state()

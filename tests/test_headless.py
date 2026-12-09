@@ -8,8 +8,8 @@
     python tests/test_headless.py
 
 原理：
-  - MAPLE_DATA_DIR=临时目录  → bars.json / botconf.json / masks.json 等全部
-    指到临时目录，跑多少遍都不碰仓库里真实的那几份配置；
+  - MAPLE_DATA_DIR=临时目录  → 配置指到临时目录下 profiles/default，
+    跑多少遍都不碰仓库里真实的那几份配置；
   - MAPLE_HEADLESS=1         → 跳过启动时的模型预热线程；
   - 停掉真实抓屏线程，改由测试往 grabber 里塞合成画面（暗底 + 三条状态槽
     + 白字名字牌 + 标记色怪方块）；
@@ -1063,7 +1063,9 @@ check("数值钳位 / 非法药键退回默认",
       and r["cfg"]["pot_sec"] == 0.5, r["cfg"])
 
 post("/api/bot/set", {"skills": SKILLS})
-saved = json.loads((DATA / "botconf.json").read_text(encoding="utf-8"))
+saved = json.loads(
+    (DATA / "profiles" / "default" / "botconf.json").read_text(encoding="utf-8")
+)
 check("技能配置已落盘到临时数据目录",
       [s["key"] for s in saved["skills"]] == ["KeyS", "KeyD"], saved.get("skills"))
 check("数据目录确实隔离（不在仓库 webui/ 下）",
@@ -1593,7 +1595,7 @@ check("go_top.bat 带上两个默认值",
 # 复制），所以仓库里即使有别的值也不会污染自测；出口等敏感项同样落盘但自测
 # 里始终保持 none，非默认出口只在真实数据目录出现。
 import json as _json                                            # noqa: E402
-_cf = Path(os.environ["MAPLE_DATA_DIR"]) / "navdbg.json"
+_cf = Path(os.environ["MAPLE_DATA_DIR"]) / "profiles" / "default" / "navdbg.json"
 check("config 应用后参数原子落盘到数据目录",
       _cf.exists()
       and (lambda j: j.get("jump_up") == 78.0 and j.get("step_len") == 40.0

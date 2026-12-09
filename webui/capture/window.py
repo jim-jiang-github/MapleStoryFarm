@@ -9,26 +9,32 @@ import win32gui
 
 # 抓屏目标改为 Hyper-V 虚拟机窗口。窗口没激活时也能抓：
 # Hyper-V 的窗口 DC/PrintWindow 实测会返回全黑，所以必须走屏幕区域抓取。
-WINDOW_TITLE = "Clone_1 on JIMJIANGWIN11 - Virtual Machine Connection"
+DEFAULT_WINDOW_TITLE = "Clone_1 on JIMJIANGWIN11 - Virtual Machine Connection"
+WINDOW_TITLE = DEFAULT_WINDOW_TITLE
 VM_WINDOW_SUFFIX = "Virtual Machine Connection"
 
 VM_REGION_WIDTH = 1366
 VM_REGION_HEIGHT = 768
 # 以虚拟机窗口客户区左上角为原点，先裁掉窗口边框/工具栏，再取虚拟机画面。
 # 实测 Hyper-V 默认布局是 (1, 52)；换 DPI/工具栏状态后可在 captureconf.json 调。
-VM_REGION_OFFSET_X = 1
-VM_REGION_OFFSET_Y = 52
+DEFAULT_VM_REGION_OFFSET_X = 1
+DEFAULT_VM_REGION_OFFSET_Y = 52
+VM_REGION_OFFSET_X = DEFAULT_VM_REGION_OFFSET_X
+VM_REGION_OFFSET_Y = DEFAULT_VM_REGION_OFFSET_Y
 
 # 游戏本体窗口：画面来源选「游戏窗口」时直接 BitBlt 它的绘制表面。
 GAME_WINDOW_TITLE = "冒险岛怀旧服"
 GAME_TITLE_HINTS = ("冒险岛", "MapleStory", "Maple", "mxdc")
+DEBUG_WINDOW_TITLE = "MapleStoryFarm Debug Client"
 
 # 屏幕区域：画面来源选「屏幕区域」时抓的固定 1366×768 区域，
 # X/Y 是屏幕左上角的绝对坐标，可在面板手动微调（自动保存）。
 SCREEN_REGION_WIDTH = 1366
 SCREEN_REGION_HEIGHT = 768
-SCREEN_REGION_X = 0
-SCREEN_REGION_Y = 0
+DEFAULT_SCREEN_REGION_X = 0
+DEFAULT_SCREEN_REGION_Y = 0
+SCREEN_REGION_X = DEFAULT_SCREEN_REGION_X
+SCREEN_REGION_Y = DEFAULT_SCREEN_REGION_Y
 
 
 def find_game_window():
@@ -42,6 +48,8 @@ def find_game_window():
         if not win32gui.IsWindowVisible(h):
             return
         title = win32gui.GetWindowText(h)
+        if title == DEBUG_WINDOW_TITLE:
+            return
         if not any(k.casefold() in title.casefold() for k in GAME_TITLE_HINTS):
             return
         l, t, r, b = win32gui.GetClientRect(h)
@@ -49,6 +57,14 @@ def find_game_window():
 
     win32gui.EnumWindows(cb, None)
     return max(hits)[1] if hits else None
+
+
+def find_debug_window():
+    """Find the fake game client used by debug mode."""
+    hwnd = win32gui.FindWindow(None, DEBUG_WINDOW_TITLE)
+    if hwnd and win32gui.IsWindowVisible(hwnd):
+        return hwnd
+    return None
 
 
 def game_client_region(hwnd=None):

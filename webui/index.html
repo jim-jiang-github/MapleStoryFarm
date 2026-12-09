@@ -127,6 +127,28 @@
   #dbgPanel .dbgnum input { width:80px; }
   #dbgPanel .dbgsave { margin-top:8px; width:100%; padding:5px 0; font-size:12px; }
   #dbgPanel .dbgstat { font-size:11px; color:var(--muted); border-top:1px solid var(--border); padding-top:8px; margin-top:8px; line-height:1.7; }
+  .debug-tools {
+    border:1px solid var(--border); border-radius:10px;
+    background:#fbfaf9; padding:10px 12px;
+  }
+  .debug-tools > summary {
+    display:flex; align-items:center; gap:10px;
+    color:var(--text); font-weight:700; cursor:pointer;
+  }
+  .debug-tools > summary span { color:var(--muted); font-size:11px; font-weight:400; }
+  .debug-tools-body { display:flex; flex-direction:column; gap:10px; margin-top:10px; }
+  .debug-meta { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:7px; }
+  .debug-meta > div { padding:7px 9px; border:1px solid var(--border); border-radius:7px; background:#fff; }
+  .debug-meta span { display:block; color:var(--muted); font-size:10px; }
+  .debug-meta b { display:block; overflow-wrap:anywhere; font-size:12px; }
+  .debug-log-head { display:flex; align-items:center; gap:10px; }
+  .debug-log-head > span { flex:1; color:var(--muted); font-size:11px; }
+  .debug-log-head button { padding:3px 8px; font-size:11px; }
+  .debug-table-wrap { max-height:220px; overflow:auto; border:1px solid var(--border); border-radius:7px; background:#fff; }
+  .debug-table { width:100%; border-collapse:collapse; font-size:11px; }
+  .debug-table th, .debug-table td { padding:5px 7px; border-bottom:1px solid var(--border); text-align:left; }
+  .debug-table th { position:sticky; top:0; background:#f7f7f6; color:var(--muted); }
+  .debug-table td:last-child { max-width:520px; overflow-wrap:anywhere; font-family:ui-monospace,monospace; }
   /* 游戏窗口被最小化时角标可点，点了直接还原窗口 */
   #badge.clickable { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 2px; }
   /* 指标直接叠在画面右上角：半透明黑底白字，不再占面板空间 */
@@ -1008,7 +1030,7 @@
               </div>
               <div class="row conf">
                 <span class="k">画面来源</span>
-                <span class="v"><select id="captureSourceSel" title="UDP画面 = 接收虚拟机内推流程序发来的游戏画面；游戏窗口 = 按窗口位置抓屏幕；游戏截图 = 直接读游戏绘制表面；屏幕区域 = 抓屏幕上的固定 1366×768 区域"><option value="udp">UDP画面</option><option value="window">游戏窗口</option><option value="game_shot">游戏截图</option><option value="screen">屏幕区域</option></select></span>
+                <span class="v"><select id="captureSourceSel" title="UDP画面 = 接收虚拟机内推流程序发来的游戏画面；游戏窗口 = 按窗口位置抓屏幕；游戏截图 = 直接读游戏绘制表面；屏幕区域 = 抓屏幕上的固定 1366×768 区域"><option value="udp">UDP画面</option><option value="window">游戏窗口</option><option value="game_shot">游戏截图</option><option value="screen">屏幕区域</option></select><b class="sub" id="debugFrameInfo" hidden></b></span>
               </div>
               <div class="row conf" id="screenRegionRow">
                 <span class="k">屏幕区域</span>
@@ -1100,6 +1122,31 @@
       <!-- 遮罩层放在 tile 外面：tile 有 overflow:hidden 会把贴边的把手裁掉 -->
       <canvas id="maskLayer" class="masklay"></canvas>
     </div>
+
+    <details id="debugToolsPanel" class="debug-tools" hidden>
+      <summary><b>Debug Panel</b><span>调试专用 · 模拟窗体 / 鼠标脚本</span></summary>
+      <div class="debug-tools-body">
+        <div class="debug-meta">
+          <div><span>模拟窗体</span><b id="debugWindowState">—</b></div>
+          <div><span>抓取来源</span><b id="debugCaptureSource">—</b></div>
+          <div><span>当前画面</span><b id="debugFrameName">—</b></div>
+          <div><span>画面尺寸</span><b id="debugFrameSize">—</b></div>
+        </div>
+        <div class="debug-log-head">
+          <b>鼠标脚本接收记录</b>
+          <span id="debugInputState">连接模拟窗体后显示</span>
+          <button id="debugClearEvents" type="button">清空</button>
+        </div>
+        <div class="debug-table-wrap">
+          <table class="debug-table">
+            <thead>
+              <tr><th>时间</th><th>X</th><th>Y</th><th>按钮</th><th>状态</th><th>原始数据</th></tr>
+            </thead>
+            <tbody id="debugEventRows"></tbody>
+          </table>
+        </div>
+      </div>
+    </details>
 
     <div class="low">
       <div class="panel">
@@ -1808,7 +1855,7 @@
     const selected = data.profiles.find(p => p.id === data.selected);
     $("profileStatus").textContent = data.active === data.selected
       ? `当前角色：${active.name}`
-      : `当前仍是 ${active.name}；重启服务后切换为 ${selected.name}。`;
+      : `当前仍是 ${active.name}；正在切换为 ${selected.name}。`;
   }
   async function refreshProfiles() {
     const response = await fetch("/api/profiles", { cache: "no-store" });
@@ -1817,12 +1864,13 @@
   }
   $("profileSelect").addEventListener("change", async e => {
     const target = e.target.value;
-    if (!confirm("切换后会加载该角色独立的名牌、技能和按键设置，重启服务后生效。请先停止挂机和寻路。")) {
+    if (!confirm("将立即加载该角色独立的名牌、技能和按键设置，不会重启服务。请先停止挂机、寻路和测谎接管。")) {
       if (profileData) e.target.value = profileData.selected;
       return;
     }
     try {
       paintProfiles(await postJSON("/api/profiles/select", { id: target }));
+      toast("角色已切换");
     } catch (err) {
       toast(err.message, true);
       if (profileData) e.target.value = profileData.selected;
@@ -1833,8 +1881,16 @@
     if (name === null) return;
     try {
       paintProfiles(await postJSON("/api/profiles", { name }));
-      toast("角色已创建，请选择后重启服务");
-    } catch (err) { toast(err.message, true); }
+      toast("角色已创建并切换");
+    } catch (err) {
+      try {
+        await refreshProfiles();
+      } catch (refreshErr) {
+        toast(`${err.message}；刷新角色列表失败：${refreshErr.message}`, true);
+        return;
+      }
+      toast(err.message, true);
+    }
   });
   $("restartService").addEventListener("click", async () => {
     if (!confirm("重启服务会中断预览。请先停止挂机、寻路和标定，确定重启？")) return;
@@ -4385,23 +4441,110 @@
   bindRange(confRange, paintConf, "/api/detect/conf");
   bindRange(hitRange, paintHits, "/api/detect/stability");
 
+  let debugPanelActive = false;
+  let debugEventCursor = 0;
+  let debugEventTimer = null;
+  let debugEventsBusy = false;
+
+  function appendDebugEvent(event) {
+    const row = document.createElement("tr");
+    const values = [
+      event.time || "",
+      event.x == null ? "" : event.x,
+      event.y == null ? "" : event.y,
+      event.button || "",
+      event.down ? "按下" : "抬起",
+      JSON.stringify(event.data || {}),
+    ];
+    for (const value of values) {
+      const cell = document.createElement("td");
+      cell.textContent = String(value);
+      row.appendChild(cell);
+    }
+    const rows = $("debugEventRows");
+    rows.appendChild(row);
+    while (rows.children.length > 100) rows.removeChild(rows.firstElementChild);
+    const table = $("debugEventRows").parentElement.parentElement;
+    table.scrollTop = table.scrollHeight;
+  }
+
+  async function pollDebugEvents() {
+    if (!debugPanelActive || debugEventsBusy) return;
+    debugEventsBusy = true;
+    try {
+      const response = await fetch(
+        `/api/input-test/events?after=${debugEventCursor}`,
+        { cache: "no-store" }
+      );
+      const data = await response.json();
+      if (!response.ok || !data.ok) {
+        $("debugInputState").textContent = data.error || "模拟窗体尚未连接";
+        return;
+      }
+      $("debugInputState").textContent = "模拟窗体已连接";
+      for (const event of data.events || []) appendDebugEvent(event);
+      debugEventCursor = data.cursor || debugEventCursor;
+    } catch (error) {
+      $("debugInputState").textContent = `读取失败：${error.message}`;
+    } finally {
+      debugEventsBusy = false;
+    }
+  }
+
+  function syncDebugPanel(stats) {
+    const enabled = !!stats.debug_frames;
+    $("debugToolsPanel").hidden = !enabled;
+    if (enabled) {
+      const usingSimulator = stats.capture_mode === "debug_simulator";
+      $("debugWindowState").textContent = usingSimulator
+        ? "已抓取" : "等待模拟窗体";
+      $("debugCaptureSource").textContent = usingSimulator
+        ? "模拟客户端窗体" : "预设截图";
+      $("debugFrameName").textContent = stats.debug_frame || "—";
+      const size = stats.client_size || [];
+      $("debugFrameSize").textContent = size[0] && size[1]
+        ? `${size[0]} × ${size[1]}` : "—";
+    }
+    if (enabled && !debugPanelActive) {
+      debugPanelActive = true;
+      pollDebugEvents();
+      debugEventTimer = setInterval(pollDebugEvents, 500);
+    } else if (!enabled && debugPanelActive) {
+      debugPanelActive = false;
+      clearInterval(debugEventTimer);
+      debugEventTimer = null;
+    }
+  }
+
+  $("debugClearEvents").addEventListener("click", () => {
+    $("debugEventRows").replaceChildren();
+  });
+
   async function tick() {
     try {
       const s = await (await fetch("/api/stats", { cache: "no-store" })).json();
       const found = s.window_found;
       const mini = !!s.window_minimized;      // 窗口在、只是被最小化 → 可以一键还原
+      const debugFrames = !!s.debug_frames;
+      syncDebugPanel(s);
       // 窗口在、但抓屏一直失败 / 帧已经好几秒没更新 —— 这时候画面和所有读数都是旧的，
       // 必须显式说出来，否则会误判成「人物识别不到」去调模板。
       const stalled = found && (!!s.error || s.frame_age_ms > 1500);
       grabberReady = found && !stalled;
       $("dot").className = "dot " + (found && !stalled ? "on" : "off");
+      captureSourceSel.disabled = debugFrames;
+      $("debugFrameInfo").hidden = !debugFrames;
+      $("debugFrameInfo").textContent = debugFrames
+        ? `调试图片 ${s.debug_frame_index}/${s.debug_frame_count} · ${s.debug_frame}` : "";
       if (!paused) {
         $("badge").textContent = found
-          ? (stalled ? "抓屏失败" : "实时")
+          ? (debugFrames ? "调试图片" : (stalled ? "抓屏失败" : "实时"))
           : (mini ? "窗口最小化" : "无信号");
       }
       // 窗口标题 / 报错信息改成角标上的悬浮提示，页面上不再占一行文字
-      $("badge").title = (found && !stalled)
+      $("badge").title = debugFrames
+        ? `预设截图 ${s.debug_frame_index}/${s.debug_frame_count} · ${s.debug_frame}`
+        : (found && !stalled)
         ? `窗口「${s.window_title}」· ${s.capture_mode === "window" ? "窗口直读（原生像素）" : "屏幕抓取"}`
         : (s.error || "未找到游戏窗口") + (mini ? "\n点这里还原窗口" : "");
       $("badge").classList.toggle("clickable", !found && mini);

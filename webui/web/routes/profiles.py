@@ -1,10 +1,10 @@
-"""角色配置选择，重启服务后切换。"""
+"""角色配置选择与运行时切换。"""
 
 import uuid
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
-from infra import paths, profiles
+from infra import paths, profile_runtime, profiles
 
 router = APIRouter()
 restart_service = None
@@ -34,10 +34,16 @@ async def create_profile(payload: dict):
         name = payload.get("name")
         if not isinstance(name, str):
             return JSONResponse({"error": "请输入角色名称"}, status_code=400)
-        profiles.create(paths.DATA_ROOT, name)
+        profile_runtime.ensure_switchable()
+        profile_id = profiles.create(paths.DATA_ROOT, name)
+        profile_runtime.switch_profile(profile_id)
         return JSONResponse(_status())
+    except profile_runtime.ProfileSwitchBusy as exc:
+        return JSONResponse({"error": str(exc)}, status_code=409)
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
+    except RuntimeError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=500)
     except OSError as exc:
         return JSONResponse({"error": f"保存角色失败: {exc}"}, status_code=500)
 
@@ -48,10 +54,14 @@ async def select_profile(payload: dict):
         profile_id = payload.get("id")
         if not isinstance(profile_id, str):
             return JSONResponse({"error": "请选择角色"}, status_code=400)
-        profiles.select(paths.DATA_ROOT, profile_id)
+        profile_runtime.switch_profile(profile_id)
         return JSONResponse(_status())
+    except profile_runtime.ProfileSwitchBusy as exc:
+        return JSONResponse({"error": str(exc)}, status_code=409)
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
+    except RuntimeError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=500)
     except OSError as exc:
         return JSONResponse({"error": f"保存角色选择失败: {exc}"}, status_code=500)
 

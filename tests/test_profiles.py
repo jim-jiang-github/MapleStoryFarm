@@ -1,4 +1,4 @@
-"""角色配置隔离与重启加载。"""
+"""角色配置隔离与运行时切换。"""
 
 import asyncio
 import json
@@ -13,20 +13,48 @@ from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
+TEST_DATA = tempfile.TemporaryDirectory()
+os.environ["MAPLE_DATA_DIR"] = TEST_DATA.name
 sys.path.insert(0, str(ROOT / "webui"))
 
 from fastapi import FastAPI
-from infra import paths, profiles
+from infra import paths, profile_runtime, profiles
 from starlette.testclient import TestClient
 from web.routes import profiles as routes
 
 
 class ProfilesTest(unittest.TestCase):
+    def test_legacy_config_conflict_is_preserved_without_overwrite(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            default_dir = profiles.directory(root, "default")
+            default_dir.mkdir(parents=True)
+            (root / "botconf.json").write_text('{"legacy": true}', encoding="utf-8")
+            (default_dir / "botconf.json").write_text(
+                '{"current": true}', encoding="utf-8"
+            )
+
+            profiles.ensure_default_directory(root)
+
+            self.assertEqual(
+                (default_dir / "botconf.json").read_text(encoding="utf-8"),
+                '{"current": true}',
+            )
+            self.assertEqual(
+                (default_dir / "_legacy_root" / "botconf.json").read_text(
+                    encoding="utf-8"
+                ),
+                '{"legacy": true}',
+            )
+            self.assertFalse((root / "botconf.json").exists())
+
     def test_create_select_and_restart_preserves_isolation(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "botconf.json").write_text('{"local": true}', encoding="utf-8")
             (root / "chartpl.png").write_bytes(b"old template")
+            (root / "debug_frames").mkdir()
+            (root / "debug_frames" / "frame.png").write_bytes(b"old frame")
             first = profiles.create(root, "角色一")
             second = profiles.create(root, "角色二")
             profiles.select(root, first)
@@ -50,7 +78,7 @@ class ProfilesTest(unittest.TestCase):
                 text=True,
                 check=True,
             )
-            active, directory, bot, has_template = json.loads(result.stdout)
+            active, directory, bot, has_template, _, _ = json.loads(result.stdout)
             self.assertEqual(active, first)
             self.assertEqual(Path(directory), root / "profiles" / first)
             self.assertFalse(has_template)
@@ -114,26 +142,41 @@ class ProfilesTest(unittest.TestCase):
             self.assertEqual(template.encode("latin1"), b"first role nameplate")
             self.assertEqual(json.loads(char), first_char)
             profiles.select(root, "default")
+            default_dir = profiles.directory(root, "default")
             self.assertEqual(
-                (root / "botconf.json").read_text(encoding="utf-8"), '{"local": true}'
+                (default_dir / "botconf.json").read_text(encoding="utf-8"),
+                '{"local": true}',
             )
-            self.assertEqual((root / "chartpl.png").read_bytes(), b"old template")
+            self.assertEqual((default_dir / "chartpl.png").read_bytes(), b"old template")
+            self.assertEqual(
+                (default_dir / "debug_frames" / "frame.png").read_bytes(),
+                b"old frame",
+            )
+            self.assertFalse((root / "botconf.json").exists())
 
-    def test_api_selection_is_pending_until_restart(self):
+    def test_api_create_and_select_hot_switch(self):
         app = FastAPI()
         app.include_router(routes.router)
         with (
             tempfile.TemporaryDirectory() as tmp,
             patch.object(paths, "DATA_ROOT", Path(tmp)),
             patch.object(paths, "ACTIVE_PROFILE", "default"),
+            patch.object(paths, "DATA_DIR", Path(tmp) / "profiles" / "default"),
+            patch.object(profile_runtime, "ensure_switchable"),
+            patch.object(profile_runtime, "_reload_profile_state"),
         ):
+            profiles.ensure_default_directory(tmp)
             client = TestClient(app)
             response = client.post("/api/profiles", json={"name": "测试"})
-            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.status_code, 200, response.text)
             profile_id = response.json()["profiles"][-1]["id"]
-            result = client.post("/api/profiles/select", json={"id": profile_id}).json()
+            self.assertEqual(response.json()["active"], profile_id)
+            self.assertEqual(response.json()["selected"], profile_id)
+            result = client.post(
+                "/api/profiles/select", json={"id": "default"}
+            ).json()
             self.assertEqual(result["active"], "default")
-            self.assertEqual(result["selected"], profile_id)
+            self.assertEqual(result["selected"], "default")
             self.assertEqual(
                 client.post("/api/profiles/select", json={"id": "../bad"}).status_code,
                 400,
@@ -141,6 +184,97 @@ class ProfilesTest(unittest.TestCase):
             self.assertEqual(
                 client.post("/api/profiles", json={"name": "测试"}).status_code, 400
             )
+
+    def test_runtime_switch_rolls_back_if_profile_reload_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            profiles.ensure_default_directory(root)
+            profile_id = profiles.create(root, "测试")
+            with (
+                patch.object(paths, "DATA_ROOT", root),
+                patch.object(paths, "ACTIVE_PROFILE", "default"),
+                patch.object(paths, "DATA_DIR", profiles.directory(root, "default")),
+                patch.object(profile_runtime, "ensure_switchable"),
+                patch.object(
+                    profile_runtime,
+                    "_reload_profile_state",
+                    side_effect=[RuntimeError("reload failed"), None],
+                ),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "已恢复原角色"):
+                    profile_runtime.switch_profile(profile_id)
+                self.assertEqual(paths.ACTIVE_PROFILE, "default")
+                self.assertEqual(profiles.read(root)["selected"], "default")
+                self.assertFalse(paths.PROFILE_SWITCHING)
+
+    def test_hot_switch_reloads_character_settings_in_process(self):
+        code = """
+import json
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from infra import paths, profile_runtime, profiles
+from runtime import botrun
+from bot import config
+botrun.game_bot.release_all = lambda: None
+botrun.game_bot.sender.configure = lambda *args, **kwargs: None
+profile_id = profiles.create(paths.DATA_ROOT, "热切换")
+profile_dir = profiles.directory(paths.DATA_ROOT, profile_id)
+cfg = config.load_cfg()
+cfg["jump_key"] = "KeyQ"
+(profile_dir / "botconf.json").write_text(json.dumps(cfg), encoding="utf-8")
+(profile_dir / "charconf.json").write_text(
+    json.dumps({"thresh": 0.91}), encoding="utf-8")
+profile_runtime.switch_profile(profile_id)
+from vision import charfinder
+print(json.dumps({
+    "active": paths.ACTIVE_PROFILE,
+    "selected": profiles.read(paths.DATA_ROOT)["selected"],
+    "jump_key": botrun.game_bot.cfg["jump_key"],
+    "char_thresh": charfinder.char_state["thresh"],
+    "template_path": str(charfinder.CHAR_TPL_FILE),
+}))
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            env = dict(
+                os.environ,
+                MAPLE_DATA_DIR=tmp,
+                PYTHONPATH=str(ROOT / "webui"),
+            )
+            result = subprocess.run(
+                [sys.executable, "-c", code, str(ROOT / "webui")],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            data = json.loads(result.stdout.splitlines()[-1])
+            self.assertEqual(data["active"], data["selected"])
+            self.assertEqual(data["jump_key"], "KeyQ")
+            self.assertEqual(data["char_thresh"], 0.91)
+            self.assertEqual(
+                Path(data["template_path"]),
+                Path(tmp) / "profiles" / data["active"] / "chartpl.png",
+            )
+
+    def test_api_rejects_creation_while_automation_is_active(self):
+        app = FastAPI()
+        app.include_router(routes.router)
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(paths, "DATA_ROOT", Path(tmp)),
+            patch.object(paths, "ACTIVE_PROFILE", "default"),
+            patch.object(paths, "DATA_DIR", Path(tmp) / "profiles" / "default"),
+            patch.object(
+                profile_runtime,
+                "ensure_switchable",
+                side_effect=profile_runtime.ProfileSwitchBusy("请先停止挂机"),
+            ),
+        ):
+            response = TestClient(app).post("/api/profiles", json={"name": "测试"})
+            self.assertEqual(response.status_code, 409)
+            self.assertEqual(response.json()["error"], "请先停止挂机")
+            self.assertEqual(profiles.read(tmp)["profiles"], {"default": "默认角色"})
 
     def test_corrupt_registry_fails_explicitly(self):
         with tempfile.TemporaryDirectory() as tmp:

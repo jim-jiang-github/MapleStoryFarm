@@ -37,6 +37,16 @@ def _exp_load():
         pass
 
 
+def reload_profile():
+    global EXP_FILE
+    EXP_FILE = apppaths.DATA_DIR / "explog.jsonl"
+    with exp_lock:
+        exp_hist.clear()
+        _exp_last.update(v=None, t=0)
+        _exp_compact_at[0] = 0.0
+        _exp_load()
+
+
 def _exp_compact():
     """把文件重写成保留窗口内的点（去掉过期行），写坏也不影响内存里的数据。"""
     tmp = EXP_FILE.with_suffix(".tmp")
@@ -53,7 +63,7 @@ def _exp_compact():
 
 
 def exp_record(v):
-    if v is None:
+    if v is None or apppaths.PROFILE_SWITCHING:
         return
     now = int(time.time() * 1000)
     if now - _exp_last["t"] < EXP_STEP_MS:

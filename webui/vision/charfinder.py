@@ -78,6 +78,7 @@ char_state = {
 # 这个标记还是 True，之后就不再有人去匹配了 —— 表现就是「清掉模板之后再传图，
 # 人物标记再也不回来」。改成看 is_alive()，挂了能自己重新拉起来。
 char_thread = None
+_profile_generation = 0
 
 
 def observe_face(box):
@@ -149,6 +150,8 @@ def _clamp_roi(*vals):
 
 
 def _save_char_conf():
+    if apppaths.PROFILE_SWITCHING:
+        return
     try:
         jsonstore.write_json(CHAR_CONF_FILE, {
             "enabled": char_state["enabled"], "thresh": char_state["thresh"],
@@ -411,6 +414,39 @@ def load_char_tpl():
     if img is None or not img.size or img.shape[1] < CHAR_MIN_W:
         return
     _set_char_tpl(img, char_state["scale"])
+
+
+def reload_profile():
+    global CHAR_TPL_FILE, CHAR_CONF_FILE, _profile_generation
+    CHAR_TPL_FILE = apppaths.data_file("chartpl.png")
+    CHAR_CONF_FILE = apppaths.data_file("charconf.json")
+    with char_lock:
+        char_state.update({
+            "enabled": True,
+            "thresh": CHAR_THRESH_DEFAULT,
+            "tpl": None,
+            "tpl_w": None,
+            "size": (0, 0),
+            "box": None,
+            "scale": 1.0,
+            "calib_w": None,
+            "score": 0.0,
+            "ts": 0.0,
+            "misses": 0,
+            "pending": None,
+            "guard": 0,
+            "force_switch": False,
+            "frame_size": None,
+            "sweep_fails": 0,
+            "roi": CHAR_ROI_DEFAULT,
+            "face": 0,
+            "face_anchor": None,
+            "error": "",
+            "errors": 0,
+        })
+        _profile_generation += 1
+    _load_char_conf()
+    load_char_tpl()
 
 
 def _best_peaks(res, n=5, rx=24, ry=8):
@@ -773,6 +809,10 @@ def _auto_recalibrate(frame):
 def char_loop():
     """独立线程：按 CHAR_FPS 找人，结果写进 char_state 供画面叠加用。"""
     while True:
+        if apppaths.PROFILE_SWITCHING:
+            time.sleep(0.05)
+            continue
+        profile_generation = _profile_generation
         with char_lock:
             enabled, has_tpl = char_state["enabled"], char_state["tpl"] is not None
         if not enabled or not has_tpl or not screen.grabber.window_found:
@@ -787,6 +827,8 @@ def char_loop():
             frame = screen.grabber.snapshot()
             box, score = find_char(frame)
         except Exception as e:  # noqa: BLE001
+            if profile_generation != _profile_generation:
+                continue
             # 整轮包起来：以前 snapshot 在 try 外面，取帧一抛异常线程就静悄悄死了
             with char_lock:
                 char_state["error"] = f"{type(e).__name__}: {e}"
@@ -801,9 +843,13 @@ def char_loop():
                     char_state["misses"] = CHAR_REACQ_MISS + 1
             time.sleep(0.3)
             continue
+        if profile_generation != _profile_generation:
+            continue
         now = time.time()
         face_box = None            # 这次被采信的框：拿去观测朝向（锁外调用，锁不可重入）
         with char_lock:
+            if profile_generation != _profile_generation:
+                continue
             char_state["error"] = ""
             char_state["errors"] = 0
             char_state["score"] = round(score, 3)

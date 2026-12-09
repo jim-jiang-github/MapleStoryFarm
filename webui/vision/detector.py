@@ -132,6 +132,7 @@ det_state = {
     "preload_error": "",
 }
 det_lock = threading.Lock()
+_profile_generation = 0
 # 已加载的模型：mode -> YOLO。放到模块级而不是循环里的局部变量——线程崩了重拉、
 # 或者切模式再切回来，都能直接复用，不用再花十几秒重新编译 OpenVINO。
 det_models = {}
@@ -383,6 +384,37 @@ def pick_lock(tracks, prev_tid, prev_box=None):
 tracker = Tracker()
 
 
+def reload_profile():
+    global SHOW_CONF_FILE, _profile_generation
+    SHOW_CONF_FILE = apppaths.data_file("detconf.json")
+    cfg = _load_det_conf()
+    with det_lock:
+        enabled = det_state["enabled"]
+        det_state.update(cfg)
+        det_state.update(
+            enabled=enabled,
+            loading=enabled,
+            ready=False,
+            annotated=None,
+            base=None,
+            infer_ms=0.0,
+            det_fps=0.0,
+            counts={},
+            filter="",
+            mask=True,
+            lock=None,
+            lock_box=None,
+            lock_ts=0.0,
+            next_infer=0.0,
+            shown={},
+            vis=[],
+            error="",
+            stage="load" if enabled else "idle",
+            det_t0=time.perf_counter() if enabled else 0.0,
+        )
+        _profile_generation += 1
+
+
 def pick_visible(tracks, shown, now, show_conf, show_hits, prev_tid=None):
     """这一帧该画出来的轨迹，同时就地维护 shown（tid -> {"ok", "last"}）。
 
@@ -476,6 +508,7 @@ def preload_det():
 
 
 def detect_loop():
+    global tracker
     _det_stage("import")
     try:
         _ensure_model(det_state["mode"])
@@ -493,8 +526,17 @@ def detect_loop():
     prev_small = None   # 相机补偿用：上一帧缩略灰度图
     infer_buf = None    # 推理帧复用缓冲（涂 UI 用）：省掉每帧 ~3MB 的整帧分配
     SMALL_W, SMALL_H = 342, 192
+    profile_generation = _profile_generation
 
     while True:
+        if apppaths.PROFILE_SWITCHING:
+            time.sleep(0.05)
+            continue
+        if profile_generation != _profile_generation:
+            profile_generation = _profile_generation
+            tracker = Tracker()
+            prev_small = None
+            infer_buf = None
         if not det_state["enabled"]:
             time.sleep(0.2)
             continue
@@ -502,6 +544,7 @@ def detect_loop():
             time.sleep(0.3)
             continue
 
+        frame_generation = profile_generation
         mode = det_state["mode"]
         cfg = MODES[mode]
         try:
@@ -561,6 +604,8 @@ def detect_loop():
             det_state["loading"] = False
             _det_stage("error")
             time.sleep(0.5)
+            continue
+        if apppaths.PROFILE_SWITCHING or frame_generation != _profile_generation:
             continue
 
         if not det_state["ready"] or det_state["stage"] == "error":
@@ -638,6 +683,8 @@ def detect_loop():
 
         annotated = draw_tracks(frame, vis, locked_tid)
 
+        if apppaths.PROFILE_SWITCHING or frame_generation != _profile_generation:
+            continue
         with det_lock:
             det_state["annotated"] = annotated
             det_state["base"] = frame

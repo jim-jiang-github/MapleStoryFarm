@@ -6,7 +6,7 @@ setlocal
 cd /d "%~dp0"
 title MapleStoryFarm
 
-rem With an argument, skip the menu:   <this>.bat 1     <this>.bat 4 --once
+rem With an argument, skip the menu:   <this>.bat 1     <this>.bat 5
 set "PICK=%~1"
 if defined PICK goto :run
 
@@ -20,9 +20,8 @@ if "%PICK%"=="0" exit /b 0
 echo.
 if "%PICK%"=="1" call "scripts\start.bat"
 if "%PICK%"=="2" call "scripts\navdbg_admin.bat" --open
-if "%PICK%"=="3" call "scripts\wan.bat"
-if "%PICK%"=="4" call "scripts\go_top.bat" %2 %3 %4 %5 %6 %7 %8 %9
-if "%PICK%"=="5" call "scripts\go_top.bat" --once
-if "%PICK%"=="6" call "scripts\build.bat"
+if "%PICK%"=="3" call "scripts\start.bat" --debug-frames
+if "%PICK%"=="4" call "scripts\build.bat"
+if "%PICK%"=="5" powershell -NoProfile -ExecutionPolicy Bypass -File "scripts\install_python.ps1"
 if "%~1"=="" goto :menu
 exit /b 0

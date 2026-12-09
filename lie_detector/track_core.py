@@ -10,7 +10,7 @@ import math
 import cv2
 import numpy as np
 
-# Final validated config for best_ft3_seg_v2.pt: 198/200 at 8fps.
+# Baseline validated at 8fps (198/200); live web tracking follows preview cadence.
 MODEL_IMGSZ = 640
 MODEL_CONF = 0.05
 MODEL_DEVICE = "cpu"

@@ -102,6 +102,8 @@ def load_bars():
 
 
 def save_bars():
+    if apppaths.PROFILE_SWITCHING:
+        return
     with bar_lock:
         data = {k: dict(v) for k, v in BAR_CFG.items()}
         meta = dict(BAR_META)
@@ -119,11 +121,27 @@ def mark_bars(source=None, res=None):
 
 
 BAR_CFG = load_bars()
+_profile_generation = 0
 
 
 def bar_snapshot():
     with bar_lock:
         return {k: dict(v) for k, v in BAR_CFG.items()}
+
+
+def reload_profile():
+    global BAR_FILE, _profile_generation
+    BAR_FILE = apppaths.data_file("bars.json")
+    cfg = load_bars()
+    with bar_lock:
+        BAR_CFG.clear()
+        BAR_CFG.update(cfg)
+        bar_state["values"] = {k: None for k in BAR_KINDS}
+        bar_state["display_values"] = {k: None for k in BAR_KINDS}
+        bar_state["updated"] = 0.0
+        bar_state["error"] = ""
+        bar_state["note"] = ""
+        _profile_generation += 1
 
 
 def _roi_px(rect, w, h):
@@ -523,9 +541,20 @@ def bars_loop():
     display_prev = {}
     display_drop_streak = {}
     display_rise_streak = {}
+    profile_generation = _profile_generation
     n, t0 = 0, time.perf_counter()
     tick = 0
     while True:
+        if apppaths.PROFILE_SWITCHING:
+            time.sleep(0.05)
+            continue
+        if profile_generation != _profile_generation:
+            profile_generation = _profile_generation
+            prev.clear()
+            drop_streak.clear()
+            display_prev.clear()
+            display_drop_streak.clear()
+            display_rise_streak.clear()
         if not bar_state["enabled"] or not screen.grabber.window_found:
             time.sleep(0.25)
             continue
@@ -573,6 +602,8 @@ def bars_loop():
             display_vals[kind] = _stable_display_value(
                 kind, vals[kind], display_prev,
                 display_drop_streak, display_rise_streak)
+        if profile_generation != _profile_generation:
+            continue
         with bar_lock:
             bar_state["values"] = vals
             bar_state["display_values"] = display_vals

@@ -90,6 +90,14 @@ def _next_mask_id():
 UI_MASKS = load_masks()
 
 
+def reload_profile():
+    global MASK_FILE
+    MASK_FILE = apppaths.data_file("masks.json")
+    loaded = load_masks()
+    with mask_lock:
+        UI_MASKS[:] = loaded
+
+
 def apply_ui_mask(frame, rects=None):
     """把这些区域涂成中性灰：模型根本看不到固定 UI，从根上消灭"灯泡变蝙蝠"。"""
     h, w = frame.shape[:2]

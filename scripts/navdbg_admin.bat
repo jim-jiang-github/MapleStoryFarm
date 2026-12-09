@@ -38,9 +38,9 @@ set "EXTRA=%*"
 if "%EXTRA%"=="--default" set "EXTRA="
 
 set "PICKED="
-for %%C in ("C:\Python312\python.exe" "python") do (
+for %%C in (".venv\Scripts\python.exe" "C:\Python312\python.exe" "python") do (
     if not defined PICKED (
-        %%~C -c "import numpy,cv2,win32gui,fastapi,uvicorn,mss" >nul 2>nul
+        %%~C -c "import sys; assert sys.version_info >= (3,10); import numpy,cv2,win32gui,fastapi,uvicorn,mss,scipy" >nul 2>nul
         if not errorlevel 1 set "PICKED=%%~C"
     )
 )

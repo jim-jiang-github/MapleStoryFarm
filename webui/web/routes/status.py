@@ -84,6 +84,7 @@ async def stats():
         "client_size": list(screen.grabber.client_size),
         "capture_mode": screen.grabber.mode,
         "capture_prefer": screen.grabber.prefer,
+        **screen.grabber.debug_info(),
         "screen_capture": window.screen_capture_info(),
         "vm_capture": window.capture_info(),
         "vm_windows": window.list_vm_windows(),

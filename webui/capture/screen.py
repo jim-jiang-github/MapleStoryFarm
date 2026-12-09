@@ -6,6 +6,7 @@ import socket
 import struct
 import threading
 import time
+from pathlib import Path
 
 import cv2
 import mss
@@ -13,6 +14,7 @@ import numpy as np
 import win32gui
 
 from capture import window
+from capture.debugframes import DebugFrameSequence
 from infra import jsonstore
 from infra import paths as apppaths
 
@@ -21,6 +23,7 @@ SCREENSHOT = getattr(mss, "MSS", None) or getattr(mss, "mss")
 CAPTURE_CONF_FILE = apppaths.data_file("captureconf.json")
 CONF_LOCK = threading.Lock()
 UDP_PORT = 9999
+DEBUG_FRAME_INTERVAL = 1.0
 
 
 def placeholder(msg=b"NO WINDOW"):
@@ -138,6 +141,10 @@ class Grabber(threading.Thread):
         self.last_frame_ts = 0.0
         self.error = ""
         self.udp_peer = ""    # UDP 推流发送端的地址，VM 输入代理拿它自动找 VM
+        self.debug_frames = None
+        self.debug_frame_name = ""
+        self.debug_frame_index = 0
+        self.debug_frame_count = 0
         self.running = True
         self.mode = "window"      # window = VM 窗口 DC 裁剪；screen = 退回桌面区域
         self.prefer = "screen"    # 固定抓 1366×768 VM 区域，保留字段兼容旧接口
@@ -147,6 +154,8 @@ class Grabber(threading.Thread):
 
     def set_prefer(self, value):
         """udp=VM 内推流；window=屏幕上的游戏窗口；game_shot=游戏绘制表面；screen=屏幕区域。"""
+        if self.debug_frames is not None:
+            return "debug_frames"
         if value == "udp":
             self.prefer = "udp"
         elif value in ("auto", "window"):   # auto 是旧接口的兼容值，归到游戏窗口
@@ -165,6 +174,24 @@ class Grabber(threading.Thread):
         self.screen_until = 0.0
         self._save_conf()
         return self.prefer
+
+    def enable_debug_frames(self):
+        directory = Path(apppaths.DATA_DIR) / "debug_frames"
+        frames = DebugFrameSequence(directory)
+        self.debug_frames = frames
+        self.debug_frame_count = frames.count
+        self.mode = "debug_frames"
+        self.error = ""
+        return frames.count
+
+    def debug_info(self):
+        with self.lock:
+            return {
+                "debug_frames": self.debug_frames is not None,
+                "debug_frame": self.debug_frame_name,
+                "debug_frame_index": self.debug_frame_index,
+                "debug_frame_count": self.debug_frame_count,
+            }
 
     def set_vm_offset(self, x, y):
         """微调虚拟机画面起点，立即生效并写回 captureconf.json。"""
@@ -351,11 +378,50 @@ class Grabber(threading.Thread):
             sock.close()
 
     def run(self):
+        if self.debug_frames is not None:
+            self._run_debug_frames()
+            return
         while self.running:
             if self.prefer == "udp":
                 self._run_udp()
             else:
                 self._run_screen()
+
+    def _run_debug_frames(self):
+        while self.running:
+            frame, mode, name, index, count = self._next_debug_frame()
+            with self.lock:
+                self.frame = frame
+                self.window_found = True
+                self.window_minimized = False
+                self.client_size = (frame.shape[1], frame.shape[0])
+                self.mode = mode
+                self.last_frame_ts = time.time()
+                self.error = ""
+                interval = (
+                    self.interval if mode == "debug_simulator"
+                    else DEBUG_FRAME_INTERVAL
+                )
+                self.capture_fps = 1.0 / interval
+                self.debug_frame_name = name
+                self.debug_frame_index = index
+                self.debug_frame_count = count
+            time.sleep(interval)
+
+    def _next_debug_frame(self):
+        hwnd = window.find_debug_window()
+        if hwnd:
+            try:
+                frame = grab_window(hwnd)
+                if int(frame[::8, ::8].max()) >= 8:
+                    self.win_error = ""
+                    return frame, "debug_simulator", "输入模拟器", 1, 1
+                self.win_error = "输入模拟器画面为空"
+            except Exception as e:  # noqa: BLE001
+                self.win_error = f"{type(e).__name__}: {e}"
+
+        frame, name, index, count = self.debug_frames.next_frame()
+        return frame, "debug_frames", name, index, count
 
     def _run_screen(self):
         with SCREENSHOT() as sct:
@@ -402,6 +468,11 @@ def _load_capture_conf():
             raw = json.loads(CAPTURE_CONF_FILE.read_text("utf-8"))
         except Exception:
             raw = {}
+    window.WINDOW_TITLE = window.DEFAULT_WINDOW_TITLE
+    window.SCREEN_REGION_X = window.DEFAULT_SCREEN_REGION_X
+    window.SCREEN_REGION_Y = window.DEFAULT_SCREEN_REGION_Y
+    window.VM_REGION_OFFSET_X = window.DEFAULT_VM_REGION_OFFSET_X
+    window.VM_REGION_OFFSET_Y = window.DEFAULT_VM_REGION_OFFSET_Y
     # udp = VM 内 sender 推帧；auto/window/screen = 宿主机抓窗口的兼容策略。
     prefer = raw.get("prefer")
     if prefer == "udp":
@@ -431,6 +502,26 @@ def _load_capture_conf():
         window.VM_REGION_OFFSET_Y = int(raw.get("vm_offset_y", window.VM_REGION_OFFSET_Y))
     except Exception:
         pass
+
+
+def reload_profile():
+    global CAPTURE_CONF_FILE
+    was_debug = grabber.debug_frames is not None
+    CAPTURE_CONF_FILE = apppaths.data_file("captureconf.json")
+    _load_capture_conf()
+    with grabber.lock:
+        grabber.frame = placeholder()
+        grabber.window_found = False
+        grabber.window_minimized = False
+        grabber.client_size = (0, 0)
+        grabber.last_frame_ts = 0.0
+        grabber.error = ""
+        grabber.debug_frame_name = ""
+        grabber.debug_frame_index = 0
+        grabber.debug_frame_count = 0
+        grabber.mode = "debug_frames" if was_debug else grabber.prefer
+    if was_debug:
+        grabber.enable_debug_frames()
 
 
 # 直接导入 web.routes.status 做测试 / 其它入口装配时，也要带上存盘里的采集参数。

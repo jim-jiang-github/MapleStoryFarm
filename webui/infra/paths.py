@@ -10,7 +10,8 @@
 3. **模型目录不能靠当前工作目录。** 快捷方式启动时 CWD 可能是 system32，
    `YOLO("models/model_int8_fast_openvino_model")` 会找不到 —— 必须基于资源根拼绝对路径。
 
-源码运行时 `RES_DIR == DATA_DIR == webui/`（本文件在 webui/infra/ 下，往上退一层）。
+源码运行时 `RES_DIR == DATA_ROOT == webui/`；运行数据放在对应角色的
+`profiles/<id>/` 目录。
 """
 from __future__ import annotations
 
@@ -61,11 +62,31 @@ def _pick_data_dir():
 
 DATA_ROOT = _pick_data_dir()
 ACTIVE_PROFILE = profiles.read(DATA_ROOT)["selected"]
+profiles.ensure_default_directory(DATA_ROOT)
 DATA_DIR = profiles.directory(DATA_ROOT, ACTIVE_PROFILE)
 if not DATA_DIR.is_dir():
     raise FileNotFoundError(f"角色配置目录不存在: {DATA_DIR}")
+PROFILE_SWITCHING = False
 
 DEFAULT_CONFIGS = frozenset({"bars.json", "masks.json", "botconf.json", "detconf.json"})
+
+
+def set_profile_switching(value):
+    global PROFILE_SWITCHING
+    PROFILE_SWITCHING = bool(value)
+
+
+def activate_profile(profile_id):
+    """Update the active writable directory without restarting the service."""
+    global ACTIVE_PROFILE, DATA_DIR
+    data = profiles.read(DATA_ROOT)
+    if profile_id not in data["profiles"]:
+        raise ValueError("角色不存在")
+    directory = profiles.directory(DATA_ROOT, profile_id)
+    if not directory.is_dir():
+        raise FileNotFoundError(f"角色配置目录不存在: {directory}")
+    ACTIVE_PROFILE = profile_id
+    DATA_DIR = directory
 
 
 def default_config_file(name):

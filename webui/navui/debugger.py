@@ -363,9 +363,10 @@ class NavDebugger:
                     "rope_anchor": True,
                     "hud_box_manual": None,  # manual minimap region [x0,y0,x1,y1]
                     "map_id": ""}
+        self._default_cfg = dict(self.cfg)
         # 页面调好的参数重启不再丢：从数据目录的 navdbg.json 恢复（出口也记住，
         # 想回只读就在页面切「只读」；删掉这个文件 = 全部回默认）。
-        self.cfg = _merge_saved(self.cfg, _load_saved(CFG_FILE))
+        self.cfg = _merge_saved(dict(self._default_cfg), _load_saved(CFG_FILE))
         self._cfg_file = CFG_FILE
         self.stab = None
         self.steps = []

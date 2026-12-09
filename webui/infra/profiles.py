@@ -1,7 +1,9 @@
-"""角色配置目录与下次启动的选择。"""
+"""角色配置目录与当前角色选择。"""
 
+import filecmp
 import json
 import re
+import shutil
 import threading
 import uuid
 from pathlib import Path
@@ -10,6 +12,27 @@ from infra import jsonstore
 
 _lock = threading.RLock()
 _ID = re.compile(r"^[0-9a-f]{32}$")
+_DEFAULT_DATA_ITEMS = (
+    "bars.json",
+    "bars.json.tmp",
+    "botconf.json",
+    "botconf.json.tmp",
+    "captureconf.json",
+    "captureconf.json.tmp",
+    "charconf.json",
+    "chartpl.png",
+    "debug_frames",
+    "detconf.json",
+    "detconf.json.tmp",
+    "lieconf.json",
+    "lieconf.json.tmp",
+    "masks.json",
+    "masks.json.tmp",
+    "navdbg.json",
+    "navdbg.json.tmp",
+    "ui.json",
+    "ui.json.tmp",
+)
 
 
 def _read(root):
@@ -36,11 +59,44 @@ def read(root):
 
 
 def directory(root, profile_id):
-    if profile_id == "default":
-        return Path(root)
-    if not _ID.fullmatch(profile_id):
+    if profile_id != "default" and not _ID.fullmatch(profile_id):
         raise ValueError("角色编号无效")
     return Path(root) / "profiles" / profile_id
+
+
+def _move_legacy_item(source, destination, backup):
+    if source.is_dir() and destination.is_dir():
+        for item in source.iterdir():
+            _move_legacy_item(item, destination / item.name, backup / item.name)
+        source.rmdir()
+    elif not destination.exists():
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(source), str(destination))
+    elif (
+        source.is_file()
+        and destination.is_file()
+        and filecmp.cmp(source, destination, shallow=False)
+    ):
+        source.unlink()
+    else:
+        if backup.exists():
+            backup = backup.with_name(f"{backup.name}.legacy-{uuid.uuid4().hex}")
+        backup.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(source), str(backup))
+        print(f"[profiles] legacy config conflict preserved at {backup}")
+
+
+def ensure_default_directory(root):
+    """Put legacy root-level default-profile data into its character folder."""
+    root = Path(root)
+    default_dir = directory(root, "default")
+    default_dir.mkdir(parents=True, exist_ok=True)
+    legacy_backup = default_dir / "_legacy_root"
+    for name in _DEFAULT_DATA_ITEMS:
+        source = root / name
+        if source.exists():
+            _move_legacy_item(source, default_dir / name, legacy_backup / name)
+    return default_dir
 
 
 def create(root, name):
