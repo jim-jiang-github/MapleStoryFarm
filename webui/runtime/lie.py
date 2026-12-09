@@ -43,7 +43,7 @@ WATCH_INTERVAL = 0.30
 CONFIRM_HITS = 2
 COOLDOWN_S = 6.0
 TRACK_W, TRACK_H = 750, 500
-GAME_LIE_ROI = (0.22, 0.11, 0.78, 0.90)  # 绿框相对游戏客户区的归一化范围
+GAME_LIE_ROI = (0.22, 0.11, 0.78, 0.90)  # 追踪裁剪边界，相对游戏客户区
 END_MATCH_THRESH = 0.86        # end.png 匹配阈值，低了会把开始对话框认成结束
 END_CONFIRM_HITS = 2           # 连续命中这么多次才点确认
 END_ORANGE_MIN = 40            # 没有橙色确认按钮就不算结束对话框
@@ -254,6 +254,39 @@ def status():
     return d
 
 
+def reload_profile():
+    global LOG_FILE, CONF_FILE, DEBUG_DIR
+    LOG_FILE = apppaths.DATA_DIR / "lie.log"
+    CONF_FILE = apppaths.data_file("lieconf.json")
+    DEBUG_DIR = apppaths.DATA_DIR / "lie_debug"
+    cfg = _load_cfg()
+    with _state_lock:
+        _state.update(cfg)
+        _state.update(
+            stage="watching" if cfg["auto"] else "idle",
+            error="",
+            last_score=0.0,
+            last_box=None,
+            last_seen=None,
+            last_start=None,
+            last_stop=None,
+            cooldown_until=0.0,
+            fps=0.0,
+            pos=None,
+            tracker_state="",
+            roi=None,
+            bot_was_on=False,
+            detector_was_on=False,
+        )
+    with _log_lock:
+        _log_lines.clear()
+    with _frame_lock:
+        _debug_frames.clear()
+        _debug_meta.clear()
+        _debug_events.clear()
+        _debug_session.update(id="", start=0.0, start_reason="", result="")
+
+
 def _load_template():
     global _tpl
     if _tpl is None:
@@ -290,6 +323,7 @@ class _SmoothMouse:
     def __init__(self, ox, oy, sx, sy, hz=150.0, tau=0.07):
         self.ox, self.oy = ox, oy
         self.sx, self.sy = sx, sy
+        self._mapping_lock = threading.Lock()
         self.dt = 1.0 / hz
         c = 2.0 / tau
         self.k = (c / 2.0) ** 2
@@ -309,6 +343,11 @@ class _SmoothMouse:
     def set_target(self, x, y):
         self.tx, self.ty = float(x), float(y)
 
+    def set_mapping(self, ox, oy, sx, sy):
+        with self._mapping_lock:
+            self.ox, self.oy = float(ox), float(oy)
+            self.sx, self.sy = float(sx), float(sy)
+
     def _loop(self):
         while not self._stop.is_set():
             ax = self.k * (self.tx - self.x) - self.c * self.vx
@@ -317,11 +356,13 @@ class _SmoothMouse:
             self.vy += ay * self.dt
             self.x += self.vx * self.dt
             self.y += self.vy * self.dt
+            with self._mapping_lock:
+                ox, oy, sx, sy = self.ox, self.oy, self.sx, self.sy
             if self._stop.is_set():
                 break
             ctypes.windll.user32.SetCursorPos(
-                int(round(self.ox + self.x * self.sx)),
-                int(round(self.oy + self.y * self.sy)))
+                int(round(ox + self.x * sx)),
+                int(round(oy + self.y * sy)))
             self._stop.wait(self.dt)
 
     def stop(self):
@@ -345,15 +386,25 @@ def _stop_all_movers():
             pass
 
 
-def _abs_box_from_client(box, frame_shape):
+def _frame_screen_region(_frame, fallback=None):
+    mode = screen.grabber.mode
     prefer = screen.grabber.prefer
-    if prefer == "screen":
+    if mode == "debug_simulator":
+        hwnd = window.find_debug_window()
+        region = window.game_client_region(hwnd) if hwnd else None
+    elif prefer == "screen":
         region = window.screen_region()
     elif prefer in ("game_shot", "window", "auto"):
         region = window.game_client_region()
     else:
         hwnd = window.find_window()
         region = window.client_region(hwnd) if hwnd else None
+
+    return region or fallback
+
+
+def _abs_box_from_client(box, frame_shape):
+    region = _frame_screen_region(frame_shape)
     if not region:
         return None
     h, w = frame_shape[:2]
@@ -364,55 +415,128 @@ def _abs_box_from_client(box, frame_shape):
     return [region["left"] + x * sx, region["top"] + y * sy, bw * sx, bh * sy]
 
 
-def _roi_from_abs_box(abs_box, mon):
-    x, y, bw, bh = abs_box
-    cx, cy = x + bw / 2, y + bh / 2
-    w = min(TRACK_W, mon["width"])
-    h = min(TRACK_H, mon["height"])
-    left = max(mon["left"], min(int(round(cx - w / 2)), mon["left"] + mon["width"] - w))
-    top = max(mon["top"], min(int(round(cy - h / 2)), mon["top"] + mon["height"] - h))
-    return {"left": left, "top": top, "width": int(w), "height": int(h)}
+def _centered_frame_roi(frame_shape, bounds, center):
+    """Return a centered 3:2 crop inside frame-coordinate bounds."""
+    h, w = frame_shape[:2]
+    x1, y1, x2, y2 = bounds
+    x1 = max(0, min(w - 1, int(x1)))
+    y1 = max(0, min(h - 1, int(y1)))
+    x2 = max(x1 + 1, min(w, int(x2)))
+    y2 = max(y1 + 1, min(h, int(y2)))
+    available_w, available_h = x2 - x1, y2 - y1
+    scale = min(1.0, available_w / TRACK_W, available_h / TRACK_H)
+    crop_w = max(1, min(available_w, int(round(TRACK_W * scale))))
+    crop_h = max(1, min(available_h, int(round(TRACK_H * scale))))
+    cx = max(x1, min(x2, float(center[0])))
+    cy = max(y1, min(y2, float(center[1])))
+    left = max(x1, min(int(round(cx - crop_w / 2)), x2 - crop_w))
+    top = max(y1, min(int(round(cy - crop_h / 2)), y2 - crop_h))
+    return left, top, crop_w, crop_h
 
 
-def _clamp_roi_to_monitor(roi, mon):
-    left = max(mon["left"], min(int(roi["left"]), mon["left"] + mon["width"] - 2))
-    top = max(mon["top"], min(int(roi["top"]), mon["top"] + mon["height"] - 2))
-    right = max(left + 2, min(int(roi["left"] + roi["width"]),
-                              mon["left"] + mon["width"]))
-    bottom = max(top + 2, min(int(roi["top"] + roi["height"]),
-                              mon["top"] + mon["height"]))
-    return {"left": left, "top": top,
-            "width": right - left, "height": bottom - top}
-
-
-def _lie_roi_from_game_frame(frame, mon):
-    """从游戏客户区里裁出测谎小游戏那一块，保留原始像素。"""
+def _tracking_frame_roi(frame, abs_box, screen_region):
     h, w = frame.shape[:2]
-    if w < 200 or h < 120:
-        return None
-    x1, y1, x2, y2 = GAME_LIE_ROI
-    left = int(w * x1)
-    top = int(h * y1)
-    right = int(w * x2)
-    bottom = int(h * y2)
-    region = window.game_client_region()
-    if region:
-        sx, sy = region["width"] / w, region["height"] / h
-        roi = {"left": region["left"] + left * sx,
-               "top": region["top"] + top * sy,
-               "width": (right - left) * sx,
-               "height": (bottom - top) * sy}
-        return _clamp_roi_to_monitor(roi, mon)
-    return None
+    prefer = screen.grabber.prefer
+    if prefer in ("game_shot", "window", "auto"):
+        x1, y1, x2, y2 = GAME_LIE_ROI
+        bounds = (int(w * x1), int(h * y1), int(w * x2), int(h * y2))
+        center = ((bounds[0] + bounds[2]) / 2,
+                  (bounds[1] + bounds[3]) / 2)
+    elif abs_box and screen_region:
+        center = (
+            (abs_box[0] + abs_box[2] / 2 - screen_region["left"])
+            * w / screen_region["width"],
+            (abs_box[1] + abs_box[3] / 2 - screen_region["top"])
+            * h / screen_region["height"],
+        )
+        bounds = (0, 0, w, h)
+    else:
+        bounds = (0, 0, w, h)
+        center = (w / 2, h / 2)
+    return _centered_frame_roi(frame.shape, bounds, center)
 
 
-def _wait_start_dialog_gone():
+def _screen_roi_from_frame(frame_roi, frame_shape, screen_region):
+    x, y, width, height = frame_roi
+    frame_h, frame_w = frame_shape[:2]
+    sx = screen_region["width"] / frame_w
+    sy = screen_region["height"] / frame_h
+    return {
+        "left": screen_region["left"] + x * sx,
+        "top": screen_region["top"] + y * sy,
+        "width": width * sx,
+        "height": height * sy,
+    }
+
+
+def _tracking_capture(source_frame, abs_box, fallback_region):
+    screen_region = _frame_screen_region(source_frame, fallback_region)
+    if not screen_region:
+        raise RuntimeError("无法将预览画面映射到屏幕区域")
+    frame_roi = _tracking_frame_roi(source_frame, abs_box, screen_region)
+    x, y, width, height = frame_roi
+    crop = source_frame[y:y + height, x:x + width]
+    if crop.size == 0:
+        raise RuntimeError("测谎跟踪 ROI 为空")
+    model_frame = _resize_tracking_frame(crop)
+    screen_roi = _screen_roi_from_frame(frame_roi, source_frame.shape, screen_region)
+    return model_frame, frame_roi, screen_roi
+
+
+def _resize_tracking_frame(crop):
+    if crop.shape[1] != TRACK_W or crop.shape[0] != TRACK_H:
+        interpolation = (cv2.INTER_AREA if crop.shape[1] >= TRACK_W
+                         and crop.shape[0] >= TRACK_H else cv2.INTER_LINEAR)
+        return cv2.resize(crop, (TRACK_W, TRACK_H),
+                          interpolation=interpolation)
+    return crop.copy()
+
+
+def _capture_tracking_frame(frame_roi, source_shape, fallback_region, sct):
+    x, y, width, height = frame_roi
+    mode = screen.grabber.mode
+    prefer = screen.grabber.prefer
+    if mode == "debug_frames" or prefer == "udp":
+        source = screen.grabber.snapshot()
+        if source.shape[:2] != source_shape[:2]:
+            raise RuntimeError("测谎截图尺寸发生变化，请重新启动测谎")
+        crop = source[y:y + height, x:x + width].copy()
+    elif mode == "debug_simulator" or prefer == "game_shot":
+        hwnd = (window.find_debug_window() if mode == "debug_simulator"
+                else window.find_game_window())
+        if not hwnd:
+            raise RuntimeError("未找到游戏窗口，无法截取测谎区域")
+        crop = screen.grab_window(hwnd, frame_roi)
+    elif prefer in ("screen", "window"):
+        region = _frame_screen_region(None, fallback_region)
+        if not region:
+            raise RuntimeError("无法将测谎区域映射到屏幕")
+        mapped = _screen_roi_from_frame(frame_roi, source_shape, region)
+        capture_region = {
+            "left": int(round(mapped["left"])),
+            "top": int(round(mapped["top"])),
+            "width": max(1, int(round(mapped["width"]))),
+            "height": max(1, int(round(mapped["height"]))),
+        }
+        crop = np.asarray(sct.grab(capture_region))[:, :, :3].copy()
+    else:
+        source = screen.grabber.snapshot()
+        if source.shape[:2] != source_shape[:2]:
+            raise RuntimeError("测谎截图尺寸发生变化，请重新启动测谎")
+        crop = source[y:y + height, x:x + width].copy()
+    if crop.size == 0:
+        raise RuntimeError("测谎跟踪 ROI 为空")
+    return _resize_tracking_frame(crop)
+
+
+def _wait_start_dialog_gone(frame_roi, source_shape, fallback_region, sct):
     """等开始说明图消失，期间不创建鼠标跟随线程。"""
     t0 = time.time()
     while not _stop_track.is_set():
         if _key_pressed(VK_F12):
             return "manual"
-        frame = screen.grabber.snapshot()
+        frame = _capture_tracking_frame(
+            frame_roi, source_shape, fallback_region, sct)
         if frame is not None and min(frame.shape[:2]) >= 120:
             if _match_fail_screen_frame(frame):
                 return "fail"
@@ -545,14 +669,7 @@ def _match_end_dialog(sct, mon):
 
 def _frame_to_screen_point(x, y, frame):
     """把识别帧里的点换算回屏幕绝对坐标，用来点结束对话框。"""
-    prefer = screen.grabber.prefer
-    if prefer == "screen":
-        region = window.screen_region()
-    elif prefer in ("game_shot", "window", "auto"):
-        region = window.game_client_region()
-    else:
-        hwnd = window.find_window()
-        region = window.client_region(hwnd) if hwnd else None
+    region = _frame_screen_region(frame)
     if not region or frame is None:
         return int(x), int(y)
     h, w = frame.shape[:2]
@@ -630,33 +747,35 @@ def _track_loop(abs_box):
             _state["stage"] = "loading"
         core = _load_track_core()
         model = _load_model()
-        _log("测谎模型已加载 " + WEIGHTS.name)
         sct = mss.mss()
-        mon = sct.monitors[0]
+        _log("测谎模型已加载 " + WEIGHTS.name)
         game_frame = screen.grabber.snapshot()
-        roi = None
-        if screen.grabber.prefer in ("game_shot", "window", "auto"):
-            roi = _lie_roi_from_game_frame(game_frame, mon)
-        if roi is None and abs_box:
-            roi = _roi_from_abs_box(abs_box, mon)
-        if roi is None:
-            roi = {"left": mon["left"], "top": mon["top"],
-                   "width": mon["width"], "height": mon["height"]}
-        roi = _clamp_roi_to_monitor(roi, mon)
+        _, frame_roi, roi = _tracking_capture(
+            game_frame, abs_box, window.screen_region())
+        source_shape = game_frame.shape
+        fallback_region = window.screen_region()
         _set_debug_session_info(roi=[roi["left"], roi["top"],
                                      roi["width"], roi["height"]],
-                                track_fps=core.TRACK_FPS, abs_box=abs_box)
+                                source_size=[game_frame.shape[1],
+                                             game_frame.shape[0]],
+                                source_roi=list(frame_roi),
+                                track_size=[TRACK_W, TRACK_H],
+                                preview_fps=screen.grabber.capture_fps,
+                                abs_box=abs_box)
 
         with _state_lock:
             _state["stage"] = "waiting_start"
         _log("等待开始对话框消失，期间不接管鼠标")
         _debug_event("等待开始对话框消失")
-        waited = _wait_start_dialog_gone()
+        waited = _wait_start_dialog_gone(
+            frame_roi, source_shape, fallback_region, sct)
         if waited != "gone":
             if waited == "manual":
                 finish = {"result": "manual", "reason": "F12 按下"}
             elif waited == "fail":
-                score = _match_fail_screen_frame(screen.grabber.snapshot())
+                frame = _capture_tracking_frame(
+                    frame_roi, source_shape, fallback_region, sct)
+                score = _match_fail_screen_frame(frame)
                 _debug_event(f"检测到失败画面 score={score}")
                 _log(f"检测到失败画面（score={score}），测谎失败")
                 finish = {"result": "fail", "reason": "检测到失败画面"}
@@ -667,20 +786,25 @@ def _track_loop(abs_box):
             return
         _debug_event("开始对话框消失")
 
+        current_region = _frame_screen_region(game_frame, fallback_region)
+        roi = _screen_roi_from_frame(frame_roi, source_shape, current_region)
         sx = roi["width"] / TRACK_W
         sy = roi["height"] / TRACK_H
         mover = _SmoothMouse(roi["left"], roi["top"], sx, sy)
-        trk = core.YoloTracker(fps=core.TRACK_FPS)
+        preview_fps = screen.grabber.capture_fps
+        if preview_fps <= 0:
+            preview_fps = 1.0 / max(screen.grabber.interval, 1e-3)
+        fps = max(1.0, float(preview_fps))
+        trk = core.YoloTracker(fps=fps)
+        _set_debug_session_info(track_fps=fps)
         with _state_lock:
             _state["stage"] = "tracking"
             _state["roi"] = [roi["left"], roi["top"], roi["width"], roi["height"]]
         _log("测谎小游戏区域就绪，鼠标跟随开始 roi=" + str(roi["left"]) + ","
              + str(roi["top"]) + " " + str(roi["width"]) + "x" + str(roi["height"])
              + "（F12 或面板停止）")
-        period = 1.0 / core.TRACK_FPS
-        nxt = time.perf_counter()
-        prev = nxt
-        fps = core.TRACK_FPS
+        last_frame_ts = screen.grabber.stamp()
+        prev = time.perf_counter()
         t_stat, n_frame, n_det = time.time(), 0, 0
         t_end_check = 0.0
         end_hits = 0
@@ -691,43 +815,43 @@ def _track_loop(abs_box):
                 _log("F12 按下，停止测谎")
                 finish = {"result": "manual", "reason": "F12 按下"}
                 break
-            now = time.perf_counter()
-            if now < nxt:
-                _stop_track.wait(min(nxt - now, 0.25))
-                continue
-            nxt = max(nxt + period, now)
+            if screen.grabber.mode == "debug_frames" or screen.grabber.prefer == "udp":
+                if not screen.grabber.wait_fresh(last_frame_ts, timeout=0.1):
+                    continue
+                last_frame_ts = screen.grabber.stamp()
+            frame = _capture_tracking_frame(
+                frame_roi, source_shape, fallback_region, sct)
+            current_region = _frame_screen_region(game_frame, fallback_region)
+            roi = _screen_roi_from_frame(frame_roi, source_shape, current_region)
+            mover.set_mapping(roi["left"], roi["top"],
+                              roi["width"] / TRACK_W,
+                              roi["height"] / TRACK_H)
             if time.time() - t_end_check >= 0.5:
                 t_end_check = time.time()
-                gf = screen.grabber.snapshot()
-                if gf is not None and min(gf.shape[:2]) >= 120:
-                    fail_score = _match_fail_screen_frame(gf)
-                    if fail_score is not None:
-                        fail_hits += 1
-                        if fail_hits >= FAIL_CONFIRM_HITS:
-                            _debug_event(f"检测到失败画面 score={fail_score}")
-                            _log(f"检测到失败画面（score={fail_score}），测谎失败")
-                            finish = {"result": "fail", "reason": "检测到失败画面"}
-                            break
-                    else:
-                        fail_hits = 0
-                    hit = _match_end_dialog_frame(gf)
-                    if hit:
-                        end_hits += 1
-                        if end_hits >= END_CONFIRM_HITS:
-                            (cx, cy), score = hit
-                            ax, ay = _frame_to_screen_point(cx, cy, gf)
-                            _debug_event(f"结束对话框确认 score={score:.2f}")
-                            _log(f"检测到结束对话框（score={score:.2f}），点击确认后结束测谎")
-                            finish = {"result": "success", "reason": "检测到结束对话框"}
-                            _click_confirm(ax, ay)
-                            break
-                    else:
-                        end_hits = 0
-            raw = sct.grab(roi)
-            raw_frame = np.asarray(raw)[:, :, :3].copy()
-            frame = raw_frame
-            if frame.shape[1] != TRACK_W or frame.shape[0] != TRACK_H:
-                frame = cv2.resize(frame, (TRACK_W, TRACK_H))
+                fail_score = _match_fail_screen_frame(frame)
+                if fail_score is not None:
+                    fail_hits += 1
+                    if fail_hits >= FAIL_CONFIRM_HITS:
+                        _debug_event(f"检测到失败画面 score={fail_score}")
+                        _log(f"检测到失败画面（score={fail_score}），测谎失败")
+                        finish = {"result": "fail", "reason": "检测到失败画面"}
+                        break
+                else:
+                    fail_hits = 0
+                hit = _match_end_dialog_frame(frame)
+                if hit:
+                    end_hits += 1
+                    if end_hits >= END_CONFIRM_HITS:
+                        (cx, cy), score = hit
+                        ax = roi["left"] + cx * roi["width"] / TRACK_W
+                        ay = roi["top"] + cy * roi["height"] / TRACK_H
+                        _debug_event(f"结束对话框确认 score={score:.2f}")
+                        _log(f"检测到结束对话框（score={score:.2f}），点击确认后结束测谎")
+                        finish = {"result": "success", "reason": "检测到结束对话框"}
+                        _click_confirm(ax, ay)
+                        break
+                else:
+                    end_hits = 0
             res = model.predict(frame, imgsz=core.MODEL_IMGSZ,
                                 conf=core.MODEL_CONF, verbose=False,
                                 device=core.MODEL_DEVICE)[0]
@@ -749,16 +873,22 @@ def _track_loop(abs_box):
                                   round(float(trk.pos[1]), 1)]
                                  if trk.pos is not None else None)
                 _state["tracker_state"] = st
+                _state["roi"] = [round(roi["left"], 1), round(roi["top"], 1),
+                                 round(roi["width"], 1), round(roi["height"], 1)]
             _record_frame(frame, {
                 "state": st,
                 "pos": ([round(float(trk.pos[0]), 1), round(float(trk.pos[1]), 1)]
                         if trk.pos is not None else None),
                 "pos_raw": ([round(float(v), 1) for v in pos_raw]
                             if pos_raw is not None else None),
+                "source_size": [game_frame.shape[1], game_frame.shape[0]],
+                "source_roi": list(frame_roi),
+                "screen_roi": [round(roi["left"], 1), round(roi["top"], 1),
+                               round(roi["width"], 1), round(roi["height"], 1)],
                 "fps": round(fps, 1),
                 "det_count": len(dets),
                 "dets": [[round(float(v), 2) for v in d] for d in dets],
-            }, raw_frame=raw_frame)
+            })
             n_frame += 1
             n_det += len(dets)
             if time.time() - t_stat >= 2.0:
@@ -842,6 +972,9 @@ def _watch_loop():
     hits = 0
     last_err = ""
     while True:
+        if apppaths.PROFILE_SWITCHING:
+            time.sleep(0.05)
+            continue
         try:
             with _state_lock:
                 auto, running = _state["auto"], _state["running"]

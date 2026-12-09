@@ -82,11 +82,18 @@ def native_client_size(hwnd):
     return r[2] - r[0], r[3] - r[1]
 
 
-def grab_window(hwnd):
-    """BitBlt 游戏窗口的绘制表面，返回原生分辨率 BGR 帧；失败抛异常。"""
-    w, h = native_client_size(hwnd)
-    if w < 64 or h < 64:
-        raise RuntimeError(f"客户区尺寸异常 {w}x{h}")
+def grab_window(hwnd, region=None):
+    """BitBlt 游戏窗口客户区或指定区域，返回原生分辨率 BGR 帧。"""
+    client_w, client_h = native_client_size(hwnd)
+    if client_w < 64 or client_h < 64:
+        raise RuntimeError(f"客户区尺寸异常 {client_w}x{client_h}")
+    if region is None:
+        left, top, w, h = 0, 0, client_w, client_h
+    else:
+        left, top, w, h = map(int, region)
+        if (left < 0 or top < 0 or w < 1 or h < 1
+                or left + w > client_w or top + h > client_h):
+            raise RuntimeError("窗口截图区域超出客户区")
     u32, gdi = ctypes.windll.user32, ctypes.windll.gdi32
     hdc = u32.GetDC(hwnd)
     if not hdc:
@@ -96,7 +103,7 @@ def grab_window(hwnd):
         mdc = gdi.CreateCompatibleDC(hdc)
         bmp = gdi.CreateCompatibleBitmap(hdc, w, h)
         gdi.SelectObject(mdc, bmp)
-        if not gdi.BitBlt(mdc, 0, 0, w, h, hdc, 0, 0, 0x00CC0020):
+        if not gdi.BitBlt(mdc, 0, 0, w, h, hdc, left, top, 0x00CC0020):
             raise RuntimeError(f"BitBlt 失败（错误码 {ctypes.get_last_error()}）")
         bi = _BmpHeader(biSize=ctypes.sizeof(_BmpHeader), biWidth=w, biHeight=-h,
                         biPlanes=1, biBitCount=32, biCompression=0)
