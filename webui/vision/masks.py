@@ -10,17 +10,13 @@ from infra import paths as apppaths
 # ---------------- UI 排除区（可在 WebUI 框选 / 保存） ----------------
 # 归一化坐标（占客户区宽高的比例，与分辨率无关），存在同目录 masks.json 里。
 MASK_FILE = apppaths.data_file("masks.json")
-MASK_GRAY = 114                 # 与 YOLO letterbox 填充值一致，对模型最"无感"
-MIN_MASK_SIZE = 0.01            # 最小边长（归一化），防止手抖画出零面积小框
-DEFAULT_MASKS = [
-    {"id": "m1", "x1": 0.00, "y1": 0.00, "x2": 0.17, "y2": 0.26},   # 左上小地图
-    {"id": "m2", "x1": 0.00, "y1": 0.40, "x2": 0.07, "y2": 0.70},   # 左侧任务灯泡 / 向导列
-    {"id": "m3", "x1": 0.00, "y1": 0.86, "x2": 1.00, "y2": 1.00},   # 底部状态栏 + 聊天条
-    {"id": "m4", "x1": 0.66, "y1": 0.68, "x2": 1.00, "y2": 0.91},   # 右下快捷栏 / 商城
-    {"id": "m5", "x1": 0.66, "y1": 0.00, "x2": 1.00, "y2": 0.12},   # 右上任务提示
-]
+MASK_GRAY = 114  # 与 YOLO letterbox 填充值一致，对模型最"无感"
+MIN_MASK_SIZE = 0.01  # 最小边长（归一化），防止手抖画出零面积小框
+DEFAULT_MASKS = json.loads(
+    apppaths.default_config_file("masks.json").read_text(encoding="utf-8")
+)["masks"]
 
-mask_lock = threading.Lock()    # 保护 UI_MASKS 的读改写 + 落盘
+mask_lock = threading.Lock()  # 保护 UI_MASKS 的读改写 + 落盘
 UI_MASKS = []                   # [{"id","x1","y1","x2","y2"}]
 
 

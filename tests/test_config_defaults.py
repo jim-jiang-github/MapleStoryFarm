@@ -1,0 +1,128 @@
+"""配置模板、首次初始化、重置和打包资源的回归测试。"""
+
+import asyncio
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parent.parent
+TEST_DATA = tempfile.TemporaryDirectory()
+os.environ["MAPLE_DATA_DIR"] = TEST_DATA.name
+sys.path.insert(0, str(ROOT / "webui"))
+sys.path.insert(0, str(ROOT))
+
+from bot import config
+from infra import paths
+from vision import masks, statusbars
+from web.routes import bars as bars_route
+from web.routes import masks as masks_route
+
+import build_exe
+
+
+class ConfigDefaultsTest(unittest.TestCase):
+    def test_bot_template_matches_factory_defaults(self):
+        template = json.loads(
+            paths.default_config_file("botconf.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(template, config.DEFAULTS)
+
+    def test_initialization_and_existing_files(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(paths, "DATA_DIR", Path(tmp)),
+        ):
+            for name in paths.DEFAULT_CONFIGS:
+                target = paths.data_file(name)
+                self.assertEqual(
+                    json.loads(target.read_text(encoding="utf-8")),
+                    json.loads(
+                        paths.default_config_file(name).read_text(encoding="utf-8")
+                    ),
+                )
+                target.write_text('{"local": true}', encoding="utf-8")
+                paths.data_file(name)
+                self.assertEqual(target.read_text(encoding="utf-8"), '{"local": true}')
+
+    def test_missing_default_is_reported(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(paths, "DATA_DIR", Path(tmp)),
+            patch.object(paths, "RES_DIR", Path(tmp)),
+        ):
+            with self.assertRaises(FileNotFoundError):
+                paths.data_file("bars.json")
+            self.assertFalse((Path(tmp) / "bars.json").exists())
+
+    def test_resets_restore_defaults_and_disk(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bar_file = Path(tmp) / "bars.json"
+            mask_file = Path(tmp) / "masks.json"
+            old_bars, old_meta = statusbars.bar_snapshot(), dict(statusbars.BAR_META)
+            old_masks = masks.mask_snapshot()
+            try:
+                with (
+                    patch.object(statusbars, "BAR_FILE", bar_file),
+                    patch.object(masks, "MASK_FILE", mask_file),
+                ):
+                    with statusbars.bar_lock:
+                        statusbars.BAR_META.update(source="manual", res=[100, 100])
+                    self.assertEqual(
+                        asyncio.run(bars_route.bars_reset()).status_code, 200
+                    )
+                    self.assertEqual(statusbars.BAR_META["res"], None)
+                    self.assertEqual(statusbars.BAR_META["source"], "auto")
+                    self.assertEqual(
+                        json.loads(bar_file.read_text(encoding="utf-8"))["bars"],
+                        statusbars.bar_snapshot(),
+                    )
+                    self.assertEqual(
+                        asyncio.run(masks_route.masks_reset()).status_code, 200
+                    )
+                    self.assertEqual(
+                        json.loads(mask_file.read_text(encoding="utf-8"))["masks"],
+                        masks.mask_snapshot(),
+                    )
+                    self.assertEqual(masks.mask_snapshot(), masks.DEFAULT_MASKS)
+            finally:
+                with statusbars.bar_lock:
+                    statusbars.BAR_CFG.clear()
+                    statusbars.BAR_CFG.update(old_bars)
+                    statusbars.BAR_META.update(old_meta)
+                with masks.mask_lock:
+                    masks.UI_MASKS[:] = old_masks
+
+    def test_reset_write_error_preserves_memory(self):
+        old_bars, old_masks = statusbars.bar_snapshot(), masks.mask_snapshot()
+        with patch.object(
+            bars_route.jsonstore, "write_json", side_effect=OSError("write failed")
+        ):
+            self.assertEqual(asyncio.run(bars_route.bars_reset()).status_code, 500)
+            self.assertEqual(asyncio.run(masks_route.masks_reset()).status_code, 500)
+        self.assertEqual(statusbars.bar_snapshot(), old_bars)
+        self.assertEqual(masks.mask_snapshot(), old_masks)
+
+    def test_packaging_excludes_runtime_configs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / "stage"
+            with patch.object(build_exe, "STAGE", stage):
+                build_exe.stage_assets()
+            for name in paths.DEFAULT_CONFIGS:
+                self.assertFalse((stage / "webui" / name).exists())
+                self.assertTrue((stage / "webui" / "defaults" / name).is_file())
+            for name in (
+                "charconf.json",
+                "chartpl.png",
+                "navdbg.json",
+                "ui.json",
+                "profiles.json",
+            ):
+                self.assertFalse((stage / "webui" / name).exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

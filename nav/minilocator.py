@@ -472,6 +472,7 @@ class MinimapLocator:
             self.last = out
             return out
         u, v, area = dot
+        out["dot_held"] = area == 0
         out["dot"] = [round(u, 1), round(v, 1)]
         # u/v 是归一化 HUD 里的黄点坐标；sx/sy 把它还原回 canvas 像素。
         px, py = win[0] + u * sx, win[1] + v * sy

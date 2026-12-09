@@ -127,37 +127,45 @@ class FlowLocator:
                 return False, 0.0
             return True, 0.55
         p1, st, err = cv2.calcOpticalFlowPyrLK(
-            self._prev_gray, gray, self._pts, None,
-            winSize=LK_WIN_SIZE, maxLevel=LK_MAX_LEVEL,
-            criteria=(cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT,
-                      30, 0.01))
+            self._prev_gray,
+            gray,
+            self._pts,
+            None,
+            winSize=LK_WIN_SIZE,
+            maxLevel=LK_MAX_LEVEL,
+            criteria=(cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 30, 0.01),
+        )
         if p1 is None or st is None:
             return False, 0.0
         ok = st.reshape(-1).astype(bool)
-        p1_pts = p1.reshape(-1, 2).astype(np.float32)
-        pts = p1_pts[ok].astype(np.float64)
+        p1_pts = p1.reshape(-1, 2).astype(np.float32)[ok]
+        pts = p1_pts.astype(np.float64)
         world = self._world[ok]
-        p0_orig = self._pts.reshape(-1, 2).astype(np.float32)
+        p0_orig = self._pts.reshape(-1, 2).astype(np.float32)[ok]
         if err is not None and len(err) == len(self._world):
             keep_err = err.reshape(-1) < LK_ERR_MAX
             pts = pts[keep_err[ok]]
             world = world[keep_err[ok]]
-            p1_pts = p1_pts[ok][keep_err[ok]]
-            p0_orig = p0_orig[ok][keep_err[ok]]
+            p1_pts = p1_pts[keep_err[ok]]
+            p0_orig = p0_orig[keep_err[ok]]
         # Forward-backward check：快速位移时 LK 最容易产生“看起来跟踪到了，
         # 但反向跟踪回不到原点”的假匹配。这里直接把这些点剔除，再用
         # 世界坐标残差做鲁棒中位数，防止几块前景把相机拉偏。
         if len(p1_pts) >= MIN_TRACKED:
             p0_back, st_back, err_back = cv2.calcOpticalFlowPyrLK(
-                gray, self._prev_gray, p1_pts, None,
-                winSize=LK_WIN_SIZE, maxLevel=LK_MAX_LEVEL,
-                criteria=(cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT,
-                          30, 0.01))
+                gray,
+                self._prev_gray,
+                p1_pts,
+                None,
+                winSize=LK_WIN_SIZE,
+                maxLevel=LK_MAX_LEVEL,
+                criteria=(cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 30, 0.01),
+            )
             if p0_back is not None and st_back is not None:
                 fb = np.linalg.norm(
-                    p0_back.reshape(-1, 2) - p0_orig.reshape(-1, 2), axis=1)
-                fb_ok = (st_back.reshape(-1).astype(bool)
-                         & (fb <= LK_FB_ERR_MAX))
+                    p0_back.reshape(-1, 2) - p0_orig.reshape(-1, 2), axis=1
+                )
+                fb_ok = st_back.reshape(-1).astype(bool) & (fb <= LK_FB_ERR_MAX)
                 if err_back is not None and len(err_back) == len(fb):
                     fb_ok &= err_back.reshape(-1) < LK_ERR_MAX
                 pts = pts[fb_ok]
@@ -213,9 +221,9 @@ class FlowLocator:
             sh = min(H, vy + bh + VERIFY_PAD) - sy
             if sw < bw or sh < bh:
                 continue
-            roi = self.pano[sy:sy + sh, sx:sx + sw]
+            roi = self.pano[sy : sy + sh, sx : sx + sw]
             res = cv2.matchTemplate(roi, tpl, cv2.TM_CCOEFF_NORMED)
-            conf, _, loc, _ = cv2.minMaxLoc(res)
+            _, conf, _, loc = cv2.minMaxLoc(res)
             if conf < VERIFY_PATCH_CONF:
                 continue
             ox = (sx + loc[0] - bx) - px0
@@ -225,12 +233,15 @@ class FlowLocator:
             return False
         arr = np.asarray(votes)
         mx, my = np.median(arr[:, 0]), np.median(arr[:, 1])
-        agree = arr[(np.abs(arr[:, 0] - mx) <= 2) &
-                    (np.abs(arr[:, 1] - my) <= 2)]
+        agree = arr[(np.abs(arr[:, 0] - mx) <= 2) & (np.abs(arr[:, 1] - my) <= 2)]
         if len(agree) < MIN_VERIFY_VOTES or float(agree[:, 2].mean()) < 0.68:
             return False
-        self.M[0, 2] += float(np.median(agree[:, 0]))
-        self.M[1, 2] += float(np.median(agree[:, 1]))
+        dx = float(np.median(agree[:, 0]))
+        dy = float(np.median(agree[:, 1]))
+        self.M[0, 2] += dx
+        self.M[1, 2] += dy
+        if self._world is not None:
+            self._world += [dx, dy]
         return True
 
     def locate(self, frame, hint=None):

@@ -163,6 +163,10 @@
   .bars > .row.conf .k { font-size: 10.5px; flex: 0 0 auto; }
   .bars > .row.conf .v { flex: 1 1 auto; display: flex; align-items: center; gap: 4px; min-width: 0; }
   .bars > .row.conf .v b { font-size: 10.5px; flex: 0 0 auto; }
+  .profile-controls { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .profile-controls select { width: 100%; min-width: 0; }
+  .profile-actions { display: flex; gap: 4px; }
+  .profile-actions button { flex: 1 1 0; white-space: nowrap; }
   /* 人物识别状态一句话：正常显示匹配分，丢了显示多少秒没认到、出错显示错误。
      以前框没了页面上没有任何解释，「没认到」和「线程在报错」看着一模一样。 */
   .chstat { font-size: 10px; line-height: 1.3; color: var(--hint);
@@ -1102,6 +1106,12 @@
         <!-- 宽屏：血条在左、指标在右并排；手机屏（≤560px）自动变回上下排列 -->
         <div class="gauge">
           <div class="bars" id="bars">
+            <div class="profile-controls">
+              <label for="profileSelect">角色</label>
+              <select id="profileSelect" aria-label="角色配置"></select>
+              <div class="profile-actions"><button id="profileAdd" class="mini" type="button">新建</button><button id="restartService" class="mini" type="button">重启服务</button></div>
+            </div>
+            <div id="profileStatus" class="chstat" role="status"></div>
             <!-- 人物模板的入口就放在血条上方这块空白里：没模板是提示块，有模板是缩略图；
                  右边跟着「调整」按钮（调搜索范围用） -->
             <div class="charpot">
@@ -1197,7 +1207,7 @@
           <button id="vmMouseBtn" title="开启后：直接在预览画面上点击/拖动，鼠标动作会转发到虚拟机里的游戏窗口（左键/右键都支持）。需要虚拟机里跑着 启动.bat">VM鼠标: 关</button>
           <button id="lieLogBtn" title="查看/收起测谎日志">测谎日志</button>
           <button id="bgBtn" title="预览里要不要显示游戏画面。关 = 黑底上只留标注（识别框、人物标记、状态条框、地形线）；框选小地图 / 范围时会临时显示画面。只影响这个页面的预览，识别和挂机照常">画面: 关</button>
-          <button id="exportBtn" title="导出调试包：把最近约 1 秒的游戏画面、各项识别结果、配置和日志打成一个 zip 下载下来，出问题时直接把这个文件发出去。截图里有角色名">导出调试包</button>
+          <button id="exportBtn" title="导出时记录约 10 秒坐标和识别状态，并采集截图、配置、日志及当前地图的标注、全景图、小地图和掩码。截图可能包含角色名和聊天内容，请检查后再分享">导出调试包</button>
           <button id="focusBtn" title="把游戏窗口抬到最前并给焦点（截图前必做）">前置游戏</button>
           <button id="wanBtn" title="一键内网穿透：生成一个 https 公网地址，手机在外面（4G/别处 WiFi）也能看画面。建立时按钮上有进度条；好了以后点它复制链接">外网: 关</button>
           <button id="wanStop" class="mini" hidden title="关掉外网隧道（地址随之失效）">✕</button>
@@ -1357,13 +1367,13 @@
       + "&t=" + Date.now() + (overlayOn ? "&bars=1" : "") + navQ;
   }
 
-  /* 「导出调试包」：服务端抓约 1 秒画面 + 状态 + 日志打成 zip，这里只负责下载 */
+  /* 「导出调试包」：服务端记录约 10 秒现场，这里只负责下载 */
   document.getElementById("exportBtn").addEventListener("click", async (ev) => {
     const btn = ev.currentTarget;
     if (btn.disabled) return;
     const label = btn.textContent;
     btn.disabled = true;
-    btn.textContent = "打包中…";
+    btn.textContent = "记录中（约10秒）…";
     try {
       const r = await fetch("/api/debug/export", { cache: "no-store" });
       if (!r.ok) {
@@ -1782,6 +1792,76 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => el.classList.remove("show"), 1800);
   }
+
+  let profileData = null;
+  function paintProfiles(data) {
+    profileData = data;
+    const select = $("profileSelect");
+    select.replaceChildren(...data.profiles.map(p => {
+      const option = document.createElement("option");
+      option.value = p.id;
+      option.textContent = p.name;
+      return option;
+    }));
+    select.value = data.selected;
+    const active = data.profiles.find(p => p.id === data.active);
+    const selected = data.profiles.find(p => p.id === data.selected);
+    $("profileStatus").textContent = data.active === data.selected
+      ? `当前角色：${active.name}`
+      : `当前仍是 ${active.name}；重启服务后切换为 ${selected.name}。`;
+  }
+  async function refreshProfiles() {
+    const response = await fetch("/api/profiles", { cache: "no-store" });
+    if (!response.ok) throw new Error("读取角色失败");
+    paintProfiles(await response.json());
+  }
+  $("profileSelect").addEventListener("change", async e => {
+    const target = e.target.value;
+    if (!confirm("角色配置将在重启服务后生效。请先停止挂机和寻路，再重启服务。")) {
+      if (profileData) e.target.value = profileData.selected;
+      return;
+    }
+    try {
+      paintProfiles(await postJSON("/api/profiles/select", { id: target }));
+    } catch (err) {
+      toast(err.message, true);
+      if (profileData) e.target.value = profileData.selected;
+    }
+  });
+  $("profileAdd").addEventListener("click", async () => {
+    const name = prompt("请输入新角色名称");
+    if (name === null) return;
+    try {
+      paintProfiles(await postJSON("/api/profiles", { name }));
+      toast("角色已创建，请选择后重启服务");
+    } catch (err) { toast(err.message, true); }
+  });
+  $("restartService").addEventListener("click", async () => {
+    if (!confirm("重启服务会中断预览。请先停止挂机、寻路和标定，确定重启？")) return;
+    try {
+      await postJSON("/api/service/restart");
+      $("restartService").disabled = true;
+      $("profileStatus").textContent = "服务正在重启，等待重新连接…";
+      const started = Date.now();
+      const wait = setInterval(async () => {
+        if (Date.now() - started > 60000) {
+          clearInterval(wait);
+          $("profileStatus").textContent = "重启超时，请检查服务窗口并手动启动。";
+          $("restartService").disabled = false;
+          return;
+        }
+        try {
+          const response = await fetch("/api/profiles", { cache: "no-store" });
+          if (!response.ok) return;
+          const data = await response.json();
+          if (profileData && data.instance === profileData.instance) return;
+          clearInterval(wait);
+          location.reload();
+        } catch (_) { /* 等待服务重新启动 */ }
+      }, 1000);
+    } catch (err) { toast(err.message, true); }
+  });
+  refreshProfiles().catch(err => { $("profileStatus").textContent = err.message; });
 
   function updateMaskUI() {
     tileWrap.classList.toggle("editing", maskOn && editMode);
