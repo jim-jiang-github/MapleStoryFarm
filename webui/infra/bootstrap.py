@@ -7,7 +7,6 @@ import subprocess
 import sys
 import threading
 import time
-import urllib.request
 
 from infra import netinfo
 from infra import paths as apppaths
@@ -75,19 +74,75 @@ def port_busy(host, port):
         return s.connect_ex((host, port)) == 0
 
 
-def _is_our_instance(port):
-    """占着这个口的是不是本服务的老实例（双击了两次 / 上次没退干净）。
-
-    是自家人的话再起一个新实例只会互相抢屏抢按键，直接复用老的；端口自增
-    只应该发生在「别的程序占了口」的时候。判断办法：拿 /api/stats 探一下，
-    只有本服务会在这条路径上返回 200 的 JSON。
-    """
+def listener_pids(port):
+    """返回正在监听指定 TCP 端口的进程号。"""
+    pids = set()
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/stats",
-                                    timeout=1.5) as r:
-            return 200 <= r.status < 300
-    except Exception:  # noqa: BLE001  连不上/不是 HTTP/超时：都当不是自己
-        return False
+        if sys.platform.startswith("win"):
+            proc = subprocess.run(
+                ["netstat", "-ano", "-p", "TCP"],
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+                timeout=5, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            for line in proc.stdout.splitlines():
+                parts = line.split()
+                if len(parts) < 5 or parts[3].upper() != "LISTENING":
+                    continue
+                if parts[1].rsplit(":", 1)[-1] != str(port):
+                    continue
+                try:
+                    pids.add(int(parts[-1]))
+                except ValueError:
+                    pass
+        else:
+            proc = subprocess.run(
+                ["lsof", "-nP", f"-iTCP:{port}", "-sTCP:LISTEN", "-t"],
+                capture_output=True, text=True, timeout=5,
+            )
+            for line in proc.stdout.splitlines():
+                try:
+                    pids.add(int(line.strip()))
+                except ValueError:
+                    pass
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return pids
+
+
+def stop_port_occupiers(port, host="127.0.0.1", timeout=6.0):
+    """结束监听指定端口的进程，并等到端口真正释放。
+
+    双击启动时旧服务经常还占着端口。这里不再复用旧实例，也不再悄悄换口，
+    而是结束旧监听进程后继续在同一个端口启动。权限不足或无法结束时返回 False。
+    """
+    pids = {pid for pid in listener_pids(port) if pid != os.getpid()}
+    if not pids:
+        return not port_busy(host, port)
+
+    for pid in sorted(pids):
+        print(f"[端口] 结束占用 {port} 的进程 PID={pid}")
+        _log(f"结束占用 port={port} pid={pid}")
+        try:
+            if sys.platform.startswith("win"):
+                subprocess.run(
+                    ["taskkill", "/PID", str(pid), "/T", "/F"],
+                    capture_output=True, text=True, timeout=8,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+            else:
+                os.kill(pid, 15)
+        except (OSError, subprocess.SubprocessError) as exc:
+            print(f"[端口] 无法结束 PID={pid}: {exc}")
+            _log(f"结束 port={port} pid={pid} 失败: {exc}")
+
+    deadline = time.monotonic() + timeout
+    while port_busy(host, port):
+        if time.monotonic() >= deadline:
+            print(f"[端口] {port} 仍未释放；可能是权限不足或进程由其他用户运行")
+            _log(f"port={port} 结束旧进程后仍未释放")
+            return False
+        time.sleep(0.15)
+    return True
 
 
 def lan_ipv4():

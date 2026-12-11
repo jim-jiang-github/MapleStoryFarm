@@ -543,70 +543,27 @@ check("stats.char 带 error / box（面板那句状态话就是靠它）",
       stats["char"].get("error") == "" and stats["char"].get("box") is not None,
       (stats["char"].get("error"), stats["char"].get("box")))
 
-# 识别区不只是搜索窗，还是挂机走位的边界（bot.walk_x_limits）。人一旦被挤到
-# 识别区边上、名字牌只剩半个在框内，框内匹配永远不到分——丢人时横向外扩才捞得回来。
-print("[S3b] 识别区边上丢了人 → 横向外扩重找")
-_roi0 = list(srv.charfinder.char_state["roi"])
+print("[S3] lost target falls back to full-frame search")
 with srv.charfinder.char_lock:
-    srv.charfinder.char_state["roi"] = [0.50, 0.08, 0.95, 0.90]      # 名字牌中心 0.454 明确在框外
     srv.charfinder.char_state["box"], srv.charfinder.char_state["ts"] = None, 0.0
     srv.charfinder.char_state["misses"] = srv.charfinder.CHAR_REACQ_MISS + 2
 _scene = make_scene(hp=0.99, mp=0.80, exp=0.30)
 _box, _sc = srv.charfinder.find_char(_scene)
-check("名字牌落在识别区左边外面 → 外扩后仍能认出",
+check("full-frame search reacquires the nameplate",
       _box is not None and _sc >= 0.8, (_box, _sc))
-_pad0 = srv.charfinder.CHAR_LOST_PAD_X
-srv.charfinder.CHAR_LOST_PAD_X = 0.0
-# 上一次 find_char 成功后会把缓存框写回 char_state，直接再调就走局部跟踪命中了
-# （后台 char_loop 也可能覆写）。重置成「丢了人」的同一初始态，才能真正证明
-# 起作用的就是横向外扩这一条，而不是缓存/时序碰巧。
+check("empty local slices return None without raising",
+      srv.charfinder._local_search(
+          np.full((100, 100), 30, np.uint8),
+          srv.charfinder.char_state["tpl_w"],
+          [500, 500, 554, 515], 60) is None)
+check("tracking allows a 0.06 score drop within 8px",
+      srv.charfinder._track_ok(([100, 100, 154, 115], 0.76),
+                               [100, 100, 154, 115], 0.80)
+      and not srv.charfinder._track_ok(([130, 100, 184, 115], 0.76),
+                                       [100, 100, 154, 115], 0.80)
+      and not srv.charfinder._track_ok(([100, 100, 154, 115], 0.70),
+                                       [100, 100, 154, 115], 0.80))
 with srv.charfinder.char_lock:
-    srv.charfinder.char_state["box"], srv.charfinder.char_state["ts"] = None, 0.0
-    srv.charfinder.char_state["misses"] = srv.charfinder.CHAR_REACQ_MISS + 2
-_box0, _sc0 = srv.charfinder.find_char(_scene)
-srv.charfinder.CHAR_LOST_PAD_X = _pad0
-check("不外扩就真找不到（证明起作用的就是这一条）", _box0 is None, (_box0, _sc0))
-check("左右惩罚只在候选跑出识别区时才扣（框内贴边不再冤枉）",
-      srv.charfinder._hud_penalty([10, 300, 60, 320], W, H, (0.0, 1.0)) == 0.0
-      and srv.charfinder._hud_penalty([10, 300, 60, 320], W, H, (0.20, 1.0)) > 0.0
-      and srv.charfinder._hud_penalty([10, 300, 60, 320], W, H, None) == 0.0)
-check("bot 状态里带识别区（走位边界就是按它算的）",
-      srv.botrun._bot_state().get("roi") == [0.50, 0.08, 0.95, 0.90],
-      srv.botrun._bot_state().get("roi"))
-with srv.charfinder.char_lock:
-    srv.charfinder.char_state["roi"] = _roi0
-    srv.charfinder.char_state["misses"] = 0
-
-# 上一帧的框跑到识别区外面时，旧代码会切出空矩阵把 morphologyEx 打炸；异常被
-# char_loop 吞掉后 misses 不涨、box 不清，下一轮拿同一个坏框再炸一次 —— 永久卡死。
-# 现场：识别区右边界 1097，框中心 1204（人走到识别区外了），两分钟不刷新。
-print("[S3c] 上一帧的框跑到识别区外 → 不许抛异常，而且要跟得住")
-_true_box, _ = srv.charfinder.find_char(make_scene(hp=0.99, mp=0.80, exp=0.30))
-check("先正常认出人（拿真框做基准）", _true_box is not None, _true_box)
-with srv.charfinder.char_lock:
-    _roi_bak = list(srv.charfinder.char_state["roi"])
-    srv.charfinder.char_state["roi"] = [0.02, 0.08, 0.30, 0.90]      # 右边界 410，真框在 620 附近
-    srv.charfinder.char_state["box"] = list(_true_box)
-    srv.charfinder.char_state["misses"] = 0
-try:
-    _b2, _s2 = srv.charfinder.find_char(make_scene(hp=0.99, mp=0.80, exp=0.30))
-    _raised = None
-except Exception as _e:                                   # noqa: BLE001
-    _b2, _s2, _raised = None, 0.0, _e
-check("框在识别区外时 find_char 不抛异常", _raised is None, _raised)
-check("仍然跟得住（搜索块并上了上一帧的框）", _b2 is not None and _s2 >= 0.8, (_b2, _s2))
-check("搜索块把识别区外的那只框并进来了",
-      srv.charfinder._search_band((H, W), _true_box)[2] > _true_box[2],
-      (srv.charfinder._search_band((H, W), _true_box), _true_box))
-check("空切片只返回 None，不会打炸 morphologyEx",
-      srv.charfinder._local_search(np.full((100, 100), 30, np.uint8), srv.charfinder.char_state["tpl_w"],
-                        [500, 500, 554, 515], 60) is None)
-check("跟踪允许掉 0.06 分（名字牌被压住一角），但位置必须在 8px 内",
-      srv.charfinder._track_ok(([100, 100, 154, 115], 0.76), [100, 100, 154, 115], 0.80)
-      and not srv.charfinder._track_ok(([130, 100, 184, 115], 0.76), [100, 100, 154, 115], 0.80)
-      and not srv.charfinder._track_ok(([100, 100, 154, 115], 0.70), [100, 100, 154, 115], 0.80))
-with srv.charfinder.char_lock:
-    srv.charfinder.char_state["roi"] = _roi_bak
     srv.charfinder.char_state["box"] = None
     srv.charfinder.char_state["misses"] = 0
 
@@ -903,8 +860,8 @@ srv.botrun.game_bot.cfg["base_w"] = _cfg0.get("base_w", 0)
 srv.botrun.game_bot.cfg["on"] = _cfg0["on"]
 srv.botrun.game_bot.cfg["skills"] = _cfg0["skills"]
 
-# 丢人兜底已改：识别不到人物时 bot 不再拿「画面中心」假锚点继续打（改成
-# 往识别区中间走回来），所以 ME 标记和技能框都不画——画了只会让人误以为
+# 丢人兜底已改：识别不到人物时 bot 不再拿「画面中心」假锚点继续打
+# （改成朝画面中心方向找回来），所以 ME 标记和技能框都不画——画了只会让人误以为
 # 还在按那个位置打
 print("  -- 画框回归：丢人时 ME 和技能框都不画（假锚点已废除）")
 with srv.charfinder.char_lock:

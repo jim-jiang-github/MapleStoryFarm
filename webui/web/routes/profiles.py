@@ -1,10 +1,14 @@
 """角色配置选择与运行时切换。"""
 
-from fastapi import APIRouter
+import uuid
+
+from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from infra import paths, profile_runtime, profiles
 
 router = APIRouter()
+restart_service = None
+instance_id = uuid.uuid4().hex
 
 
 def _status():
@@ -12,6 +16,7 @@ def _status():
     return {
         "active": paths.ACTIVE_PROFILE,
         "selected": data["selected"],
+        "instance": instance_id,
         "profiles": [
             {"id": key, "name": name} for key, name in data["profiles"].items()
         ],
@@ -82,3 +87,27 @@ async def delete_profile(payload: dict):
         return JSONResponse({"error": str(exc)}, status_code=500)
     except OSError as exc:
         return JSONResponse({"error": f"删除角色失败: {exc}"}, status_code=500)
+
+
+@router.post("/api/service/restart")
+async def restart(request: Request):
+    from navui import feature as navfeature
+    from runtime import botrun
+
+    if restart_service is None:
+        return JSONResponse({"error": "当前启动方式不支持重启"}, status_code=503)
+    cfg, _ = botrun.game_bot.snapshot()
+    if cfg["on"]:
+        return JSONResponse({"error": "请先停止挂机"}, status_code=409)
+    if navfeature.available:
+        dbg = navfeature.navdbg.dbg
+        with dbg.lock:
+            if dbg.mode != "idle" or dbg.auto_run or dbg.calib["running"]:
+                return JSONResponse({"error": "请先停止寻路和标定"}, status_code=409)
+    request.app.state.restart_pending = True
+    try:
+        restart_service()
+    except Exception:
+        request.app.state.restart_pending = False
+        raise
+    return JSONResponse({"ok": True})

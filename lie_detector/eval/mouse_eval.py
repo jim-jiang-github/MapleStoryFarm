@@ -35,7 +35,7 @@ EXE = os.path.join(ROOT, "Builds", "LieDetector", "LieDetector.exe")
 W, H = 750, 500
 NEAR = 25.0
 VK_QUIT = 0x7B        # F12 退出 (Q 会在用户打字时误触)
-DEFAULT_WEIGHTS = os.path.join(os.path.dirname(HERE), "best_ft3_seg_v2.pt")
+DEFAULT_WEIGHTS = os.path.join(os.path.dirname(HERE), "best_ft3.pt")
 
 
 class POINT(ctypes.Structure):

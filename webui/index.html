@@ -192,15 +192,71 @@
   .gauge { display: flex; align-items: stretch; gap: 14px; }
   /* 血条和右边的指标区等高，三条在竖直方向居中，右侧竖线贯穿整块 */
   .bars { flex: 0 0 158px; display: flex; flex-direction: column; justify-content: center; gap: 5px; }
-  /* 血条列里的「人物匹配」行：列只有 158px 宽，字号和间距收紧一点才放得下 */
-  .bars > .row.conf { gap: 6px; }
-  .bars > .row.conf .k { font-size: 10.5px; flex: 0 0 auto; }
-  .bars > .row.conf .v { flex: 1 1 auto; display: flex; align-items: center; gap: 4px; min-width: 0; }
-  .bars > .row.conf .v b { font-size: 10.5px; flex: 0 0 auto; }
+  /* 预览左下角角色面板里的紧凑行 */
+  #profileDock .row.conf { gap: 6px; margin: 0; }
+  #profileDock .row.conf .k { font-size: 10.5px; flex: 0 0 auto; color: var(--muted); }
+  #profileDock .row.conf .v { flex: 1 1 auto; display: flex; align-items: center; gap: 4px; min-width: 0; }
+  #profileDock .row.conf .v b { font-size: 10.5px; flex: 0 0 auto; }
   .profile-controls { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
   .profile-controls select { width: 100%; min-width: 0; }
   .profile-actions { display: flex; gap: 4px; }
   .profile-actions button { flex: 1 1 0; white-space: nowrap; }
+  /* 角色配置放进预览左下角：和右下角技能入口同一类叠加面板。面板需要接收点击，
+     所以 z-index 放在标注层之上、识别设置和技能入口之下。 */
+  #profileDock {
+    position: absolute; left: 6.5%; bottom: 0; z-index: 44;
+    width: min(365px, 27%); height: 74px;
+    display: grid;
+    grid-template-columns: 132px minmax(0, 1fr);
+    grid-template-rows: 30px 30px;
+    column-gap: 5px; row-gap: 4px;
+    align-items: center;
+    padding: 5px 6px;
+    background: rgba(255,255,255,.88);
+    border-radius: 12px 12px 0 0;
+    box-shadow: 0 -4px 18px rgba(0,0,0,.14);
+    backdrop-filter: blur(6px);
+  }
+  #profileDock .profile-controls {
+    grid-column: 1; grid-row: 1 / 3;
+    display: grid; grid-template-columns: 1fr auto;
+    grid-template-rows: 30px 30px;
+    gap: 4px 3px; min-width: 0;
+  }
+  #profileDock .profile-controls > label { display: none; }
+  #profileDock .profile-controls select {
+    grid-column: 1 / 3; grid-row: 1;
+    height: 30px; padding: 2px 4px; font-size: 10.5px;
+  }
+  #profileDock .profile-actions { grid-column: 1 / 3; grid-row: 2; min-width: 0; }
+  #profileDock .profile-actions .mini { margin-left: 0; height: 30px; padding: 3px 0; font-size: 10px; }
+  #profileDock #profileStatus {
+    display: none;
+  }
+  #profileDock .charpot {
+    grid-column: 2; grid-row: 1; min-width: 0;
+    margin: 0; gap: 6px; flex-wrap: nowrap; overflow: visible;
+    justify-content: flex-start;
+  }
+  #profileDock .ctpl img { height: auto; max-width: none; }
+  #profileDock .cneed {
+    flex: 1 1 auto; min-width: 0; max-width: none;
+    padding: 1px 4px; font-size: 8px; line-height: 1.35;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  #profileDock .cbtns { flex: 0 0 auto; }
+  #profileDock .cbtns .mini { height: 24px; padding: 2px 4px; font-size: 9px; }
+  #profileDock .row.conf { grid-column: 2; grid-row: 2; }
+  #profileDock .row.conf .k { display: none; }
+  #profileDock .row.conf .v { width: 100%; }
+  #profileDock .row.conf .rng { flex: 1 1 auto; min-width: 60px; }
+  #profileDock .row.conf .v b { font-size: 9px; }
+  #profileDock #charStat {
+    display: none;
+  }
+  @media (max-width: 560px) {
+    #profileDock { left: 4%; width: min(340px, 68%); padding: 4px 5px; }
+  }
   /* 人物识别状态一句话：正常显示匹配分，丢了显示多少秒没认到、出错显示错误。
      以前框没了页面上没有任何解释，「没认到」和「线程在报错」看着一模一样。 */
   .chstat { font-size: 10px; line-height: 1.3; color: var(--hint);
@@ -660,10 +716,6 @@
     flex-wrap: wrap; row-gap: 6px;
     margin-bottom: 8px;
   }
-  /* 「人物识别区」按钮自成一行：靠 flex-basis 100% 强制换行，不跟缩略图挤；
-     按钮间距用 gap，别再用 .mini 自带的 margin-left。 */
-  .cbtns { display: flex; gap: 6px; flex: 1 1 100%; min-width: 0; }
-  .cbtns .mini { margin-left: 0; }
   .cwrap { display: flex; align-items: center; justify-content: flex-end; gap: 7px; overflow: visible; }
   .ctpl { position: relative; display: inline-flex; flex: 0 0 auto; cursor: pointer; }
   .ctpl img {
@@ -700,7 +752,6 @@
     color: #fff; background: #0ea5e9; border-color: #0ea5e9;
   }
   button.mini.on:hover { background: #0284c7; border-color: #0284c7; }
-  #charRoi { font-variant-numeric: tabular-nums; }
   .filterrow { margin-top: 10px; }
   .filterrow input {
     width: 100%;
@@ -714,10 +765,11 @@
   }
   .filterrow input:focus { border-color: #a8a29e; }
   .lierow {
-    margin-top: 10px; display: flex; align-items: center; gap: 8px;
+    margin-top: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
     font-size: 12px; color: var(--text);
   }
   .lierow .switch { flex: 0 0 auto; }
+  .lierow label.check { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
   .lierow span:last-child { margin-left: auto; color: var(--hint); }
   #lieLogPanel {
     margin-top: 8px; border: 1px solid var(--border); border-radius: 7px;
@@ -899,11 +951,11 @@
     position:fixed; z-index:90; display:none;
     width:min(440px, calc(100vw - 24px));
     max-height:min(72vh, 620px); overflow:auto;
-    color-scheme:dark;
-    --surface:#111827; --border:#334155; --text:#e2e8f0;
-    --muted:#94a3b8; --hint:#64748b; --bg:#0b1220;
-    background:var(--bg); color:var(--text); border:1px solid var(--border);
-    border-radius:12px; box-shadow:0 14px 40px rgba(0,0,0,.42);
+    color-scheme:light;
+    --surface:#ffffff; --border:#e7e5e4; --text:#1c1917;
+    --muted:#78716c; --hint:#a8a29e; --bg:#f7f7f6;
+    background:var(--surface); color:var(--text); border:1px solid var(--border);
+    border-radius:12px; box-shadow:0 14px 40px rgba(41,37,36,.18);
   }
   #skillModal.open { display:block; }
   #skillModal .sm-card {
@@ -912,22 +964,22 @@
   }
   #skillModal header {
     display:flex; align-items:center; justify-content:flex-start;
-    gap:12px; padding:12px 48px 12px 16px; border-bottom:1px solid #293548;
-    position:sticky; top:0; background:#111827; z-index:2;
+    gap:12px; padding:12px 48px 12px 16px; border-bottom:1px solid var(--border);
+    position:sticky; top:0; background:var(--surface); z-index:2;
   }
   #skillModal h2 { margin:0; font-size:17px; }
   #skillModal .sm-close {
     position:absolute; right:12px; top:50%; transform:translateY(-50%);
     flex:0 0 26px; width:26px; height:26px; min-width:26px; padding:0;
-    border:1px solid #ef4444; border-radius:6px; cursor:pointer;
-    background:#dc2626; color:#fff; font-size:18px; line-height:1;
+    border:1px solid #fecaca; border-radius:6px; cursor:pointer;
+    background:#fff; color:#b91c1c; font-size:18px; line-height:1;
     display:grid; place-items:center; z-index:3;
   }
-  #skillModal .sm-close:hover { background:#b91c1c; border-color:#f87171; }
+  #skillModal .sm-close:hover { background:#fef2f2; border-color:#fca5a5; }
   #skillModal .sm-host { padding:10px 12px 14px; }
   #skillModal .sm-hint {
-    margin-bottom:10px; padding:8px 10px; border:1px solid #334155;
-    border-radius:8px; background:#111827; color:#94a3b8; font-size:11.5px;
+    margin-bottom:10px; padding:8px 10px; border:1px solid var(--border);
+    border-radius:8px; background:#fbfaf9; color:var(--muted); font-size:11.5px;
   }
   #skillModal details.group { border:1px solid var(--border); margin:0; background:var(--surface); }
   #skillModal details.group > summary { display:none; border-radius:8px; color:var(--muted); }
@@ -935,20 +987,20 @@
   #skillModal .skcard,
   #skillModal .skaxis output,
   #skillModal .k, #skillModal .v, #skillModal .sub { color:var(--text); }
-  #skillModal .skcard { background:#172033; border-color:var(--border); }
-  #skillModal .skcard.on { border-color:#22c55e; }
-  #skillModal button:not(.sm-close) { background:#1e293b; color:var(--text); border-color:#475569; }
-  #skillModal button:not(.sm-close):hover { background:#334155; border-color:#64748b; }
+  #skillModal .skcard { background:#fbfaf9; border-color:var(--border); }
+  #skillModal .skcard.on { border-color:#16a34a; background:#f0fdf4; }
+  #skillModal button:not(.sm-close) { background:#fff; color:var(--text); border-color:var(--border); }
+  #skillModal button:not(.sm-close):hover { background:#f5f5f4; border-color:#d6d3d1; }
   #skillModal button:disabled:not(.sm-close) { opacity:.45; cursor:not-allowed; }
   #skillModal .skdel { background:transparent; border:0; color:var(--muted); }
-  #skillModal .skdel:hover { background:transparent; color:#f87171; }
-  #skillModal .slot.rec { background:rgba(220,38,38,.16); color:#fca5a5; border-color:#dc2626; }
-  #skillModal .skcard.on .skpick { background:rgba(34,197,94,.16); color:#4ade80; border-color:#22c55e; }
+  #skillModal .skdel:hover { background:transparent; color:#dc2626; }
+  #skillModal .slot.rec { background:#fff1f2; color:#b91c1c; border-color:#fca5a5; }
+  #skillModal .skcard.on .skpick { background:#f0fdf4; color:#16a34a; border-color:#16a34a; }
   #skillModal .skcd input,
   #skillModal .skhead select,
   #skillModal input:not([type="range"]):not([type="checkbox"]),
-  #skillModal select { background:#0f172a; color:var(--text); border-color:#475569; }
-  #skillModal .skjbox { background:#0f172a; border-color:#475569; }
+  #skillModal select { background:#fff; color:var(--text); border-color:var(--border); }
+  #skillModal .skjbox { background:#fff; border-color:var(--border); }
   #skillModal .skhint, #skillModal .skjnote, #skillModal .skrow,
   #skillModal .skjump, #skillModal .skcd, #skillModal .sktag,
   #skillModal .sksum, #skillModal .gsum, #skillModal .skhnd { color:var(--muted); }
@@ -1303,6 +1355,27 @@
           <div class="r"><span class="k">推送帧率</span><span class="v" id="pushFps">—</span></div>
           <div class="r"><span class="k">帧延迟</span><span class="v" id="fpsAge">—</span></div>
         </div>
+        <div id="profileDock">
+          <div class="profile-controls">
+            <label for="profileSelect">角色</label>
+            <select id="profileSelect" aria-label="角色配置"></select>
+            <div class="profile-actions"><button id="profileAdd" class="mini" type="button">新建</button><button id="profileDel" class="mini" type="button">删除</button></div>
+          </div>
+          <div id="profileStatus" class="chstat" role="status"></div>
+          <!-- 人物模板的入口就放在角色面板里：没模板是提示块，有模板是缩略图。 -->
+          <div class="charpot">
+            <span class="ctpl" id="charTpl" hidden title="当前人物模板：点图换一张">
+              <img id="charImg" alt="人物模板" />
+              <b class="cdel" id="charDel" title="删掉当前模板">×</b>
+            </span>
+            <b class="cneed" id="charNeed" title="点这里截图上传；也支持 Ctrl+V 粘贴 / 把图拖进来">⚠ 上传名字牌截图 · 点这里或 Ctrl+V</b>
+          </div>
+          <div class="row conf">
+            <span class="k">人物匹配精度</span>
+            <span class="v"><input id="charRange" class="rng" type="range" min="0.40" max="0.98" step="0.01" value="0.80" title="名字牌模板的匹配分门限。名字牌这种固定字体稳定在 0.95 以上，低于 0.85 基本是认错地方；标记忽有忽无就往下调一点"><b id="charVal">0.80</b></span>
+          </div>
+          <div class="chstat" id="charStat" hidden></div>
+        </div>
         <div id="detDock">
           <button id="detDockBtn" type="button" title="点击或悬停展开识别设置">⚙ 识别</button>
           <div id="detDockPanel">
@@ -1327,7 +1400,7 @@
               </div>
               <div class="row conf">
                 <span class="k">画面来源</span>
-<span class="v"><select id="captureSourceSel" title="UDP画面 = 接收虚拟机内推流程序发来的游戏画面；游戏窗口 = 按窗口位置抓屏幕；游戏截图 = 直接读游戏绘制表面；屏幕区域 = 抓屏幕上的固定 1366×768 区域；模拟器截图 = 调试模式下直接抓输入模拟器窗口"><option value="udp">UDP画面</option><option value="window">游戏窗口</option><option value="game_shot">游戏截图</option><option value="screen">屏幕区域</option><option value="simulator" hidden>模拟器截图</option></select><b class="sub" id="debugFrameInfo" hidden></b></span>
+<span class="v"><select id="captureSourceSel" title="UDP画面 = 接收虚拟机内推流程序发来的游戏画面；游戏窗口 = 按窗口位置抓屏幕；游戏截图 = 直接读游戏绘制表面；屏幕区域 = 抓屏幕上的固定 1366×768 区域；模拟器截图 = 调试模式下直接抓输入模拟器窗口"><option value="udp">UDP画面</option><option value="window">游戏窗口</option><option value="game_shot">游戏截图</option><option value="screen">屏幕区域</option><option value="simulator" hidden>模拟器截图</option></select></span>
               </div>
               <div class="row conf" id="screenRegionRow">
                 <span class="k">屏幕区域</span>
@@ -1458,30 +1531,6 @@
         <!-- 宽屏：血条在左、指标在右并排；手机屏（≤560px）自动变回上下排列 -->
         <div class="gauge">
           <div class="bars" id="bars">
-            <div class="profile-controls">
-              <label for="profileSelect">角色</label>
-              <select id="profileSelect" aria-label="角色配置"></select>
-              <div class="profile-actions"><button id="profileAdd" class="mini" type="button">新建</button><button id="profileDel" class="mini" type="button">删除</button></div>
-            </div>
-            <div id="profileStatus" class="chstat" role="status"></div>
-            <!-- 人物模板的入口就放在血条上方这块空白里：没模板是提示块，有模板是缩略图；
-                 右边跟着「调整」按钮（调搜索范围用） -->
-            <div class="charpot">
-              <span class="ctpl" id="charTpl" hidden title="当前人物模板：点图换一张">
-                <img id="charImg" alt="人物模板" />
-                <b class="cdel" id="charDel" title="删掉当前模板">×</b>
-              </span>
-              <b class="cneed" id="charNeed" title="点这里截图上传；也支持 Ctrl+V 粘贴 / 把图拖进来">⚠ 上传名字牌截图 · 点这里或 Ctrl+V</b>
-              <span class="cbtns">
-                <button id="roiBtn" class="mini" title="程序只会在你圈出来的一块区域里找「你的人物」。点这里，画面会变暗、出现一个亮框：拖四条边，把亮框收到人物会出现的那块就行，不用很精确。范围收小了认人更快更准，也不会把任务栏、聊天里印着的同名字错认成你的人物。
-这个框同时是挂机走路的左右边界：人物身体中心一走出框外，名字牌就被切掉一半，认人会变难。所以框别框得太窄，至少要覆盖你想让它打怪的那段路。（框外一点点有怪时它还会追出去打，但追出去那段是「靠上一帧的框继续跟人」，追踪不如框内稳。）">人物识别区</button>
-              </span>
-            </div>
-            <div class="row conf">
-              <span class="k">人物匹配精度</span>
-              <span class="v"><input id="charRange" class="rng" type="range" min="0.40" max="0.98" step="0.01" value="0.80" title="名字牌模板的匹配分门限。名字牌这种固定字体稳定在 0.95 以上，低于 0.85 基本是认错地方；标记忽有忽无就往下调一点"><b id="charVal">0.80</b></span>
-            </div>
-            <div class="chstat" id="charStat" hidden></div>
             <div class="bar" data-k="hp"><span class="bk">HP</span><span class="bv">—</span><span class="btrack"><i></i><u class="mark" title="喝药线：血量掉到这条线就自动喝药"></u><u class="thr"></u></span></div>
             <div class="potrow" id="potChain" title="红药键：点格子后按游戏里实际绑药水的那个键。冒险岛默认快捷槽 1~8 是 Shift / Ctrl / Ins / Home / PgUp / End / Del / PgDn，不是数字 5~8；按了没回血会按顺序换下一格。Del 清空，Esc 取消">
               <button class="slot" data-i="0" type="button"></button><button class="slot" data-i="1" type="button"></button><button class="slot" data-i="2" type="button"></button><button class="slot" data-i="3" type="button"></button>
@@ -1551,12 +1600,7 @@
 
       <div class="side">
         <div class="actions">
-          <button id="toggle">暂停</button>
           <button id="botBtn" title="自动打怪：血低喝药、打范围内的怪、全程按 Z 拾取。只有游戏窗口在前台时才会发按键">挂机: 关</button>
-          <button id="lieBtn" title="开启/关闭测谎开始画面自动接管">测谎: 关</button>
-          <button id="lieStartBtn" title="手动启动测谎（不用等开始画面）">启动测谎</button>
-          <button id="lieStopBtn" title="停止测谎鼠标跟随。鼠标被接管时按 F12 或 Ctrl+Alt+S 也能停止；把鼠标从程序放置的位置拽开 >80px 也会让出控制">停止测谎</button>
-          <button id="vmMouseBtn" title="开启后：直接在预览画面上点击/拖动，鼠标动作会转发到虚拟机里的游戏窗口（左键/右键都支持）。需要虚拟机里跑着 启动.bat">VM鼠标: 关</button>
           <button id="lieLogBtn" title="查看/收起测谎日志">测谎日志</button>
           <button id="bgBtn" title="预览里要不要显示游戏画面。关 = 黑底上只留标注（识别框、人物标记、状态条框、地形线）；框选小地图 / 范围时会临时显示画面。只影响这个页面的预览，识别和挂机照常">画面: 关</button>
           <button id="exportBtn" title="导出时记录约 10 秒坐标和识别状态，并采集截图、配置、日志及当前地图的标注、全景图、小地图和掩码。截图可能包含角色名和聊天内容，请检查后再分享">导出调试包</button>
@@ -1575,11 +1619,14 @@
           <input id="filter" placeholder="只识别某类，如 Stump（留空 = 全部）" spellcheck="false" />
         </div>
         <div class="lierow">
-          <label class="switch" title="测谎接管期间暂停怪物识别，把算力让给测谎模型">
-            <input id="liePauseDetect" type="checkbox" checked>
+          <label class="check" title="自动监听测谎开始画面"><input id="lieEnable" type="checkbox">启用测谎</label>
+          <label class="switch" title="手动启动/停止测谎；鼠标被接管时按 F12 或 Ctrl+Alt+S 也能停止">
+            <input id="lieManual" type="checkbox">
             <span class="knob"></span>
           </label>
-          <span>测谎时暂停怪物识别</span>
+          <span>手动开启</span>
+          <label class="check" title="测谎过程中保存逐帧截图和帧时间，设置会写入角色配置"><input id="lieSaveFrames" type="checkbox" checked>测谎过程截图保存</label>
+          <label class="check" title="启用后，测谎失败时自动停止自动打怪和自动寻路，并释放所有按键"><input id="lieStopBotOnFail" type="checkbox" checked>测谎失败停挂机</label>
           <span id="lieStat">待机</span>
           <span id="lieDebug" title="测谎取证保存位置和已保存帧数" style="color:#94a3b8;font-size:12px;word-break:break-all">取证：无</span>
         </div>
@@ -1592,7 +1639,7 @@
     </div>
   </div>
 
-  <p class="note">双击选区进入编辑（拖动移动 · 拉角缩放 · 右上角 ✕ 删除）· 右键画面可添加排除区 · 改动即时保存到 webui/masks.json · 三条状态条由后台自动定位，换客户端/换分辨率会自己重定位；画面上始终画出定位框（白框=判定区，洋红框=整条槽，黄线=填充终点）。技能入口在画面右下角，最多配置 5 个技能，点击只编辑当前技能，拖动按钮调整优先触发顺序；画面上那条橙框只用来对照，不能拖。坐标真要手动框时，在地址后面加 <code>?cal=1</code> 放出「标定条」按钮</p>
+  <p class="note">底栏固定高度的屏蔽区始终生效，不需要配置。其它自定义排除区：双击进入编辑（拖动移动 · 拉角缩放 · 右上角 ✕ 删除）· 右键画面可添加 · 改动即时保存到 webui/masks.json · 三条状态条由后台自动定位，换客户端/换分辨率会自己重定位；画面上始终画出定位框（白框=判定区，洋红框=整条槽，黄线=填充终点）。技能入口在画面右下角，最多配置 5 个技能，点击只编辑当前技能，拖动按钮调整优先触发顺序；画面上那条橙框只用来对照，不能拖。坐标真要手动框时，在地址后面加 <code>?cal=1</code> 放出「标定条」按钮</p>
 </div>
 
 <div class="wrap" id="navPanel" hidden>
@@ -1695,7 +1742,6 @@
 <script>
   const $ = (id) => document.getElementById(id);
   const view = $("view");
-  let paused = false;
   const overlayOn = false;        // 调试线默认关闭：要核对识别框时再手动打开
 
   /* 画面只有一条路：MJPEG（/stream）。本地和局域网带宽充足，这条最省事、延迟最低，
@@ -1724,7 +1770,6 @@
   try { showGame = localStorage.getItem("showGame") === "1"; } catch (e) { /* 隐私模式 */ }
 
   function streamURL() {
-    if (paused) return "";
     curStreamW = wantStreamW();
     const hidden = !showGame && !window.mmCalOn;
     const quality = hidden ? 70 : 90;
@@ -1782,7 +1827,7 @@
       showGame = !showGame;
       try { localStorage.setItem("showGame", showGame ? "1" : "0"); } catch (e) { /* 隐私模式 */ }
       paint();
-      if (!paused) refresh(true);
+      refresh(true);
       toast(showGame ? "已显示游戏画面" : "已隐藏游戏画面：只显示标注");
     });
   })();
@@ -1790,11 +1835,10 @@
   /* 只有一条路：MJPEG。别再往「逐帧轮询」上兜底 —— 曾经加过一个看门狗，
      靠 img 的 load 事件判断"有没有来帧"，但 Chrome 对 multipart/x-mixed-replace
      的 <img> 压根不触发 load，于是连接好端端的，6 秒后自己切到 1.8 秒一张，
-     本地看着就成了幻灯片。宁可不兜底：真断了按一下暂停/继续（或刷新）重连。 */
+     本地看着就成了幻灯片。宁可不兜底：真断了刷新页面重连。 */
   let refreshToken = 0;
   function refresh(force = false) {
     const token = ++refreshToken;
-    if (paused) { view.removeAttribute("src"); return; }
     const url = streamURL();
     if (!force) { view.src = url; return; }
     // img 正在放 multipart/x-mixed-replace 时直接换 src 不一定断开旧连接。
@@ -1814,11 +1858,12 @@
 
   const RED_FILL = "rgba(239,68,68,.20)", RED_LINE = "rgba(239,68,68,.95)";
   const BLUE_FILL = "rgba(37,99,235,.20)", BLUE_LINE = "#2563eb";
-  const ROI_LINE = "#0ea5e9";     // 人物搜索范围的边线（天蓝，跟后端 ME 标记同色系）
   const MIN_N = 0.012;            // 新框最小边长（归一化），小于此值视为误点
   const DEL_SIZE = 20;            // 选区右上角删除按钮边长（px）
 
   let masks = [];                 // [{id,x1,y1,x2,y2}] 归一化
+  let fixedMasks = [];            // 后端内置固定屏蔽区，只用于显示
+  let maskHatchPattern = null;    // 所有屏蔽区共用的红色斜线纹理（避免每帧重建）
   let maskOn = true;              // 与后端 det_state["mask"] 同步
   let maskGuideDismissed = false;
   let editMode = false;           // 编辑模式：可拖动 / 缩放 / 删除选区
@@ -1844,15 +1889,6 @@
   let barQueue = [];              // 待标定的剩余条（按 hp -> mp -> exp 顺序）
   let charHasTpl = false;         // 后端已经有模板
   let charLockUntil = 0;          // 拖人物阈值滑块期间，别让轮询把值拽回去
-  /* 人物搜索范围：只在人物可能出现的那一块矩形里找名字牌（四边可调）。
-     上下 HUD（小地图/任务栏/血条/聊天）里也印着玩家名字，左右贴边也是 HUD；
-     收窄范围等于把它们从搜索里剔掉——误匹配更少，全搜也更快。 */
-  let roiCal = false;             // 正在调人物搜索范围
-  let roi = { x1: 0, y1: 0.08, x2: 1, y2: 0.90 };
-  let roiOrig = null;             // 进入调整时的值，Esc 撤回
-  const ROI_EDGE = 14;            // 边界把手命中像素
-  const ROI_MIN_H = 0.05;         // 与后端 CHAR_ROI_MIN_H 一致
-  const ROI_MIN_W = 0.05;         // 与后端 CHAR_ROI_MIN_W 一致
   let grabberReady = false;       // 抓到画面后才知道画面比例，标定前先确认
   const L = { w: 0, h: 0, ox: 0, oy: 0 }; // 内容区尺寸 + 内容区在 canvas 内的偏移
   // 遮罩 canvas 盖住 tile 并四周外扩 PAD(px)：贴边选区(x2=1.0 等)的把手
@@ -1928,90 +1964,51 @@
     });
   }
 
-  /* 人物搜索范围的可视化：范围外压暗、范围内淡蓝，四条可拖的边线（各带百分比把手）。
-     只在「调整」状态下画——平时画面上不需要这个框。 */
-  function drawRoiBand() {
-    if (!L.w || !L.h) return;
-    const x0 = X(roi.x1), x1 = X(roi.x2);
-    const yT = Y(roi.y1), yB = Y(roi.y2);
-    const w = x1 - x0, h = yB - yT;
-    const gx0 = X(0), gx1 = X(1), gy0 = L.oy, gy1 = L.oy + L.h;
-    // 范围外压暗：一眼看出「这块以外不会被搜索」
-    mctx.fillStyle = "rgba(12,10,9,.55)";
-    mctx.fillRect(gx0, gy0, L.w, Math.max(0, yT - gy0));          // 上
-    mctx.fillRect(gx0, yB, L.w, Math.max(0, gy1 - yB));           // 下
-    mctx.fillRect(gx0, yT, Math.max(0, x0 - gx0), h);             // 左
-    mctx.fillRect(x1, yT, Math.max(0, gx1 - x1), h);              // 右
-    // 范围内淡蓝
-    mctx.fillStyle = "rgba(14,165,233,.10)";
-    mctx.fillRect(x0, yT, w, h);
-    // 四条边线：先白后蓝（压在浅色地面/黄沙上也看得出来）
-    const edge = (ax, ay, bx, by) => {
-      mctx.strokeStyle = "rgba(255,255,255,.92)";
-      mctx.lineWidth = 3.4;
-      mctx.beginPath(); mctx.moveTo(ax, ay); mctx.lineTo(bx, by); mctx.stroke();
-      mctx.strokeStyle = ROI_LINE;
-      mctx.lineWidth = 1.7;
-      mctx.beginPath(); mctx.moveTo(ax, ay); mctx.lineTo(bx, by); mctx.stroke();
-    };
-    edge(x0, yT, x1, yT);          // 上
-    edge(x0, yB, x1, yB);          // 下
-    edge(x0, yT, x0, yB);          // 左
-    edge(x1, yT, x1, yB);          // 右
-    // 每条边中间一个把手，标注各自百分比，提示「这里能拖」
-    const handle = (hx, hy, text) => {
-      mctx.fillStyle = ROI_LINE;
-      mctx.beginPath();
-      const bwid = Math.max(44, mctx.measureText(text).width + 16);
-      if (mctx.roundRect) mctx.roundRect(hx - bwid / 2, hy - 8, bwid, 16, 8);
-      else mctx.rect(hx - bwid / 2, hy - 8, bwid, 16);
-      mctx.fill();
-      mctx.fillStyle = "#fff";
-      mctx.font = "600 10px ui-monospace, Menlo, Consolas, monospace";
-      mctx.textAlign = "center";
-      mctx.fillText(text, hx, hy + 3.5);
-      mctx.textAlign = "left";
-    };
-    handle((x0 + x1) / 2, yT, `拖 ${pct(roi.y1)}`);
-    handle((x0 + x1) / 2, yB, `拖 ${pct(roi.y2)}`);
-    handle(x0, (yT + yB) / 2, `拖 ${pct(roi.x1)}`);
-    handle(x1, (yT + yB) / 2, `拖 ${pct(roi.x2)}`);
-    // 左上角一个汇总标签，调整时不用去面板看数字
-    const label = `搜索范围 X ${pct(roi.x1)}~${pct(roi.x2)} · Y ${pct(roi.y1)}~${pct(roi.y2)}`;
-    mctx.font = "600 11px ui-monospace, Menlo, Consolas, monospace";
-    const tw = mctx.measureText(label).width;
-    const ly = yT >= 26 ? yT - 20 : yB + 16;   // 顶太贴画布上沿时挪到下边线下
-    mctx.fillStyle = "rgba(12,10,9,.72)";
-    mctx.beginPath();
-    if (mctx.roundRect) mctx.roundRect(x0 + 6, ly, tw + 12, 17, 5);
-    else mctx.rect(x0 + 6, ly, tw + 12, 17);
-    mctx.fill();
-    mctx.fillStyle = "#fff";
-    mctx.fillText(label, x0 + 12, ly + 12.5);
-  }
-
-  function roiHit(p) {
-    if (!L.h) return null;
-    const near = [];
-    const dTop = Math.abs(Y(p.y) - Y(roi.y1));
-    const dBot = Math.abs(Y(p.y) - Y(roi.y2));
-    const dLeft = Math.abs(X(p.x) - X(roi.x1));
-    const dRight = Math.abs(X(p.x) - X(roi.x2));
-    if (dTop <= ROI_EDGE) near.push(["top", dTop]);
-    if (dBot <= ROI_EDGE) near.push(["bottom", dBot]);
-    if (dLeft <= ROI_EDGE) near.push(["left", dLeft]);
-    if (dRight <= ROI_EDGE) near.push(["right", dRight]);
-    if (near.length) { near.sort((a, b) => a[1] - b[1]); return near[0][0]; }
-    if (p.x > roi.x1 && p.x < roi.x2 && p.y > roi.y1 && p.y < roi.y2) return "band";
-    return null;
+  function getMaskHatchPattern() {
+    if (maskHatchPattern) return maskHatchPattern;
+    const tileSize = 12;
+    const tileCanvas = document.createElement("canvas");
+    tileCanvas.width = tileSize;
+    tileCanvas.height = tileSize;
+    const tctx = tileCanvas.getContext("2d");
+    tctx.strokeStyle = "rgba(239,68,68,.42)";
+    tctx.lineWidth = 1.2;
+    tctx.beginPath();
+    tctx.moveTo(-1, tileSize + 1);
+    tctx.lineTo(tileSize + 1, -1);
+    tctx.stroke();
+    maskHatchPattern = mctx.createPattern(tileCanvas, "repeat");
+    return maskHatchPattern;
   }
 
   function drawMasks() {
     if (!L.w || !L.h) return;
     mctx.clearRect(0, 0, maskLayer.clientWidth, maskLayer.clientHeight);
     if (mmCal) return;                       // 框小地图时屏蔽区/标定条全隐藏，画面保持干净
-    if (roiCal) { drawRoiBand(); return; }   // 调范围时只看这条带，别叠选区
     drawBarRects();
+    fixedMasks.forEach((m) => {
+      const x = X(m.x1), y = Y(m.y1);
+      const w = (m.x2 - m.x1) * L.w, h = (m.y2 - m.y1) * L.h;
+      mctx.save();
+      mctx.fillStyle = "rgba(239,68,68,.10)";
+      mctx.fillRect(x, y, w, h);
+      const hatch = getMaskHatchPattern();
+      if (hatch) {
+        mctx.fillStyle = hatch;
+        mctx.fillRect(x, y, w, h);
+      }
+      mctx.lineWidth = 1.5;
+      mctx.setLineDash([8, 5]);
+      mctx.strokeStyle = "rgba(239,68,68,.92)";
+      mctx.strokeRect(x + 0.5, y + 0.5, Math.max(0, w - 1), Math.max(0, h - 1));
+      mctx.setLineDash([]);
+      if (w > 60 && h > 16) {
+        mctx.font = "600 11px ui-monospace, Menlo, Consolas, monospace";
+        mctx.fillStyle = "#dc2626";
+        mctx.fillText("固定屏蔽", x + 6, y + 14);
+      }
+      mctx.restore();
+    });
     if (!maskOn) return;
 
     masks.forEach((m, i) => {
@@ -2020,6 +2017,11 @@
       const sel = m.id === selId;
       mctx.fillStyle = sel ? BLUE_FILL : RED_FILL;
       mctx.fillRect(x, y, w, h);
+      const hatch = getMaskHatchPattern();
+      if (hatch) {
+        mctx.fillStyle = hatch;
+        mctx.fillRect(x, y, w, h);
+      }
       mctx.lineWidth = sel ? 2 : 1.25;
       mctx.setLineDash(sel ? [] : [6, 4]);
       mctx.strokeStyle = sel ? BLUE_LINE : RED_LINE;
@@ -2068,6 +2070,11 @@
       const r = normRect(drag.start.x, drag.start.y, drag.cur.x, drag.cur.y);
       mctx.fillStyle = "rgba(37,99,235,.16)";
       mctx.fillRect(X(r.x1), Y(r.y1), (r.x2 - r.x1) * L.w, (r.y2 - r.y1) * L.h);
+      const hatch = getMaskHatchPattern();
+      if (hatch) {
+        mctx.fillStyle = hatch;
+        mctx.fillRect(X(r.x1), Y(r.y1), (r.x2 - r.x1) * L.w, (r.y2 - r.y1) * L.h);
+      }
       mctx.setLineDash([5, 4]);
       mctx.strokeStyle = BLUE_LINE;
       mctx.lineWidth = 1.5;
@@ -2291,7 +2298,7 @@
       setProfileBusy(false);
     }
   });
-  refreshProfiles().catch(err => { $("profileStatus").textContent = err.message; });
+  refreshProfiles().catch(err => toast(err.message, true));
 
   function updateMaskUI() {
     tileWrap.classList.toggle("editing", maskOn && editMode);
@@ -2493,18 +2500,6 @@
 
   function paintChar(c, forceTpl = false) {
     if (!c) return;
-    // 搜索范围以后端为准（换设备/清缓存后也能对上）；正在拖动时不抢，免得跳回去
-    if (Array.isArray(c.roi) && !roiCal) {
-      const r = c.roi.length === 4
-        ? { x1: c.roi[0], y1: c.roi[1], x2: c.roi[2], y2: c.roi[3] }
-        : c.roi.length === 2      // 旧格式：只有上下边界，左右恒为整宽
-          ? { x1: 0, y1: c.roi[0], x2: 1, y2: c.roi[1] }
-          : null;
-      if (r && ["x1", "y1", "x2", "y2"].some((k) => Math.abs(roi[k] - r[k]) > 1e-4)) {
-        Object.assign(roi, r);
-      }
-      if (r) paintRoi();
-    }
     if (!!c.has_tpl !== charHasTpl || forceTpl) showCharTpl(!!c.has_tpl);
     paintCharStat(c);
     if (!charHasTpl) return;
@@ -2530,7 +2525,7 @@
       msg = "识别出错：" + String(c.error).slice(0, 60);
       cls = "err";
     } else if (age === null) {
-      msg = "还没认出人：名字牌要基本完整地落在识别区里";
+      msg = "还没认出人：名字牌要完整出现在画面中";
       cls = "warn";
     } else if (age > 2) {
       msg = `已经 ${age < 10 ? age.toFixed(1) : Math.round(age)} 秒没认到人`;
@@ -2543,54 +2538,6 @@
     el.hidden = false;
   }
 
-  /* ---------- 人物搜索范围（ROI） ----------
-     人物只可能出现在画面中部的一块矩形里。把匹配收窄到这块，上下左右 HUD 里的
-     同名文字天然被排除，误检和全搜耗时一起降。范围存在后端（跟着窗口尺寸归一化），
-     换分辨率不用重调。 */
-  function paintRoi() {
-    /* 面板上的「人物范围」行已删（用户只要一个匹配条），这里留空占位：
-       ROI 数据本身还在（识别区拖动/后端存储都依赖它），只是不再显示文字。 */
-  }
-
-  async function saveRoi() {
-    const q = [roi.x1, roi.y1, roi.x2, roi.y2].map((v) => v.toFixed(3)).join(",");
-    try {
-      const r = await (await fetch(`/api/char/conf?roi=${q}`, { cache: "no-store" })).json();
-      if (Array.isArray(r.roi) && r.roi.length === 4) {
-        [roi.x1, roi.y1, roi.x2, roi.y2] = r.roi;
-      }
-      paintRoi();
-      drawMasks();
-      refreshChar();
-    } catch (e) {
-      toast("范围保存失败", true);
-    }
-  }
-
-  function startRoiCal() {
-    roiCal = true;
-    roiOrig = { ...roi };
-    $("roiBtn").textContent = "完成";
-    $("roiBtn").classList.add("on");
-    maskLayer.style.cursor = "move";
-    drawMasks();
-    toast("拖四条边线（或中间把手）把范围收到人物会出现的那一块；拖完点「完成」");
-  }
-
-  async function stopRoiCal(revert) {
-    if (!roiCal) return;
-    roiCal = false;
-    $("roiBtn").textContent = "人物识别区";
-    $("roiBtn").classList.remove("on");
-    maskLayer.style.cursor = "default";
-    const back = revert && roiOrig ? { ...roiOrig } : null;
-    roiOrig = null;
-    if (back) { roi = back; await saveRoi(); }   // Esc：撤回并写回后端
-    drawMasks();
-  }
-
-  /* 上传名字牌小图：客户端先缩到 600 宽以内再发（base64 比原图小一个量级），
-     服务端会在当前画面上扫一遍尺度，把模板重采样到和画面一致的像素尺度。 */
   function fileToDataURL(file, maxW) {
     return new Promise((resolve, reject) => {
       const img = new Image();
@@ -2658,10 +2605,6 @@
   /* 入口在「人物」那一行：没图时是虚线提示块，有图时点缩略图换一张。 */
   $("charNeed").addEventListener("click", openPaste);
   $("charTpl").addEventListener("click", openPaste);
-  $("roiBtn").addEventListener("click", () => {
-    if (roiCal) stopRoiCal(false);
-    else startRoiCal();
-  });
   $("pasteCancel").addEventListener("click", closePaste);
   pasteBox.addEventListener("mousedown", (e) => { if (e.target === pasteBox) closePaste(); });
   pasteZone.addEventListener("click", () => $("charFile").click());
@@ -3106,7 +3049,7 @@
   /* ---------- 画布交互 ---------- */
   maskLayer.addEventListener("contextmenu", (e) => {
     e.preventDefault();
-    if (roiCal || mmCal) return;
+    if (mmCal) return;
     const p = toNorm(e);
     const hit = masks.slice().reverse().find((m) => inside(m, p));
     lastCtxPoint = p;
@@ -3114,7 +3057,7 @@
   });
 
   maskLayer.addEventListener("dblclick", (e) => {
-    if (!maskOn || roiCal) return;
+    if (!maskOn) return;
     const p = toNorm(e);
     const hit = masks.slice().reverse().find((m) => inside(m, p));
     if (hit) enterEdit(hit.id);          // 双击选区 -> 进入编辑模式
@@ -3123,15 +3066,10 @@
 
   maskLayer.addEventListener("pointerdown", (e) => {
     if (e.button !== 0) return;
-    if (!maskOn && !barCal && !roiCal) return;
+    if (!maskOn && !barCal) return;
     e.preventDefault();
     maskLayer.setPointerCapture(e.pointerId);
     const p = toNorm(e);
-    if (roiCal) {                        // 调范围：拖上边界 / 下边界 / 整条带走
-      drag = { mode: "roi", edge: roiHit(p) || "band", start: p, orig: { ...roi } };
-      drawMasks();
-      return;
-    }
     if (barCal) {                        // 标定模式：任何拖拽都是在画这一条的框
       drag = { mode: "bar", kind: barCal, start: p, cur: p };
       drawMasks();
@@ -3171,35 +3109,8 @@
   });
 
   maskLayer.addEventListener("pointermove", (e) => {
-    if (!maskOn && !barCal && !roiCal) return;
+    if (!maskOn && !barCal) return;
     const p = toNorm(e);
-    if (roiCal) {
-      if (drag && drag.mode === "roi") {
-        const o = drag.orig;
-        if (drag.edge === "top") {
-          roi.y1 = Math.min(clamp01(p.y), o.y2 - ROI_MIN_H);
-        } else if (drag.edge === "bottom") {
-          roi.y2 = Math.max(clamp01(p.y), o.y1 + ROI_MIN_H);
-        } else if (drag.edge === "left") {
-          roi.x1 = Math.min(clamp01(p.x), o.x2 - ROI_MIN_W);
-        } else if (drag.edge === "right") {
-          roi.x2 = Math.max(clamp01(p.x), o.x1 + ROI_MIN_W);
-        } else {                        // 抓范围中间：整块平移，宽高不变
-          const dx = Math.min(Math.max(p.x - drag.start.x, -o.x1), 1 - o.x2);
-          const dy = Math.min(Math.max(p.y - drag.start.y, -o.y1), 1 - o.y2);
-          roi.x1 = o.x1 + dx; roi.x2 = o.x2 + dx;
-          roi.y1 = o.y1 + dy; roi.y2 = o.y2 + dy;
-        }
-        drawMasks();
-        return;
-      }
-      const h = roiHit(p);
-      maskLayer.style.cursor =
-        (h === "top" || h === "bottom") ? "ns-resize"
-        : (h === "left" || h === "right") ? "ew-resize"
-        : h === "band" ? "move" : "crosshair";
-      return;
-    }
     if (barCal) {
       maskLayer.style.cursor = "crosshair";
       if (!drag) return;                 // 标定时不参与选区命中判断
@@ -3241,12 +3152,6 @@
       commitSkills();                      // 松手落库：后端马上按新范围判定
       return;
     }
-    if (d.mode === "roi") {
-      const moved = ["x1", "y1", "x2", "y2"].some((k) => Math.abs(roi[k] - d.orig[k]) > 1e-4);
-      if (moved) saveRoi();             // 松手即存：后端立刻按新范围重找，能马上看到效果
-      else drawMasks();
-      return;
-    }
     if (d.mode === "bar") {
       commitBar(d);
       return;
@@ -3280,7 +3185,6 @@
     }
     if (e.key === "Escape") {
       if (mmCal) { stopMmCal(false); return; }
-      if (roiCal) { stopRoiCal(true); return; }
       if (barCal) { cancelBarCal(); return; }
       if (ctxMenu.classList.contains("open")) { closeCtx(); return; }
       if (editMode) exitEdit();
@@ -3299,6 +3203,7 @@
     try {
       const r = await (await fetch("/api/masks", { cache: "no-store" })).json();
       masks = r.masks || [];
+      fixedMasks = Array.isArray(r.fixed) ? r.fixed : [];
       maskOn = r.on !== false;
     } catch (e) { /* 服务未就绪时保持空 */ }
     selId = null;
@@ -3318,7 +3223,6 @@
     drawExpChart();                  // 面板宽度会跟着变，画布要重设分辨率再画
     clearTimeout(relinkTimer);
     relinkTimer = setTimeout(() => {
-      if (paused) return;
       if (wantStreamW() !== curStreamW) refresh();   // 只换尺寸，不动帧率
     }, 500);
   });
@@ -3332,13 +3236,6 @@
     window.dispatchEvent(new Event("nav-frame-size"));
   });
 
-  $("toggle").addEventListener("click", () => {
-    paused = !paused;
-    $("toggle").textContent = paused ? "继续" : "暂停";
-    refresh();
-    if (paused) { $("badge").textContent = "已暂停"; $("dot").className = "dot"; }
-  });
-
   $("focusBtn").addEventListener("click", async () => {
     $("focusBtn").disabled = true;
     try {
@@ -3350,64 +3247,6 @@
       $("focusBtn").disabled = false;
     }
   });
-
-  /* VM 鼠标直通：开启后，预览画面上的点击/拖动转发到虚拟机里的游戏窗口。
-     坐标按画面内归一化位置取（toNorm），乘上画面尺寸发给 VM 代理，
-     代理那边负责定位游戏窗口、换算成真实屏幕坐标再注入。 */
-  let vmMouseOn = false;
-  let vmMouseLastMove = 0;
-  async function vmMouseSend(x, y, btn, down) {
-    const [fw, fh] = frameSize();
-    if (!fw || !fh) return;
-    try {
-      const r = await postJSON("/api/vminput/mouse", { x: x * fw, y: y * fh, btn, down });
-      if (!r.ok) toast("VM鼠标: " + (r.err || "发送失败"), true);
-    } catch (e) {
-      toast("VM鼠标: " + (e.message || "发送失败"), true);
-    }
-  }
-  $("vmMouseBtn").addEventListener("click", async () => {
-    if (!vmMouseOn) {
-      try {
-        const st = await (await fetch("/api/vminput", { cache: "no-store" })).json();
-        if (!st.ok) { toast("VM 输入代理没应答：虚拟机里要跑着 启动.bat", true); return; }
-        if (st.game_window === false) {
-          toast("VM 里没找到游戏窗口（标题要含 冒险岛/MapleStory/mxdc），先开游戏再开 VM鼠标", true);
-          return;
-        }
-      } catch (e) { toast("VM 鼠标状态查询失败", true); return; }
-    }
-    vmMouseOn = !vmMouseOn;
-    $("vmMouseBtn").textContent = vmMouseOn ? "VM鼠标: 开" : "VM鼠标: 关";
-    toast(vmMouseOn ? "VM鼠标已开启：在预览画面上点击/拖动即可" : "VM鼠标已关闭");
-  });
-  maskLayer.addEventListener("pointerdown", (e) => {
-    if (!vmMouseOn) return;
-    e.stopPropagation(); e.preventDefault();
-    maskLayer.setPointerCapture(e.pointerId);
-    const p = toNorm(e);
-    vmMouseSend(p.x, p.y, e.button === 2 ? "right" : "left", true);
-  }, true);
-  maskLayer.addEventListener("pointermove", (e) => {
-    if (!vmMouseOn) return;
-    e.stopPropagation();
-    const now = Date.now();
-    if (now - vmMouseLastMove < 40) return;
-    vmMouseLastMove = now;
-    const p = toNorm(e);
-    vmMouseSend(p.x, p.y, "", true);
-  }, true);
-  const vmMouseUp = (e) => {
-    if (!vmMouseOn) return;
-    e.stopPropagation(); e.preventDefault();
-    const p = toNorm(e);
-    vmMouseSend(p.x, p.y, e.button === 2 ? "right" : "left", false);
-  };
-  maskLayer.addEventListener("pointerup", vmMouseUp, true);
-  maskLayer.addEventListener("pointercancel", vmMouseUp, true);
-  maskLayer.addEventListener("contextmenu", (e) => {
-    if (vmMouseOn) e.stopPropagation();
-  }, true);
 
   // 画面断了通常就两种：窗口没了、窗口被最小化。最小化时角标变可点，
   // 点一下直接还原+前置，省得再去任务栏里翻——挂机最常撞的就是这个。
@@ -3730,23 +3569,25 @@
   });
 
     /* ================= 测谎仪 ================= */
-  const lieBtn = $("lieBtn"), lieStartBtn = $("lieStartBtn"), lieStopBtn = $("lieStopBtn");
   const lieLogBtn = $("lieLogBtn");
-  const liePauseDetect = $("liePauseDetect"), lieStat = $("lieStat"), lieDebug = $("lieDebug");
+  const lieEnable = $("lieEnable"), lieManual = $("lieManual");
+  const lieSaveFrames = $("lieSaveFrames"), lieStopBotOnFail = $("lieStopBotOnFail");
+  const lieStat = $("lieStat"), lieDebug = $("lieDebug");
   const lieLogPanel = $("lieLogPanel"), lieLog = $("lieLog");
   let lieState = null;
   function paintLie(s) {
     if (!s) return;
     lieState = s;
-    lieBtn.textContent = s.running ? "测谎: 运行中" : (s.auto ? "测谎: 开" : "测谎: 关");
-    lieBtn.className = (s.auto || s.running) ? "on" : "";
-    lieStartBtn.disabled = s.running;
-    lieStopBtn.disabled = !s.running;
-    liePauseDetect.checked = !!s.pause_detect;
+    lieEnable.checked = !!s.auto;
+    lieManual.checked = !!s.running;
+    lieSaveFrames.checked = s.save_frames !== false;
+    lieStopBotOnFail.checked = s.stop_bot_on_fail !== false;
     lieStat.textContent = s.running
       ? (s.stage === "loading" ? "加载模型"
+        : (s.stage === "waiting_start" ? "等待开始画面消失"
+        : (s.stage === "waiting_shape" ? "等待白色图形"
         : (s.stage === "stopping" ? "停止中"
-          : (s.forced ? "强制跟踪取证中" : "跟踪中")))
+          : (s.forced ? "强制跟踪取证中" : "跟踪中")))))
       : (s.error ? ("错误: " + s.error) : (s.auto ? "监听中" : "待机"));
     if (s.debug_session_id || s.debug_frames > 0) {
       const full = String(s.debug_dir || "");
@@ -3768,37 +3609,48 @@
       paintLie(s);
     } catch (e) { lieStat.textContent = "服务断开"; }
   }
-  lieBtn.addEventListener("click", async () => {
-    lieBtn.disabled = true;
+  lieEnable.addEventListener("change", async () => {
+    lieEnable.disabled = true;
     try {
-      const s = await postJSON("/api/lie/set", { auto: !(lieState && lieState.auto) });
+      const s = await postJSON("/api/lie/set", { auto: lieEnable.checked });
       paintLie(s);
     } catch (e) { toast("设置失败: " + e, true); }
-    finally { lieBtn.disabled = false; }
+    finally { lieEnable.disabled = false; }
   });
-  lieStartBtn.addEventListener("click", async () => {
-    lieStartBtn.disabled = true;
+  lieManual.addEventListener("change", async () => {
+    lieManual.disabled = true;
     try {
-      const r = await postJSON("/api/lie/start", {});
-      if (!r.ok) toast(r.msg || "启动失败", true); else toast("测谎已启动");
-    } catch (e) { toast("启动失败: " + e, true); }
-    finally { lieStartBtn.disabled = false; }
+      if (lieManual.checked) {
+        const r = await postJSON("/api/lie/start", {});
+        if (!r.ok) throw new Error(r.msg || "启动失败");
+        toast("测谎已手动开启");
+      } else {
+        await postJSON("/api/lie/stop", {});
+        toast("测谎已关闭");
+      }
+      await pollLie();
+    } catch (e) {
+      lieManual.checked = !!(lieState && lieState.running);
+      toast("测谎切换失败: " + e, true);
+    } finally { lieManual.disabled = false; }
   });
-  lieStopBtn.addEventListener("click", async () => {
-    lieStopBtn.disabled = true;
+  lieSaveFrames.addEventListener("change", async () => {
+    lieSaveFrames.disabled = true;
     try {
-      await postJSON("/api/lie/stop", {});
-      toast("已请求停止测谎");
-    } catch (e) { toast("停止失败: " + e, true); }
-    finally { lieStopBtn.disabled = false; }
-  });
-  liePauseDetect.addEventListener("change", async () => {
-    liePauseDetect.disabled = true;
-    try {
-      const s = await postJSON("/api/lie/set", { pause_detect: liePauseDetect.checked });
+      const s = await postJSON("/api/lie/set", { save_frames: lieSaveFrames.checked });
       paintLie(s);
+      toast(lieSaveFrames.checked ? "测谎过程截图已开启" : "测谎过程截图已关闭");
     } catch (e) { toast("设置失败: " + e, true); }
-    finally { liePauseDetect.disabled = false; }
+    finally { lieSaveFrames.disabled = false; }
+  });
+  lieStopBotOnFail.addEventListener("change", async () => {
+    lieStopBotOnFail.disabled = true;
+    try {
+      const s = await postJSON("/api/lie/set", { stop_bot_on_fail: lieStopBotOnFail.checked });
+      paintLie(s);
+      toast(lieStopBotOnFail.checked ? "测谎失败后将停止挂机脚本" : "测谎失败后不再停止挂机脚本");
+    } catch (e) { toast("设置失败: " + e, true); }
+    finally { lieStopBotOnFail.disabled = false; }
   });
   lieLogBtn.addEventListener("click", () => {
     lieLogPanel.hidden = !lieLogPanel.hidden;
@@ -5020,14 +4872,9 @@
       const simulatorSourceOpt = captureSourceSel.querySelector("option[value=simulator]");
       if (simulatorSourceOpt) simulatorSourceOpt.hidden = !debugFrames;
       const debugSourceLabel = s.capture_mode === "debug_simulator" ? "模拟器截图" : "调试图片";
-      $("debugFrameInfo").hidden = !debugFrames;
-      $("debugFrameInfo").textContent = debugFrames
-        ? debugSourceLabel + " " + s.debug_frame_index + "/" + s.debug_frame_count + " · " + s.debug_frame : "";
-      if (!paused) {
-        $("badge").textContent = found
-          ? (debugFrames ? debugSourceLabel : (stalled ? "抓屏失败" : "实时"))
-          : (mini ? "窗口最小化" : "无信号");
-      }
+      $("badge").textContent = found
+        ? (debugFrames ? debugSourceLabel : (stalled ? "抓屏失败" : "实时"))
+        : (mini ? "窗口最小化" : "无信号");
       // 窗口标题 / 报错信息改成角标上的悬浮提示，页面上不再占一行文字
       $("badge").title = debugFrames
         ? debugSourceLabel + " " + s.debug_frame_index + "/" + s.debug_frame_count + " · " + s.debug_frame
@@ -5115,12 +4962,10 @@
         lastNW = fw; lastNH = fh;
         layoutLayer();
       }
-      if (!paused) {
-        $("badge").textContent = s.detect_loading
+      $("badge").textContent = s.detect_loading
           ? (s.detect_waiting ? "等游戏窗口"
              : `${s.detect_stage_label || "启动"} ${s.detect_progress || 0}%`)
           : (s.detect_enabled ? "识别中" : (found ? "实时" : "无信号"));
-      }
     } catch (e) {
       $("dot").className = "dot off";
       $("badge").title = "服务已断开";
@@ -5193,7 +5038,7 @@
     if (mmCal) stopMmCal(false);
     mmCal = mode;
     window.mmCalOn = true;
-    if (!showGame && !paused) refresh();
+    if (!showGame) refresh();
     mmRectNorm = mode === "navbox" ? null : mode === "box"
       ? ((mmCfgNow && mmCfgNow.box && mmCfgNow.box.length === 4) ? mmCfgNow.box.slice() : null)
       : ((mmCfgNow && mmCfgNow.zone && mmCfgNow.zone.length === 4) ? mmFrameOfZone(mmCfgNow.zone) : null);
@@ -5215,7 +5060,7 @@
     const mode = mmCal;
     mmCal = null;
     window.mmCalOn = false;
-    if (!showGame && !paused) refresh();
+    if (!showGame) refresh();
     mmDragFrom = null;
     mmLayer.style.display = "none";
     maskLayer.style.pointerEvents = "";
@@ -5447,7 +5292,7 @@
       && !(typeof mmCal !== "undefined" && Boolean(mmCal));
     if (lastNavStreamReady === ready) return;
     lastNavStreamReady = ready;
-    if (!paused) refresh();
+    refresh();
   }
 
   (() => {
@@ -5468,7 +5313,7 @@
       applied = on;
       window.navEnabled = on;
       input.checked = on;
-      if (needRefresh && !paused) refresh();
+      if (needRefresh) refresh();
     }
     async function load() {
       try {
@@ -5537,7 +5382,8 @@
   const frame = document.getElementById("navFrame");
   const toggle = document.getElementById("navToggle");
   const close = document.getElementById("navClose");
-  const lockIds = ["navToggle", "toggle", "botBtn", "focusBtn", "wanBtn", "wanStop"];
+  const lockIds = ["navToggle", "lieEnable", "lieManual", "lieSaveFrames",
+                   "botBtn", "focusBtn", "wanBtn", "wanStop"];
   function setStep(id, done, num) {
     const el = document.getElementById(id);
     el.classList.toggle("ng-ok", done);
@@ -5661,7 +5507,7 @@
   }
   async function pollMiniDot() {
     if (window.navAvailable === false) return;
-    if (window.navEnabled === false) return;
+    // The navigation switch only stops execution/terrain lines. Minimap dot and view must keep refreshing.
     if (!hudMask.classList.contains("ng-on")) return;
     if (document.hidden || miniDotBusy) return;
     const pollAt = performance.now();

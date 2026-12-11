@@ -16,7 +16,10 @@ router = APIRouter()
 # ---------- 排除区配置（WebUI 框选 / 选择 / 删除 / 持久化） ----------
 @router.get("/api/masks")
 async def masks_get():
-    return JSONResponse({"masks": masks.mask_snapshot(), "on": detector.det_state["mask"]})
+    fixed = [{"x1": x1, "y1": y1, "x2": x2, "y2": y2}
+             for x1, y1, x2, y2 in masks.fixed_mask_rects()]
+    return JSONResponse({"masks": masks.mask_snapshot(), "fixed": fixed,
+                         "on": detector.det_state["mask"]})
 
 
 @router.post("/api/masks/add")

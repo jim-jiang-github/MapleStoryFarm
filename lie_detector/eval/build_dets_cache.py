@@ -3,7 +3,7 @@
 
 缓存后参数扫描秒级完成, 无需反复推理.
 兼容两种遥测格式: 拍平 {idx,phase,gx,gy} 与原始 {idx,tel{game,mainShape}}.
-用法: python tools/build_dets_cache.py --weights best_ft3_seg_v2.pt \
+用法: python tools/build_dets_cache.py --weights best_ft3.pt \
         --dir kaggle_out/fps_exp --stride 3 --out dets_cache_ft3.jsonl
 """
 import argparse
@@ -33,7 +33,7 @@ def flatten(r):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--weights", default=os.path.join(ROOT, "best_ft3_seg_v2.pt"))
+    ap.add_argument("--weights", default=os.path.join(ROOT, "best_ft3.pt"))
     ap.add_argument("--dir", default=os.path.join(ROOT, "kaggle_out", "fps_exp"))
     ap.add_argument("--conf", type=float, default=MODEL_CONF)
     ap.add_argument("--stride", type=int, default=3)

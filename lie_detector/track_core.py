@@ -81,7 +81,7 @@ def detections_from_result(result):
         else:
             cx, cy, x1, y1, x2, y2 = _polygon_geometry(poly)
             angle, aniso = _polygon_axis(poly)
-        dets.append((cx, cy, x2 - x1, y2 - y1, conf, cls, angle, aniso))
+        dets.append((cx, cy, x2 - x1, y2 - y1, conf, cls, angle, aniso, i))
     return dets
 
 
@@ -111,6 +111,11 @@ class YoloTracker:
         self.n_det = 0
         self.n_rej = 0
         self.prev_dets = []               # 上一帧全部主类检测中心 (持续性过滤用)
+        self.rot_mem = []                 # [cx, cy, axis_angle, spin_ema]
+        self.rot_scores = {}
+        self.spin = 0.0
+        self.angle = None
+        self.aniso = 0.0
 
     # ---------- 工具 ----------
     def set_fps(self, fps):
@@ -121,12 +126,45 @@ class YoloTracker:
     def _dist(a, b):
         return math.hypot(a[0] - b[0], a[1] - b[1])
 
+    def _refresh_rotation(self, dets):
+        """按分割 mask 的主轴变化给每个检测算旋转分，并更新按位置关联的旋转记忆。"""
+        old = self.rot_mem
+        new = []
+        scores = {}
+        for d in dets:
+            aniso = float(d[7]) if len(d) > 7 else 0.0
+            angle = float(d[6]) if len(d) > 6 else 0.0
+            if aniso < ROTATION_ANISO_MIN:
+                scores[id(d)] = 0.0
+                continue
+            nearest, nd = None, 1e9
+            for rec in old:
+                dd = self._dist((d[0], d[1]), (rec[0], rec[1]))
+                if dd < nd and dd <= 25.0:
+                    nearest, nd = rec, dd
+            if nearest is None:
+                spin = 0.0
+            else:
+                delta = abs(angle - nearest[2]) % math.pi
+                if delta > math.pi / 2.0:
+                    delta = math.pi - delta
+                spin = 0.75 * nearest[3] + 0.25 * delta
+            scores[id(d)] = (min(1.0, spin / ROTATION_DELTA)
+                             * min(1.0, aniso / 0.25))
+            new.append([d[0], d[1], angle, spin])
+        self.rot_mem = new
+        self.rot_scores = scores
+
+    def _rotation_score(self, d):
+        return float(self.rot_scores.get(id(d), 0.0))
+
     def _gate(self):
         sp = math.hypot(*self.vel)
         return 26.0 + 4.0 * sp
 
     # ---------- 主更新: dets = [(cx, cy, w, h, conf, cls)] ----------
     def update(self, dets):
+        self._refresh_rotation(dets)
         st = self._update_impl(dets)
         self.prev_dets = [(d[0], d[1]) for d in dets if d[5] in (0, 1)]
         return st
@@ -147,7 +185,8 @@ class YoloTracker:
                 self._dist(self.pos, (cx0, cy0)) > R * 1.2 and cands):
             if cands or center_new:
                 pool = cands + center_new
-                best = max(pool, key=lambda d: d[4])
+                best = max(pool, key=lambda d: d[4]
+                           + ROTATION_BONUS * self._rotation_score(d))
                 self._acquire(best)
                 self.rejects = [d for d in main if d is not best]
                 self.n_rej += len(self.rejects)
@@ -164,7 +203,8 @@ class YoloTracker:
         scored = []
         for d in main:
             dist = self._dist((d[0], d[1]), pred)
-            s = d[4] - 1.2 * dist / max(self._gate(), 1.0)
+            s = (d[4] - 1.2 * dist / max(self._gate(), 1.0)
+                 + ROTATION_BONUS * self._rotation_score(d))
             if self.last_det is not None and self.cruise:
                 vix, viy = d[0] - self.last_det[0], d[1] - self.last_det[1]
                 dv = math.hypot(vix - self.vel[0], viy - self.vel[1])
@@ -185,7 +225,8 @@ class YoloTracker:
         hc = [d for d in main if d[4] >= self.hc_conf
               and self._dist((d[0], d[1]), pred) <= 1.2 * gate]
         if hc:
-            best = max(hc, key=lambda d: d[4])
+            best = max(hc, key=lambda d: d[4]
+                       + ROTATION_BONUS * self._rotation_score(d))
             self._pursue(best)
             self.rejects = [d for d in main if d is not best]
             self.n_rej += len(self.rejects)
@@ -193,7 +234,8 @@ class YoloTracker:
         #  B) 远距 conf>=0.65 且持续 2 帧: 劫持恢复 (追踪器已跑飞时的重捕)
         hc = [d for d in main if d[4] >= self.hijack_conf and _persistent(d)]
         if hc:
-            best = max(hc, key=lambda d: d[4])
+            best = max(hc, key=lambda d: d[4]
+                       + ROTATION_BONUS * self._rotation_score(d))
             self._pursue(best)
             self.rejects = [d for d in main if d is not best]
             self.n_rej += len(self.rejects)
@@ -206,7 +248,8 @@ class YoloTracker:
                 hc = [d for d in main if d[4] >= self.coast_lock_conf
                       and self._dist((d[0], d[1]), self.pos) <= rad]
                 if hc:
-                    best = max(hc, key=lambda d: d[4])
+                    best = max(hc, key=lambda d: d[4]
+                               + ROTATION_BONUS * self._rotation_score(d))
                     accept = True
         if accept:
             self._pursue(best)
@@ -225,6 +268,9 @@ class YoloTracker:
         self.box = (d[2], d[3])
         self.conf = d[4]
         self.cls = d[5]
+        self.spin = self._rotation_score(d)
+        self.angle = float(d[6]) if len(d) > 6 else None
+        self.aniso = float(d[7]) if len(d) > 7 else 0.0
         self.coast = 0
         self.lost_t = 0
         self.state = "TRACK"
@@ -279,6 +325,9 @@ class YoloTracker:
         self.box = (d[2], d[3])
         self.conf = d[4]
         self.cls = d[5]
+        self.spin = self._rotation_score(d)
+        self.angle = float(d[6]) if len(d) > 6 else None
+        self.aniso = float(d[7]) if len(d) > 7 else 0.0
         self.coast = 0
         self.state = "TRACK"
         self.n_det += 1

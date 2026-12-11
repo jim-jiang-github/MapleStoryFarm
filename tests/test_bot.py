@@ -29,7 +29,7 @@ def make(monsters=(), hp=100.0, mp=None, fg=True, char=CHAR):
 def step(b, now=None, **kw):
     st = {"fg": kw.get("fg", True), "hp": kw.get("hp", 100.0),
           "mp": kw.get("mp"), "char": kw.get("char", CHAR),
-          "size": kw.get("size"), "roi": kw.get("roi"),
+          "size": kw.get("size"),
           "monsters": kw.get("monsters", list(kw.get("m", []))),
           "dot": kw.get("dot")}
     b.get_state = lambda: st
@@ -718,70 +718,29 @@ c = step(b, m=M_FAR, size=(2049, 1152))
 check("2049 画面下同一只怪进框 → 出手（范围跟着放大）",
       ATK in down_keys(c), down_keys(c))
 
-print("\n[29] 走位以人物识别区为墙，但识别区外面有怪要追出去打")
-ROI_N = (0.30, 0.08, 0.60, 0.90)          # 1366 宽下：x 410~820，左右各留 3% 余量
-lim = bot.walk_x_limits((1366, 768), ROI_N)
-check("活动范围 = 识别区左右各收 3% 画面宽",
-      lim is not None and abs(lim[0] - (1366 * 0.30 + 1366 * 0.03)) < 0.01
-      and abs(lim[1] - (1366 * 0.60 - 1366 * 0.03)) < 0.01, lim)
-check("没给识别区 → 不限制（老行为）", bot.walk_x_limits((1366, 768), None) is None)
-_narrow = bot.walk_x_limits((1366, 768), (0.5, 0.1, 0.51, 0.9))
-check("识别区窄到没余地 → 围着中心给一条缝，不会两边反着判",
-      _narrow is not None and _narrow[1] - _narrow[0] == 16.0
-      and abs(sum(_narrow) / 2 - 1366 * 0.505) < 0.5, _narrow)
-_chase = bot.walk_x_limits((1366, 768), ROI_N, bot.WALK_CHASE_MARGIN)
-check("追击余量：墙往外放，左右各多出 15% 画面宽",
-      _chase is not None and abs(_chase[1] - (lim[1] + 1366 * 0.15)) < 0.01
-      and abs(_chase[0] - (lim[0] - 1366 * 0.15)) < 0.01, (lim, _chase))
-_wide = bot.walk_x_limits((1366, 768), (0.12, 0.08, 0.88, 0.90), 0.15)
-check("追击也不进左右 HUD 条（小地图/任务栏里印着同名文字）",
-      _wide is not None and abs(_wide[0] - 1366 * bot.WALK_HUD_SIDE) < 0.01
-      and abs(_wide[1] - 1366 * (1 - bot.WALK_HUD_SIDE)) < 0.01, _wide)
+print("\n[30.5] 全图巡逻：贴边或长时间没推进都要掉头")
+b = make()
+b.cfg["patrol"] = True
+b._patrol_dir = 1
+c = step(b, m=[], size=(1366, 768), dot=[0.95, 0.5], now=1000.0)
+check("黄点贴右边缘 → 立即掉头往左", "left" in down_keys(c), c)
 
-# 站在识别区右边界上，怪就在框外一点点（走两步够得着）→ 追出去打，别杵着
-EDGE_R = [760, 300, 820, 320]             # 名字牌中心 790 > hi - 1
 b = make()
-c = step(b, m=[{"name": "Stump", "box": [900, 300, 960, 360], "conf": 0.9}],
-         char=EDGE_R, size=(1366, 768), roi=ROI_N)
-check("识别区外的怪够得着 → 按住 right 追出去", "right" in down_keys(c), c)
-check("状态写明是追出识别区", "追出识别区" in b.snapshot()[1]["act"], b.snapshot()[1])
-
-# 怪在屏幕那一头，走到底（含追击余量）也够不着 → 不追，转成巡逻，不会傻站着
-b = make()
-c = step(b, m=[{"name": "Stump", "box": [1150, 300, 1210, 360], "conf": 0.9}],
-         char=EDGE_R, size=(1366, 768), roi=ROI_N)
-check("够不着的怪 → 不往右追", "right" not in down_keys(c), c)
-check("够不着的那只不当目标", b.snapshot()[1]["target"] == "", b.snapshot()[1])
-check("没圈范围：站住等怪（状态说清够不着）",
-      "right" not in down_keys(c) and "够不着" in b.snapshot()[1]["act"],
-      (c, b.snapshot()[1]))
-# 同一位置，怪在左边（往里走）→ 照走，它得能自己走回来
-b = make()
-c = step(b, m=[{"name": "Stump", "box": [500, 300, 560, 360], "conf": 0.9}],
-         char=EDGE_R, size=(1366, 768), roi=ROI_N)
-check("目标在左边（往识别区里走）→ 允许走过来", "left" in down_keys(c), c)
-
-# 扫范围撞到识别区左边界 → 立刻掉头
-EDGE_L = [420, 300, 480, 320]             # 名字牌中心 450 < lo+1，已经在墙外
-b = make()
-b.cfg["mm_zone"] = [0.2, 0.0, 0.8, 1.0]
+b.cfg["patrol"] = True
 b._patrol_dir = -1
-c = step(b, m=[], char=EDGE_L, size=(1366, 768), roi=ROI_N, dot=[0.5, 0.5])
-check("往左扫撞识别区墙 → 这一帧不按 left", "left" not in down_keys(c), c)
-check("扫的方向翻过来了", b._patrol_dir == 1, b._patrol_dir)
-step(b, m=[], char=EDGE_L, size=(1366, 768), roi=ROI_N, dot=[0.5, 0.5])
-check("下一帧就按住 right 往回扫", b._held == 1, b._held)
+c = step(b, m=[], size=(1366, 768), dot=[0.05, 0.5], now=1000.0)
+check("黄点贴左边缘 → 立即掉头往右", "right" in down_keys(c), c)
 
-print("\n[30] 扫范围途中丢定位：人往扫的方向出界了，反方向走回来")
 b = make()
-b.cfg["mm_zone"] = [0.2, 0.0, 0.8, 1.0]
-b._patrol_dir = -1
-c = step(b, m=[], char=CHAR, size=(1366, 768), roi=ROI_N, dot=[0.5, 0.5])
-check("丢失前正往左扫", b._held == -1, b._held)
-c = step(b, m=[], char=None, size=(1366, 768), roi=ROI_N)
-check("往右走回来（巡逻的反方向）", b._held == 1 and "left" not in down_keys(c), c)
-check("往回走不受识别区边界拦（人已经在墙外，得让它走回来）",
-      "right" in down_keys(c), c)
+b.cfg["patrol"] = True
+b._patrol_dir = 1
+t0 = 1000.0
+c = step(b, m=[], size=(1366, 768), dot=[0.5, 0.5], now=t0)
+check("黄点没到边缘：先继续往右", "right" in down_keys(c), c)
+c = step(b, m=[], size=(1366, 768), dot=[0.5, 0.5], now=t0 + 1.0)
+check("卡住未满掉头时间：继续往右", b._held == 1, (c, b._held))
+c = step(b, m=[], size=(1366, 768), dot=[0.5, 0.5], now=t0 + 1.6)
+check("卡住超过 1.5s：自动掉头往左", "left" in down_keys(c), c)
 
 print("\n[31] 小地图限位：黄点贴边 = 出界方向封死（世界坐标的绝对墙）")
 Z = [0.2, 0.0, 0.8, 1.0]                 # 允许活动 20%~80%
@@ -794,7 +753,7 @@ check("_mm_block：贴右墙 → 封右", bot.geometry._mm_block(Z, [0.85, 0.5])
 check("_mm_block：没圈范围不拦", bot.geometry._mm_block([], [0.99, 0.5]) is None)
 check("_mm_block：黄点丢了不拦", bot.geometry._mm_block(Z, None) is None)
 
-# 怪在右边（识别区外但够得着）：黄点已在右墙 → 不追，转扫范围
+# 怪在右边够得着：黄点已在右墙 → 不追，转扫范围
 b = make()
 b.cfg["mm_zone"] = Z
 b._patrol_dir = 1                        # 巡逻本来要往右
@@ -809,14 +768,14 @@ b2.cfg["mm_zone"] = Z
 c = step(b2, m=far_r, size=(1366, 768), dot=None)
 check("黄点丢了：照常追", "right" in down_keys(c), c)
 
-# 扫范围撞小地图墙：立刻掉头（识别区那道墙还远着）
+# 扫范围撞小地图墙：立刻掉头
 b = make()
 b.cfg["mm_zone"] = Z
 b._patrol_dir = -1                       # 往左扫，黄点已贴左墙
-c = step(b, m=[], size=(1366, 768), roi=None, dot=[0.15, 0.5])
+c = step(b, m=[], size=(1366, 768), dot=[0.15, 0.5])
 check("扫范围撞小地图左墙 → 这一帧不按 left", "left" not in down_keys(c), c)
 check("扫的方向翻过来了", b._patrol_dir == 1, b._patrol_dir)
-c = step(b, m=[], size=(1366, 768), roi=None, dot=[0.15, 0.5])
+c = step(b, m=[], size=(1366, 768), dot=[0.15, 0.5])
 check("下一帧往右巡逻", b._held == 1, b._held)
 
 # 没圈范围的配置：一切如旧
@@ -834,20 +793,20 @@ check("mm_zone 太窄 → 空（关）", bot.clamp_cfg({"mm_zone": [0.4, 0, 0.41
 b = make()
 b.cfg["mm_zone"] = Z
 b._patrol_dir = 1                        # 往右扫，黄点在范围中间
-c = step(b, m=[], size=(1366, 768), roi=None, dot=[0.5, 0.5], now=time.time())
+c = step(b, m=[], size=(1366, 768), dot=[0.5, 0.5], now=time.time())
 check("范围开着：方向不变继续往右扫", b._patrol_dir == 1, b._patrol_dir)
 check("范围开着：还是按着 right", "right" in down_keys(c), c)
 # 黄点丢了（None）：站住等，方向不乱翻
 b2 = make()
 b2.cfg["mm_zone"] = Z
 b2._patrol_dir = 1
-c2 = step(b2, m=[], size=(1366, 768), roi=None, dot=None, now=time.time())
+c2 = step(b2, m=[], size=(1366, 768), dot=None, now=time.time())
 check("黄点丢了：站住等，方向不乱翻", b2._held == 0 and b2._patrol_dir == 1,
       (b2._held, b2._patrol_dir))
 # 没圈范围：站住等怪
 b3 = make()
 b3._patrol_dir = 1
-c3 = step(b3, m=[], size=(1366, 768), roi=None, dot=[0.5, 0.5], now=time.time())
+c3 = step(b3, m=[], size=(1366, 768), dot=[0.5, 0.5], now=time.time())
 check("没圈范围：站住等怪，不乱走", b3._held == 0 and down_keys(c3) == [],
       (b3._held, c3))
 

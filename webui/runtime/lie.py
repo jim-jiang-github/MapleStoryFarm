@@ -1,15 +1,17 @@
 # -*- coding: utf-8 -*-
-"""测谎仪自动接管：全屏找 start.png -> 自动跑 best_ft3_seg_v2.pt + 鼠标跟随。
+"""测谎仪自动接管：进入测谎模式 -> 等白色图形 -> 跟踪 + 鼠标跟随。
 
-只在「测谎开始画面」出现时接管鼠标，平时不碰画面、不发按键。识别模板就是
-lie_detector_assets/start.png 这一张，其它素材图不参与。追踪复用
+start.png 命中就进入测谎模式并立即开始逐帧取证；白色图形出现才是真正开始跟踪、
+接管鼠标的时间点。debug 模式检测到开始信号时同样立即开录。追踪复用
 lie_detector/track_core.py 的 YoloTracker（白团/漩涡匀速跟踪），识别中心来自
-YOLO-seg 掩码的 float32 轮廓矩质心，鼠标用 150Hz 临界阻尼弹簧平滑跟随目标。
+检测框中心（权重带掩码时用 float32 轮廓矩质心），鼠标用 150Hz 临界阻尼弹簧平滑跟随目标。
+调试模式用同一份权重直接检测高置信 white_shape，作为真正开始条件。
 """
 import ctypes
 import ctypes.wintypes
 import importlib.util
 import json
+import math
 import os
 import threading
 import time
@@ -28,7 +30,7 @@ from vision import detector
 
 
 ROOT = apppaths.RES_DIR.parent
-WEIGHTS = ROOT / "lie_detector" / "best_ft3_seg_v2.pt"
+WEIGHTS = ROOT / "lie_detector" / "best_ft3.pt"
 TRACK_CORE = ROOT / "lie_detector" / "track_core.py"
 END_TEMPLATE = ROOT / "lie_detector_assets" / "end.png"
 TEMPLATE = ROOT / "lie_detector_assets" / "start.png"
@@ -38,8 +40,12 @@ CONF_FILE = apppaths.data_file("lieconf.json")
 
 DET_THRESH = 0.82
 DET_SCALES = (0.65, 0.80, 1.00, 1.25, 1.50, 1.75, 2.00, 2.25, 2.50, 2.75, 3.00)
+SHAPE_START_CONF = 0.75           # debug 模式：高置信 white_shape 才算测谎框弹出
+SHAPE_START_AREA_MIN = 2500.0
+SHAPE_START_AREA_MAX = 120000.0
 START_CLEAR_THRESH = 0.70       # 低于这个分才算开始对话框真的消失
 START_WAIT_TIMEOUT_S = 15.0     # 等开始对话框消失的最长时间
+SHAPE_WAIT_TIMEOUT_S = 15.0     # 进入测谎模式后等白色图形出现的最长时间
 WATCH_INTERVAL = 0.30
 CONFIRM_HITS = 2
 COOLDOWN_S = 6.0
@@ -58,7 +64,7 @@ VK_MENU = 0x12
 VK_S = 0x53
 DEBUG_DIR = apppaths.DATA_DIR / "lie_debug"
 DEBUG_JPEG_QUALITY = 92
-DEBUG_RECORD_FPS = 25       # 取证保存帧率；与 YOLO 推理帧率解耦
+DEBUG_RECORD_FPS = 25       # 取证保存帧率上限；实际帧率按每帧真实写盘时间统计
 
 
 def _load_cfg():
@@ -66,14 +72,16 @@ def _load_cfg():
         raw = json.loads(CONF_FILE.read_text("utf-8"))
     except Exception:
         raw = {}
-    return {"auto": bool(raw.get("auto", True)),
-            "pause_detect": bool(raw.get("pause_detect", True))}
+    return {"auto": bool(raw.get("auto", False)),
+            "save_frames": bool(raw.get("save_frames", True)),
+            "stop_bot_on_fail": bool(raw.get("stop_bot_on_fail", True))}
 
 
 _state_lock = threading.Lock()
 _state = {
     "auto": False,
-    "pause_detect": True,
+    "save_frames": True,
+    "stop_bot_on_fail": True,
     "running": False,
     "stage": "idle",
     "error": "",
@@ -104,12 +112,14 @@ _start_lock = threading.Lock()
 _model = None
 _model_lock = threading.Lock()
 _tpl = None
+_start_detector = None           # 由启动层注入；默认走 start.png 模板
 _frame_lock = threading.Lock()
 # 每一帧先编码成 JPEG 放进内存，测谎结束后一次性批量写盘。
 # 热路径里不碰磁盘，避免 imwrite 把 8fps 的跟进拖慢。
 _debug_frames = []                 # [bytes, ...] 每帧一张 JPEG
 _debug_meta = []                   # 每帧对应的跟踪状态/检测信息
 _debug_events = []                 # 丢失、自动停止等关键事件
+_last_frame_wall = [0.0]           # 上一帧写盘的 wall clock，用来算真实帧间隔
 _debug_session = {"id": "", "start": 0.0, "reason": "", "result": "",
                   "saved_frames": 0}
 
@@ -147,20 +157,25 @@ def clear_log():
 
 def _begin_debug_session(reason):
     """一局测谎开始：清空上一局缓冲，并立即建好本局的取证目录。"""
+    save_frames = bool(_state.get("save_frames", True))
     sid = time.strftime("%Y%m%d-%H%M%S") + f"-{int(time.time() * 1000) % 1000:03d}"
     out = DEBUG_DIR / sid
-    try:
-        out.mkdir(parents=True, exist_ok=True)
-        (out / "frames.jsonl").write_text("", encoding="utf-8")
-    except Exception as e:  # noqa: BLE001
-        _log(f"创建取证目录失败：{type(e).__name__}: {e}")
+    if save_frames:
+        try:
+            out.mkdir(parents=True, exist_ok=True)
+            (out / "frames.jsonl").write_text("", encoding="utf-8")
+        except Exception as e:  # noqa: BLE001
+            _log(f"创建取证目录失败：{type(e).__name__}: {e}")
     with _frame_lock:
         _debug_frames.clear()
         _debug_meta.clear()
         _debug_events.clear()
+        _last_frame_wall[0] = 0.0
         _debug_session.update(id=sid, start=time.time(),
                               start_reason=str(reason), result="running",
-                              dir=str(out), live=True, saved_frames=0)
+                              dir=str(out) if save_frames else "",
+                              live=True, saved_frames=0,
+                              save_frames=save_frames)
 
 
 def _set_debug_session_info(**kw):
@@ -184,6 +199,8 @@ def _record_frame(frame, meta, raw_frame=None):
     所以改成每帧落盘。750x500 的 JPEG 约几十 KB，对这条本来就被 YOLO
     主导的循环几乎没影响。
     """
+    if not _state.get("save_frames", True):
+        return
     try:
         out = raw_frame if raw_frame is not None else frame
         ok, enc = cv2.imencode(".jpg", out,
@@ -196,7 +213,20 @@ def _record_frame(frame, meta, raw_frame=None):
             idx = len(_debug_meta) + 1
             m = dict(meta)
             m["idx"] = idx
-            m["t"] = round(time.time() - float(_debug_session["start"] or time.time()), 3)
+            wall = time.time()
+            started = float(_debug_session["start"] or wall)
+            m["wall_ts"] = round(wall, 6)
+            m["t"] = round(wall - started, 4)
+            m["t_ms"] = int(round((wall - started) * 1000))
+            prev_wall = _last_frame_wall[0]
+            dt_ms = round((wall - prev_wall) * 1000, 3) if prev_wall else None
+            _last_frame_wall[0] = wall
+            if dt_ms is not None and dt_ms > 0:
+                m["dt_ms"] = dt_ms
+                m["ema_fps"] = m.get("fps")
+                m["fps"] = round(1000.0 / dt_ms, 2)
+            else:
+                m["dt_ms"] = None
             m["file"] = f"frame-{idx:06d}.jpg"
             _debug_meta.append(m)
             live = bool(_debug_session.get("live"))
@@ -227,6 +257,8 @@ def _flush_debug_session(result, reason):
             _debug_frames.clear()
             _debug_meta.clear()
             _debug_events.clear()
+        if not session.get("save_frames", True):
+            return
         if not live and not frames:
             return
         out = DEBUG_DIR / (session["id"] or time.strftime("%Y%m%d-%H%M%S"))
@@ -240,8 +272,25 @@ def _flush_debug_session(result, reason):
                     item["file"] = f"frame-{int(item.get('idx', 0)):06d}.jpg"
                     f.write(json.dumps(item, ensure_ascii=False) + chr(10))
         summary = dict(session)
+        duration = 0.0
+        if metas:
+            try:
+                first = metas[0].get("t")
+                if first is None:
+                    first = metas[0].get("wall_ts", 0.0)
+                last = metas[-1].get("t")
+                if last is None:
+                    last = metas[-1].get("wall_ts", 0.0)
+                duration = max(0.0, float(last) - float(first))
+            except (TypeError, ValueError):
+                duration = 0.0
         summary.update(result=str(result), reason=str(reason), frames=len(metas),
-                       events=events)
+                       events=events,
+                       duration=round(duration, 3),
+                       avg_record_fps=(round((len(metas) - 1) / duration, 2)
+                                       if duration > 0 else None))
+        if summary.get("avg_record_fps") is not None:
+            summary["record_fps"] = summary["avg_record_fps"]
         (out / "session.json").write_text(
             json.dumps(summary, ensure_ascii=False, indent=2) + chr(10),
             encoding="utf-8")
@@ -256,24 +305,32 @@ def save_cfg():
     try:
         jsonstore.write_json(CONF_FILE, {
             "auto": _state["auto"],
-            "pause_detect": _state["pause_detect"]}, indent=None)
+            "save_frames": _state["save_frames"],
+            "stop_bot_on_fail": _state["stop_bot_on_fail"]}, indent=None)
     except Exception:
         pass
 
 
 def set_config(patch):
+    disable_auto = False
     with _state_lock:
-        for key in ("auto", "pause_detect"):
+        for key in ("auto", "save_frames", "stop_bot_on_fail"):
             if key in patch:
                 _state[key] = bool(patch[key])
-        auto, pause = _state["auto"], _state["pause_detect"]
+        disable_auto = "auto" in patch and not bool(patch["auto"])
+        auto = _state["auto"]
+        save = _state["save_frames"]
+        stop_bot = _state["stop_bot_on_fail"]
         # 用户重新操作测谎开关时，旧失败信息已经没有意义；留着会让
         # 面板显示旧错误，前端也可能把它当成这次请求失败。
         if not _state["running"]:
             _state["error"] = ""
             _state["stage"] = "watching" if auto else "idle"
     save_cfg()
-    _log("配置更新 auto=" + str(auto) + " pause_detect=" + str(pause))
+    _log("配置更新 auto=" + str(auto) + " save_frames=" + str(save)
+         + " stop_bot_on_fail=" + str(stop_bot))
+    if disable_auto:
+        stop_tracker("自动监听已关闭")
     return status()
 
 
@@ -358,6 +415,48 @@ def _match_start(frame):
     return best_score, best_box
 
 
+def set_start_detector(detector):
+    """注入开始条件检测器，签名与 _match_start 一致：frame -> (score, box)。"""
+    global _start_detector
+    _start_detector = detector
+
+
+def use_shape_start_detector():
+    """调试模式：用权重里的 white_shape 直接判断测谎框是否弹出。"""
+    set_start_detector(_detect_lie_shape_start)
+
+
+def _detect_lie_shape_start(frame):
+    """在调试帧里找中央区域的高置信白色目标，避免依赖完整 start.png。"""
+    core = _load_track_core()
+    model = _load_model()
+    result = model.predict(frame, imgsz=core.MODEL_IMGSZ,
+                           conf=core.MODEL_CONF, verbose=False,
+                           device=core.MODEL_DEVICE)[0]
+    height, width = frame.shape[:2]
+    best_score, best_box = 0.0, None
+    for det in core.detections_from_result(result):
+        cx, cy, w, h, conf, cls = det[:6]
+        if int(cls) != 0 or float(conf) < SHAPE_START_CONF:
+            continue
+        area = float(w) * float(h)
+        if not SHAPE_START_AREA_MIN <= area <= SHAPE_START_AREA_MAX:
+            continue
+        if not (width * 0.25 <= cx <= width * 0.75
+                and height * 0.20 <= cy <= height * 0.75):
+            continue
+        score = float(conf)
+        if score > best_score:
+            best_score = score
+            best_box = [int(round(cx - w / 2)), int(round(cy - h / 2)),
+                        int(round(w)), int(round(h))]
+    return best_score, best_box
+
+
+def _detect_start(frame):
+    return (_start_detector or _match_start)(frame)
+
+
 def _key_pressed(vk):
     return bool(ctypes.windll.user32.GetAsyncKeyState(vk) & 0x8000)
 
@@ -367,6 +466,179 @@ def _stop_hotkey_pressed():
     return (_key_pressed(VK_F12)
             or (_key_pressed(VK_CONTROL) and _key_pressed(VK_MENU)
                 and _key_pressed(VK_S)))
+
+
+def _publish_mouse_point(x, y, width, height):
+    """把当前跟踪坐标交给模拟器画标记；失败不影响测谎本身。"""
+    try:
+        from web.routes.input_test import record_mouse_event
+        record_mouse_event({"x": x, "y": y, "kind": "lie-track"}, width, height)
+    except Exception:
+        pass
+
+
+_seg_mask_publisher = None
+_seg_mask_publish_at = [0.0]
+SEG_MASK_PUBLISH_INTERVAL = 0.1
+
+
+def set_seg_mask_publisher(publisher):
+    """由启动装配层注入分割轮廓调试出口。"""
+    global _seg_mask_publisher
+    _seg_mask_publisher = publisher
+
+
+def publish_locked_contour_to_input_test(polygon, frame_roi, source_shape,
+                                         cls, conf):
+    """把锁定的轮廓发布给模拟器；轮廓形状固定，只更新位置和旋转。"""
+    now = time.time()
+    if now - _seg_mask_publish_at[0] < SEG_MASK_PUBLISH_INTERVAL:
+        return
+    _seg_mask_publish_at[0] = now
+    pts = np.asarray(polygon).reshape(-1, 2).astype(np.float32)
+    if len(pts) < 3:
+        return
+    pts = cv2.approxPolyDP(pts, 1.5, True).reshape(-1, 2)
+    if len(pts) > 80:
+        pick = np.linspace(0, len(pts) - 1, 80).astype(int)
+        pts = pts[pick]
+    gx = frame_roi[0] + pts[:, 0] * frame_roi[2] / TRACK_W
+    gy = frame_roi[1] + pts[:, 1] * frame_roi[3] / TRACK_H
+    polygon = [[round(float(x), 1), round(float(y), 1)]
+               for x, y in zip(gx, gy)]
+    try:
+        from web.routes.input_test import record_mouse_event
+        record_mouse_event({
+            "x": polygon[0][0], "y": polygon[0][1],
+            "kind": "seg-mask", "polys": [polygon],
+            "labels": [[int(cls), round(float(conf), 3)]],
+        }, source_shape[1], source_shape[0])
+    except Exception:
+        pass
+
+
+class _MaskContourLock:
+    """首次高置信捕获后冻结轮廓，后续只做刚体变换（仅分割权重会触发）。"""
+
+    def __init__(self):
+        self.canonical_polygon = None
+        self.local_polygon = None
+        self.origin_angle = 0.0
+        self.base_area = 0.0
+        self.frames = 0
+        self.cls = 0
+        self.conf = 0.0
+
+    @property
+    def locked(self):
+        return self.local_polygon is not None
+
+    def capture(self, result, dets, track_pos):
+        masks = getattr(result, "masks", None)
+        if masks is None or not len(masks) or track_pos is None:
+            return False
+        candidates = []
+        for index, det in enumerate(dets):
+            mask_index = int(det[8]) if len(det) > 8 else index
+            if mask_index >= len(masks.xy) or det[5] != 0 or det[4] < 0.50:
+                continue
+            dist = ((det[0] - track_pos[0]) ** 2
+                    + (det[1] - track_pos[1]) ** 2) ** 0.5
+            if dist > 55.0:
+                continue
+            poly = np.asarray(masks.xy[mask_index]).reshape(-1, 2).astype(np.float32)
+            if len(poly) < 3:
+                continue
+            candidates.append((det[4] - dist / 200.0, det, poly))
+        if not candidates:
+            return False
+        _score, det, poly = max(candidates, key=lambda item: item[0])
+        self.canonical_polygon = poly.copy()
+        self.local_polygon = poly - np.array([det[0], det[1]], dtype=np.float32)
+        self.origin_angle = float(det[6]) if len(det) > 6 else 0.0
+        self.base_area = max(1.0, cv2.contourArea(
+            self.canonical_polygon.reshape(-1, 1, 2)))
+        self.frames = 0
+        self.cls = int(det[5])
+        self.conf = float(det[4])
+        return True
+
+    def match_candidate(self, result, dets, predicted_pos, frame):
+        """按冻结轮廓找同一图形；class 可随透明度变化，轮廓保持稳定。"""
+        masks = getattr(result, "masks", None)
+        if (self.canonical_polygon is None or masks is None
+                or predicted_pos is None or frame is None):
+            return None
+        canonical = self.canonical_polygon.reshape(-1, 1, 2).astype(np.float32)
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        best = None
+        for index, det in enumerate(dets):
+            mask_index = int(det[8]) if len(det) > 8 else index
+            if mask_index >= len(masks.xy):
+                continue
+            if det[4] < 0.40:
+                continue
+            poly = np.asarray(masks.xy[mask_index]).reshape(-1, 2).astype(np.float32)
+            area = cv2.contourArea(poly.reshape(-1, 1, 2))
+            if area < 100.0:
+                continue
+            area_penalty = abs(math.log(area / self.base_area))
+            if area_penalty > 0.70:
+                continue
+            dist = math.hypot(det[0] - predicted_pos[0],
+                              det[1] - predicted_pos[1])
+            if dist > 150.0:
+                continue
+            shape = float(cv2.matchShapes(
+                canonical, poly.reshape(-1, 1, 2).astype(np.float32),
+                cv2.CONTOURS_MATCH_I1, 0.0))
+            if shape > 0.30:
+                continue
+            inside = np.zeros(gray.shape, dtype=np.uint8)
+            cv2.fillPoly(inside, [poly.astype(np.int32).reshape(-1, 1, 2)], 255)
+            values = gray[inside > 0]
+            if values.size == 0:
+                continue
+            mean_gray = float(values.mean())
+            bright_ratio = float((values > 210).mean())
+            if mean_gray < 180.0 and bright_ratio < 0.25:
+                continue
+            score = (2.0 * shape + dist / 180.0
+                     + 0.25 * area_penalty - 0.15 * float(det[4]))
+            if best is None or score < best[0]:
+                best = (score, det)
+        return best[1] if best is not None else None
+
+    def polygon_at(self, pos, angle):
+        if self.local_polygon is None or pos is None:
+            return None
+        delta = 0.0
+        if angle is not None:
+            delta = (float(angle) - self.origin_angle + math.pi / 2) % math.pi
+            delta -= math.pi / 2
+        c, s = math.cos(delta), math.sin(delta)
+        x = self.local_polygon[:, 0]
+        y = self.local_polygon[:, 1]
+        rotated = np.column_stack((x * c - y * s, x * s + y * c))
+        return rotated + np.array([pos[0], pos[1]], dtype=np.float32)
+
+
+def _coast_locked(tracker):
+    """锁定轮廓后按匀速运动外推，透明阶段不重新抓背景目标。"""
+    tracker.pos = (tracker.pos[0] + tracker.vel[0],
+                   tracker.pos[1] + tracker.vel[1])
+    tracker.coast += 1
+    tracker.state = "COAST"
+    return "coast"
+
+
+def _publish_locked_contour(lock, track_pos, angle, frame_roi, source_shape):
+    if _seg_mask_publisher is None or not lock.locked:
+        return
+    polygon = lock.polygon_at(track_pos, angle)
+    if polygon is not None:
+        _seg_mask_publisher(polygon, frame_roi, source_shape,
+                            lock.cls, lock.conf)
 
 
 class _SmoothMouse:
@@ -463,8 +735,8 @@ class _FrameRecorder(threading.Thread):
         self.source_shape = source_shape
         self.stop_event = stop_event
         self.last_stamp = 0.0
-        self.ema = float(DEBUG_RECORD_FPS)
-        self.prev = time.perf_counter()
+        self.ema = 0.0
+        self.prev_wall = 0.0
         self.last_info = 0.0
 
     def run(self):
@@ -489,11 +761,15 @@ class _FrameRecorder(threading.Thread):
                 crop = cv2.resize(crop, (TRACK_W, TRACK_H),
                                   interpolation=cv2.INTER_AREA)
             now = time.perf_counter()
-            dt = max(1e-3, now - self.prev)
-            self.prev = now
-            self.ema = 0.9 * self.ema + 0.1 * (1.0 / dt)
+            wall = time.time()
+            if self.prev_wall:
+                real_dt = max(1e-3, wall - self.prev_wall)
+                real_fps = 1.0 / real_dt
+                self.ema = (real_fps if self.ema <= 0
+                            else 0.9 * self.ema + 0.1 * real_fps)
+            self.prev_wall = wall
             meta = dict(self.latest_meta)
-            meta["fps"] = round(self.ema, 1)          # 保存帧率
+            meta["fps"] = round(self.ema, 2)          # 平滑后的真实保存帧率
             meta["infer_fps"] = self.latest_meta.get("infer_fps", 0.0)
             _record_frame(crop, meta)
             if now - self.last_info >= 2.0:
@@ -505,12 +781,8 @@ class _FrameRecorder(threading.Thread):
 
 
 def _frame_screen_region(_frame, fallback=None):
-    mode = screen.grabber.mode
     prefer = screen.grabber.prefer
-    if mode == "debug_simulator":
-        hwnd = window.find_debug_window()
-        region = window.game_client_region(hwnd) if hwnd else None
-    elif prefer == "screen":
+    if prefer == "screen":
         region = window.screen_region()
     elif prefer in ("game_shot", "window", "auto"):
         region = window.game_client_region()
@@ -610,38 +882,68 @@ def _resize_tracking_frame(crop):
     return crop.copy()
 
 
-def _capture_tracking_frame(frame_roi, source_shape, fallback_region, sct):
+_tracking_frame_source = None
+
+
+def set_tracking_frame_source(source):
+    """注入测谎抓帧源；默认按当前画面来源选择。"""
+    global _tracking_frame_source
+    _tracking_frame_source = source or _default_tracking_frame_source
+
+
+def use_game_window_tracking_source():
+    """调试模式使用这条：和真实 game_shot 模式共用同一个抓帧实现。"""
+    set_tracking_frame_source(_tracking_frame_from_game_window)
+
+
+def _tracking_frame_from_snapshot(frame_roi, source_shape, _fallback, _sct):
     x, y, width, height = frame_roi
+    source = screen.grabber.snapshot()
+    if source.shape[:2] != source_shape[:2]:
+        raise RuntimeError("测谎截图尺寸发生变化，请重新启动测谎")
+    return source[y:y + height, x:x + width].copy()
+
+
+def _tracking_frame_from_game_window(frame_roi, _source_shape, _fallback, _sct):
+    hwnd = window.find_game_window()
+    if not hwnd:
+        raise RuntimeError("未找到游戏窗口，无法截取测谎区域")
+    return screen.grab_window(hwnd, frame_roi)
+
+
+def _tracking_frame_from_screen(frame_roi, source_shape, fallback_region, sct):
+    region = _frame_screen_region(None, fallback_region)
+    if not region:
+        raise RuntimeError("无法将测谎区域映射到屏幕")
+    mapped = _screen_roi_from_frame(frame_roi, source_shape, region)
+    capture_region = {
+        "left": int(round(mapped["left"])),
+        "top": int(round(mapped["top"])),
+        "width": max(1, int(round(mapped["width"]))),
+        "height": max(1, int(round(mapped["height"]))),
+    }
+    return np.asarray(sct.grab(capture_region))[:, :, :3].copy()
+
+
+def _default_tracking_frame_source(frame_roi, source_shape, fallback_region, sct):
     mode = screen.grabber.mode
     prefer = screen.grabber.prefer
     if mode == "debug_frames" or prefer == "udp":
-        source = screen.grabber.snapshot()
-        if source.shape[:2] != source_shape[:2]:
-            raise RuntimeError("测谎截图尺寸发生变化，请重新启动测谎")
-        crop = source[y:y + height, x:x + width].copy()
-    elif mode == "debug_simulator" or prefer == "game_shot":
-        hwnd = (window.find_debug_window() if mode == "debug_simulator"
-                else window.find_game_window())
-        if not hwnd:
-            raise RuntimeError("未找到游戏窗口，无法截取测谎区域")
-        crop = screen.grab_window(hwnd, frame_roi)
-    elif prefer in ("screen", "window"):
-        region = _frame_screen_region(None, fallback_region)
-        if not region:
-            raise RuntimeError("无法将测谎区域映射到屏幕")
-        mapped = _screen_roi_from_frame(frame_roi, source_shape, region)
-        capture_region = {
-            "left": int(round(mapped["left"])),
-            "top": int(round(mapped["top"])),
-            "width": max(1, int(round(mapped["width"]))),
-            "height": max(1, int(round(mapped["height"]))),
-        }
-        crop = np.asarray(sct.grab(capture_region))[:, :, :3].copy()
-    else:
-        source = screen.grabber.snapshot()
-        if source.shape[:2] != source_shape[:2]:
-            raise RuntimeError("测谎截图尺寸发生变化，请重新启动测谎")
-        crop = source[y:y + height, x:x + width].copy()
+        return _tracking_frame_from_snapshot(
+            frame_roi, source_shape, fallback_region, sct)
+    if prefer == "game_shot":
+        return _tracking_frame_from_game_window(
+            frame_roi, source_shape, fallback_region, sct)
+    if prefer in ("screen", "window"):
+        return _tracking_frame_from_screen(
+            frame_roi, source_shape, fallback_region, sct)
+    return _tracking_frame_from_snapshot(
+        frame_roi, source_shape, fallback_region, sct)
+
+
+def _capture_tracking_frame(frame_roi, source_shape, fallback_region, sct):
+    crop = (_tracking_frame_source or _default_tracking_frame_source)(
+        frame_roi, source_shape, fallback_region, sct)
     if crop.size == 0:
         raise RuntimeError("测谎跟踪 ROI 为空")
     return _resize_tracking_frame(crop)
@@ -662,6 +964,26 @@ def _wait_start_dialog_gone(frame_roi, source_shape, fallback_region, sct):
             if score < START_CLEAR_THRESH:
                 return "gone"
         if time.time() - t0 >= START_WAIT_TIMEOUT_S:
+            return "timeout"
+        time.sleep(0.1)
+    return "stopped"
+
+
+def _wait_lie_shape(frame_roi, source_shape, fallback_region, sct):
+    """进入测谎模式后等白色图形；它出现才是真正的开始时间点。"""
+    t0 = time.time()
+    while not _stop_track.is_set():
+        if _stop_hotkey_pressed():
+            return "manual"
+        frame = _capture_tracking_frame(
+            frame_roi, source_shape, fallback_region, sct)
+        score, _box = _detect_lie_shape_start(frame)
+        if score > 0:
+            _log("白色图形出现 score=" + format(score, ".3f"))
+            return "found"
+        if _match_fail_screen_frame(frame):
+            return "fail"
+        if time.time() - t0 >= SHAPE_WAIT_TIMEOUT_S:
             return "timeout"
         time.sleep(0.1)
     return "stopped"
@@ -696,7 +1018,7 @@ def _suspend_bot_and_detector():
             botrun.game_bot.set_on(False)
             _log("已暂停挂机（鼠标跟随期间不能按键）")
         _state["detector_was_on"] = bool(detector.det_state["enabled"])
-        if _state["pause_detect"] and _state["detector_was_on"]:
+        if _state["detector_was_on"]:
             with detector.det_lock:
                 detector.det_state["enabled"] = False
                 detector.det_state["annotated"] = None
@@ -709,7 +1031,7 @@ def _suspend_bot_and_detector():
             _log("已暂停怪物识别（给测谎模型让出算力）")
 
 
-def _restore_bot_and_detector():
+def _restore_bot_and_detector(restore_bot=True):
     with _state_lock:
         was_det = _state["detector_was_on"]
         was_bot = _state["bot_was_on"]
@@ -718,10 +1040,39 @@ def _restore_bot_and_detector():
             detector.det_state["enabled"] = True
             detector.det_state["next_infer"] = 0.0
         _log("已恢复怪物识别")
-    if was_bot:
+    if was_bot and restore_bot:
         # 测谎结束后把挂机切回测谎前的状态（测谎开始前是开的就继续开）。
         botrun.game_bot.set_on(True)
         _log("已恢复挂机")
+
+
+def _stop_farm_scripts():
+    """测谎失败后停掉 WebUI 里所有会自动按键的任务。"""
+    try:
+        cfg, _ = botrun.game_bot.snapshot()
+        if cfg.get("on"):
+            botrun.game_bot.set_on(False)
+        else:
+            botrun.game_bot.release_all()
+        _log("已停止自动打怪并释放按键")
+    except Exception as e:                                  # noqa: BLE001
+        _log("停止自动打怪失败：" + type(e).__name__ + ": " + str(e))
+    try:
+        from navui import feature as navfeature
+        if not getattr(navfeature, "available", False) or navfeature.navdbg is None:
+            return
+        dbg = navfeature.navdbg.dbg
+        with dbg.lock:
+            if (getattr(dbg, "auto_run", False) or getattr(dbg, "mode", "idle") != "idle"
+                    or getattr(dbg, "_auto_next", False)):
+                dbg._halt("测谎失败，停止挂机脚本")
+                dbg.auto_run = False
+                dbg._auto_next = False
+                dbg.settle_deadline = 0.0
+                dbg.settle_until = 0.0
+                _log("已停止自动寻路并释放按键")
+    except Exception as e:                                  # noqa: BLE001
+        _log("停止自动寻路失败：" + type(e).__name__ + ": " + str(e))
 
 
 # ---------------- 结束对话框：识别 end.png 并点掉确认按钮 ----------------
@@ -856,7 +1207,8 @@ def _click_confirm(x, y):
     time.sleep(0.06)
     u32.mouse_event(0x0004, 0, 0, 0, 0)   # LEFTUP
 
-def _track_loop(abs_box, force=False):
+def _track_loop(abs_box, force=False, skip_start_wait=False,
+                wait_for_shape=False):
     mover = None
     sct = None
     recorder = None
@@ -884,16 +1236,32 @@ def _track_loop(abs_box, force=False):
                                 track_size=[TRACK_W, TRACK_H],
                                 preview_fps=screen.grabber.capture_fps,
                                 abs_box=abs_box)
+        recorder_roi["value"] = list(frame_roi)
+        latest_meta.clear()
+        latest_meta.update({
+            "state": "entered",
+            "pos": None,
+            "pos_raw": None,
+            "source_size": [game_frame.shape[1], game_frame.shape[0]],
+            "source_roi": list(frame_roi),
+        })
+        if _state.get("save_frames", True):
+            recorder = _FrameRecorder(latest_meta, recorder_roi,
+                                      source_shape, recorder_stop)
+            recorder.start()
+            _log(f"取证录制已启动：目标 {DEBUG_RECORD_FPS} FPS（进入测谎模式即开始）")
+        else:
+            _log("测谎过程截图保存已关闭：本局不写取证帧")
 
-        if force:
-            # 手动强制触发：不再等 start.png，直接进入测谎跟踪/逐帧取证。
-            with _state_lock:
-                _state["forced"] = True
-            _log("手动强制触发测谎：跳过开始画面等待，直接进入跟踪取证")
-            _debug_event("手动强制触发（跳过开始画面）")
+        if force or skip_start_wait:
+            # 跳过 start.png 等待，直接进入测谎跟踪/逐帧取证。
+            reason = "手动强制触发" if force else "检测到测谎白色图形"
+            _log(reason + "：跳过开始画面等待，直接进入跟踪取证")
+            _debug_event(reason + "（跳过开始画面）")
         else:
             with _state_lock:
                 _state["stage"] = "waiting_start"
+            latest_meta["state"] = "waiting_start"
             _log("等待开始对话框消失，期间不接管鼠标")
             _debug_event("等待开始对话框消失")
             waited = _wait_start_dialog_gone(
@@ -914,6 +1282,26 @@ def _track_loop(abs_box, force=False):
                     finish = {"result": "stopped", "reason": "前端/服务停止"}
                 return
             _debug_event("开始对话框消失")
+        if wait_for_shape:
+            with _state_lock:
+                _state["stage"] = "waiting_shape"
+            latest_meta["state"] = "waiting_shape"
+            _log("已进入测谎模式，等待白色图形出现后开始计时和跟踪")
+            _debug_event("等待白色图形")
+            waited = _wait_lie_shape(
+                frame_roi, source_shape, fallback_region, sct)
+            if waited != "found":
+                if waited == "manual":
+                    finish = {"result": "manual", "reason": "F12 按下"}
+                elif waited == "fail":
+                    finish = {"result": "fail", "reason": "等待图形时检测到失败画面"}
+                elif waited == "timeout":
+                    finish = {"result": "fail", "reason": "白色图形一直没出现"}
+                else:
+                    finish = {"result": "stopped", "reason": "前端/服务停止"}
+                return
+            _debug_event("白色图形出现")
+        latest_meta["state"] = "tracking"
 
         current_region = _frame_screen_region(game_frame, fallback_region)
         roi = _screen_roi_from_frame(frame_roi, source_shape, current_region)
@@ -926,6 +1314,7 @@ def _track_loop(abs_box, force=False):
         # 推理循环的帧率由实际耗时估计，不拿预览抓屏帧率当推理帧率。
         fps = max(1.0, float(core.TRACK_FPS))
         trk = core.YoloTracker(fps=fps)
+        contour_lock = _MaskContourLock()
         _set_debug_session_info(track_fps=fps, preview_fps=preview_fps)
         with _state_lock:
             _state["stage"] = "tracking"
@@ -940,11 +1329,6 @@ def _track_loop(abs_box, force=False):
         end_hits = 0
         fail_hits = 0
         lost_since = None
-        recorder_roi["value"] = list(frame_roi)
-        recorder = _FrameRecorder(latest_meta, recorder_roi,
-                                  source_shape, recorder_stop)
-        recorder.start()
-        _log(f"取证录制已启动：目标 {DEBUG_RECORD_FPS} FPS（与推理解耦）")
         while not _stop_track.is_set():
             if _stop_hotkey_pressed():
                 _log("停止快捷键按下，停止测谎")
@@ -996,7 +1380,28 @@ def _track_loop(abs_box, force=False):
                                 conf=core.MODEL_CONF, verbose=False,
                                 device=core.MODEL_DEVICE)[0]
             dets = core.detections_from_result(res)
-            st = trk.update(dets)
+            if not contour_lock.locked:
+                tracked_dets = dets
+            elif contour_lock.frames < 8 or trk.pos is None:
+                tracked_dets = dets
+            else:
+                predicted = (trk.pos[0] + trk.vel[0],
+                             trk.pos[1] + trk.vel[1])
+                matched = contour_lock.match_candidate(
+                    res, dets, predicted, frame)
+                if matched is None:
+                    st = _coast_locked(trk)
+                    tracked_dets = None
+                else:
+                    tracked_dets = [matched]
+            if tracked_dets is not None:
+                st = trk.update(tracked_dets)
+            if contour_lock.locked:
+                contour_lock.frames += 1
+            else:
+                contour_lock.capture(res, dets, trk.pos)
+            _publish_locked_contour(contour_lock, trk.pos, trk.angle,
+                                    frame_roi, source_shape)
             now = time.perf_counter()
             dt = max(1e-3, now - prev)
             prev = now
@@ -1008,6 +1413,11 @@ def _track_loop(abs_box, force=False):
             pos_raw = ([roi["left"] + trk.pos[0] * roi["width"] / TRACK_W,
                         roi["top"] + trk.pos[1] * roi["height"] / TRACK_H]
                        if trk.pos is not None else None)
+            if trk.pos is not None and game_frame is not None:
+                frame_x = frame_roi[0] + trk.pos[0] * frame_roi[2] / TRACK_W
+                frame_y = frame_roi[1] + trk.pos[1] * frame_roi[3] / TRACK_H
+                _publish_mouse_point(frame_x, frame_y,
+                                     game_frame.shape[1], game_frame.shape[0])
             with _state_lock:
                 _state["fps"] = round(fps, 1)
                 _state["pos"] = ([round(float(trk.pos[0]), 1),
@@ -1030,6 +1440,9 @@ def _track_loop(abs_box, force=False):
                 "infer_fps": round(fps, 1),
                 "det_count": len(dets),
                 "dets": [[round(float(v), 2) for v in d] for d in dets],
+                "spin": round(float(trk.spin), 3),
+                "axis_angle": (round(float(trk.angle), 3)
+                               if trk.angle is not None else None),
             })
             n_frame += 1
             n_det += len(dets)
@@ -1074,11 +1487,21 @@ def _track_loop(abs_box, force=False):
             _state["forced"] = False
             _state["last_stop"] = time.time()
             _state["cooldown_until"] = time.time() + COOLDOWN_S
-        _restore_bot_and_detector()
-        _log("测谎已停止（挂机已恢复到测谎前的状态）")
+            failed = finish["result"] in ("fail", "error")
+            stop_farm = failed and _state["stop_bot_on_fail"]
+            if stop_farm:
+                _state["bot_was_on"] = False
+        if stop_farm:
+            _stop_farm_scripts()
+            _restore_bot_and_detector(restore_bot=False)
+            _log("测谎失败：挂机脚本已停止")
+        else:
+            _restore_bot_and_detector()
+            _log("测谎已停止（挂机已恢复到测谎前的状态）")
 
 
-def start_tracker(reason="手动启动", abs_box=None, force=False):
+def start_tracker(reason="手动启动", abs_box=None, force=False,
+                  skip_start_wait=False, wait_for_shape=False):
     global _track_thread
     with _start_lock:
         if os.environ.get("MAPLE_HEADLESS") == "1":
@@ -1097,7 +1520,9 @@ def start_tracker(reason="手动启动", abs_box=None, force=False):
         _suspend_bot_and_detector()
         with _state_lock:
             _state["forced"] = bool(force)
-        th = threading.Thread(target=_track_loop, args=(abs_box, force),
+        th = threading.Thread(target=_track_loop,
+                              args=(abs_box, force, skip_start_wait,
+                                    wait_for_shape),
                               daemon=True, name="lie-track")
         _track_thread = th
         th.start()
@@ -1109,9 +1534,13 @@ def stop_tracker(reason="前端停止"):
         running = _state["running"]
         if running:
             _state["stage"] = "stopping"
+        elif _state["auto"]:
+            _state["stage"] = "watching"
+        else:
+            _state["stage"] = "idle"
+    _stop_track.set()
+    _stop_all_movers()              # 即使状态已显示停止，也清掉残留鼠标线程
     if running:
-        _stop_track.set()
-        _stop_all_movers()          # 立即停鼠标，不等跟踪循环下一轮
         _log(reason + "：请求停止测谎")
     return {"ok": True, "running": running}
 
@@ -1119,11 +1548,25 @@ def stop_tracker(reason="前端停止"):
 def _watch_loop():
     hits = 0
     last_err = ""
+    last_cfg_sync = 0.0
     while True:
         if apppaths.PROFILE_SWITCHING:
             time.sleep(0.05)
             continue
         try:
+            now = time.monotonic()
+            if now - last_cfg_sync >= 0.5:
+                last_cfg_sync = now
+                cfg = _load_cfg()
+                with _state_lock:
+                    _state["auto"] = cfg["auto"]
+                    _state["save_frames"] = cfg["save_frames"]
+                    _state["stop_bot_on_fail"] = cfg["stop_bot_on_fail"]
+                    running = _state["running"]
+                    if not running:
+                        _state["stage"] = "watching" if cfg["auto"] else "idle"
+                if not cfg["auto"]:
+                    stop_tracker("配置文件已关闭自动测谎")
             with _state_lock:
                 auto, running = _state["auto"], _state["running"]
                 stage = "watching" if auto and not running else (
@@ -1139,7 +1582,7 @@ def _watch_loop():
                 time.sleep(WATCH_INTERVAL)
                 continue
             frame = screen.grabber.snapshot()
-            score, box = _match_start(frame)
+            score, box = _detect_start(frame)
             with _state_lock:
                 _state["last_score"] = round(float(score), 3)
                 _state["last_box"] = box
@@ -1151,7 +1594,9 @@ def _watch_loop():
                     abs_box = _abs_box_from_client(box, frame.shape)
                     _log("检测到测谎开始画面 score=" + format(score, ".3f")
                          + " box=" + str(box))
-                    start_tracker("自动触发", abs_box)
+                    start_tracker("自动触发", abs_box,
+                                  skip_start_wait=(_start_detector is not None),
+                                  wait_for_shape=(_start_detector is None))
             else:
                 hits = 0
             if last_err:

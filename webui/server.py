@@ -76,7 +76,6 @@ from web.routes import profiles as r_profiles  # noqa: E402
 from web.routes import status as r_status  # noqa: E402
 from web.routes import stream as r_stream  # noqa: E402
 from web.routes import tunnel as r_tunnel  # noqa: E402
-from web.routes import vminput as r_vminput  # noqa: E402
 
 # 寻路依赖 mapdata/ 地图数据，是可选功能：统一经 navfeature 加载，缺数据时
 # 拿到的是空实现（见 navui/feature.py），其余功能照常。
@@ -84,9 +83,17 @@ from navui import feature as navfeature  # noqa: E402
 
 app = webapp.app
 
+if __name__ == "__main__" and not bootstrap.stop_port_occupiers(settings.PORT):
+    raise SystemExit(1)
+
 # ---- 后台线程：抓屏最先起，其余各自轮询最新帧 ----
 if "--debug-frames" in sys.argv:
     count = screen.grabber.enable_debug_frames()
+    # 调试模式把「游戏窗口」这个概念换成模拟器窗口，业务模块保持同一条代码路径。
+    window.set_game_window_provider(window.find_debug_window)
+    lie.use_game_window_tracking_source()
+    lie.use_shape_start_detector()
+    lie.set_seg_mask_publisher(lie.publish_locked_contour_to_input_test)
     print(f"debug frames -> {count} image(s), 1 second each")
 screen.start()
 statusbars.start()
@@ -120,7 +127,6 @@ for _mod in (
     r_stream,
     r_debug,
     r_lie,
-    r_vminput,
     r_profiles,
 ):
     app.include_router(_mod.router)
@@ -130,29 +136,6 @@ if __name__ == "__main__":
     # 打包成 exe 之后用户就是双击运行的，不会记得加 --open；
     # 不自动开页面的话，双击只会看到一块黑框，还得自己去浏览器敲地址。
     want_open = ("--open" in sys.argv) or getattr(sys, "frozen", False)
-
-    if bootstrap.port_busy("127.0.0.1", settings.PORT):
-        existing_instance = bootstrap._is_our_instance(settings.PORT)
-        if existing_instance and screen.grabber.debug_frames is None:
-            # 占口的是自家的老实例（双击两次/上次没退干净）：再起一个只会
-            # 互相抢屏抢按键，照旧行为——开个页面指过去，自己退出。
-            local = f"http://127.0.0.1:{settings.PORT}"
-            print(f"already running -> {local}")
-            if want_open:
-                webbrowser.open(local)
-            raise SystemExit(0)
-        # 端口被占用时往后找空位；调试模式即使已有普通实例也要另起服务。
-        for cand in range(settings.PORT + 1, settings.PORT + 21):
-            if not bootstrap.port_busy("127.0.0.1", cand):
-                owner = "已有服务" if existing_instance else "别的程序"
-                print(f"端口 {settings.PORT} 被{owner}占了 -> 换 {cand}（记住浏览器里"
-                      f"的地址以实际打印的为准）")
-                settings.PORT = cand
-                break
-        else:
-            print(f"端口 {settings.PORT}~{settings.PORT + 20} 全被占用，起不来；"
-                  f"关掉占口的程序再试，或设环境变量 PREVIEW_PORT 指定别的口")
-            raise SystemExit(1)
 
     # 走到这里才是真正要起服务。预览/识别调试默认普通权限启动，避免 UAC。
     # 只有确实需要 SendInput 软件注入时，才用管理员启动（启动.bat 选 2）。

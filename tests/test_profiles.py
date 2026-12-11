@@ -89,7 +89,7 @@ class ProfilesTest(unittest.TestCase):
                 "jump_key": "KeyQ",
                 "pick_key": "KeyW",
             }
-            first_char = {"thresh": 0.91, "roi": [0.1, 0.2, 0.8, 0.9]}
+            first_char = {"thresh": 0.91}
             (first_dir / "botconf.json").write_text(
                 json.dumps(first_bot), encoding="utf-8"
             )
@@ -103,7 +103,7 @@ class ProfilesTest(unittest.TestCase):
                 "jump_key": "KeyE",
                 "pick_key": "KeyR",
             }
-            second_char = {"thresh": 0.84, "roi": [0.2, 0.1, 0.9, 0.8]}
+            second_char = {"thresh": 0.84}
             (second_dir / "botconf.json").write_text(
                 json.dumps(second_bot), encoding="utf-8"
             )
@@ -322,6 +322,7 @@ print(json.dumps({
             ),
             patch.object(profile_runtime, "_reload_profile_state"),
         ):
+            profiles.ensure_default_directory(tmp)
             response = TestClient(app).post("/api/profiles", json={"name": "测试"})
             self.assertEqual(response.status_code, 200, response.text)
             self.assertEqual(response.json()["stopped"], ["挂机"])

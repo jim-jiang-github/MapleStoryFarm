@@ -28,7 +28,7 @@ VM_REGION_OFFSET_Y = DEFAULT_VM_REGION_OFFSET_Y
 # 游戏本体窗口：画面来源选「游戏窗口」时直接 BitBlt 它的绘制表面。
 GAME_WINDOW_TITLE = "冒险岛怀旧服"
 GAME_TITLE_HINTS = ("冒险岛", "MapleStory", "Maple", "mxdc")
-DEBUG_WINDOW_TITLE = "冒险岛怀旧服"
+DEBUG_WINDOW_TITLE = "mdxs"
 SIM_PID_FILE = Path(tempfile.gettempdir()) / "maplestoryfarm-simulator.pid"
 
 # 屏幕区域：画面来源选「屏幕区域」时抓的固定 1366×768 区域，
@@ -41,8 +41,8 @@ SCREEN_REGION_X = DEFAULT_SCREEN_REGION_X
 SCREEN_REGION_Y = DEFAULT_SCREEN_REGION_Y
 
 
-def find_game_window():
-    """找到游戏本体窗口；找不到返回 None。"""
+def _find_local_game_window():
+    """默认提供者：找真实游戏本体窗口。"""
     sim_pid = _simulator_pid()
     hwnd = win32gui.FindWindow(None, GAME_WINDOW_TITLE)
     if hwnd and win32gui.IsWindowVisible(hwnd) and not _is_simulator(hwnd, sim_pid):
@@ -64,6 +64,24 @@ def find_game_window():
 
     win32gui.EnumWindows(cb, None)
     return max(hits)[2] if hits else None
+
+
+_game_window_provider = _find_local_game_window
+
+
+def set_game_window_provider(provider):
+    """由启动装配层注入窗口提供者。
+
+    真实模式保留默认提供者；调试模式注入模拟器窗口提供者。业务模块只调用
+    find_game_window()，不需要知道当前跑的是哪种模式。
+    """
+    global _game_window_provider
+    _game_window_provider = provider or _find_local_game_window
+
+
+def find_game_window():
+    """当前模式下的游戏窗口，具体来源由注入的提供者决定。"""
+    return _game_window_provider()
 
 
 def _simulator_pid():

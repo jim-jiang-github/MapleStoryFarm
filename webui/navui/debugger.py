@@ -3042,7 +3042,7 @@ async def init():
 async def navdbg_maps():
     """列出 mapdata 下已有导航数据的地图，供手动切换下拉框使用。"""
     maps = []
-    root = ROOT / "nav" / "data"
+    root = ROOT / "mapdata"
     if root.is_dir():
         for d in sorted(root.iterdir()):
             if not d.is_dir() or not (d / "annotations.json").is_file():

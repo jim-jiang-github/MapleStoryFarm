@@ -181,7 +181,6 @@ async def stats():
             "dir": charfinder.char_state["dir"],
             "scale": charfinder.char_state["scale"],
             "guard": charfinder.char_state["guard"],   # >0：疑似跳变，正在攒帧确认
-            "roi": list(charfinder.char_state["roi"]),   # 搜索范围（归一化 x1,y1,x2,y2）
             # 最近一轮找人抛的异常（页面直接显示出来）：以前它只躺在接口里，
             # 页面上只有「框没了」，分不清是没认到还是线程在报错。
             "error": charfinder.char_state["error"],

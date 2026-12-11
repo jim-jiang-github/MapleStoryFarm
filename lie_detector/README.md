@@ -22,7 +22,7 @@
 
 ```
 ScreenTrackerApp/
-├── best_ft3_seg_v2.pt              # ⭐ 最终模型权重 (YOLO11n-seg, 3类, 6.0MB)
+├── best_ft3.pt                     # ⭐ 当前模型权重 (YOLO11n detect, 3类, 5.4MB)
 ├── screen_tracker.py        # ⭐ 主程序: 框选区域→识别→鼠标跟随
 ├── track_core.py            # ⭐ YoloTracker 匀速追踪器 (门控+滑行+超前瞄准)
 ├── Run_ScreenTracker.bat    # ⭐ 双击启动器
@@ -47,7 +47,7 @@ ScreenTrackerApp/
 
 ## 🧠 技术方案
 
-- **检测**：YOLO11n-seg，3 类（white_shape 可见白团 / vortex 隐身漩涡 / bg_shape 背景图形）。
+- **检测**：YOLO11n detect，3 类（white_shape 可见白团 / vortex 隐身漩涡 / bg_shape 背景图形）。
   隐身期目标是零对比度的纸纹扭曲漩涡，靠 CNN 从带遥测真值的隐身帧学出来。
 - **训练路线**（Kaggle T4）：
   1. 新画面生成数据 10138 帧（隐身帧全带真值）→ 重训 n2（vortex mAP50 0.92）
@@ -64,13 +64,13 @@ ScreenTrackerApp/
 | 正式验收（验收标准：≥1000 次隐身验证，命中率 ≥95%） | 25 局实时闭环 | **hidden 2466 次，命中率 97.4%**（中位 6.7px）✅ |
 | 鼠标闭环（真实鼠标 + 游戏自身悬停判定） | 108 局 | **游戏判定 108/108 全 success (100%)**，帧级追踪 91.6% |
 
-模型产物：`MapleStoryLieDetector/ScreenTrackerApp/training/best_ft3_seg_v2.pt`（已复制到本包 `best_ft3_seg_v2.pt`）。
+模型产物：`MapleStoryLieDetector/ScreenTrackerApp/training/best_ft3.pt`（已复制到本包 `best_ft3.pt`）。
 
-## ✅ 当前运行配置（2026-12-06）
+## ✅ 当前运行配置（2026-12-10）
 
-- 权重：`best_ft3_seg_v2.pt`，YOLO11n-seg，640 输入，离线 mask mAP50 0.97。
-- 推理：`conf=0.05`，`device=cpu`，分割掩码用 `float32` 轮廓矩求质心；没有 mask 时回退到框中心。
+- 权重：`best_ft3.pt`，YOLO11n detect，640 输入。
+- 推理：`conf=0.05`，`device=cpu`，检测中心取框中心；轮廓锁定和分割轮廓调试入口在这份权重下不触发。
 - 追踪：8 fps，`acquire=0.15`、`center_new=0.25`、`hc=0.3`、`hijack=0.4`、`coast_lock=0.15`。
-- 200 局鼠标闭环验证：198/200（99.0%）。
+- 此前的 200 局鼠标闭环验证（198/200，99.0%）用的是 `best_ft3_seg_v2.pt`。
 
-旧的 `best_ft3.pt` 只作为历史权重留在本地；WebUI 自动接管、独立追踪器、评测脚本和 exe 打包清单都使用 v2。
+`best_ft3_seg_v2.pt` 作为历史权重留在本地；WebUI 自动接管、独立追踪器、评测脚本和 exe 打包清单现在使用 `best_ft3.pt`。

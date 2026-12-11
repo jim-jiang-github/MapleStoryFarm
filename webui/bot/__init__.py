@@ -39,13 +39,10 @@
 from bot.brain import Bot
 from bot.config import (CONF_FILE, DEFAULTS, clamp_cfg, load_cfg,
                         norm_skill_rect, save_cfg)
-from bot.geometry import (MM_DOT_STALE, WALK_CHASE_MARGIN, WALK_HUD_SIDE,
-                          char_body_box, skill_rects, skill_scale,
-                          walk_x_limits)
+from bot.geometry import MM_DOT_STALE, char_body_box, skill_rects, skill_scale
 from bot.tuning import MOVE_FACE_PX
 from inputs.sender import Sender
 
 __all__ = ["Bot", "Sender", "CONF_FILE", "DEFAULTS", "clamp_cfg", "load_cfg",
-           "save_cfg", "MM_DOT_STALE", "WALK_CHASE_MARGIN", "WALK_HUD_SIDE",
-           "char_body_box", "norm_skill_rect", "skill_rects", "skill_scale",
-           "walk_x_limits", "MOVE_FACE_PX"]
+           "save_cfg", "MM_DOT_STALE", "char_body_box", "norm_skill_rect",
+           "skill_rects", "skill_scale", "MOVE_FACE_PX"]

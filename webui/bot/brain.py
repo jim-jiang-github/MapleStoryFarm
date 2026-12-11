@@ -63,6 +63,8 @@ class Bot:
         self._jcast = None      # 跳放空中段：(技能键, 起跳时刻)。非 None = 跳已按、
                                 # 技能键还没按；到点那一轮按出去后清空（详见 _step）
         self._patrol_dir = 1
+        self._patrol_last_u = None     # 上次确认有推进时的小地图黄点横坐标
+        self._patrol_stall_since = 0.0  # 黄点多久没按巡逻方向推进
         self._mm_wall = None      # 小地图墙（-1/1/None），每帧按黄点重算
 
     # ---- 对外 ----
@@ -107,6 +109,8 @@ class Bot:
             self.release_all()        # 启动时清掉所有残留按键状态，重发第一帧
             self._reset_face()        # 刚开：不知道角色现在朝哪，第一下必须转身
             self._t_turn = 0.0
+            self._patrol_last_u = None
+            self._patrol_stall_since = 0.0
             self._ensure_thread()
         else:
             self.release_all()
@@ -159,21 +163,9 @@ class Bot:
         self._jcast = None
 
     # ---- 状态 ----
-    def _can_walk(self, side, char, size, roi, chase=0.0):
-        """往 side 再走一步会不会把人物身体中心带出识别区（chase>0 时边界外放）。
-
-        已经站在墙外（比如被击退出去）时反过来判：往里走一律放行，这样它会
-        自己走回来，而不是在墙外继续顶着。
-        """
-        if self._mm_wall == side:
-            return False               # 小地图绝对墙：贴边方向封死，追击余量也放不出去
-        lim = geometry.walk_x_limits(size, roi, chase)
-        if lim is None:
-            return True
-        cx = geometry._cx(char)
-        if side < 0:
-            return cx > lim[0] + 1.0
-        return cx < lim[1] - 1.0
+    def _can_walk(self, side):
+        """Only the minimap boundary can block walking now."""
+        return self._mm_wall != side
 
     def _reset_face(self):
         """朝向记忆作废（死亡/失焦回来/丢定位）：锚点一起清，从当前位移重新攒。"""
@@ -381,17 +373,14 @@ class Bot:
             return
 
         # 小地图限位：黄点贴到允许范围的边，出界方向封死（_can_walk 里查）。
-        # 黄点丢了/没圈范围 = None，只靠识别区那道墙。
+        # 黄点丢了/没圈范围 = None，不做额外拦挡。
         self._mm_wall = geometry._mm_block(cfg.get("mm_zone"), st.get("dot"))
 
         size = st.get("size")
-        roi = st.get("roi")           # 人物识别区（归一化 x1,y1,x2,y2）：走位的墙
         char = st.get("char")
         if not char:
-            # 识别不到人：大多数时候是人物自己走出了识别区（名字牌被框切掉
-            # 一半，立刻认不出）。不拿「画面正中心」当假锚点继续打——位置是
-            # 猜的，打出去的判定框全是错的。改成往识别区中间走回去，边走
-            # 边等识别恢复；走一阵还没找回来说明方向猜反了，掉头再找。
+            # 识别不到人时不拿画面中心当假锚点继续打。沿着最后移动方向
+            # 反走并等待识别恢复，走一阵还没找回来说明方向猜反了，掉头再找。
             if not size:
                 # 连画面尺寸都没有（窗口没了/最小化）：松手认栽
                 self._set_dir(0)
@@ -409,7 +398,7 @@ class Bot:
                 if self._held:
                     self._lost_dir = -self._held
                 elif self._last_cx is not None:
-                    mid = (roi[0] + roi[2]) / 2.0 * size[0] if roi else size[0] / 2.0
+                    mid = size[0] / 2.0
                     self._lost_dir = 1 if self._last_cx < mid else -1
             elif now - self._lost_since >= self.LOST_FLIP_SEC:
                 self._lost_dir = -self._lost_dir
@@ -484,8 +473,8 @@ class Bot:
                     why = "怪在小地图范围外"
                     remaining.remove(cand)
                     continue
-                if not geometry._reachable_x(char, tb, band, size, roi):
-                    why = "怪在识别区外，够不着"
+                if not geometry._reachable_x(char, tb, band):
+                    why = "目标够不着"
                     remaining.remove(cand)
                     continue
                 tgt = cand
@@ -497,39 +486,63 @@ class Bot:
                 dx = geometry._cx(tb) - geometry._cx(char)
                 side = 1 if dx >= 0 else -1
                 self._set_status(target=f"{tgt.get('name', '?')} {int(abs(dx))}px")
-                # 够得着就追——走位边界带追击余量，怪在识别区外面一点点也
-                # 要走过去打，别在墙边站着等
-                out = not self._can_walk(side, char, size, roi)
+                # 够得着就追，只受小地图边界限制。
                 self._set_dir(side)
                 self._face = side
-                act = "追出识别区" if out else (
-                    "走向下方目标" if tgt_below else "走向目标")
+                act = "走向下方目标" if tgt_below else "走向目标"
                 self._set_status(act=act, err="")
             if side:
+                self._patrol_last_u = None
+                self._patrol_stall_since = now
                 return
             patrol_on = bool(cfg.get("patrol"))
             dot = st.get("dot")
             if patrol_on or (bool(cfg.get("mm_zone")) and dot is not None):
+                u = None
                 if patrol_on and dot is not None and len(dot) >= 2:
                     # 黄点走到小地图最左/最右就掉头：整张地图来回扫，
                     # 不再只在 mm_zone 圈出来的一小块里打转。
                     u = max(0.0, min(1.0, float(dot[0])))
                     if u >= 1.0 - tuning.PATROL_U_EDGE and self._patrol_dir > 0:
                         self._patrol_dir = -1
+                        self._patrol_last_u = u
+                        self._patrol_stall_since = now
                     elif u <= tuning.PATROL_U_EDGE and self._patrol_dir < 0:
                         self._patrol_dir = 1
-                if not self._can_walk(self._patrol_dir, char, size, roi):
-                    # 撞到识别区/小地图墙：立刻掉头，别顶着墙一直走
+                        self._patrol_last_u = u
+                        self._patrol_stall_since = now
+                    elif self._patrol_last_u is None:
+                        self._patrol_last_u = u
+                        self._patrol_stall_since = now
+                    elif abs(u - self._patrol_last_u) >= tuning.PATROL_U_PROGRESS:
+                        # 黄点确实在挪，说明还没卡边，重新开始计时。
+                        self._patrol_last_u = u
+                        self._patrol_stall_since = now
+                    elif now - self._patrol_stall_since >= tuning.PATROL_STALL_SEC:
+                        # 小地图框偏了、黄点贴边没到阈值，或人物被地形卡住时，
+                        # 不能一直顶着同一个方向走。
+                        self._patrol_dir = -self._patrol_dir
+                        self._patrol_last_u = u
+                        self._patrol_stall_since = now
+                else:
+                    self._patrol_last_u = None
+                    self._patrol_stall_since = now
+                if not self._can_walk(self._patrol_dir):
+                    # 撞到小地图墙：立刻掉头，别顶着墙一直走
                     self._patrol_dir = -self._patrol_dir
-                if self._can_walk(self._patrol_dir, char, size, roi):
+                    if u is not None:
+                        self._patrol_last_u = u
+                        self._patrol_stall_since = now
+                if self._can_walk(self._patrol_dir):
                     self._set_dir(self._patrol_dir)
                     self._face = self._patrol_dir
                     self._set_status(act="小地图巡逻" if patrol_on else "扫范围找怪", err="")
                 else:
                     self._set_dir(0)
-                    self._set_status(act="扫到头了（小地图边界）" if self._mm_wall is not None
-                                    else "扫到头了（识别区边界）")
+                    self._set_status(act="扫到头了（小地图边界）")
             else:
+                self._patrol_last_u = None
+                self._patrol_stall_since = now
                 self._set_dir(0)
                 self._set_status(act=why or "守株待兔")
             return

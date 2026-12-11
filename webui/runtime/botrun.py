@@ -67,7 +67,6 @@ def _bot_state():
     with charfinder.char_lock:
         cbox = charfinder.char_state["box"]
         cts = charfinder.char_state["ts"]
-        roi = list(charfinder.char_state["roi"])
     if cbox is not None and (cts <= 0 or time.time() - cts > charfinder.CHAR_LOST_AFTER):
         cbox = None                      # 遮挡兜底的保持窗也过了：真丢了，别拿旧位置继续打
     with statusbars.bar_lock:
@@ -75,20 +74,17 @@ def _bot_state():
         mp = statusbars.bar_state["values"].get("mp")
     with detector.det_lock:
         mons = list(detector.det_state["vis"])
-    # 画面尺寸：丢定位时 bot 靠它算识别区中心的像素位置（往中间走的方向），
-    # 技能范围换算也要用（client_size 在窗口丢/最小化时是 (0,0)，那种时候给
-    # None 走停手逻辑）
+    # 画面尺寸：丢定位时 bot 靠它决定往画面哪边找回来，技能范围换算也要用
+    # （client_size 在窗口丢/最小化时是 (0,0)，那种时候给 None 走停手逻辑）
     cw, chh = screen.grabber.client_size
     size = (int(cw), int(chh)) if cw and chh else None
-    # roi 一起给 bot：识别区不只是搜索窗，还是走位的边界——人物身体中心一出
-    # 左右边界，名字牌就被框切掉一半，立刻认不出来（bot.walk_x_limits）
     # 小地图黄点（fresh 才给，丢了喂 None：bot 的墙自动失效开放）
     with minimap.mm_lock:
         d = minimap.mm_state["dot"]
         dts = minimap.mm_state["ts"]
     dot = d if (d and dts > 0 and time.time() - dts <= botmod.MM_DOT_STALE) else None
     return {"fg": _game_foreground(), "hp": hp, "mp": mp, "char": cbox,
-            "size": size, "roi": roi, "monsters": mons, "dot": dot}
+            "size": size, "monsters": mons, "dot": dot}
 
 
 game_bot = botmod.Bot(_bot_state)

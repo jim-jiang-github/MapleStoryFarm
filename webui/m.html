@@ -80,10 +80,6 @@
 
 <div class="err" id="err"></div>
 
-<div class="foot">
-  <button class="btn" id="pauseBtn">暂停</button>
-</div>
-
 <script>
 (() => {
   "use strict";
@@ -93,7 +89,6 @@
   /* 只有一档：640/q60 约 12KB 一张，下完等 800ms 再要下一张（含下载约 2~3 秒一张，
      折合 50kbps 左右）。手机在外面看一眼挂机状态，不需要清晰度选项。 */
   const SHOT_W = 640, SHOT_Q = 60, SHOT_GAP = 800;
-  let paused = false;
   let fails = 0;
   let lastOk = 0;
 
@@ -107,7 +102,6 @@
   // ---- 截图：拿完一张再排下一张，绝不用 setInterval 打断未完成的下载 ----
   let shotTimer = null;
   function loadShot() {
-    if (paused) return;
     SHOT.classList.add("loading");
     SHOT.src = "/api/snapshot?w=" + SHOT_W + "&q=" + SHOT_Q + "&t=" + Date.now();
   }
@@ -144,7 +138,7 @@
       STATUS.textContent = "服务连不上";
       DOT.className = "dot bad";
     }
-    setTimeout(poll, paused ? 4000 : 2000);
+    setTimeout(poll, 2000);
   }
 
   // 服务端 /api/stats 的 bars 已经是百分数（hp: 64.2 就是 64.2%），这里只做钳位，
@@ -247,19 +241,10 @@
     $("clock").textContent = (s < 10 ? s.toFixed(1) : Math.round(s)) + " 秒前";
   }, 500);
 
-  // ---- 按钮 ----
-  $("pauseBtn").addEventListener("click", () => {
-    paused = !paused;
-    $("pauseBtn").textContent = paused ? "继续" : "暂停";
-    $("pauseBtn").className = "btn" + (paused ? " on" : "");
-    if (paused) { clearTimeout(shotTimer); DOT.className = "dot"; STATUS.textContent = "已暂停（省流量）"; }
-    else { loadShot(); poll(); }
-  });
-
   // 切到后台就停，回来再继续 —— 手机锁屏时不烧流量
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) { clearTimeout(shotTimer); }
-    else if (!paused) { loadShot(); }
+    else { loadShot(); }
   });
 
   loadShot();

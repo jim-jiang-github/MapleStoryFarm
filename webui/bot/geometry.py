@@ -97,11 +97,6 @@ def skill_scale(cfg, size):
 
 MM_EDGE = 0.02             # 小地图墙的内缩余量（归一化 0~1）：黄点贴到范围边 2% 就算到墙
 MM_DOT_STALE = 1.2         # 黄点这么多秒没读到就当墙失效（闪烁/被挡时别把人钉死在原地）
-WALK_EDGE_MARGIN = 0.03   # 走位时人物身体中心离识别区左右边界至少留这么多（占画面宽）
-WALK_CHASE_MARGIN = 0.15  # 识别区外有怪时允许再往外追这么多（占画面宽）
-WALK_HUD_SIDE = 0.11      # 追怪也不越过 x < 11%W / x > 89%W：HUD 条里印着同名文字，认不准
-
-
 def _mm_block(zone, dot):
     """小地图墙：黄点已贴到允许范围的哪条边，就封死往那个方向走。
 
@@ -118,41 +113,6 @@ def _mm_block(zone, dot):
     if u >= zone[2] - MM_EDGE:
         return 1
     return None
-
-
-def walk_x_limits(size, roi, chase=0.0):
-    """挂机走位允许的人物身体中心 x 范围 (lo, hi)；没配识别区就返回 None（不限）。
-
-    「人物识别区」（面板上那个框）不只是找人的搜索窗，它同时是挂机的**活动
-    边界**：身体中心一走出一左右边界，名字牌就有一半落在框外，模板匹配分数
-    立刻掉下来——这就是用户说的「太靠左太靠右就脱离识别区」。所以走位以它
-    当墙，左右各留一点余量（名字牌本身有半个牌宽，贴边也会被切掉半边）。
-
-    chase > 0 时（识别区外面有怪要够）：墙往外放 chase 个画面宽。放出去的
-    那一小段靠 find_char 的「搜索块并上上一帧的框」照样跟得住人；追太远
-    名字牌会撞进左右 HUD 条（小地图/任务栏里印着同一个名字，分数一样高，
-    会把框引走），所以再怎么放也不越过 WALK_HUD_SIDE。
-    """
-    if not size or not roi:
-        return None
-    try:
-        w = float(size[0])
-        x1, x2 = float(roi[0]), float(roi[2])
-    except (TypeError, ValueError, IndexError):
-        return None
-    if w <= 0 or x2 <= x1:
-        return None
-    m = max(24.0, w * WALK_EDGE_MARGIN)
-    lo, hi = x1 * w + m, x2 * w - m
-    if chase and chase > 0:
-        d = w * float(chase)
-        hl, hr = w * WALK_HUD_SIDE, w * (1.0 - WALK_HUD_SIDE)
-        lo = max(lo - d, min(hl, lo))
-        hi = min(hi + d, max(hr, hi))
-    if hi - lo < 8.0:                 # 识别区窄到没有活动余地：围绕中心给一条缝
-        mid = (x1 + x2) * w / 2.0
-        lo, hi = mid - 8.0, mid + 8.0
-    return lo, hi
 
 
 def _nearest_box(monsters, cx):
@@ -187,19 +147,10 @@ def _band_target(char_box, monsters, band, dy_tol):
     return best
 
 
-def _reachable_x(char_box, tb, band, size, roi):
-    """朝 tb 走过去（最多走到走位边界，含追击余量）之后，技能带横向还压得住它吗。
-
-    走位是活的：人往前挪多少，技能带就跟着挪多少，所以「够不够得着」不能只按现在
-    的位置判——怪在识别区外面一点点，走两步就够了；怪在屏幕那一头，走到底也够不
-    着，追出去只是白丢一次定位（追到墙角傻站着，回来还得重新找人）。band 是当前
-    朝向下的判定框并集，取它的横向跨度做判据。
-    """
+def _reachable_x(char_box, tb, band):
+    """Whether moving to the target's x makes the skill band overlap it."""
     if band is None or not tb:
         return False
     cx = _cx(char_box)
     dx = _cx(tb) - cx
-    lim = walk_x_limits(size, roi, WALK_CHASE_MARGIN)
-    if lim is not None:
-        dx = max(lim[0] - cx, min(lim[1] - cx, dx))
     return band[0] + dx < tb[2] and tb[0] < band[2] + dx

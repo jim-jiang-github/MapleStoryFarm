@@ -12,6 +12,8 @@ from infra import paths as apppaths
 MASK_FILE = apppaths.data_file("masks.json")
 MASK_GRAY = 114  # 与 YOLO letterbox 填充值一致，对模型最"无感"
 MIN_MASK_SIZE = 0.01  # 最小边长（归一化），防止手抖画出零面积小框
+# 底栏固定屏蔽区：始终生效，不随角色配置，也不在面板里编辑。
+FIXED_MASKS = ((0.0, 0.897, 1.0, 1.0),)
 DEFAULT_MASKS = json.loads(
     apppaths.default_config_file("masks.json").read_text(encoding="utf-8")
 )["masks"]
@@ -74,7 +76,16 @@ def mask_snapshot():
 
 
 def mask_rects():
-    """给推理热路径用的 (x1,y1,x2,y2) 快照，加锁一次取出。"""
+    """固定底栏 + 用户自定义区域。"""
+    return fixed_mask_rects() + user_mask_rects()
+
+
+def fixed_mask_rects():
+    return list(FIXED_MASKS)
+
+
+def user_mask_rects():
+    """用户自定义区域快照，加锁一次取出。"""
     with mask_lock:
         return [(m["x1"], m["y1"], m["x2"], m["y2"]) for m in UI_MASKS]
 

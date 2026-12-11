@@ -587,7 +587,8 @@ def detect_loop():
 
         frame = screen.grabber.snapshot()
         tick = time.perf_counter()
-        rects = masks.mask_rects() if det_state["mask"] else None
+        rects = (masks.fixed_mask_rects() + masks.user_mask_rects()
+                 if det_state["mask"] else masks.fixed_mask_rects())
         try:
             # 推理用涂掉 UI 的副本；画框画在原始帧上，画面里 UI 照常可见。
             # 副本不再每帧 frame.copy()（1080p ≈ 3MB）：分配 + 页表 churn 在

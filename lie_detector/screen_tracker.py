@@ -196,7 +196,7 @@ def run_tracker(model, region, preview=False):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--weights", default=os.path.join(HERE, "best_ft3_seg_v2.pt"))
+    ap.add_argument("--weights", default=os.path.join(HERE, "best_ft3.pt"))
     ap.add_argument("--preview", action="store_true", help="显示识别预览小窗 (默认关)")
     args = ap.parse_args()
 

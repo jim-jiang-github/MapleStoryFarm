@@ -439,7 +439,7 @@ class Grabber(threading.Thread):
             time.sleep(interval)
 
     def _next_debug_frame(self):
-        hwnd = window.find_debug_window()
+        hwnd = window.find_game_window()
         if hwnd:
             try:
                 frame = grab_window(hwnd)
@@ -450,7 +450,7 @@ class Grabber(threading.Thread):
             except Exception as e:  # noqa: BLE001
                 self.win_error = f"{type(e).__name__}: {e}"
         else:
-            self.win_error = "找不到输入模拟器窗口"
+            self.win_error = "找不到游戏窗口（调试模式下是输入模拟器窗口）"
         blank = np.full(
             (window.SCREEN_REGION_HEIGHT, window.SCREEN_REGION_WIDTH, 3),
             24,

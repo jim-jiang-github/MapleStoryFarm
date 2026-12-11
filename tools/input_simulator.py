@@ -2,12 +2,14 @@
 """模拟冒险岛客户端：把视频铺满客户区，并叠加鼠标/按键接收数据。
 
 视频放在应用目录即可，按文件名顺序循环播放。也可以在命令行传视频路径。
-服务端启动调试模式时会自动打开这个窗体，标题固定为「冒险岛怀旧服」。
+服务端启动调试模式时会自动打开这个窗体，标题固定为「mdxs」。
+把 YOLO .pt 权重拖进窗口会直接用它标注当前画面，只走模型原始输出。
 """
 from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import tempfile
 import threading
@@ -18,17 +20,35 @@ from collections import deque
 from pathlib import Path
 
 import cv2
+import numpy as np
 import tkinter as tk
+from tkinter import filedialog
 from PIL import Image, ImageDraw, ImageFont, ImageTk
 
+try:
+    from tkinterdnd2 import DND_FILES, TkinterDnD
+except ImportError:  # 源码环境没装时仍可用 O 选择文件
+    DND_FILES = None
+    TkinterDnD = None
 
-TITLE = "冒险岛怀旧服"
+
+TITLE = "mdxs"
 BASE_URL = "http://127.0.0.1:8765"
 DEFAULT_CLIENT_SIZE = (1366, 768)
 MIN_PLAY_FPS = 25.0
 VIDEO_EXTS = frozenset({
     ".mp4", ".avi", ".mkv", ".mov", ".webm", ".wmv", ".m4v",
 })
+IMAGE_EXTS = frozenset({".jpg", ".jpeg", ".png", ".bmp", ".webp"})
+WEIGHT_EXTS = frozenset({".pt"})
+DET_CONF = 0.05
+DET_IMGSZ = 640
+DET_DEVICE = "cpu"
+DET_COLORS = (
+    (60, 220, 60, 255), (60, 140, 255, 255), (255, 180, 40, 255),
+    (220, 80, 220, 255), (40, 220, 220, 255), (255, 100, 100, 255),
+    (160, 160, 255, 255), (180, 255, 120, 255),
+)
 SIM_PID_FILE = Path(tempfile.gettempdir()) / "maplestoryfarm-simulator.pid"
 
 ACTION_KEYS = {
@@ -51,8 +71,10 @@ KEYSYM_ACTIONS = {
 
 
 def _print_usage():
-    print("用法: python tools/input_simulator.py [服务地址] [视频文件...]")
-    print("视频直接放在应用目录即可；也可以传 --video 文件路径。")
+    print("用法: python tools/input_simulator.py [服务地址] [视频/取证文件夹...]")
+    print("启动后默认黑屏。可拖入取证文件夹、视频或 YOLO .pt 权重。")
+    print("拖入 .pt 就用它标注当前画面（模型原始输出）；也可传 --weights 路径。")
+    print("按键: 空格 暂停/继续，左右 单帧，上下 速度，O 选择文件。")
     print("参数: --fps N 固定播放帧率；--size WxH 客户区尺寸；--native-size 按视频原始尺寸。")
 
 
@@ -63,6 +85,7 @@ def _parse_args(argv):
     fps = 0.0
     window_size = DEFAULT_CLIENT_SIZE
     native_size = False
+    weights = None
     i = 0
     while i < len(argv):
         arg = argv[i]
@@ -100,6 +123,10 @@ def _parse_args(argv):
             native_size = True
             i += 1
             continue
+        if arg in ("--weights", "-w") and i + 1 < len(argv):
+            weights = Path(argv[i + 1]).expanduser()
+            i += 2
+            continue
         if arg.startswith(("http://", "https://")):
             base_url = arg
         else:
@@ -109,7 +136,8 @@ def _parse_args(argv):
             else:
                 explicit.append(path)
         i += 1
-    return base_url.rstrip("/"), explicit, directories, fps, window_size, native_size
+    return (base_url.rstrip("/"), explicit, directories, fps, window_size,
+            native_size, weights)
 
 
 def _app_roots(extra_dirs=()):
@@ -191,11 +219,10 @@ def _font(size):
 
 class VideoSimulator:
     def __init__(self, root, base_url, videos, fps_override=0.0,
-                 window_size=DEFAULT_CLIENT_SIZE, native_size=False):
+                 window_size=DEFAULT_CLIENT_SIZE, native_size=False,
+                 weights=None):
         self.root = root
         self.base_url = base_url
-        self.videos = [str(path) for path in videos]
-        self.video_index = 0
         self.cap = None
         self.fps = 30.0
         self.fps_override = max(0.0, float(fps_override or 0.0))
@@ -205,9 +232,33 @@ class VideoSimulator:
         self.next_tick = time.perf_counter()
         self.photo = None
         self.sized_once = False
+        self.source_kind = None
+        self.source_path = None
+        self.frame_paths = []
+        self.frame_metas = []
+        self.frame_index = 0
+        self.current_frame = None
+        self.current_meta = None
+        self.paused = False
+        self.speed = 1.0
+        self.frame_times = []
+        self.frame_duration = 0.0
+        self.play_start = time.perf_counter()
+        self.play_pos = 0.0
+        self.timeline_mode = False
 
         self.mouse_point = None
         self.mouse_source = (1366, 768)
+        self.mask_polygons = []
+        self.mask_labels = []
+        self.det_model = None
+        self.det_names = {}
+        self.det_boxes = []
+        self.det_polys = []
+        self.det_busy = False
+        self.det_loading = False
+        self.det_error = ""
+        self.det_weights = None
         self.buttons = deque(maxlen=12)
         self.active_buttons = set()
 
@@ -224,12 +275,20 @@ class VideoSimulator:
                              highlightthickness=0)
         self.view.pack(fill="both", expand=True)
 
+        if DND_FILES is not None:
+            self.view.drop_target_register(DND_FILES)
+            self.view.dnd_bind("<<Drop>>", self._on_drop)
         root.bind_all("<KeyPress>", self._key_down)
         root.bind_all("<KeyRelease>", self._key_up)
         root.protocol("WM_DELETE_WINDOW", self._close)
         self._save_pid()
 
-        self._open_current()
+        if videos:
+            self.load_paths([Path(path) for path in videos])
+        else:
+            self._set_client_size(*self.frame_size)
+        if weights is not None:
+            self._load_weights(weights)
         root.after(50, self._tick)
         root.after(200, self._register)
 
@@ -266,53 +325,307 @@ class VideoSimulator:
             self.cap.release()
             self.cap = None
 
-    def _open_current(self):
+    def _clear_media(self):
         self._release_cap()
-        if not self.videos:
-            self._set_client_size(*self.frame_size)
-            return False
-        for _ in range(len(self.videos)):
-            path = self.videos[self.video_index]
-            cap = cv2.VideoCapture(path)
-            if cap.isOpened():
-                fps = cap.get(cv2.CAP_PROP_FPS)
-                width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
-                height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
-                if fps <= 1 or fps > 240:
-                    fps = 30.0
-                if self.fps_override > 0:
-                    fps = self.fps_override
-                elif fps < MIN_PLAY_FPS:
-                    fps = MIN_PLAY_FPS
-                fps = min(240.0, max(1.0, float(fps)))
-                if width < 320 or height < 200:
-                    width, height = 1366, 768
-                if self.native_size:
-                    target_size = (width, height)
-                else:
-                    target_size = self.window_size
-                self.cap = cap
-                self.fps = float(fps)
-                self.next_tick = time.perf_counter()
-                self._set_client_size(*target_size)
-                print(f"[sim] 播放视频: {path} (源 {width}x{height} -> "
-                      f"窗口 {target_size[0]}x{target_size[1]}, {fps:.1f}fps)",
-                      flush=True)
+        self.source_kind = None
+        self.source_path = None
+        self.frame_paths = []
+        self.frame_metas = []
+        self.frame_index = 0
+        self.current_frame = None
+        self.current_meta = None
+        self.paused = False
+        self.mask_polygons = []
+        self.mask_labels = []
+        self.det_boxes = []
+        self.det_polys = []
+        self.frame_times = []
+        self.frame_duration = 0.0
+        self.play_pos = 0.0
+        self.timeline_mode = False
+
+    def _on_drop(self, event):
+        try:
+            raw = getattr(event, "data", "") or ""
+            parts = re.findall(r'\{([^}]*)\}|"([^"]*)"|(\S+)', raw)
+            paths = [Path((a or b or c)).expanduser() for a, b, c in parts]
+            weights = [p for p in paths if p.suffix.lower() in WEIGHT_EXTS]
+            if weights:
+                self.root.after(0, lambda path=weights[-1]: self._load_weights(path))
+                return
+            self.root.after(0, lambda paths=paths: self.load_paths(paths))
+        except Exception as error:  # noqa: BLE001
+            print("[sim] 拖放解析失败: " + str(error), flush=True)
+
+    def _load_weights(self, path):
+        path = Path(path).expanduser()
+        if not path.is_file():
+            print("[sim] 权重文件不存在: " + str(path), flush=True)
+            return
+        self.det_weights = path
+        self.det_loading = True
+        self.det_error = ""
+        self.det_boxes = []
+        self.det_polys = []
+        print("[sim] 加载权重: " + str(path), flush=True)
+
+        def work():
+            from ultralytics import YOLO
+            model = YOLO(str(path))
+            # 先跑一张空图，把首帧编译的耗时放在加载阶段，别卡住播放。
+            model.predict(np.zeros((DET_IMGSZ, DET_IMGSZ, 3), np.uint8),
+                          imgsz=DET_IMGSZ, conf=DET_CONF,
+                          device=DET_DEVICE, verbose=False)
+            return model
+
+        def done(model, error):
+            self.det_loading = False
+            if error:
+                self.det_error = f"{type(error).__name__}: {error}"
+                self.det_model = None
+                print("[sim] 权重加载失败: " + self.det_error, flush=True)
+                return
+            self.det_model = model
+            self.det_names = dict(getattr(model, "names", {}) or {})
+            print("[sim] 权重就绪，开始标注: " + path.name, flush=True)
+
+        self._run_async(work, done)
+
+    def _queue_detect(self, frame):
+        if self.det_model is None or self.det_busy or frame is None:
+            return
+        if self.paused and (self.det_boxes or self.det_polys):
+            return
+        self.det_busy = True
+        sample = frame.copy()
+        height, width = sample.shape[:2]
+
+        def work():
+            result = self.det_model.predict(
+                sample, imgsz=DET_IMGSZ, conf=DET_CONF,
+                device=DET_DEVICE, verbose=False)[0]
+            boxes = []
+            for box in (getattr(result, "boxes", None) or []):
+                x1, y1, x2, y2 = (float(v) for v in box.xyxy[0].tolist())
+                boxes.append((x1, y1, x2, y2,
+                              float(box.conf[0]), int(box.cls[0])))
+            polygons = []
+            masks = getattr(result, "masks", None)
+            if masks is not None and len(masks):
+                for polygon in masks.xyn:
+                    points = [(float(p[0]) * width, float(p[1]) * height)
+                              for p in polygon]
+                    if len(points) >= 3:
+                        polygons.append(points)
+            return boxes, polygons, dict(getattr(result, "names", {}) or {})
+
+        def done(payload, error):
+            self.det_busy = False
+            if error:
+                self.det_error = f"{type(error).__name__}: {error}"
+                self.det_boxes, self.det_polys = [], []
+                print("[sim] 权重推理失败: " + self.det_error, flush=True)
+                return
+            boxes, polygons, names = payload
+            self.det_boxes, self.det_polys = boxes, polygons
+            if names:
+                self.det_names = names
+
+        self._run_async(work, done)
+
+    def load_paths(self, paths):
+        for path in paths:
+            path = Path(path).expanduser()
+            if path.is_dir() and self._load_frame_folder(path):
                 return True
-            cap.release()
-            self.video_index = (self.video_index + 1) % len(self.videos)
-        self._set_client_size(*self.frame_size)
+            if path.is_file() and path.suffix.lower() in VIDEO_EXTS:
+                return self._load_video(path)
+        print("[sim] 拖入的内容不是取证文件夹或支持的视频", flush=True)
         return False
 
-    def _next_video(self):
-        if not self.videos:
+    def _load_video(self, path):
+        self._clear_media()
+        cap = cv2.VideoCapture(str(path))
+        if not cap.isOpened():
+            cap.release()
+            return False
+        fps = cap.get(cv2.CAP_PROP_FPS)
+        width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+        height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+        if fps <= 1 or fps > 240:
+            fps = 30.0
+        if self.fps_override > 0:
+            fps = self.fps_override
+        elif fps < MIN_PLAY_FPS:
+            fps = MIN_PLAY_FPS
+        fps = min(240.0, max(1.0, float(fps)))
+        if width < 320 or height < 200:
+            width, height = self.window_size
+        target_size = (width, height) if self.native_size else self.window_size
+        self.cap = cap
+        self.fps = float(fps)
+        self.source_kind = "video"
+        self.source_path = str(path)
+        self.next_tick = time.perf_counter()
+        self._set_client_size(*target_size)
+        print("[sim] 播放视频: " + str(path) + " (" + str(width) + "x" + str(height)
+              + " -> " + str(target_size[0]) + "x" + str(target_size[1])
+              + ", " + format(fps, ".1f") + "fps)", flush=True)
+        return True
+
+    def _load_frame_folder(self, directory):
+        metas = []
+        index_file = directory / "frames.jsonl"
+        if index_file.is_file():
+            with index_file.open("r", encoding="utf-8", errors="replace") as handle:
+                for line in handle:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        meta = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    name = meta.get("file")
+                    if not name:
+                        continue
+                    path = directory / str(name)
+                    if path.is_file():
+                        metas.append((path, meta))
+        if not metas:
+            images = sorted(
+                (p for p in directory.iterdir()
+                 if p.is_file() and p.suffix.lower() in IMAGE_EXTS),
+                key=lambda p: p.name.casefold(),
+            )
+            metas = [(p, {}) for p in images]
+        if not metas:
+            return False
+
+        session_fps = 0.0
+        session_file = directory / "session.json"
+        if session_file.is_file():
+            try:
+                session = json.loads(session_file.read_text("utf-8"))
+                session_fps = float(session.get("record_fps") or 0.0)
+            except (OSError, ValueError, json.JSONDecodeError):
+                pass
+
+        first_meta = metas[0][1]
+        fallback_fps = float(first_meta.get("fps") or session_fps or 25.0)
+        fps = self.fps_override or fallback_fps
+        fps = min(240.0, max(1.0, fps))
+
+        # 优先用每帧真实时间 t；旧数据没有 t 时用 dt_ms 或 fps 重建时间轴。
+        times = []
+        for index, (_, meta) in enumerate(metas):
+            value = meta.get("t")
+            if value is None:
+                value = meta.get("wall_ts")
+            try:
+                times.append(float(value))
+                continue
+            except (TypeError, ValueError):
+                pass
+            if times and meta.get("dt_ms"):
+                times.append(times[-1] + float(meta["dt_ms"]) / 1000.0)
+            else:
+                times.append(index / max(1.0, fallback_fps))
+        if times:
+            base = times[0]
+            times = [max(0.0, value - base) for value in times]
+            for index in range(1, len(times)):
+                if times[index] <= times[index - 1]:
+                    times[index] = times[index - 1] + 0.001
+            last_gap = max(0.001, 1.0 / max(1.0, fallback_fps))
+            if len(times) >= 2:
+                last_gap = max(0.001, times[-1] - times[-2])
+            timeline_duration = times[-1] + last_gap
+        else:
+            timeline_duration = len(metas) / max(1.0, fallback_fps)
+        timeline_fps = 0.0
+        if len(times) >= 2 and times[-1] > times[0]:
+            timeline_fps = (len(times) - 1) / (times[-1] - times[0])
+
+        self._clear_media()
+        self.frame_times = times
+        self.frame_duration = timeline_duration
+        self.source_kind = "frames"
+        self.source_path = str(directory)
+        self.frame_paths = [p for p, _ in metas]
+        self.frame_metas = [m for _, m in metas]
+        self.frame_index = 0
+        self.fps = float(fps if self.fps_override else (timeline_fps or fps))
+        self.timeline_mode = not bool(self.fps_override)
+        self.next_tick = time.perf_counter()
+        self.play_start = time.perf_counter()
+        self.play_pos = 0.0
+        self._set_client_size(*self.frame_size)
+        self._load_frame_at(0)
+        print("[sim] 播放取证文件夹: " + str(directory) + " ("
+              + str(len(self.frame_paths)) + " 帧, " + format(self.fps, ".1f") + "fps)",
+              flush=True)
+        return True
+
+    def _load_frame_at(self, index):
+        if not self.frame_paths:
+            self.current_frame = None
+            self.current_meta = None
             return
-        self.video_index = (self.video_index + 1) % len(self.videos)
-        self._open_current()
+        self.frame_index = int(index) % len(self.frame_paths)
+        path = self.frame_paths[self.frame_index]
+        meta = self.frame_metas[self.frame_index]
+        image = cv2.imread(str(path), cv2.IMREAD_COLOR)
+        if image is None:
+            self.current_frame = None
+            self.current_meta = meta
+            return
+        source_size = meta.get("source_size") or [self.frame_size[0], self.frame_size[1]]
+        roi = meta.get("source_roi")
+        if not isinstance(roi, list) or len(roi) != 4:
+            roi = [0, 0, image.shape[1], image.shape[0]]
+        canvas_w, canvas_h = int(source_size[0]), int(source_size[1])
+        if canvas_w < 320 or canvas_h < 200:
+            canvas_w, canvas_h = self.frame_size
+        canvas = Image.new("RGB", (canvas_w, canvas_h), (0, 0, 0))
+        x, y, rw, rh = [int(round(float(v))) for v in roi]
+        x, y = max(0, x), max(0, y)
+        rw, rh = max(1, rw), max(1, rh)
+        rw = min(rw, canvas_w - x)
+        rh = min(rh, canvas_h - y)
+        if rw > 0 and rh > 0:
+            patch = cv2.resize(image, (rw, rh), interpolation=cv2.INTER_LINEAR)
+            rgb = cv2.cvtColor(patch, cv2.COLOR_BGR2RGB)
+            canvas.paste(Image.fromarray(rgb), (x, y))
+        self.current_frame = cv2.cvtColor(np.asarray(canvas), cv2.COLOR_RGB2BGR)
+        self.current_meta = meta
+
+    def _tick_timeline(self, now):
+        if not self.frame_times:
+            return
+        pos = (now - self.play_start) * max(0.1, self.speed)
+        if pos >= self.frame_duration:
+            self.play_start = now
+            self.play_pos = 0.0
+            target = 0
+        else:
+            self.play_pos = pos
+            target = self.frame_index
+            while (target + 1 < len(self.frame_times)
+                   and self.frame_times[target + 1] <= pos):
+                target += 1
+        if target != self.frame_index:
+            self._load_frame_at(target)
+        self._draw(self.current_frame)
 
     def _tick(self):
         now = time.perf_counter()
-        interval = 1.0 / max(1.0, self.fps)
+        if (self.source_kind == "frames" and self.timeline_mode
+                and not self.paused and self.frame_times):
+            self._tick_timeline(now)
+            self.root.after(5, self._tick)
+            return
+        interval = 1.0 / max(1.0, self.fps * max(0.1, self.speed))
         if now < self.next_tick:
             delay = max(1, int((self.next_tick - now) * 1000))
             self.root.after(delay, self._tick)
@@ -321,14 +634,28 @@ class VideoSimulator:
             self.next_tick = now + interval
         else:
             self.next_tick += interval
-        if self.cap is None:
-            frame = None
-        else:
+        if self.source_kind is None:
+            self._draw(None)
+            self.root.after(50, self._tick)
+            return
+        if self.paused:
+            self._draw(self.current_frame)
+            self.root.after(50, self._tick)
+            return
+        if self.source_kind == "frames":
+            self._load_frame_at(self.frame_index + 1)
+            self._draw(self.current_frame)
+            self.root.after(1, self._tick)
+            return
+        if self.cap is None or not self.cap.isOpened():
+            self._draw(None)
+            self.root.after(50, self._tick)
+            return
+        ok, frame = self.cap.read()
+        if not ok:
+            self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
             ok, frame = self.cap.read()
-            if not ok:
-                self._next_video()
-                self.root.after(50, self._tick)
-                return
+        self.current_frame = frame if ok else None
         self._draw(frame)
         self.root.after(1, self._tick)
 
@@ -341,16 +668,97 @@ class VideoSimulator:
             if frame.shape[1] != width or frame.shape[0] != height:
                 frame = cv2.resize(frame, (width, height),
                                    interpolation=cv2.INTER_LINEAR)
+            self._queue_detect(frame)
             rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
             image = Image.fromarray(rgb).convert("RGBA")
 
         overlay = Image.new("RGBA", image.size, (0, 0, 0, 0))
         draw = ImageDraw.Draw(overlay)
+        if frame is None:
+            self._draw_hint(draw, width, height)
+        self._draw_masks(draw, width, height)
+        self._draw_detections(draw, width, height)
         self._draw_buttons(draw, width, height)
         self._draw_mouse(draw, width, height)
+        self._draw_status(draw, width, height)
         image = Image.alpha_composite(image, overlay).convert("RGB")
         self.photo = ImageTk.PhotoImage(image)
         self.view.configure(image=self.photo)
+
+    def _draw_hint(self, draw, width, height):
+        font = _font(max(18, width // 42))
+        text = "拖入取证文件夹或视频开始播放"
+        box = draw.textbbox((0, 0), text, font=font)
+        x = (width - (box[2] - box[0])) // 2
+        y = (height - (box[3] - box[1])) // 2
+        draw.text((x, y), text, font=font, fill=(190, 190, 190, 255))
+        sub = "空格 暂停 · 左右 单帧 · 上下 速度 · O 选择文件"
+        font2 = _font(max(12, width // 80))
+        box2 = draw.textbbox((0, 0), sub, font=font2)
+        draw.text(((width - (box2[2] - box2[0])) // 2, y + 42), sub,
+                  font=font2, fill=(130, 130, 130, 255))
+        sub2 = "拖入 YOLO .pt 权重即可在画面上标注"
+        draw.text(((width - draw.textlength(sub2, font=font2)) // 2, y + 70),
+                  sub2, font=font2, fill=(130, 130, 130, 255))
+
+    def _draw_status(self, draw, width, height):
+        if self.source_kind is None and self.det_weights is None:
+            return
+        if self.source_kind is None:
+            label = ""
+        elif self.source_kind == "frames":
+            total = len(self.frame_paths)
+            if self.timeline_mode:
+                label = ("取证 " + str(self.frame_index + 1) + "/" + str(total)
+                         + "  t=" + format(self.play_pos, ".2f") + "/"
+                         + format(self.frame_duration, ".2f") + "s"
+                         + "  " + format(self.fps, ".1f") + "fps"
+                         + "  " + format(self.speed, ".2f") + "x")
+            else:
+                label = ("取证 " + str(self.frame_index + 1) + "/" + str(total)
+                         + "  " + format(self.fps * self.speed, ".1f") + "fps")
+        else:
+            label = "视频  " + format(self.fps * self.speed, ".1f") + "fps"
+        if self.paused:
+            label += "  暂停"
+        if self.det_weights is not None:
+            if self.det_loading:
+                label += "  权重加载中…"
+            elif self.det_error:
+                label += "  权重报错"
+            else:
+                label += ("  标注 " + self.det_weights.name + " "
+                          + str(len(self.det_boxes)) + "框")
+        font = _font(max(11, width // 110))
+        pad = 8
+        box = draw.textbbox((0, 0), label, font=font)
+        x, y = pad, height - pad - (box[3] - box[1])
+        draw.rectangle((x - 5, y - 4, x + box[2] + 5, y + box[3] + 4),
+                       fill=(0, 0, 0, 170))
+        draw.text((x, y), label, font=font, fill=(220, 220, 220, 255))
+
+    def _draw_detections(self, draw, width, height):
+        if not self.det_boxes and not self.det_polys:
+            return
+        for polygon in self.det_polys:
+            pts = [(int(round(x)), int(round(y))) for x, y in polygon]
+            if len(pts) >= 3:
+                draw.line(pts + [pts[0]], fill=(0, 220, 220, 255),
+                          width=max(2, min(width, height) // 300))
+        font = _font(max(10, width // 110))
+        for x1, y1, x2, y2, conf, cls in self.det_boxes:
+            color = DET_COLORS[cls % len(DET_COLORS)]
+            draw.rectangle((int(x1), int(y1), int(x2), int(y2)),
+                           outline=color, width=2)
+            name = self.det_names.get(cls, "class" + str(cls))
+            label = f"{name} {conf:.2f}"
+            box = draw.textbbox((0, 0), label, font=font)
+            tw, th = box[2] - box[0], box[3] - box[1]
+            tx = min(max(2, int(x1)), max(2, width - tw - 6))
+            ty = max(2, int(y1) - th - 6)
+            draw.rectangle((tx - 3, ty - 3, tx + tw + 3, ty + th + 3),
+                           fill=(0, 0, 0, 180))
+            draw.text((tx, ty), label, font=font, fill=color)
 
     def _draw_buttons(self, draw, width, height):
         now = time.monotonic()
@@ -379,13 +787,134 @@ class VideoSimulator:
             return
         x = int(round(self.mouse_point[0] * width / src_w))
         y = int(round(self.mouse_point[1] * height / src_h))
-        radius = max(5, min(width, height) // 70)
+        radius = max(12, min(width, height) // 40)
+        thick = max(3, radius // 5)
         draw.ellipse((x - radius, y - radius, x + radius, y + radius),
-                     fill=(255, 0, 0, 255), outline=(255, 255, 255, 255),
+                     outline=(255, 40, 40, 255), width=thick)
+        dot = max(4, radius // 4)
+        draw.ellipse((x - dot, y - dot, x + dot, y + dot),
+                     fill=(255, 40, 40, 255), outline=(255, 255, 255, 255),
                      width=2)
+        gap = radius + 5
+        arm = max(8, radius // 2)
+        draw.line((x - gap - arm, y, x - gap, y), fill=(255, 40, 40, 255),
+                  width=thick)
+        draw.line((x + gap, y, x + gap + arm, y), fill=(255, 40, 40, 255),
+                  width=thick)
+        draw.line((x, y - gap - arm, x, y - gap), fill=(255, 40, 40, 255),
+                  width=thick)
+        draw.line((x, y + gap, x, y + gap + arm), fill=(255, 40, 40, 255),
+                  width=thick)
+        label = "(" + str(int(round(self.mouse_point[0]))) + ", "
+        label += str(int(round(self.mouse_point[1]))) + ")"
+        font = _font(max(11, width // 110))
+        box = draw.textbbox((0, 0), label, font=font)
+        text_w = box[2] - box[0]
+        text_h = box[3] - box[1]
+        tx = min(max(4, x + radius + 8), width - text_w - 8)
+        ty = max(4, y - radius - text_h - 8)
+        draw.rectangle((tx - 4, ty - 3, tx + text_w + 4, ty + text_h + 3),
+                       fill=(0, 0, 0, 180))
+        draw.text((tx, ty), label, font=font, fill=(255, 220, 220, 255))
+
+    def _draw_masks(self, draw, width, height):
+        if not self.mask_polygons:
+            return
+        src_w, src_h = self.mouse_source
+        if src_w <= 0 or src_h <= 0:
+            return
+        sx, sy = width / src_w, height / src_h
+        line_w = max(2, min(width, height) // 320)
+        for index, poly in enumerate(self.mask_polygons):
+            pts = [(int(round(x * sx)), int(round(y * sy))) for x, y in poly]
+            if len(pts) < 3:
+                continue
+            cls = 0
+            conf = 0.0
+            label = self.mask_labels[index] if index < len(self.mask_labels) else None
+            if isinstance(label, (list, tuple)) and len(label) >= 2:
+                try:
+                    cls, conf = int(label[0]), float(label[1])
+                except (TypeError, ValueError):
+                    cls, conf = 0, 0.0
+            colors = {
+                0: ((255, 80, 255, 255), (255, 80, 255, 50)),
+                1: ((70, 230, 120, 255), (70, 230, 120, 45)),
+                2: ((255, 170, 60, 255), (255, 170, 60, 45)),
+            }
+            color, fill = colors.get(cls, ((200, 200, 200, 255),
+                                           (200, 200, 200, 40)))
+            names = {0: "white", 1: "vortex", 2: "bg"}
+            draw.polygon(pts, fill=fill)
+            draw.line(pts + [pts[0]], fill=color, width=line_w, joint="curve")
+            x, y = pts[0]
+            tag = names.get(cls, "class" + str(cls)) + " " + format(conf, ".2f")
+            font = _font(max(10, width // 130))
+            box = draw.textbbox((0, 0), tag, font=font)
+            draw.rectangle((x, max(0, y - box[3] - 6),
+                            x + box[2] + 6, max(0, y - box[1] - 6)),
+                           fill=(0, 0, 0, 170))
+            draw.text((x + 3, max(0, y - box[3] - 3)), tag, font=font,
+                      fill=(235, 255, 235, 255))
 
     # ---------- 按键 ----------
     def _key_down(self, event):
+        if event.keysym == "space":
+            if self.source_kind == "frames" and self.timeline_mode:
+                if not self.paused:
+                    self.play_pos = min(
+                        self.frame_duration,
+                        (time.perf_counter() - self.play_start) * self.speed,
+                    )
+                else:
+                    self.play_start = (time.perf_counter()
+                                       - self.play_pos / max(0.1, self.speed))
+            self.paused = not self.paused
+            self.next_tick = time.perf_counter()
+            return "break"
+        if event.keysym == "Left":
+            self.paused = True
+            if self.source_kind == "frames":
+                self._load_frame_at(self.frame_index - 1)
+                if self.timeline_mode and self.frame_times:
+                    self.play_pos = self.frame_times[self.frame_index]
+                    self.play_start = (time.perf_counter()
+                                       - self.play_pos / max(0.1, self.speed))
+            elif self.source_kind == "video" and self.cap is not None:
+                pos = max(0.0, self.cap.get(cv2.CAP_PROP_POS_MSEC) - 1000.0 / 30.0)
+                self.cap.set(cv2.CAP_PROP_POS_MSEC, pos)
+                ok, frame = self.cap.read()
+                self.current_frame = frame if ok else None
+            self._draw(self.current_frame)
+            return "break"
+        if event.keysym == "Right":
+            self.paused = True
+            if self.source_kind == "frames":
+                self._load_frame_at(self.frame_index + 1)
+                if self.timeline_mode and self.frame_times:
+                    self.play_pos = self.frame_times[self.frame_index]
+                    self.play_start = (time.perf_counter()
+                                       - self.play_pos / max(0.1, self.speed))
+            elif self.source_kind == "video" and self.cap is not None:
+                ok, frame = self.cap.read()
+                self.current_frame = frame if ok else None
+            self._draw(self.current_frame)
+            return "break"
+        if event.keysym == "Up":
+            self.speed = min(4.0, self.speed + 0.25)
+            if self.source_kind == "frames" and self.timeline_mode:
+                self.play_start = (time.perf_counter()
+                                   - self.play_pos / max(0.1, self.speed))
+            return "break"
+        if event.keysym == "Down":
+            self.speed = max(0.25, self.speed - 0.25)
+            if self.source_kind == "frames" and self.timeline_mode:
+                self.play_start = (time.perf_counter()
+                                   - self.play_pos / max(0.1, self.speed))
+            return "break"
+        if event.keysym in ("o", "O"):
+            self._open_picker()
+            return "break"
         action = KEYSYM_ACTIONS.get(event.keysym)
         if not action or action in self.active_buttons:
             return
@@ -393,9 +922,24 @@ class VideoSimulator:
         self.buttons.append((LABELS[action], time.monotonic()))
 
     def _key_up(self, event):
+        if event.keysym in ("space", "Left", "Right", "Up", "Down", "o", "O"):
+            return
         action = KEYSYM_ACTIONS.get(event.keysym)
         if action:
             self.active_buttons.discard(action)
+
+    def _open_picker(self):
+        path = filedialog.askopenfilename(
+            title="选择视频或取证目录",
+            filetypes=[("视频", "*.mp4 *.avi *.mkv *.mov *.webm *.wmv *.m4v"),
+                       ("所有文件", "*.*")],
+        )
+        if path:
+            self.load_paths([Path(path)])
+            return
+        directory = filedialog.askdirectory(title="选择取证文件夹")
+        if directory:
+            self.load_paths([Path(directory)])
 
     # ---------- 服务连接 / 事件 ----------
     def _request(self, path, payload=None, base_url=None):
@@ -428,9 +972,9 @@ class VideoSimulator:
             try:
                 result = work()
             except Exception as error:  # noqa: BLE001
-                self.root.after(0, lambda: done(None, error))
+                self.root.after(0, lambda error=error: done(None, error))
             else:
-                self.root.after(0, lambda: done(result, None))
+                self.root.after(0, lambda result=result: done(result, None))
         threading.Thread(target=runner, daemon=True).start()
 
     def _retry_register(self):
@@ -482,6 +1026,37 @@ class VideoSimulator:
             complete,
         )
 
+    def _update_source_size(self, event):
+        width = event.get("width") or self.mouse_source[0]
+        height = event.get("height") or self.mouse_source[1]
+        if isinstance(width, (int, float)) and width > 0:
+            self.mouse_source = (float(width), float(height))
+
+    def _apply_mouse_point(self, event):
+        x, y = event.get("x"), event.get("y")
+        if isinstance(x, (int, float)) and isinstance(y, (int, float)):
+            self.mouse_point = (float(x), float(y))
+        self._update_source_size(event)
+
+    def _apply_seg_mask(self, event):
+        data = event.get("data") or event
+        polygons = []
+        for poly in data.get("polys") or []:
+            pts = []
+            for point in poly:
+                if not isinstance(point, (list, tuple)) or len(point) < 2:
+                    continue
+                try:
+                    pts.append((float(point[0]), float(point[1])))
+                except (TypeError, ValueError):
+                    continue
+            if len(pts) >= 3:
+                polygons.append(pts)
+        self.mask_polygons = polygons
+        labels = data.get("labels") or []
+        self.mask_labels = labels if isinstance(labels, list) else []
+        self._update_source_size(event)
+
     def _poll_events(self):
         if not self.connected:
             return
@@ -492,13 +1067,11 @@ class VideoSimulator:
                 self._disconnect()
                 return
             for event in result.get("events", []):
-                x, y = event.get("x"), event.get("y")
-                if isinstance(x, (int, float)) and isinstance(y, (int, float)):
-                    self.mouse_point = (float(x), float(y))
-                    width = event.get("width") or self.mouse_source[0]
-                    height = event.get("height") or self.mouse_source[1]
-                    if isinstance(width, (int, float)) and width > 0:
-                        self.mouse_source = (float(width), float(height))
+                kind = (event.get("data") or {}).get("kind") or event.get("kind") or "point"
+                if kind == "seg-mask":
+                    self._apply_seg_mask(event)
+                else:
+                    self._apply_mouse_point(event)
             self.event_cursor = int(result.get("cursor") or cursor)
             self.root.after(250, self._poll_events)
 
@@ -528,15 +1101,19 @@ class VideoSimulator:
 
 
 def main():
-    base_url, explicit, directories, fps, window_size, native_size = _parse_args(
-        sys.argv[1:]
-    )
-    videos = _discover_videos(explicit, directories)
-    if not videos:
-        print("[sim] 应用目录没找到视频，显示黑屏。把 mp4/avi/mkv 放进来即可。",
-              flush=True)
-    root = tk.Tk()
-    VideoSimulator(root, base_url, videos, fps, window_size, native_size)
+    (base_url, explicit, directories, fps, window_size, native_size,
+     weights) = _parse_args(sys.argv[1:])
+    initial = []
+    for path in list(explicit) + list(directories):
+        if path.exists():
+            initial.append(path)
+        else:
+            print("[sim] 忽略不存在的路径: " + str(path), flush=True)
+    if not initial:
+        print("[sim] 默认黑屏。把取证文件夹或视频拖进窗口即可。", flush=True)
+    root = TkinterDnD.Tk() if TkinterDnD is not None else tk.Tk()
+    VideoSimulator(root, base_url, initial, fps, window_size, native_size,
+                   weights=weights)
     root.mainloop()
 
 

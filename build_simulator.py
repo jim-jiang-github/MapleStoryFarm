@@ -54,6 +54,10 @@ def build():
         "--workpath", str(WORK_DIR),
         "--specpath", str(SPEC_DIR),
         "--paths", str(ROOT / "tools"),
+        # 拖入 .pt 权重后要在模拟窗体里直接推理。模型类和 NMS 都是运行时按需
+        # 导入，静态分析看不见；torchvision 必须整包收，否则会缺 _C_stable.pyd。
+        "--collect-all", "ultralytics",
+        "--collect-all", "torchvision",
     ])
     built_exe = BUILD_DIR / "MapleStoryFarmSimulator.exe"
     if not built_exe.is_file():

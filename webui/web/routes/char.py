@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""人物定位接口：模板上传 / 删除 / 门限与搜索范围。"""
+"""人物定位接口：模板上传 / 删除 / 门限。"""
 import asyncio
 import time
 
@@ -31,7 +31,6 @@ async def char_status():
             "scale": charfinder.char_state["scale"],
             "calib_w": charfinder.char_state["calib_w"],   # 标定尺度时的画面宽度（排查「换分辨率后认不到人」）
             "guard": charfinder.char_state["guard"],
-            "roi": list(charfinder.char_state["roi"]),   # 搜索范围（归一化矩形 x1,y1,x2,y2）
             "error": charfinder.char_state["error"],
             "thread": _char_thread_alive(),   # 找人线程是否活着（排查「标记不动了」）
         })
@@ -145,14 +144,11 @@ async def char_tpl_png():
 
 
 @router.get("/api/char/conf")
-async def char_conf(v: float = 0, enabled: int = -1, dir: str = "",
-                    roi: str = ""):
-    """人物匹配阈值 / 开关 / 搜索范围。
+async def char_conf(v: float = 0, enabled: int = -1, dir: str = ""):
+    """人物匹配阈值 / 开关。
 
     v        阈值（0.30~0.95）
     enabled  0/1 才改开关
-    roi      "x1,y1,x2,y2" 归一化矩形，如 "0.1,0.38,0.9,0.70"
-             也兼容旧格式 "y1,y2"（左右恒为整宽），如 "0.38,0.70"
     dir      已废弃：箭头固定朝上。参数留着是为了老页面不会 422。
     """
     changed = False
@@ -163,26 +159,9 @@ async def char_conf(v: float = 0, enabled: int = -1, dir: str = "",
         charfinder.char_state["enabled"] = bool(enabled)
         changed = True
     charfinder.char_state["dir"] = "above"
-    if roi:
-        parts = [x for x in roi.replace("%", "").split(",") if x.strip() != ""]
-        new_roi = None
-        if len(parts) in (2, 4):
-            try:
-                new_roi = charfinder._clamp_roi(*[float(p) for p in parts])
-            except (TypeError, ValueError):
-                new_roi = None
-        if new_roi is not None and new_roi != charfinder.char_state["roi"]:
-            charfinder.char_state["roi"] = new_roi
-            changed = True
-            # 范围一变，上一帧的框八成落在新范围外面。清掉它重新搜：
-            # 否则「局部跟踪」会一直围着范围外的旧位置打转。
-            with charfinder.char_lock:
-                charfinder.char_state["box"] = None
-                charfinder.char_state["pending"] = None
-                charfinder.char_state["guard"] = 0
     if changed:
         charfinder._save_char_conf()
         with charfinder.char_lock:
             charfinder.char_state["misses"] = 0
     return JSONResponse({"thresh": charfinder.char_state["thresh"], "enabled": charfinder.char_state["enabled"],
-                         "dir": charfinder.char_state["dir"], "roi": list(charfinder.char_state["roi"])})
+                         "dir": charfinder.char_state["dir"]})

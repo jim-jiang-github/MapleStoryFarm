@@ -44,14 +44,6 @@ CHAR_SCALE_ACCEPT = 0.82        # 全尺度扫描采纳新尺度的实际底线�
                                 # 名字牌被特效/称号压住一角时常只有 0.84~0.86，
                                 # 仍远高于面板阈值；旧代码固定 0.88 会把正确尺度丢掉。
 
-# 人物只可能出现在画面中部的一条**横向带**里：左右能顶满，上下范围很小（脚下有
-# 平台、上面是小地图/任务栏）。把匹配收窄到这条带：上下 HUD 里那些同名字样天然
-# 被排除，候选数量掉一个量级，误匹配和耗时一起降。存归一化上下边界，跟着窗口走。
-CHAR_ROI_DEFAULT = (0.0, 0.08, 1.0, 0.90)
-CHAR_ROI_MIN_H = 0.05          # 范围最窄 5% 画面高，再窄就没意义了
-CHAR_ROI_MIN_W = 0.05          # 范围最窄 5% 画面宽（模板本身就有 ~4% 宽，比它还窄必搜不到）
-CHAR_ROI_EDGE_PX = 14          # 前端拖动时的边缘命中像素（只给前端参考，服务端不用）
-
 char_lock = threading.Lock()
 char_state = {
     "enabled": True,
@@ -71,7 +63,6 @@ char_state = {
     "force_switch": False,  # 传送后下一帧直接接受新框，不等 4 帧确认
     "frame_size": None,   # 标定/上次重标时的画面尺寸 (W, H)：只有它变了才允许改尺度
     "sweep_fails": 0,     # 连扫几次都没结果就停手，别每 4 秒全尺度空扫
-    "roi": CHAR_ROI_DEFAULT,   # 搜索范围的归一化矩形 (x1, y1, x2, y2)；默认整宽、上下 8%~90%
     "face": 0,            # 从画面位移观察到的朝向（1 右 / -1 左 / 0 未知）：挂机关着时也更新
     "face_anchor": None,  # 朝向观测锚点：人物身体中心的上一次参考位置
     "error": "",
@@ -119,47 +110,14 @@ def _clamp_thresh(v) -> float:
     return round(min(0.95, max(0.30, v)), 2)
 
 
-def _clamp_roi(*vals):
-    """归一化 ROI → 合法 (x1, y1, x2, y2)：都在 0~1，宽至少 CHAR_ROI_MIN_W、
-    高至少 CHAR_ROI_MIN_H。
-
-    兼容旧的 (y1, y2) 两元组（那时候左右恒为整宽）。允许传反（用户从下往上拖 /
-    从右往左拖），这里自动换过来；太窄太矮就往外顶到最小尺寸，别让一次误拖把
-    范围压成一条缝、什么都匹配不到。
-    """
-    if len(vals) == 2:
-        vals = (0.0, vals[0], 1.0, vals[1])
-    if len(vals) != 4:
-        return CHAR_ROI_DEFAULT
-    try:
-        x1, y1, x2, y2 = (float(v) for v in vals)
-    except (TypeError, ValueError):
-        return CHAR_ROI_DEFAULT
-    if any(v != v for v in (x1, y1, x2, y2)):    # NaN
-        return CHAR_ROI_DEFAULT
-    if x1 > x2:
-        x1, x2 = x2, x1
-    if y1 > y2:
-        y1, y2 = y2, y1
-    x1, y1 = max(0.0, x1), max(0.0, y1)
-    x2, y2 = min(1.0, x2), min(1.0, y2)
-    if x2 - x1 < CHAR_ROI_MIN_W:
-        x2 = min(1.0, x1 + CHAR_ROI_MIN_W)
-        x1 = max(0.0, x2 - CHAR_ROI_MIN_W)
-    if y2 - y1 < CHAR_ROI_MIN_H:
-        y2 = min(1.0, y1 + CHAR_ROI_MIN_H)
-        y1 = max(0.0, y2 - CHAR_ROI_MIN_H)
-    return (round(x1, 4), round(y1, 4), round(x2, 4), round(y2, 4))
-
-
 def _save_char_conf():
     if apppaths.PROFILE_SWITCHING:
         return
     try:
         jsonstore.write_json(CHAR_CONF_FILE, {
             "enabled": char_state["enabled"], "thresh": char_state["thresh"],
-            "scale": char_state["scale"], "calib_w": char_state["calib_w"],
-            "roi": list(char_state["roi"])}, indent=None)
+            "scale": char_state["scale"], "calib_w": char_state["calib_w"]},
+            indent=None)
     except Exception:
         pass
 
@@ -181,11 +139,6 @@ def _load_char_conf():
         char_state["calib_w"] = int(cw) if cw and int(cw) > 0 else None
     except (TypeError, ValueError):
         char_state["calib_w"] = None
-    roi = raw.get("roi")
-    if isinstance(roi, (list, tuple)) and len(roi) in (2, 4):
-        char_state["roi"] = _clamp_roi(*roi)   # 旧配置的 2 元组自动补成整宽矩形
-
-
 CHAR_WHITE_THR = 185       # 帧里「白字」的亮度下限
 CHAR_TXT_THR = 150         # 模板里白字的亮度下限
 CHAR_BLUR_SIGMA = 1.0      # 匹配前的高斯平滑（把 1~2px 笔画糊到 3~4px，峰变宽）
@@ -196,10 +149,6 @@ CHAR_EPS = 0.02
 CHAR_LOCAL_RADIUS = 60     # 锁定后先在上一帧位置 ±60px 里找
 CHAR_WIDE_RADIUS = 200     # 找不到再放宽到 ±200（跳跃/瞬移，不改走全图）
 CHAR_REACQ_MISS = 6        # 连续 miss 这么多帧才回退全图重找
-CHAR_LOST_PAD_X = 0.10     # 丢了以后横向把搜索范围外扩这么多（占画面宽）。
-                           # 人物被挤到识别区边上时名字牌只剩半个在框内，框内
-                           # 永远匹配不上——不外扩就再也捞不回来。只扩横向：
-                           # 上下的 HUD（小地图/血条）比左右危险得多。
 CHAR_DIST_PENALTY = 0.05   # 多候选时对「离上次位置远」的轻微惩罚
 # 跟踪可以比「重新捕获」松一点：名字牌被怪名/伤害数字压住一角时分数会从 0.92 掉到
 # 0.78 左右，但位置纹丝不动。这种照收，否则会闪一下「丢了」再重找，看着就是框在闪。
@@ -360,8 +309,7 @@ def _char_scale_sweep(gray, frame_gray):
     不进每帧路径。上限放到 3.0 是因为窗口能从 1366 拉到 2049（名字牌 1.5 倍），
     以前卡在 1.62，大窗口的尺度根本扫不到，只能永远 1:1 匹配不上。
     """
-    rx1, ry1, rx2, ry2 = _char_roi(frame_gray.shape)
-    fw = _white_map(frame_gray[ry1:ry2, rx1:rx2])   # 只在人物可能出现的范围里扫，跟 find_char 一致
+    fw = _white_map(frame_gray)   # 全图搜索
     H, W = fw.shape[:2]
     best = None                          # (score, scale, sig)
     for sc in np.arange(0.30, 3.001, 0.05):
@@ -444,7 +392,6 @@ def reload_profile():
             "force_switch": False,
             "frame_size": None,
             "sweep_fails": 0,
-            "roi": CHAR_ROI_DEFAULT,
             "face": 0,
             "face_anchor": None,
             "error": "",
@@ -472,10 +419,10 @@ def _best_peaks(res, n=5, rx=24, ry=8):
 def _local_search(g, tpl_w, box, radius):
     """在 box 周围 ±radius 里搜一次，返回 (box, score) 或 None（峰压在边界上）。
 
-    box 用的是**这张图 g 的坐标**。要是上一帧的框跑到这张图外面（人物被击退到识别
-    区外、窗口刚变过尺寸），切出来就是空矩阵，morphologyEx 直接抛
+    box 用的是**这张图 g 的坐标**。要是上一帧的框跑到这张图外面或窗口刚变过尺寸，
+    切出来就是空矩阵，morphologyEx 直接抛
     `!_src.empty()`；异常被 char_loop 吞掉后 misses 不涨、box 不清，下一轮拿同一个
-    坏框再抛一次 —— **永久卡死**（实测：框停在识别区外，两分钟一次都没刷新，
+    坏框再抛一次 —— **永久卡死**（实测：框停在画面外，两分钟一次都没刷新，
     用户看到的就是「有概率识别不到」）。所以先确认切得出东西，再动 OpenCV。
     """
     th, tw = tpl_w.shape[:2]
@@ -484,12 +431,12 @@ def _local_search(g, tpl_w, box, radius):
     x2, y2 = min(W, int(box[2]) + radius), min(H, int(box[3]) + radius)
     if x2 - x1 < tw or y2 - y1 < th:      # 空切片 / 比模板还小：这一级没得搜
         return None
-    roi = _white_map(g[y1:y2, x1:x2])
-    if roi.shape[0] < th or roi.shape[1] < tw:
+    local = _white_map(g[y1:y2, x1:x2])
+    if local.shape[0] < th or local.shape[1] < tw:
         return None
-    res = cv2.matchTemplate(roi, tpl_w, cv2.TM_CCOEFF_NORMED)
+    res = cv2.matchTemplate(local, tpl_w, cv2.TM_CCOEFF_NORMED)
     _, mx, _, loc = cv2.minMaxLoc(res)
-    # 峰压在 ROI 边上：人已经走出去了，这一级的结果不可信
+    # 峰压在局部切片边上：人已经走出去了，这一级的结果不可信
     if (loc[0] <= 1 or loc[1] <= 1 or
             loc[0] >= res.shape[1] - 2 or loc[1] >= res.shape[0] - 2):
         return None
@@ -508,91 +455,20 @@ def _track_ok(hit, lb, thresh):
             and dx * dx + dy * dy <= CHAR_TRACK_PX * CHAR_TRACK_PX)
 
 
-def _in_roi(box, shape):
-    """名字牌中心在不在识别区里（识别区 = 用户亲手框的「人只会在这里」）。"""
-    rx1, ry1, rx2, ry2 = _char_roi(shape)
-    cx, cy = (box[0] + box[2]) / 2.0, (box[1] + box[3]) / 2.0
-    return rx1 <= cx <= rx2 and ry1 <= cy <= ry2
-
-
-def _search_band(shape, last, pad_x=0.0):
-    """这一帧在哪个像素矩形里找人：(x1, y1, x2, y2)，保证非空。
-
-    识别区 + pad_x，再**并上上一帧的框**：人物被击退、或自己走到识别区外时，框已经
-    不在识别区里了，只按识别区切的话等于「从一块不包含它的图里找它」，切出来还可能
-    是空矩阵（把 morphologyEx 打炸）。并上它自己那 24px 才能继续跟住，等它走回来。
-    合并时左右不越进 HUD 条（小地图/任务栏里印着同一个名字，分数一样高，会把框
-    引走），上下同理。
-    """
-    rx1, ry1, rx2, ry2 = _char_roi(shape)
-    H, W = int(shape[0]), int(shape[1])
-    if pad_x and pad_x > 0:
-        d = int(round(W * float(pad_x)))
-        rx1, rx2 = max(0, rx1 - d), min(W, rx2 + d)
-    if last is not None:
-        hx1, hx2 = int(W * CHAR_HUD_SIDE), int(W * (1.0 - CHAR_HUD_SIDE))
-        hy1, hy2 = int(H * CHAR_HUD_TOP), int(H * CHAR_HUD_BOTTOM)
-        nx1 = max(hx1, min(rx1, int(last[0]) - 24))
-        nx2 = min(hx2, max(rx2, int(last[2]) + 24))
-        ny1 = max(hy1, min(ry1, int(last[1]) - 16))
-        ny2 = min(hy2, max(ry2, int(last[3]) + 16))
-        if nx2 - nx1 >= 8 and ny2 - ny1 >= 8:     # 框已经离谱到框外就别并了
-            rx1, ry1, rx2, ry2 = nx1, ny1, nx2, ny2
-    return rx1, ry1, rx2, ry2
-
-
-def _hud_penalty(box, W, H, roi_x=None):
-    """候选落在 HUD 区里就扣分（人物的名字牌不会在状态栏里）。
-
-    roi_x=(x1,x2) 时左右那条只在候选跑出识别区才扣：识别区本身是用户亲手框的
-    「人只会在这里」，框内再按固定 9% 判一次只会跟用户的框打架——人物贴着识别区
-    左边界时（地图尽头常见）明明在框内，却被当成左边小地图扣满 0.12，直接判丢。
-    roi_x 传 None = 完全不算左右（丢人后横向外扩捞回来时用，那时候候选**本来就
-    该**在识别区外面，再扣分等于把唯一能救回来的候选打死）。
-    """
+def _hud_penalty(box, W, H):
+    """Penalize top and bottom HUD areas that repeat the player name."""
     cx = (box[0] + box[2]) / 2.0 / W
     cy = (box[1] + box[3]) / 2.0 / H
-    pen = 0.0
     if cy > CHAR_HUD_BOTTOM or cy < CHAR_HUD_TOP:
-        pen += CHAR_HUD_PENALTY
-    if roi_x is None:
-        return pen
-    if cx < float(roi_x[0]) or cx > float(roi_x[1]):
-        pen += CHAR_HUD_PENALTY
-    return pen
-
-
-def _char_roi(shape, pad_x=0.0):
-    """当前搜索范围的像素矩形 (x1, y1, x2, y2)。
-
-    归一化存、按帧换算：换窗口大小后同一份配置还成立。
-    pad_x 只在「已经丢了、正在捞回来」时用：把范围横向外扩一圈，人物被挤到
-    识别区边上、名字牌只剩半个在框里时才有机会重新认出来。
-    """
-    with char_lock:
-        x1, y1, x2, y2 = char_state["roi"]
-    H, W = int(shape[0]), int(shape[1])
-    x1 = max(0.0, float(x1) - max(0.0, float(pad_x)))
-    x2 = min(1.0, float(x2) + max(0.0, float(pad_x)))
-    px1 = max(0, min(W - 2, int(round(float(x1) * W))))
-    py1 = max(0, min(H - 2, int(round(float(y1) * H))))
-    px2 = max(px1 + 2, min(W, int(round(float(x2) * W))))
-    py2 = max(py1 + 2, min(H, int(round(float(y2) * H))))
-    return px1, py1, px2, py2
+        return CHAR_HUD_PENALTY
+    return 0.0
 
 
 def find_char(frame):
-    """在当前画面里找名字牌。返回 (box, score)；box 为全分辨率像素坐标。
+    """Find the nameplate over the whole frame.
 
-    只在「人物可能出现的矩形范围」（char_state["roi"]，默认整宽、上下 8%~90%）里找：
-    上面是小地图/任务栏、下面是血条，左右贴边也是 HUD；那些地方也印着玩家名字，
-    天然被排除在外。范围内再做三级策略（前两级都不到 0.2ms，只有真丢了才走范围全搜）：
-      1) 局部 ±60px —— 正常跟踪，逐帧位移一般 < 20px，一定落在里面；
-      2) 局部 ±200px —— 跳跃/瞬移/被击退时兜住，避免「闪一下重新找」；
-      3) 范围内全搜 —— 取前 5 个峰，按「分数 - 位置惩罚」排序。
-
-    为什么不全图直搜：画面里还有别处长得一模一样的白字（左下角 LV 栏就印着同一个
-    名字，分数 0.92），全图搜很容易被它抢走；局部搜索 + 范围收窄天然排除了这种情况。
+    The first two passes remain local for cheap tracking. Once the character
+    is lost, the search falls back to the complete frame with HUD penalties.
     """
     with char_lock:
         tpl_w = char_state["tpl_w"]
@@ -607,60 +483,37 @@ def find_char(frame):
     if th >= H or tw >= W:
         return None, 0.0
 
-    # 搜索块 = 识别区 ∪ 上一帧的框（框跑到识别区外时还跟得住，不会切出空图）
-    bx1, by1, bx2, by2 = _search_band(g.shape, last)
-    band = g[by1:by2, bx1:bx2]
-    bh, bw = band.shape[:2]
-    if th >= bh or tw >= bw:
-        return None, 0.0
-
-    # 1) / 2) 局部跟踪：命中且过门限就算数，不必回到全搜
     if last is not None and misses <= CHAR_REACQ_MISS:
-        lb = [last[0] - bx1, last[1] - by1, last[2] - bx1, last[3] - by1]  # 换成块内坐标
         for radius in (CHAR_LOCAL_RADIUS, CHAR_WIDE_RADIUS):
-            hit = _local_search(band, tpl_w, lb, radius)
-            if hit is not None and _track_ok(hit, lb, thresh):
-                b = hit[0]
-                return [b[0] + bx1, b[1] + by1, b[2] + bx1, b[3] + by1], hit[1]
+            hit = _local_search(g, tpl_w, last, radius)
+            if hit is not None and _track_ok(hit, last, thresh):
+                return hit[0], hit[1]
             if hit is not None and radius == CHAR_WIDE_RADIUS:
-                break      # 宽搜都只有低分：别再拿低分位置凑数
+                break
 
-    # 3) 全搜。人物已经丢了（last is None）、或者框已经跑到识别区外面（被击退/走出
-    #    去了/上次是外扩捞回来的）时横向外扩 CHAR_LOST_PAD_X：这时候它本来就不在
-    #    框里，不扩就再也找不回来。
-    pad = CHAR_LOST_PAD_X if (last is None or not _in_roi(last, g.shape)) else 0.0
-    fx1, fy1, fx2, fy2 = _search_band(g.shape, last, pad)
-    fband = g[fy1:fy2, fx1:fx2]
-    fh, fwid = fband.shape[:2]
-    if th >= fh or tw >= fwid:
-        return None, 0.0
-    fw = _white_map(fband)
+    fw = _white_map(g)
     res = cv2.matchTemplate(fw, tpl_w, cv2.TM_CCOEFF_NORMED)
     cands = _best_peaks(res, 5)
     if not cands:
         return None, 0.0
+
     if last is not None:
-        ref = ((last[0] + last[2]) / 2.0 - fx1, (last[1] + last[3]) / 2.0 - fy1)
+        ref = ((last[0] + last[2]) / 2.0, (last[1] + last[3]) / 2.0)
     else:
-        ref = (fwid / 2.0, fh * 0.55)    # 首次：范围里偏中下（人物脚踩平台）
-    diag = (fwid * fwid + fh * fh) ** 0.5
-    with char_lock:
-        roi_n = tuple(char_state["roi"])
-    # 外扩那一档不再按识别区扣左右分（候选本来就该在框外），正常全搜仍按框判
-    roi_x = None if pad else (roi_n[0], roi_n[2])
+        ref = (W / 2.0, H * 0.55)
+    diag = (W * W + H * H) ** 0.5
     best = None
     for sc, x, y in cands:
-        box = [x + fx1, y + fy1, x + tw + fx1, y + th + fy1]
-        d = (((x + tw / 2.0) - ref[0]) ** 2 + ((y + th / 2.0) - ref[1]) ** 2) ** 0.5
-        val = sc - CHAR_DIST_PENALTY * (d / diag) - _hud_penalty(box, W, H, roi_x)
+        box = [x, y, x + tw, y + th]
+        d = (((x + tw / 2.0) - ref[0]) ** 2
+             + ((y + th / 2.0) - ref[1]) ** 2) ** 0.5
+        val = sc - CHAR_DIST_PENALTY * (d / diag) - _hud_penalty(box, W, H)
         if best is None or val > best[0]:
             best = (val, sc, x, y)
     val, sc, x, y = best
-    # 判定用「扣掉位置惩罚后的分」：真身在范围中部，扣完还是 0.95 左右；HUD 里那行
-    # 同名文字 0.84 要扣 0.24 只剩 0.60，直接判不通过。显示出去的仍是原始匹配分。
     if val < thresh:
         return None, float(sc)
-    return [x + fx1, y + fy1, x + tw + fx1, y + th + fy1], float(sc)
+    return [x, y, x + tw, y + th], float(sc)
 
 
 def _bbox_center(b):
@@ -726,12 +579,8 @@ def chase_char_box(cur, new, pending):
 
 
 def _char_score(frame_gray, tpl_mask):
-    """在人物搜索 ROI 里跑一次匹配，返回最高分（不判门限、不加位置惩罚）。
-
-    只用来「验证某个候选尺度对不对」：把模板缩到该尺度，在当前帧上算分。
-    """
-    rx1, ry1, rx2, ry2 = _char_roi(frame_gray.shape)
-    fw = _white_map(frame_gray[ry1:ry2, rx1:rx2])
+    """Score one candidate template scale over the complete frame."""
+    fw = _white_map(frame_gray)
     if fw.shape[0] <= tpl_mask.shape[0] or fw.shape[1] <= tpl_mask.shape[1]:
         return 0.0
     res = cv2.matchTemplate(fw, tpl_mask, cv2.TM_CCOEFF_NORMED)

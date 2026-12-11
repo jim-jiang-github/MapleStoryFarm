@@ -1,6 +1,7 @@
 """Safely send test inputs only to the registered simulator window."""
 import asyncio
 import ctypes
+import math
 import os
 import threading
 import time
@@ -65,7 +66,8 @@ def _window_identity(hwnd):
 
 def _root_window(hwnd):
     user32 = _user32()
-    hwnd = wintypes.HWND(hwnd)
+    if not isinstance(hwnd, wintypes.HWND):
+        hwnd = wintypes.HWND(hwnd)
     root = user32.GetAncestor(hwnd, 2)
     return int(getattr(root, "value", root) or hwnd.value or 0)
 
@@ -109,7 +111,7 @@ def _debug_mode_required():
 
 
 def record_mouse_event(payload, width=None, height=None):
-    """Keep recent VM mouse requests for the local simulator's event viewer."""
+    """记录鼠标坐标，供模拟器的红圈标记读取。"""
     global _mouse_event_id
     if not _debug_mode_enabled():
         return
@@ -150,8 +152,6 @@ async def register(request: Request, payload: dict = Body(...)):
         return JSONResponse({"error": "模拟器窗口信息无效"}, status_code=400)
     if _window_identity(hwnd) != (pid, SIMULATOR_TITLE):
         return JSONResponse({"error": "找不到有效的输入模拟器窗口"}, status_code=400)
-    if not _is_foreground(hwnd):
-        return JSONResponse({"error": "请先让输入模拟器窗口处于前台"}, status_code=409)
 
     with _session_lock:
         _session = {
@@ -276,6 +276,34 @@ async def send_test_key(request: Request, payload: dict = Body(...)):
             "duration_ms": duration_ms,
             "input": _input_info(),
         })
+
+
+@router.post("/api/input-test/mouse-point")
+@router.post("/api/input-test/mouse")
+async def set_mouse_point(request: Request, payload: dict = Body(...)):
+    """只设置模拟器上显示的鼠标位置，不发送真实鼠标事件。"""
+    if not _is_local(request):
+        return JSONResponse({"error": "只允许本机调用"}, status_code=403)
+    x, y = payload.get("x"), payload.get("y")
+    try:
+        x, y = float(x), float(y)
+    except (TypeError, ValueError):
+        return JSONResponse({"error": "坐标不是数字"}, status_code=400)
+    if not math.isfinite(x) or not math.isfinite(y):
+        return JSONResponse({"error": "坐标必须是有限数字"}, status_code=400)
+    client_w, client_h = screen.grabber.client_size
+    try:
+        width = float(payload.get("width") or client_w or 1366)
+        height = float(payload.get("height") or client_h or 768)
+    except (TypeError, ValueError):
+        return JSONResponse({"error": "画面尺寸不是数字"}, status_code=400)
+    if not math.isfinite(width) or not math.isfinite(height):
+        return JSONResponse({"error": "画面尺寸必须是有限数字"}, status_code=400)
+    if width <= 0 or height <= 0:
+        return JSONResponse({"error": "画面尺寸必须大于 0"}, status_code=400)
+    record_mouse_event({"x": x, "y": y, "kind": "point"}, width, height)
+    return JSONResponse({"ok": True, "x": x, "y": y,
+                         "width": width, "height": height})
 
 
 @router.post("/api/input-test/unregister")

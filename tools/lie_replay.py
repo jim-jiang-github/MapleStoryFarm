@@ -70,7 +70,7 @@ def _run_saved_tracker(rows, session):
             if len(d) < 6:
                 continue
             try:
-                dets.append(tuple(float(v) for v in d[:6]))
+                dets.append(tuple(float(v) for v in d[:8]))
             except (TypeError, ValueError):
                 continue
         states.append(str(tracker.update(dets)))
