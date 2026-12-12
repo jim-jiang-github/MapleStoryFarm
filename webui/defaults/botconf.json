@@ -48,6 +48,7 @@
   "single_slow_ms": 600,
   "pick": true,
   "pick_ms": 130,
+  "bot_mode": "fixed",
   "move": true,
   "patrol": false,
   "dy_tol": 150,
@@ -55,12 +56,6 @@
   "input": "auto",
   "hid_port": "",
   "vm_host": "",
-  "mm_box": [
-    0.0,
-    0.0,
-    0.17,
-    0.26
-  ],
   "mm_zone": [],
   "mp_thresholds": [
     30.0,

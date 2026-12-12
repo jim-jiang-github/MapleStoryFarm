@@ -264,14 +264,17 @@
   .chstat.warn { color: #b45309; }
   .chstat.err { color: #dc2626; }
   /* 标记顺序是 bk/btrack/bv，这里用 order 摆成"标签 - 轨道 - 数值" */
-  .bar { display: flex; align-items: center; gap: 8px; }
+  /* 固定成“名称 / 轨道 / 数值”三列。手机端和浏览器缩放时，轨道不会再被
+     两边的文字挤到 0 宽，HP / MP / EXP 也始终保持同一种横向结构。 */
+  .bar { display: grid; grid-template-columns: 28px minmax(44px, 1fr) 44px;
+         align-items: center; gap: 8px; min-width: 0; }
   .bk {
     order: 1; width: 28px; flex: 0 0 auto;
     font-size: 10.5px; font-weight: 700; letter-spacing: .06em;
     color: var(--muted);
   }
   .btrack {
-    order: 2; flex: 1 1 auto;
+    order: 2; width: 100%; min-width: 0;
     height: 5px; border-radius: 999px;
     background: #e7e5e4; overflow: visible;
     box-shadow: inset 0 1px 1px rgba(0,0,0,.06);
@@ -503,6 +506,17 @@
   /* 识别阈值：滑块占满剩余宽度，右边跟一个当前值 */
   .row.conf { align-items: center; }
   .row.conf .v { display: flex; align-items: center; gap: 7px; flex: 1 1 auto; overflow: visible; }
+  .mode-seg {
+    display: inline-flex; align-items: center; padding: 2px; gap: 2px;
+    border: 1px solid var(--border); border-radius: 7px; background: #f4f1ee;
+  }
+  .mode-seg button {
+    min-width: 42px; padding: 3px 8px; border: 0; border-radius: 5px;
+    background: transparent; color: var(--muted); box-shadow: none;
+    font-size: 11.5px; line-height: 20px; cursor: pointer;
+  }
+  .mode-seg button.on { background: #fff; color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+  .mode-seg button:focus-visible { outline: 2px solid #60a5fa; outline-offset: 1px; }
   /* 可折叠分组：所有设置收进组里，默认收起（点过的展开状态记在 localStorage）。
      收起时标题右侧还有一行状态摘要（.gsum，由轮询刷新），关键值不用展开就能看。 */
   details.group {
@@ -758,12 +772,18 @@
   .paste-hint { margin-top: 9px; font-size: 11px; color: var(--hint); line-height: 1.6; }
   .paste-btns { margin-top: 12px; display: flex; justify-content: flex-end; }
   .paste-btns button { flex: none; padding: 6px 14px; }
-  /* 小地图限位：直接在预览画面上拖矩形（虚线绿框跟手），
+  /* 小地图限位：范围模式只拖左右两条竖线；小地图框/导航框仍是矩形。
      编辑期间 drawMasks 见 mmCal 早退 → 屏蔽区/标定条全隐藏，画面保持干净 */
   #mmLayer { position: absolute; inset: 0; display: none; cursor: crosshair; }
   #mmSel {
     position: absolute; display: none; pointer-events: none;
     border: 2px dashed #16a34a; background: rgba(22, 163, 74, .16);
+  }
+  #mmSel.zone {
+    border: 0;
+    border-left: 2px solid #38bdf8;
+    border-right: 2px solid #38bdf8;
+    background: rgba(56, 189, 248, .12);
   }
   /* ---- 人物模板：有图显示缩略图（右上角红叉删），没图给一块显眼的虚线提示 ---- */
   /* 投放位放回文档流：血条列的第一行，血条组跟着往下排。
@@ -1633,20 +1653,24 @@
               <span class="v"><button id="pickKey" class="slot" data-hint="Z" title="自动补给开启时按的拾取键，跟游戏里的「拾取」对应。点格子 → 按一个键即设置" data-cfg="pick_key" data-def="KeyZ"></button><b class="sub">130ms · 自动补给控制</b></span>
             </div>
             <div class="row conf">
-              <span class="k">无怪巡逻</span>
-              <span class="v"><button id="patrolBtn" class="mini" title="视窗里没有可打目标时，按小地图黄点从一端走到另一端来回扫。开启后即使没圈 mm_zone 也会跟踪黄点">关</button></span>
+              <span class="k"></span>
+              <span class="v">
+                <span id="botModeSeg" class="mode-seg" role="radiogroup" aria-label="模式">
+                  <button type="button" data-bot-mode="fixed" role="radio" aria-checked="true" title="站在原地不追怪，只对攻击范围内的目标左右转向出手">定点</button>
+                  <button type="button" data-bot-mode="area" role="radio" aria-checked="false" title="在小地图两条蓝色竖线之间追怪；无怪时在左右范围内往返。两条线可以直接拖动。">范围</button>
+                </span>
+              </span>
             </div>
             <div class="row conf">
               <span class="k">单怪降频</span>
               <span class="v"><button id="singleSlowBtn" class="mini" title="攻击范围内只有 1 只怪时，拉长出手间隔，等多留一点时间确认它真的死了，避免死怪瞬间浪费第二发">关</button><input id="singleSlowMs" type="number" min="200" max="2000" step="50" value="600" title="单怪时的最小出手间隔（毫秒），200~2000"><b class="sub" id="singleSlowMsVal">600ms</b></span>
             </div>
-            <div class="row conf">
-              <span class="k">小地图限位</span>
+            <div id="mmRangeRow" class="row conf" style="display:none">
+              <span class="k">范围</span>
               <span class="v">
-                <button id="mmBtn" class="mini" title="在预览画面上直接拖一个矩形 = 允许人物活动的范围（圈小地图上那块）。人物黄点贴到范围边，出界方向就走不动——这是世界坐标的绝对墙，追怪、巡逻都不会越出去；黄点丢了会自动放开（不会把人钉死在原地）。再点一次「完成」保存，Esc 取消。">圈范围</button>
-                <button id="mmBoxBtn" class="mini" title="小地图不在画面左上角默认位置（0~17% 宽 × 0~26% 高）时，先在预览画面上把它的位置框出来，黄点才找得到。再点一次「完成」保存，Esc 取消。">小地图框</button>
-                <button id="mmClearBtn" class="mini" style="display:none" title="清掉范围，关掉小地图限位">清除</button>
-                <b class="sub" id="mmStat">未启用</b>
+                <button id="mmBtn" class="mini" title="点击后自动切到「范围」模式，在小地图里按下并左右拖动，松手即用按下的 X 和松手的 X 作为左右边界。已有两条蓝线可直接拖动。只限制左右，不限制上下。Esc 取消。">圈范围</button>
+                <button id="mmClearBtn" class="mini" style="display:none" title="清掉已保存的小地图范围">清除</button>
+                <b class="sub" id="mmStat">范围未启用</b>
               </span>
             </div>
             <div class="row conf">
@@ -1699,6 +1723,7 @@
           <span>手动开启</span>
           <label class="check" id="lieSaveFramesLabel" title="测谎过程中保存逐帧截图和帧时间；调试回放模式会强制关闭"><input id="lieSaveFrames" type="checkbox" checked>测谎过程截图保存</label>
           <label class="check" title="启用后，测谎失败时自动停止自动打怪和自动寻路，并释放所有按键"><input id="lieStopBotOnFail" type="checkbox" checked>测谎失败停挂机</label>
+          <label class="check" title="自动检测到测谎开始画面时播放提示音"><input id="lieAlarm" type="checkbox" checked>报警音</label>
           <span id="lieStat">待机</span>
           <span id="lieDebug" title="测谎取证保存位置和已保存帧数" style="color:#94a3b8;font-size:12px;word-break:break-all">取证：无</span>
         </div>
@@ -1706,6 +1731,11 @@
           <summary>测谎日志</summary>
           <pre id="lieLog"></pre>
         </details>
+        <div class="lierow" id="partyRow">
+          <label class="check" title="自动识别组队邀请并点击加入；开启后手动按钮会置灰"><input id="partyAuto" type="checkbox">自动加入组队</label>
+          <button id="partyJoinBtn" class="mini" title="识别当前画面中的组队邀请并点击一次加入按钮">加入组队</button>
+          <span id="partyStat">待机</span>
+        </div>
         <div class="wanline" id="wanLine"></div>
       </div>
     </div>
@@ -1887,7 +1917,7 @@
   });
 
   /* 「画面」按钮：纯本机偏好，存 localStorage；切换后重连一次流。
-     框选小地图 / 活动范围（mmCal）期间不管开关都显示画面，否则没东西可框。 */
+     框选小地图 / 范围（mmCal）期间不管开关都显示画面，否则没东西可框。 */
   (() => {
     const btn = document.getElementById("bgBtn");
     const paint = () => {
@@ -1936,6 +1966,8 @@
   let masks = [];                 // [{id,x1,y1,x2,y2}] 归一化
   let fixedMasks = [];            // 后端内置固定屏蔽区，只用于显示
   let maskHatchPattern = null;    // 所有屏蔽区共用的红色斜线纹理（避免每帧重建）
+  let botCfgNow = {};             // 最近一次轮询回来的挂机配置（动作键读值用）
+  let mmCfgNow = null;            // 最近一次 /api/stats 的 mm 段
   let maskOn = true;              // 与后端 det_state["mask"] 同步
   let maskGuideDismissed = false;
   let editMode = false;           // 编辑模式：可拖动 / 缩放 / 删除选区
@@ -1967,6 +1999,7 @@
   // 在画面边界上，不外扩的话边界像素的事件落不到 canvas，导致边缘把手抓不到、拖了也不保存。
   // canvas 放在 tileWrap 里（tile 有 overflow:hidden 会裁掉外扩部分）
   const PAD = 10;
+  let mmRangeDrag = null;         // 正在拖动小地图左右蓝线
   const X = (n) => L.ox + n * L.w;   // 归一化 x -> canvas 像素
   const Y = (n) => L.oy + n * L.h;   // 归一化 y -> canvas 像素
 
@@ -2053,11 +2086,106 @@
     return maskHatchPattern;
   }
 
+  function mmRangeBars() {
+    const mode = botCfgNow && botCfgNow.bot_mode;
+    if (mode !== "area" && mode !== "patrol") return null;
+    const z = mmCfgNow && mmCfgNow.zone;
+    if (!Array.isArray(z) || z.length !== 4 || !mmMapBox()) return null;
+    const r = mmFrameOfZone(z);
+    if (!r) return null;
+    const x1 = X(r[0]), x2 = X(r[2]);
+    const y1 = Y(r[1]), y2 = Y(r[3]);
+    if (![x1, x2, y1, y2].every(Number.isFinite) || Math.abs(x2 - x1) < 4) return null;
+    return { x1, x2, y1, y2 };
+  }
+
+  function mmRangeHit(e) {
+    if (mmCal) return null;
+    const g = mmRangeBars();
+    if (!g) return null;
+    const r = maskLayer.getBoundingClientRect();
+    const x = e.clientX - r.left, y = e.clientY - r.top;
+    if (y < g.y1 - 20 || y > g.y2 + 20) return null;
+    const d1 = Math.abs(x - g.x1), d2 = Math.abs(x - g.x2);
+    if (Math.min(d1, d2) > 18) return null;
+    return d1 <= d2 ? "x1" : "x2";
+  }
+
+  function mmZoneX(normX) {
+    const b = mmMapBox();
+    if (!b || b[2] <= b[0]) return clamp01(normX);
+    return clamp01((normX - b[0]) / (b[2] - b[0]));
+  }
+
+  function finishMmRangeDrag(save) {
+    if (!mmRangeDrag) return;
+    const d = mmRangeDrag;
+    mmRangeDrag = null;
+    maskLayer.style.cursor = "default";
+    const z = mmCfgNow && mmCfgNow.zone;
+    if (!save || !z || (d.start && z.every((v, i) => Math.abs(v - d.start[i]) < 1e-4))) {
+      drawMasks();
+      return;
+    }
+    postJSON("/api/mm/zone", { zone: z.slice() })
+      .then((res) => {
+        if (!res || !res.ok) throw new Error((res && res.msg) || "保存失败");
+        toast("范围已更新");
+      })
+      .catch((e) => toast((e && e.message) || "范围保存失败", true));
+  }
+
+  function drawMmZoneLine() {
+    // 范围：整条蓝线负责标示边界，底部小把手负责提示可拖动。
+    // 把手放在小地图下沿，避免在中间遮住黄点；拖动命中仍覆盖整条竖线。
+    const g = mmRangeBars();
+    if (!g) return;
+    const lo = Math.min(g.x1, g.x2), hi = Math.max(g.x1, g.x2);
+    mctx.save();
+    mctx.fillStyle = "rgba(56,189,248,.08)";
+    mctx.fillRect(lo, g.y1, hi - lo, g.y2 - g.y1);
+    mctx.setLineDash([]);
+    mctx.strokeStyle = "rgba(56,189,248,.22)";
+    mctx.lineWidth = 6;
+    mctx.beginPath();
+    mctx.moveTo(g.x1, g.y1); mctx.lineTo(g.x1, g.y2);
+    mctx.moveTo(g.x2, g.y1); mctx.lineTo(g.x2, g.y2);
+    mctx.stroke();
+    mctx.strokeStyle = "#38bdf8";
+    mctx.lineWidth = 2;
+    mctx.beginPath();
+    mctx.moveTo(g.x1, g.y1); mctx.lineTo(g.x1, g.y2);
+    mctx.moveTo(g.x2, g.y1); mctx.lineTo(g.x2, g.y2);
+    mctx.stroke();
+
+    const handleW = 16, handleH = 9;
+    const handleGap = Math.max(5, Math.min(8, (g.y2 - g.y1) * 0.06));
+    const hy = g.y2 - handleGap;
+    for (const x of [g.x1, g.x2]) {
+      mctx.fillStyle = "#38bdf8";
+      mctx.strokeStyle = "#0c4a6e";
+      mctx.lineWidth = 1;
+      mctx.fillRect(x - handleW / 2, hy - handleH / 2, handleW, handleH);
+      mctx.strokeRect(x - handleW / 2 + 0.5, hy - handleH / 2 + 0.5,
+                      handleW - 1, handleH - 1);
+      mctx.strokeStyle = "#f0f9ff";
+      mctx.lineWidth = 1;
+      mctx.beginPath();
+      mctx.moveTo(x - 4, hy); mctx.lineTo(x - 1.5, hy - 2);
+      mctx.moveTo(x - 4, hy); mctx.lineTo(x - 1.5, hy + 2);
+      mctx.moveTo(x + 4, hy); mctx.lineTo(x + 1.5, hy - 2);
+      mctx.moveTo(x + 4, hy); mctx.lineTo(x + 1.5, hy + 2);
+      mctx.stroke();
+    }
+    mctx.restore();
+  }
+
   function drawMasks() {
     if (!L.w || !L.h) return;
     mctx.clearRect(0, 0, maskLayer.clientWidth, maskLayer.clientHeight);
     if (mmCal) return;                       // 框小地图时屏蔽区/标定条全隐藏，画面保持干净
     drawBarRects();
+    drawMmZoneLine();
     fixedMasks.forEach((m) => {
       const x = X(m.x1), y = Y(m.y1);
       const w = (m.x2 - m.x1) * L.w, h = (m.y2 - m.y1) * L.h;
@@ -3172,6 +3300,16 @@
 
   maskLayer.addEventListener("pointerdown", (e) => {
     if (e.button !== 0) return;
+    const rangeSide = mmRangeHit(e);
+    if (rangeSide) {
+      e.preventDefault();
+      maskLayer.setPointerCapture(e.pointerId);
+      const z = mmCfgNow && mmCfgNow.zone;
+      mmRangeDrag = { side: rangeSide, pointerId: e.pointerId,
+                      start: z ? z.slice() : null };
+      maskLayer.style.cursor = "ew-resize";
+      return;
+    }
     if (!maskOn && !barCal) return;
     e.preventDefault();
     maskLayer.setPointerCapture(e.pointerId);
@@ -3215,6 +3353,22 @@
   });
 
   maskLayer.addEventListener("pointermove", (e) => {
+    if (mmRangeDrag) {
+      if (mmRangeDrag.pointerId !== e.pointerId) return;
+      const p = toNorm(e);
+      const z = mmCfgNow && mmCfgNow.zone;
+      if (z && z.length === 4) {
+        const x = Math.round(mmZoneX(p.x) * 1000) / 1000;
+        if (mmRangeDrag.side === "x1") z[0] = Math.max(0, Math.min(x, z[2] - 0.02));
+        else z[2] = Math.min(1, Math.max(x, z[0] + 0.02));
+        drawMasks();
+      }
+      return;
+    }
+    if (mmRangeHit(e)) {
+      maskLayer.style.cursor = "ew-resize";
+      return;
+    }
     if (!maskOn && !barCal) return;
     const p = toNorm(e);
     if (barCal) {
@@ -3251,6 +3405,7 @@
   });
 
   maskLayer.addEventListener("pointerup", () => {
+    if (mmRangeDrag) { finishMmRangeDrag(true); return; }
     if (!drag) return;
     const d = drag;
     drag = null;
@@ -3275,7 +3430,11 @@
       commitUpdate(m);
     }
   });
-  maskLayer.addEventListener("pointercancel", () => { drag = null; drawMasks(); });
+  maskLayer.addEventListener("pointercancel", () => {
+    if (mmRangeDrag) { finishMmRangeDrag(false); return; }
+    drag = null;
+    drawMasks();
+  });
 
   document.addEventListener("keydown", (e) => {
     if ($("pasteBox").classList.contains("open")) {
@@ -3666,6 +3825,7 @@
   const lieLogBtn = $("lieLogBtn");
   const lieEnable = $("lieEnable"), lieManual = $("lieManual");
   const lieSaveFrames = $("lieSaveFrames"), lieStopBotOnFail = $("lieStopBotOnFail");
+  const lieAlarm = $("lieAlarm");
   const lieStat = $("lieStat"), lieDebug = $("lieDebug");
   const lieLogPanel = $("lieLogPanel"), lieLog = $("lieLog");
   let lieState = null;
@@ -3678,6 +3838,7 @@
     lieSaveFrames.checked = s.save_frames_effective !== false;
     lieSaveFrames.disabled = saveFramesLocked;
     lieStopBotOnFail.checked = s.stop_bot_on_fail !== false;
+    lieAlarm.checked = s.alarm !== false;
     const saveFramesLabel = document.getElementById("lieSaveFramesLabel");
     if (saveFramesLabel) {
       saveFramesLabel.classList.toggle("option-disabled", saveFramesLocked);
@@ -3776,6 +3937,15 @@
     } catch (e) { toast("设置失败: " + e, true); }
     finally { lieStopBotOnFail.disabled = false; }
   });
+  lieAlarm.addEventListener("change", async () => {
+    lieAlarm.disabled = true;
+    try {
+      const s = await postJSON("/api/lie/set", { alarm: lieAlarm.checked });
+      paintLie(s);
+      toast(lieAlarm.checked ? "测谎报警音已开启" : "测谎报警音已关闭");
+    } catch (e) { toast("设置失败: " + e, true); }
+    finally { lieAlarm.disabled = false; }
+  });
   lieLogBtn.addEventListener("click", () => {
     lieLogPanel.hidden = !lieLogPanel.hidden;
     if (!lieLogPanel.hidden) lieLogPanel.open = true;
@@ -3787,6 +3957,70 @@
   });
   pollLie();
   setInterval(pollLie, 1000);
+
+  /* ================= 组队邀请 ================= */
+  const partyAuto = $("partyAuto"), partyJoinBtn = $("partyJoinBtn"), partyStat = $("partyStat");
+  let partyState = null;
+  let partyBusy = false;
+  function updatePartyControls() {
+    partyJoinBtn.disabled = partyBusy || !!(partyState && partyState.enabled);
+    partyJoinBtn.title = partyState && partyState.enabled
+      ? "自动加入组队已开启，手动按钮不可用"
+      : "识别当前画面中的组队邀请并点击一次加入按钮";
+  }
+  function paintParty(s) {
+    if (!s) return;
+    partyState = s;
+    partyAuto.checked = !!s.enabled;
+    let text = s.enabled ? "自动识别中" : "待机";
+    if (s.error) {
+      text = "错误: " + s.error;
+    } else if (!s.enabled && Number(s.last_score || 0) > 0) {
+      text = "上次 " + Number(s.last_score).toFixed(3);
+    }
+    partyStat.textContent = text;
+    partyStat.title = s.last_box ? "上次位置 " + JSON.stringify(s.last_box) : "";
+    updatePartyControls();
+  }
+  async function pollParty() {
+    try {
+      const s = await (await fetch("/api/party-invite/status", { cache: "no-store" })).json();
+      paintParty(s);
+    } catch (e) { partyStat.textContent = "服务断开"; }
+  }
+  partyAuto.addEventListener("change", async () => {
+    partyAuto.disabled = true;
+    try {
+      const s = await postJSON("/api/party-invite/set", { enabled: partyAuto.checked });
+      paintParty(s);
+      toast(partyAuto.checked ? "自动加入组队已开启" : "自动加入组队已关闭");
+    } catch (e) {
+      partyAuto.checked = !!(partyState && partyState.enabled);
+      toast("自动加入组队设置失败: " + e, true);
+    } finally {
+      partyAuto.disabled = false;
+    }
+  });
+  partyJoinBtn.addEventListener("click", async () => {
+    if (partyJoinBtn.disabled) return;
+    partyBusy = true;
+    updatePartyControls();
+    partyStat.textContent = "识别中";
+    try {
+      const r = await postJSON("/api/party-invite/join", {});
+      if (r.ok) toast("已点击加入组队");
+      else toast(r.msg || "未识别到组队邀请", true);
+      await pollParty();
+    } catch (e) {
+      partyStat.textContent = "加入失败";
+      toast("加入组队失败: " + e, true);
+    } finally {
+      partyBusy = false;
+      updatePartyControls();
+    }
+  });
+  pollParty();
+  setInterval(pollParty, 1000);
 
 /* ================= 挂机（自动打怪） =================
      后端 /api/bot 拿参数和状态；滑块拖动只改显示，停手才发请求。
@@ -3914,7 +4148,6 @@
   /* 槽 = 一个可录键的格子。get/set 读写当前值，commit 落库（发 /api/bot/set）。 */
   const ALL_SLOTS = [];
   let rec = null;         // 正在录的槽
-  let botCfgNow = {};     // 最近一次轮询回来的挂机配置（动作键读值用）
 
   function makeSlot(el, get, set, commit) {
     const slot = {
@@ -4112,7 +4345,43 @@
       btn.disabled = false;
     }
   }
-  $("patrolBtn").addEventListener("click", () => toggleBotFlag("patrol", $("patrolBtn")));
+  function paintBotMode(cfg) {
+    const mode = cfg && cfg.bot_mode;
+    const cur = mode === "area" || mode === "patrol" ? "area" : "fixed";
+    document.querySelectorAll("[data-bot-mode]").forEach((btn) => {
+      const active = btn.dataset.botMode === cur;
+      btn.classList.toggle("on", active);
+      btn.setAttribute("aria-checked", active ? "true" : "false");
+    });
+    const mmRow = $("mmRangeRow");
+    if (mmRow) mmRow.style.display = cur === "fixed" ? "none" : "";
+    // 切到定点时，正在圈的范围立即结束，不能留下不可见的框选层。
+    if (cur === "fixed" && window.mmCalOn && typeof stopMmCal === "function")
+      stopMmCal(false);
+    if (typeof paintMm === "function") paintMm();
+  }
+  document.querySelectorAll("[data-bot-mode]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const mode = btn.dataset.botMode;
+      if (!mode || (botCfgNow && botCfgNow.bot_mode === mode)) return;
+      const buttons = [...document.querySelectorAll("[data-bot-mode]")];
+      buttons.forEach((item) => { item.disabled = true; });
+      try {
+        const cfg = await setBot({ bot_mode: mode });
+        botCfgNow = cfg;
+        paintBotMode(cfg);
+        if (mode === "area") {
+          toast(cfg.mm_zone && cfg.mm_zone.length
+            ? "已切到范围；可直接拖动小地图上的两条蓝线"
+            : "已切到范围；请点「圈范围」划定左右边界");
+        }
+      } catch (e) {
+        botFail(e);
+      } finally {
+        buttons.forEach((item) => { item.disabled = false; });
+      }
+    });
+  });
   $("singleSlowBtn").addEventListener("click", () => toggleBotFlag("single_slow", $("singleSlowBtn")));
   function paintSupplyToggle(cfg) {
     const toggle = $("supplyToggle");
@@ -4139,8 +4408,7 @@
       paintActionKeys();                  // 跳跃/拾取/红蓝药主键
       syncSkills(cfg);                    // 技能卡片（没变不重画）
     }
-    $("patrolBtn").classList.toggle("on", !!cfg.patrol);
-    $("patrolBtn").textContent = cfg.patrol ? "开" : "关";
+    paintBotMode(cfg);
     $("singleSlowBtn").classList.toggle("on", !!cfg.single_slow);
     $("singleSlowBtn").textContent = cfg.single_slow ? "开" : "关";
     paintSupplyToggle(cfg);
@@ -4919,7 +5187,7 @@
       const st = r.status || {};
       // 状态行已删，异常状态（出错/失焦/识别没开）挂到挂机按钮的悬浮提示上，不占面板
       const warn = st.err
-        || (r.detect_on ? "" : "识别没开，脚本看不到怪（只会巡逻）")
+        || (r.detect_on ? "" : "识别没开，脚本看不到怪（只会范围往返）")
         || (r.cfg.on && !r.foreground ? "只有游戏窗口在前台时才能发按键：切回游戏就会自己继续" : "");
       $("botWrap").title = (st.act ? `当前：${st.act}${st.target ? ` · ${st.target}` : ""}\n` : "") + warn;
 
@@ -5192,50 +5460,75 @@
   /* ================= 小地图限位 =================
      编辑直接在预览画面上拖（不弹截图窗）：编辑期间 drawMasks 见 mmCal 早退，
      屏蔽区/标定条等叠加全隐藏，画面保持原样最好对位。
-     「圈范围」矩形按整帧拖，保存时换算成 mm_box 里的归一化坐标；
-     「小地图框」矩形就是 mm_box 本身。再点一次按钮 = 完成，Esc 取消。 */
+     「圈范围」按下和松开只取 X，Y 固定成导航识别出的小地图高度；小地图框
+     不再单独保存，竖线直接画在导航定位的那块小地图上。Esc 取消。 */
   const mmLayer = $("mmLayer"), mmSelEl = $("mmSel");
-  let mmRectNorm = null;          // 编辑中的矩形（整帧归一化 [x1,y1,x2,y2]）
+  let mmRectNorm = null;          // 编辑中的框（整帧归一化 [x1,y1,x2,y2]）
   let mmDragFrom = null;
-  let mmCfgNow = null;            // 最近一次 /api/stats 的 mm 段
 
   function paintMm(m) {
-    if (m) mmCfgNow = m;
+    if (m) {
+      // 拖动竖线时，轮询回来的旧范围不能把界面上的临时位置覆盖掉。
+      if (mmRangeDrag && mmCfgNow && mmCfgNow.zone) m.zone = mmCfgNow.zone.slice();
+      mmCfgNow = m;
+    }
     const el = $("mmStat");
     if (!el) return;
     const z = mmCfgNow && mmCfgNow.zone;
+    const rawMode = (botCfgNow && botCfgNow.bot_mode) || "fixed";
+    const mode = rawMode === "patrol" ? "area" : rawMode;
+    const modeName = { fixed: "定点", area: "范围", patrol: "范围" }[mode] || "定点";
     $("mmClearBtn").style.display = (z && z.length) ? "" : "none";
     if (!z || !z.length) {
-      el.textContent = "未启用";
-      el.className = "sub";
+      el.textContent = mode === "area" ? "范围 · 请先圈范围" : "范围未启用";
+      el.className = mode === "area" ? "sub warn" : "sub";
       return;
     }
-    const lo = Math.round(z[0] * 100), hi = Math.round(z[2] * 100);
-    if (mmCfgNow.u == null) {
-      el.textContent = `限 ${lo}~${hi}% · 黄点没读到`;
+    const xLo = Math.round(z[0] * 100), xHi = Math.round(z[2] * 100);
+    const uNow = mmCfgNow.u == null ? null : Math.round(mmCfgNow.u * 100);
+    if (mode !== "area") {
+      el.textContent = `左右范围已保存（当前${modeName}） · X ${xLo}~${xHi}%`;
+      el.className = "sub";
+    } else if (uNow == null) {
+      el.textContent = `限 X ${xLo}~${xHi}% · 黄点没读到，已停止移动`;
+      el.className = "sub warn";
+    } else if (mmCfgNow.in_zone === false) {
+      el.textContent = `黄点已超出左右范围 · 当前 X ${uNow}%（会往回走）`;
       el.className = "sub warn";
     } else {
-      el.textContent = `人在 ${Math.round(mmCfgNow.u * 100)}% · 限 ${lo}~${hi}%`;
+      el.textContent = `黄点在左右范围内 · 当前 X ${uNow}% · 限 X ${xLo}~${xHi}%`;
       el.className = "sub";
     }
+    drawMasks();
   }
 
-  // zone（mm_box 里归一化）↔ 整帧归一化矩形
+  // zone 是导航小地图 HUD 内的归一化 X ↔ 整帧归一化矩形（Y 固定成小地图高度）
+  function mmMapBox() {
+    const b = window.navHudBoxNorm;
+    return Array.isArray(b) && b.length === 4 && b[2] > b[0] && b[3] > b[1]
+      ? b : null;
+  }
   function mmFrameOfZone(z) {
-    const b = mmCfgNow && mmCfgNow.box;
-    if (!b || b.length !== 4) return null;
-    return [b[0] + z[0] * (b[2] - b[0]), b[1] + z[1] * (b[3] - b[1]),
-            b[0] + z[2] * (b[2] - b[0]), b[1] + z[3] * (b[3] - b[1])];
+    const b = mmMapBox();
+    if (!b) return null;
+    return [b[0] + z[0] * (b[2] - b[0]), b[1],
+            b[0] + z[2] * (b[2] - b[0]), b[3]];
   }
   function mmZoneOfFrame(r) {
-    const b = mmCfgNow && mmCfgNow.box;
-    if (!b || b.length !== 4) return null;
-    const bw = b[2] - b[0], bh = b[3] - b[1];
-    return [(r[0] - b[0]) / bw, (r[1] - b[1]) / bh,
-            (r[2] - b[0]) / bw, (r[3] - b[1]) / bh];
+    const b = mmMapBox();
+    if (!b) return null;
+    const bw = b[2] - b[0];
+    return [(r[0] - b[0]) / bw, 0,
+            (r[2] - b[0]) / bw, 1];
+  }
+
+  function mmClampPoint(p, box) {
+    return [Math.max(box[0], Math.min(box[2], p[0])),
+            Math.max(box[1], Math.min(box[3], p[1]))];
   }
 
   function paintMmSel() {
+    mmSelEl.classList.toggle("zone", mmCal === "zone");
     if (!mmRectNorm) { mmSelEl.style.display = "none"; return; }
     const r = mmRectNorm;
     mmSelEl.style.display = "block";
@@ -5246,19 +5539,20 @@
   }
 
   function mmBtnPaint() {
-    $("mmBtn").textContent = mmCal === "zone" ? "完成" : "圈范围";
+    $("mmBtn").textContent = mmCal === "zone" ? "取消" : "圈范围";
     $("mmBtn").classList.toggle("on", mmCal === "zone");
-    $("mmBoxBtn").textContent = mmCal === "box" ? "完成" : "小地图框";
-    $("mmBoxBtn").classList.toggle("on", mmCal === "box");
   }
 
   function startMmCal(mode) {
+    if (mode === "zone" && !mmMapBox()) {
+      toast("还没识别到小地图，等导航定位出来再拖范围", true);
+      return;
+    }
     if (mmCal) stopMmCal(false);
     mmCal = mode;
     window.mmCalOn = true;
     if (!showGame) refresh();
-    mmRectNorm = mode === "navbox" ? null : mode === "box"
-      ? ((mmCfgNow && mmCfgNow.box && mmCfgNow.box.length === 4) ? mmCfgNow.box.slice() : null)
+    mmRectNorm = mode === "navbox" ? null
       : ((mmCfgNow && mmCfgNow.zone && mmCfgNow.zone.length === 4) ? mmFrameOfZone(mmCfgNow.zone) : null);
     maskLayer.style.pointerEvents = "none";    // 屏蔽区不接收事件也不再显示
     drawMasks();                               // mmCal 早退 → 叠加全清掉
@@ -5269,9 +5563,7 @@
     paintMmSel();
     toast(mode === "navbox"
       ? "在预览上拖一个框，只圈小地图深色内容区；松手后自动保存"
-      : mode === "box"
-      ? "在预览上拖一个框把小地图圈进去；再点「完成」保存，Esc 取消"
-      : "在预览上拖一个框（圈小地图上允许活动的那块）；再点「完成」保存，Esc 取消");
+      : "在小地图里按下并左右拖动，松手即用左右位置作为范围；只限制左右，Esc 取消");
   }
 
   function stopMmCal(save) {
@@ -5281,16 +5573,27 @@
     if (!showGame) refresh();
     mmDragFrom = null;
     mmLayer.style.display = "none";
+    mmSelEl.style.display = "none";
     maskLayer.style.pointerEvents = "";
     mmBtnPaint();
     syncNavStream();
     drawMasks();                               // 恢复屏蔽区显示
     if (!save) { mmRectNorm = null; return; }
-    if (!mmRectNorm || mmRectNorm[2] - mmRectNorm[0] < 0.02) {
-      toast("先在预览上拖一个框", true);
+    if (!mmRectNorm) {
+      toast(mode === "zone" ? "先在小地图上按下并左右拖动" : "先在预览上拖一个框", true);
       return;
     }
     const r = mmRectNorm.slice();
+    if (mode === "zone") {
+      const z = mmZoneOfFrame(r);
+      if (!z || z[2] - z[0] < 0.02) {
+        toast("左右范围太小，请重新拉大一点", true);
+        return;
+      }
+    } else if (r[2] - r[0] < 0.02) {
+      toast("先在预览上拖一个框", true);
+      return;
+    }
     mmRectNorm = null;
     if (mode === "navbox") {
       const box = [Math.round(r[0] * lastNW), Math.round(r[1] * lastNH),
@@ -5310,13 +5613,12 @@
         .catch((e) => toast(e.message || "保存失败", true));
       return;
     }
-    const body = mode === "box" ? { box: r } : { zone: mmZoneOfFrame(r) || r };
-    postJSON(mode === "box" ? "/api/mm/box" : "/api/mm/zone", body)
+    postJSON("/api/mm/zone", { zone: mmZoneOfFrame(r) || r })
       .then((res) => {
         if (!res || !res.ok) throw new Error();
-        if (mode === "zone" && !(res.zone && res.zone.length))
-          throw new Error("范围没存上：拖大一点，把框落进小地图里再试");
-        toast(mode === "box" ? "小地图位置已保存" : "范围已保存，黄点跟踪开始生效");
+        if (!(res.zone && res.zone.length))
+          throw new Error("范围没存上：拖大一点再试");
+        toast("范围已保存，黄点跟踪开始生效");
       })
       .catch((e) => toast((e && e.message) || "保存失败", true));
   }
@@ -5329,19 +5631,41 @@
   mmLayer.addEventListener("mousedown", (e) => {
     if (e.button !== 0 || !mmCal) return;
     e.preventDefault();
-    mmDragFrom = mmEvtPos(e);
-    mmRectNorm = [mmDragFrom[0], mmDragFrom[1], mmDragFrom[0], mmDragFrom[1]];
+    const p = mmEvtPos(e);
+    if (mmCal === "zone") {
+      const box = mmMapBox();
+      if (!box) { toast("还没识别到小地图，等导航定位出来再拖范围", true); return; }
+      if (p[0] < box[0] || p[0] > box[2]) {
+        toast("请从识别到的小地图范围内按下", true);
+        return;
+      }
+      const x = Math.max(box[0], Math.min(box[2], p[0]));
+      mmDragFrom = [x, box[1]];
+      mmRectNorm = [x, box[1], x, box[3]];
+      paintMmSel();
+      return;
+    }
+    mmDragFrom = p;
+    mmRectNorm = [p[0], p[1], p[0], p[1]];
     paintMmSel();
   });
   window.addEventListener("mousemove", (e) => {
     if (!mmDragFrom || !mmCal) return;
     const p = mmEvtPos(e);
-    mmRectNorm = [Math.min(mmDragFrom[0], p[0]), Math.min(mmDragFrom[1], p[1]),
-                  Math.max(mmDragFrom[0], p[0]), Math.max(mmDragFrom[1], p[1])];
+    if (mmCal === "zone") {
+      const box = mmMapBox();
+      if (!box) return;
+      const x = Math.max(box[0], Math.min(box[2], p[0]));
+      mmRectNorm = [Math.min(mmDragFrom[0], x), box[1],
+                    Math.max(mmDragFrom[0], x), box[3]];
+    } else {
+      mmRectNorm = [Math.min(mmDragFrom[0], p[0]), Math.min(mmDragFrom[1], p[1]),
+                    Math.max(mmDragFrom[0], p[0]), Math.max(mmDragFrom[1], p[1])];
+    }
     paintMmSel();
   });
   window.addEventListener("mouseup", () => {
-    if (mmCal === "navbox" && mmDragFrom) stopMmCal(true);
+    if ((mmCal === "zone" || mmCal === "navbox") && mmDragFrom) stopMmCal(true);
     mmDragFrom = null;
   });
   async function refreshNavSetup() {
@@ -5351,8 +5675,24 @@
     } catch (e) { /* 忽略临时失败 */ }
   }
 
-  $("mmBtn").addEventListener("click", () => mmCal === "zone" ? stopMmCal(true) : startMmCal("zone"));
-  $("mmBoxBtn").addEventListener("click", () => mmCal === "box" ? stopMmCal(true) : startMmCal("box"));
+  $("mmBtn").addEventListener("click", async () => {
+    if (mmCal === "zone") {
+      stopMmCal(false);
+      return;
+    }
+    const curMode = botCfgNow && botCfgNow.bot_mode;
+    if (curMode !== "area" && curMode !== "patrol") {
+      try {
+        const cfg = await setBot({ bot_mode: "area" });
+        botCfgNow = cfg;
+        paintBotMode(cfg);
+      } catch (e) {
+        botFail(e);
+        return;
+      }
+    }
+    startMmCal("zone");
+  });
   $("mmClearBtn").addEventListener("click", async () => {
     try {
       const r = await postJSON("/api/mm/zone", { zone: [] });

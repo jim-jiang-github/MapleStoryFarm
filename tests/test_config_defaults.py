@@ -48,6 +48,24 @@ class ConfigDefaultsTest(unittest.TestCase):
                 paths.data_file(name)
                 self.assertEqual(target.read_text(encoding="utf-8"), '{"local": true}')
 
+    def test_bars_config_is_global(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(paths, "DATA_ROOT", Path(tmp)),
+            patch.object(paths, "DATA_DIR", Path(tmp) / "profiles" / "default"),
+            patch.object(paths, "ACTIVE_PROFILE", "default"),
+        ):
+            paths.DATA_DIR.mkdir(parents=True, exist_ok=True)
+            bar_file = paths.global_data_file("bars.json")
+            self.assertEqual(bar_file, Path(tmp) / "bars.json")
+            self.assertNotEqual(bar_file, paths.DATA_DIR / "bars.json")
+            self.assertTrue(bar_file.is_file())
+            bar_file.write_text('{"local": true}', encoding="utf-8")
+            self.assertEqual(
+                paths.global_data_file("bars.json").read_text(encoding="utf-8"),
+                '{"local": true}',
+            )
+
     def test_missing_default_is_reported(self):
         with (
             tempfile.TemporaryDirectory() as tmp,

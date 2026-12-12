@@ -79,9 +79,9 @@ async def bars_set(payload: dict = Body(...)):
     if (sx1, sx2) != (px1, px2):
         rect = {**rect, "x1": round(sx1 / w, 4), "x2": round(sx2 / w, 4)}
 
-    hue = statusbars.sample_bar_hue(frame, rect)
-    if hue is None:                       # 采样不到就沿用原来的色相，别把已有配置搞丢
-        hue = statusbars.bar_snapshot().get(kind, {}).get("hue")
+    hue = statusbars.sample_bar_hue(frame, rect, kind=kind)
+    if hue is None:                       # 空条或异常色采不到时使用该条的固定默认色
+        hue = float(statusbars.DEFAULT_BARS[kind]["hue"])
     with statusbars.bar_lock:
         statusbars.BAR_CFG[kind] = {**rect, "hue": hue}
     statusbars.mark_bars(source="manual", res=(w, h))   # 手框过的坐标不再被自动定位覆盖

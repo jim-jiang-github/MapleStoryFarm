@@ -13,8 +13,6 @@ from infra import jsonstore
 _lock = threading.RLock()
 _ID = re.compile(r"^[0-9a-f]{32}$")
 _DEFAULT_DATA_ITEMS = (
-    "bars.json",
-    "bars.json.tmp",
     "botconf.json",
     "botconf.json.tmp",
     "captureconf.json",

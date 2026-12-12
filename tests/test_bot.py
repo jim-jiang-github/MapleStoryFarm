@@ -19,10 +19,11 @@ def recorder(name, down):
     calls.append((name, down))
 
 
-def make(monsters=(), hp=100.0, mp=None, fg=True, char=CHAR):
+def make(monsters=(), hp=100.0, mp=None, fg=True, char=CHAR, mode="patrol"):
     b = bot.Bot(get_state=lambda: {"fg": fg, "hp": hp, "mp": mp, "char": char,
                                    "monsters": list(monsters)}, sender=recorder)
     b.cfg = dict(bot.DEFAULTS)
+    b.cfg["bot_mode"] = mode       # 旧走位用例默认沿用原来的追怪/巡逻行为
     b.cfg["on"] = True              # 这些用例直接调 _step，按挂机运行态验证决策
     b.cfg["auto_supplies"] = True   # 同时打开自动补给，覆盖原有喝药/拾取断言
     return b
@@ -135,8 +136,8 @@ print("[6] 纵向差距过大（上下层）→ 不把它当目标")
 b = make()
 c = step(b, m=[{"name": "Stump", "box": [740, 600, 800, 660], "conf": 0.9}])   # dy≈325
 check("不攻击上层怪", ATK not in down_keys(c), c)
-check("去巡逻/守株待兔", b.snapshot()[1]["act"] in ("巡逻找怪", "守株待兔"),
-      b.snapshot()[1])
+check("去巡逻/守株待兔", ("巡逻" in b.snapshot()[1]["act"]
+      or b.snapshot()[1]["act"] == "守株待兔"), b.snapshot()[1])
 
 print("[6b] 头顶差得不多的怪 → 跳放：跳 → 100ms → 技能键（两侧技能不转身，直接跳）")
 b = make()
@@ -160,7 +161,8 @@ b = make()
 high_mon = [{"name": "Snail", "box": [690, 0, 750, 40], "conf": 0.8}]    # 怪底 40 < 候选带顶 52.5
 c = step(b, m=high_mon)
 check("不跳不出手", (JUMP, True) not in c and ATK not in down_keys(c), c)
-check("状态去巡逻了", b.snapshot()[1]["act"] in ("巡逻找怪", "守株待兔"), b.snapshot()[1])
+check("状态去巡逻了", ("巡逻" in b.snapshot()[1]["act"]
+      or b.snapshot()[1]["act"] == "守株待兔"), b.snapshot()[1])
 
 print("[6d] 正下方下一层的怪 → 当成可接近目标，走过去（可能掉到下一层）")
 b = make()
@@ -171,7 +173,7 @@ check("按方向走过去", "right" in down_keys(c), c)
 check("状态是走向下方目标", b.snapshot()[1]["act"] == "走向下方目标", b.snapshot()[1])
 
 print("[7] 血低于 40% → 喝 8")
-b = make()
+b = make(mode="fixed")
 t = 100.0
 c = step(b, now=t, hp=30.0)
 check("按 8 且不干别的", down_keys(c)[0] == "pot8"
@@ -210,20 +212,49 @@ c = step(b, char=None)
 check("不按方向/攻击", not any(k in ("left", "right", ATK) for k in down_keys(c)), c)
 check("状态是找不到人物", b.snapshot()[1]["act"] == "找不到人物", b.snapshot()[1])
 
-print("[13] 找怪：没圈范围站住等；圈了范围从左扫到右（不再定时换向）")
-b = make()
+print("[13] 三种挂机模式：定点站桩、范围内找怪、全图巡逻")
+b = make(mode="fixed")
 c = step(b)
-check("没圈范围：站住不发方向键", down_keys(c) == [], c)
-check("没圈范围：状态是守株待兔", "守株待兔" in b.snapshot()[1]["act"], b.snapshot()[1])
-b2 = make()
+check("定点：无怪时不发方向键", down_keys(c) == [], c)
+check("定点：状态是定点守候", "定点守候" in b.snapshot()[1]["act"], b.snapshot()[1])
+b.cfg["skills"] = [dict(bot.DEFAULTS["skills"][0], dir="center")]
+b._face = 1
+b._was_fg = True
+c = step(b, m=[{"name": "Stump", "box": [690, 300, 750, 360], "conf": 0.9}])
+check("定点：攻击范围内的怪照常出手", ATK in down_keys(c), c)
+b_side = make(mode="fixed")
+b_side.cfg["skills"] = [dict(bot.DEFAULTS["skills"][0], dir="front")]
+b_side._face = 1
+b_side._was_fg = True
+t_side = time.time()
+c = step(b_side, now=t_side,
+         m=[{"name": "Behind", "box": [560, 300, 620, 360], "conf": 0.9}])
+check("定点：怪在反方向时只转身、不追走",
+      ("left", True) in c and not any(k in down_keys(c) for k in ("right", ATK)), c)
+c = step(b_side, now=t_side + 0.2,
+         m=[{"name": "Behind", "box": [560, 300, 620, 360], "conf": 0.9}])
+check("定点：转身后攻击反方向的怪",
+      b_side._face == -1 and ATK in down_keys(c), (b_side._face, c))
+c = step(b, m=[{"name": "Stump", "box": [1100, 300, 1160, 360], "conf": 0.9}])
+check("定点：范围外的怪不会带着人物追过去", not any(k in down_keys(c) for k in ("left", "right")), c)
+check("定点：范围外目标有明确状态", "定点模式" in b.snapshot()[1]["act"], b.snapshot()[1])
+
+b2 = make(mode="area")
 b2.cfg["mm_zone"] = [0.2, 0.0, 0.8, 1.0]
 b2._patrol_dir = 1
 c = step(b2, dot=[0.5, 0.5])
-check("圈了范围：按住一个方向扫", b2._held in (-1, 1) and down_keys(c) in (["left"], ["right"]), c)
+check("范围：有黄点时在范围内按住一个方向找怪", b2._held in (-1, 1) and down_keys(c) in (["left"], ["right"]), c)
 d = b2._held
 for _ in range(3):
     step(b2, dot=[0.5, 0.5])
-check("没有定时换向：方向一直不变", b2._held == d, (d, b2._held))
+check("范围：方向持续到撞墙才翻", b2._held == d, (d, b2._held))
+c = step(b2, dot=None)
+check("范围：黄点丢失时停止移动", b2._held == 0 and not any(k in down_keys(c) for k in ("left", "right")), (b2._held, c))
+
+b3 = make(mode="area")
+c = step(b3, dot=[0.5, 0.5])
+check("范围：没圈范围时不移动", not any(k in down_keys(c) for k in ("left", "right")), c)
+check("范围：提示先圈范围", "请先圈定活动范围" in b3.snapshot()[1]["act"], b3.snapshot()[1])
 
 print("[14] 配置钳位")
 cfg = bot.clamp_cfg({"hp_pct": 300, "pot_sec": 0,
@@ -232,6 +263,14 @@ check("hp_pct 钳到 95", cfg["hp_pct"] == 95.0, cfg)
 check("pot_sec 钳到 0.5", cfg["pot_sec"] == 0.5, cfg)
 check("非法药键退回默认", cfg["pot_key"] == "pot8", cfg)
 check("pick 转布尔", cfg["pick"] is False, cfg)
+check("挂机模式非法值退回定点", bot.clamp_cfg({"bot_mode": "walk"})["bot_mode"] == "fixed")
+old_patrol = bot.clamp_cfg({"patrol": True})
+check("旧巡逻开关迁移成范围巡逻", old_patrol["bot_mode"] == "area")
+check("旧巡逻默认整张地图范围", old_patrol["mm_zone"] == [0.0, 0.0, 1.0, 1.0])
+check("旧保存范围迁移成范围模式",
+      bot.clamp_cfg({"patrol": False, "mm_zone": [0.2, 0, 0.8, 1]})["bot_mode"] == "area")
+check("旧无范围配置迁移成定点模式",
+      bot.clamp_cfg({"patrol": False, "mm_zone": []})["bot_mode"] == "fixed")
 
 sc = bot.clamp_cfg({"skills": [{"key": "Nope", "type": "zzz",
                                 "ground": [9999, -5, "x", 60],
@@ -708,7 +747,7 @@ check("老配置没写阈值时继承原蓝线",
       bot.clamp_cfg({"mp_pct": 35})["mp_thresholds"])
 
 print("[26] 朝向跟观察到的位移走（手动走两步，框也要跟着翻）")
-b = make()                           # 无怪+没圈范围：bot 自己一个键都不发
+b = make(mode="fixed")               # 定点无怪：bot 自己一个键都不发
 step(b, now=100.0, m=[])
 check("静止开局 face=0（不知道朝哪）", b.snapshot()[1]["face"] == 0, b.snapshot()[1])
 moved_r = [CHAR[0] + 30, CHAR[1], CHAR[2] + 30, CHAR[3]]
@@ -741,6 +780,7 @@ c = step(b, now=20.5, m=[], char=None, size=(1280, 720))
 check("还没找回就继续往左走", b._held == -1, b._held)
 c = step(b, now=22.2, m=[], char=None, size=(1280, 720))
 check("两秒没找回来 → 掉头往另一边找", b._held == 1, b._held)
+b.cfg["bot_mode"] = "fixed"          # 找回人物后停走，避免巡逻方向覆盖观测朝向
 c = step(b, now=22.3, m=[], char=CHAR, size=(1280, 720))
 check("认回人后清掉丢失状态", b._lost_since is None and b._last_cx == 630,
       (b._lost_since, b._last_cx))
@@ -753,7 +793,7 @@ check("站着打时没按方向键", b3._held == 0, b3._held)
 step(b3, m=[], char=None, size=(1280, 720))
 check("站着丢 → 最后位置在中线左边，往右（中间）走", b3._held == 1, b3._held)
 
-b2 = make()
+b2 = make(mode="fixed")
 step(b2, now=10.0, m=[], char=CHAR)                    # 真人：观测锚点立在 630
 step(b2, now=10.1, m=[], char=None, size=(1280, 720))  # 丢定位：锚点应作废
 step(b2, now=10.2, m=[], char=[CHAR[0] - 500, CHAR[1], CHAR[2] - 500, CHAR[3]])
@@ -778,7 +818,7 @@ check("状态写明站着等", "站着等" in b4.snapshot()[1]["act"], b4.snapsh
 print("\n[28] 换分辨率 / 换系统缩放：技能范围按基准宽度等比换算")
 SK_B = {"key": ATK, "type": "aoe", "dir": "both",
         "ground": [100, 100, 60, 60], "jump": False}
-b = make()
+b = make(mode="fixed")
 b.cfg = bot.clamp_cfg({**b.cfg, "base_w": 1366, "skills": [SK_B]})
 check("clamp_cfg 保留 base_w", b.cfg["base_w"] == 1366, b.cfg.get("base_w"))
 check("base_w 非法值归 0（当未知处理）",
@@ -802,24 +842,26 @@ M_FAR = [{"name": "Stump", "box": [740, 290, 780, 320], "conf": 0.9}]
 c = step(b, m=M_FAR, size=(1366, 768))
 check("1366 画面下 250px 外的怪在框外 → 不出手", ATK not in down_keys(c), down_keys(c))
 c = step(b, m=M_FAR, size=(2049, 1152))
-check("2049 画面下同一只怪进框 → 出手（范围跟着放大）",
+check("2049 画面下同一只怪进框 → 先按右转身",
+      "right" in down_keys(c), down_keys(c))
+settle(b)
+c = step(b, m=M_FAR, size=(2049, 1152))
+check("转身等待结束 → 出手（范围跟着放大）",
       ATK in down_keys(c), down_keys(c))
 
 print("\n[30.5] 全图巡逻：贴边或长时间没推进都要掉头")
-b = make()
-b.cfg["patrol"] = True
+b = make(mode="patrol")
+b.cfg["mm_zone"] = [0.2, 0.0, 0.8, 1.0]   # 巡逻必须忽略旧范围
 b._patrol_dir = 1
 c = step(b, m=[], size=(1366, 768), dot=[0.95, 0.5], now=1000.0)
-check("黄点贴右边缘 → 立即掉头往左", "left" in down_keys(c), c)
+check("巡逻忽略旧范围：黄点贴右边缘 → 立即掉头往左", "left" in down_keys(c), c)
 
-b = make()
-b.cfg["patrol"] = True
+b = make(mode="patrol")
 b._patrol_dir = -1
 c = step(b, m=[], size=(1366, 768), dot=[0.05, 0.5], now=1000.0)
 check("黄点贴左边缘 → 立即掉头往右", "right" in down_keys(c), c)
 
-b = make()
-b.cfg["patrol"] = True
+b = make(mode="patrol")
 b._patrol_dir = 1
 t0 = 1000.0
 c = step(b, m=[], size=(1366, 768), dot=[0.5, 0.5], now=t0)
@@ -831,6 +873,20 @@ check("卡住超过 1.5s：自动掉头往左", "left" in down_keys(c), c)
 
 print("\n[31] 小地图限位：黄点贴边 = 出界方向封死（世界坐标的绝对墙）")
 Z = [0.2, 0.0, 0.8, 1.0]                 # 允许活动 20%~80%
+check("_mm_inside：黄点在矩形内", bot.geometry._mm_inside(Z, [0.5, 0.5]))
+check("_mm_inside：黄点在矩形左侧外",
+      not bot.geometry._mm_inside(Z, [0.05, 0.5]))
+check("_mm_inside：纵向不影响左右范围",
+      bot.geometry._mm_inside([0.2, 0.2, 0.8, 0.8], [0.5, 0.05]))
+check("_mm_inside：没范围或黄点丢失",
+      not bot.geometry._mm_inside([], [0.5, 0.5])
+      and not bot.geometry._mm_inside(Z, None))
+check("_mm_return_dir：左侧越界 → 往右回范围",
+      bot.geometry._mm_return_dir(Z, [0.05, 0.5]) == 1)
+check("_mm_return_dir：右侧越界 → 往左回范围",
+      bot.geometry._mm_return_dir(Z, [0.95, 0.5]) == -1)
+check("_mm_return_dir：范围内不强制回头",
+      bot.geometry._mm_return_dir(Z, [0.5, 0.5]) is None)
 check("_mm_block：中间不拦", bot.geometry._mm_block(Z, [0.5, 0.5]) is None,
       bot.geometry._mm_block(Z, [0.5, 0.5]))
 check("_mm_block：贴左墙 → 封左", bot.geometry._mm_block(Z, [0.15, 0.5]) == -1,
@@ -841,22 +897,44 @@ check("_mm_block：没圈范围不拦", bot.geometry._mm_block([], [0.99, 0.5]) 
 check("_mm_block：黄点丢了不拦", bot.geometry._mm_block(Z, None) is None)
 
 # 怪在右边够得着：黄点已在右墙 → 不追，转扫范围
-b = make()
+b = make(mode="area")
 b.cfg["mm_zone"] = Z
-b._patrol_dir = 1                        # 巡逻本来要往右
+b._patrol_dir = 1                        # 范围本来要往右
 far_r = [{"name": "Stump", "box": [1100, 300, 1160, 360], "conf": 0.9}]
 c = step(b, m=far_r, size=(1366, 768), dot=[0.79, 0.5])
 check("黄点贴右墙：不往右追", "right" not in down_keys(c), c)
 check("目标被当不存在", b.snapshot()[1].get("target") == "", b.snapshot()[1])
 check("转成扫范围往回走（不是干站着）", "left" in down_keys(c), c)
-# 黄点丢了（None）：墙失效，照常追出去（fail-open，别钉死）
-b2 = make()
+# 黄点丢了：无法确认边界时必须停走，不能追出范围。
+b2 = make(mode="area")
 b2.cfg["mm_zone"] = Z
 c = step(b2, m=far_r, size=(1366, 768), dot=None)
-check("黄点丢了：照常追", "right" in down_keys(c), c)
+check("范围：黄点丢了不追怪", not any(k in down_keys(c) for k in ("left", "right")), c)
+check("范围：黄点丢了状态明确", "黄点丢失" in b2.snapshot()[1]["act"], b2.snapshot()[1])
+b2.cfg["mm_zone"] = Z
+c = step(b2, m=[], size=(1366, 768), dot=[0.5, 0.95])
+check("范围：黄点纵向出框仍可左右巡逻", "right" in down_keys(c), c)
+b3 = make(mode="area")
+b3.cfg["mm_zone"] = Z
+b3._patrol_dir = 1
+reachable_r = [{"name": "Near", "box": [690, 300, 750, 360], "conf": 0.9}]
+c = step(b3, m=reachable_r, size=(1366, 768), dot=[0.95, 0.5])
+check("范围：黄点越出右边界后立即往左回范围", "left" in down_keys(c), c)
+check("范围：越界时能打到怪也先回范围", ATK not in down_keys(c), c)
+check("范围：越界回走有明确状态", "已越界" in b3.snapshot()[1]["act"], b3.snapshot()[1])
+b4 = make(mode="area")
+b4.cfg["mm_zone"] = Z
+b4._patrol_dir = -1
+c = step(b4, m=reachable_r, size=(1366, 768), dot=[0.05, 0.5])
+check("范围：黄点越出左边界后立即往右回范围", "right" in down_keys(c), c)
+b5 = make(mode="area")
+b5.cfg["mm_zone"] = Z
+b5._patrol_dir = 1
+c = step(b5, m=[], char=None, size=(1366, 768), dot=[0.5, 0.5])
+check("范围：名字牌短暂丢失时仍按黄点左右往返", "right" in down_keys(c), c)
 
 # 扫范围撞小地图墙：立刻掉头
-b = make()
+b = make(mode="area")
 b.cfg["mm_zone"] = Z
 b._patrol_dir = -1                       # 往左扫，黄点已贴左墙
 c = step(b, m=[], size=(1366, 768), dot=[0.15, 0.5])
@@ -865,10 +943,10 @@ check("扫的方向翻过来了", b._patrol_dir == 1, b._patrol_dir)
 c = step(b, m=[], size=(1366, 768), dot=[0.15, 0.5])
 check("下一帧往右巡逻", b._held == 1, b._held)
 
-# 没圈范围的配置：一切如旧
-b = make()
+# 巡逻不带范围限制：整张地图仍然可以追。
+b = make(mode="patrol")
 c = step(b, m=far_r, size=(1366, 768), dot=[0.99, 0.5])
-check("没圈范围：照常往右追", "right" in down_keys(c), c)
+check("巡逻：没有活动范围墙，照常往右追", "right" in down_keys(c), c)
 
 # clamp：坏值/顺序自动整理
 check("mm_zone 乱序自动整理", bot.clamp_cfg({"mm_zone": [0.8, 1, 0.2, 0]})["mm_zone"]
@@ -877,21 +955,21 @@ check("mm_zone 非法 → 空（关）", bot.clamp_cfg({"mm_zone": "x"})["mm_zon
 check("mm_zone 太窄 → 空（关）", bot.clamp_cfg({"mm_zone": [0.4, 0, 0.41, 1]})["mm_zone"] == [])
 
 # 扫范围：没有定时换向这回事了，方向只看边（扫到边才掉头）
-b = make()
+b = make(mode="area")
 b.cfg["mm_zone"] = Z
 b._patrol_dir = 1                        # 往右扫，黄点在范围中间
 c = step(b, m=[], size=(1366, 768), dot=[0.5, 0.5], now=time.time())
 check("范围开着：方向不变继续往右扫", b._patrol_dir == 1, b._patrol_dir)
 check("范围开着：还是按着 right", "right" in down_keys(c), c)
 # 黄点丢了（None）：站住等，方向不乱翻
-b2 = make()
+b2 = make(mode="area")
 b2.cfg["mm_zone"] = Z
 b2._patrol_dir = 1
 c2 = step(b2, m=[], size=(1366, 768), dot=None, now=time.time())
 check("黄点丢了：站住等，方向不乱翻", b2._held == 0 and b2._patrol_dir == 1,
       (b2._held, b2._patrol_dir))
-# 没圈范围：站住等怪
-b3 = make()
+# 定点模式：站住等怪
+b3 = make(mode="fixed")
 b3._patrol_dir = 1
 c3 = step(b3, m=[], size=(1366, 768), dot=[0.5, 0.5], now=time.time())
 check("没圈范围：站住等怪，不乱走", b3._held == 0 and down_keys(c3) == [],

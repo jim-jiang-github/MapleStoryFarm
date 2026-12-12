@@ -17,6 +17,17 @@ KEYEVENTF_EXTENDEDKEY = 0x0001
 KEYEVENTF_KEYUP = 0x0002
 KEYEVENTF_SCANCODE = 0x0008
 
+MOUSEEVENTF_MOVE = 0x0001
+MOUSEEVENTF_LEFTDOWN = 0x0002
+MOUSEEVENTF_LEFTUP = 0x0004
+MOUSEEVENTF_ABSOLUTE = 0x8000
+MOUSEEVENTF_VIRTUALDESK = 0x4000
+
+SM_XVIRTUALSCREEN = 76
+SM_YVIRTUALSCREEN = 77
+SM_CXVIRTUALSCREEN = 78
+SM_CYVIRTUALSCREEN = 79
+
 _u32 = ctypes.WinDLL("user32", use_last_error=True)
 
 
@@ -44,6 +55,36 @@ class _INPUTUNION(ctypes.Union):
 class _INPUT(ctypes.Structure):
     _anonymous_ = ("u",)
     _fields_ = [("type", wintypes.DWORD), ("u", _INPUTUNION)]
+
+
+_u32.SendInput.argtypes = (wintypes.UINT, ctypes.POINTER(_INPUT), ctypes.c_int)
+_u32.SendInput.restype = wintypes.UINT
+_u32.GetSystemMetrics.argtypes = (ctypes.c_int,)
+_u32.GetSystemMetrics.restype = ctypes.c_int
+
+
+def _send_mouse(dx, dy, flags):
+    inp = _INPUT(type=0, u=_INPUTUNION(mi=_MOUSEINPUT(dx, dy, 0, flags, 0, 0)))
+    return _u32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(_INPUT))
+
+
+def move_mouse_abs(x, y):
+    """Move the cursor with SendInput when SetCursorPos is unavailable."""
+    origin_x = _u32.GetSystemMetrics(SM_XVIRTUALSCREEN)
+    origin_y = _u32.GetSystemMetrics(SM_YVIRTUALSCREEN)
+    width = max(1, _u32.GetSystemMetrics(SM_CXVIRTUALSCREEN) - 1)
+    height = max(1, _u32.GetSystemMetrics(SM_CYVIRTUALSCREEN) - 1)
+    nx = int(round((int(x) - origin_x) * 65535 / width))
+    ny = int(round((int(y) - origin_y) * 65535 / height))
+    nx = max(0, min(65535, nx))
+    ny = max(0, min(65535, ny))
+    flags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK
+    return _send_mouse(nx, ny, flags)
+
+
+def send_mouse_button(down):
+    flags = MOUSEEVENTF_LEFTDOWN if down else MOUSEEVENTF_LEFTUP
+    return _send_mouse(0, 0, flags)
 
 
 def _scan_of(name):

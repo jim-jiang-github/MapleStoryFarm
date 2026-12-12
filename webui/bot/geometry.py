@@ -97,11 +97,31 @@ def skill_scale(cfg, size):
 
 MM_EDGE = 0.02             # 小地图墙的内缩余量（归一化 0~1）：黄点贴到范围边 2% 就算到墙
 MM_DOT_STALE = 1.2         # 黄点这么多秒没读到就当墙失效（闪烁/被挡时别把人钉死在原地）
+def _mm_inside(zone, dot):
+    """人物黄点是否仍在 mm_zone 左右范围内（只看小地图归一化的 X）。"""
+    if not zone or len(zone) < 4 or not dot or len(dot) < 2:
+        return False
+    u = float(dot[0])
+    return zone[0] <= u <= zone[2]
+
+
+def _mm_return_dir(zone, dot):
+    """黄点已经越出左右范围时，返回应走的 X 方向。"""
+    if not zone or len(zone) < 4 or not dot or len(dot) < 2:
+        return None
+    u = float(dot[0])
+    if u < zone[0]:
+        return 1
+    if u > zone[2]:
+        return -1
+    return None
+
+
 def _mm_block(zone, dot):
     """小地图墙：黄点已贴到允许范围的哪条边，就封死往那个方向走。
 
     返回 -1（不能再往左）/ 1（不能再往右）/ None（不拦：没圈范围、没黄点、
-    或人在范围中间）。zone 是 [u1,v1,u2,v2]（在 mm_box 里归一化），dot 是
+    或人在范围中间）。zone 是 [u1,v1,u2,v2]，只用 u1/u2 做左右边界，dot 是
     server 喂的黄点 [u, v]——黄点超过 MM_DOT_STALE 秒没读到时 server 直接
     喂 None，这里自然不拦（失效开放，别让人物在原地被钉死）。
     """

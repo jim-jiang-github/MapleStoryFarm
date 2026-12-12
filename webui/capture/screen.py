@@ -439,7 +439,7 @@ class Grabber(threading.Thread):
             time.sleep(interval)
 
     def _next_debug_frame(self):
-        hwnd = window.find_game_window()
+        hwnd = window.find_debug_window()
         if hwnd:
             try:
                 frame = grab_window(hwnd)

@@ -56,7 +56,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import settings  # noqa: E402
 from capture import screen, window  # noqa: E402
 from infra import bootstrap  # noqa: E402
-from runtime import botrun, navbridge, uistate  # noqa: E402,F401
+from runtime import botrun, navbridge, partyinvite, uistate  # noqa: E402,F401
 from runtime import lie  # noqa: E402,F401
 from vision import (charfinder, detector, explog, masks, minimap,  # noqa: E402,F401
                     motion, render, statusbars)
@@ -70,6 +70,7 @@ from web.routes import detect as r_detect  # noqa: E402
 from web.routes import input_test as r_input_test  # noqa: E402
 from web.routes import lie as r_lie  # noqa: E402
 from web.routes import masks as r_masks  # noqa: E402
+from web.routes import partyinvite as r_partyinvite  # noqa: E402
 from web.routes import minimap as r_minimap  # noqa: E402
 from web.routes import pages as r_pages  # noqa: E402
 from web.routes import profiles as r_profiles  # noqa: E402
@@ -102,9 +103,11 @@ minimap.start()
 charfinder.start()
 detector.start()
 lie.start()
+partyinvite.start()
 
 # ---- 路由 ----
 app.include_router(r_tunnel.router)
+app.include_router(r_partyinvite.router)
 navfeature.bind(
     screen.grabber,
     render.encode,

@@ -26,6 +26,7 @@ import numpy as np
 from capture import screen, window
 from infra import jsonstore
 from infra import paths as apppaths
+from inputs import sendinput
 from runtime import botrun
 from vision import detector
 
@@ -36,6 +37,7 @@ TRACK_CORE = ROOT / "lie_detector" / "track_core.py"
 END_TEMPLATE = ROOT / "lie_detector_assets" / "end.png"
 TEMPLATE = ROOT / "lie_detector_assets" / "start.png"
 FAIL_TEMPLATE = ROOT / "lie_detector_assets" / "die_failed.png"
+ALARM_FILE = ROOT / "lie_detector_assets" / "alarm.wav"
 LOG_FILE = apppaths.DATA_DIR / "lie.log"
 CONF_FILE = apppaths.data_file("lieconf.json")
 
@@ -76,7 +78,8 @@ def _load_cfg():
         raw = {}
     return {"auto": bool(raw.get("auto", False)),
             "save_frames": bool(raw.get("save_frames", True)),
-            "stop_bot_on_fail": bool(raw.get("stop_bot_on_fail", True))}
+            "stop_bot_on_fail": bool(raw.get("stop_bot_on_fail", True)),
+            "alarm": bool(raw.get("alarm", True))}
 
 
 def _debug_replay_active():
@@ -88,11 +91,75 @@ def _save_frames_allowed():
     return bool(_state.get("save_frames", True)) and not _debug_replay_active()
 
 
+_alarm_lock = threading.Lock()
+_alarm_stop = threading.Event()
+_alarm_beep_thread = None
+
+
+def _alarm_beep_loop():
+    """没有 wav 时的兜底报警，保持循环直到 stop_alarm()。"""
+    try:
+        import winsound
+    except ImportError:
+        return
+    while not _alarm_stop.wait(0.8):
+        try:
+            winsound.MessageBeep(winsound.MB_ICONEXCLAMATION)
+        except Exception:
+            return
+
+
+def play_alarm():
+    """自动检测到测谎后循环播放报警音，直到 stop_alarm()。"""
+    global _alarm_beep_thread
+    if os.environ.get("MAPLE_HEADLESS") == "1":
+        return
+    if not bool(_state.get("alarm", True)):
+        return
+    try:
+        import winsound
+    except ImportError:
+        return
+    with _alarm_lock:
+        _alarm_stop.clear()
+        if ALARM_FILE.is_file():
+            try:
+                winsound.PlaySound(
+                    str(ALARM_FILE),
+                    winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_LOOP,
+                )
+                return
+            except Exception:
+                pass
+        if _alarm_beep_thread is None or not _alarm_beep_thread.is_alive():
+            _alarm_beep_thread = threading.Thread(
+                target=_alarm_beep_loop, daemon=True, name="lie-alarm-beep"
+            )
+            _alarm_beep_thread.start()
+
+
+def stop_alarm():
+    """测谎结束、失败或手动停止时调用，停止循环报警。"""
+    global _alarm_beep_thread
+    try:
+        import winsound
+    except ImportError:
+        return
+    with _alarm_lock:
+        _alarm_stop.set()
+        try:
+            winsound.PlaySound(None, 0)
+        except Exception:
+            pass
+        _alarm_beep_thread = None
+
+
 _state_lock = threading.Lock()
 _state = {
     "auto": False,
     "save_frames": True,
     "stop_bot_on_fail": True,
+    "alarm": True,
     "running": False,
     "stage": "idle",
     "error": "",
@@ -325,7 +392,8 @@ def save_cfg():
         jsonstore.write_json(CONF_FILE, {
             "auto": _state["auto"],
             "save_frames": _state["save_frames"],
-            "stop_bot_on_fail": _state["stop_bot_on_fail"]}, indent=None)
+            "stop_bot_on_fail": _state["stop_bot_on_fail"],
+            "alarm": _state["alarm"]}, indent=None)
     except Exception:
         pass
 
@@ -334,7 +402,7 @@ def set_config(patch):
     disable_auto = False
     save_locked = _debug_replay_active()
     with _state_lock:
-        for key in ("auto", "save_frames", "stop_bot_on_fail"):
+        for key in ("auto", "save_frames", "stop_bot_on_fail", "alarm"):
             if key == "save_frames" and save_locked:
                 continue
             if key in patch:
@@ -351,7 +419,8 @@ def set_config(patch):
     save_cfg()
     save_note = "（调试回放已锁定关闭）" if save_locked else ""
     _log("配置更新 auto=" + str(auto) + " save_frames=" + str(save) + save_note
-         + " stop_bot_on_fail=" + str(stop_bot))
+         + " stop_bot_on_fail=" + str(stop_bot)
+         + " alarm=" + str(_state["alarm"]))
     if disable_auto:
         stop_tracker("自动监听已关闭")
     return status()
@@ -794,7 +863,10 @@ class _SmoothMouse:
             target = (int(round(ox + self.x * sx)),
                       int(round(oy + self.y * sy)))
             self._set_calls += 1
-            if self._user32.SetCursorPos(target[0], target[1]):
+            moved = bool(self._user32.SetCursorPos(target[0], target[1]))
+            if not moved:
+                moved = bool(sendinput.move_mouse_abs(target[0], target[1]))
+            if moved:
                 self._set_ok += 1
                 self.last_set = target
                 moved = math.hypot(actual[0] - self.start_pos[0],
@@ -1331,12 +1403,12 @@ def _match_fail_screen_frame(img):
 
 # 把鼠标移过去点一下左键（结束对话框在屏幕上，直接点即可）。
 def _click_confirm(x, y):
-    u32 = ctypes.windll.user32
-    u32.SetCursorPos(int(x), int(y))
+    if sendinput.move_mouse_abs(int(x), int(y)) < 1:
+        ctypes.windll.user32.SetCursorPos(int(x), int(y))
     time.sleep(0.05)
-    u32.mouse_event(0x0002, 0, 0, 0, 0)   # LEFTDOWN
+    sendinput.send_mouse_button(True)
     time.sleep(0.06)
-    u32.mouse_event(0x0004, 0, 0, 0, 0)   # LEFTUP
+    sendinput.send_mouse_button(False)
 
 def _track_loop(abs_box, force=False, skip_start_wait=False,
                 wait_for_shape=False):
@@ -1611,6 +1683,7 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
             _state["stage"] = "error"
         _log("测谎失败：" + msg)
     finally:
+        stop_alarm()
         if recorder is not None:
             recorder_stop.set()
             recorder.join(timeout=1.0)
@@ -1650,7 +1723,7 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
 
 
 def start_tracker(reason="手动启动", abs_box=None, force=False,
-                  skip_start_wait=False, wait_for_shape=False):
+                  skip_start_wait=False, wait_for_shape=False, alarm=False):
     global _track_thread
     with _start_lock:
         if os.environ.get("MAPLE_HEADLESS") == "1":
@@ -1663,6 +1736,7 @@ def start_tracker(reason="手动启动", abs_box=None, force=False,
             _state["stage"] = "loading"
             _state["error"] = ""
             _state["last_start"] = time.time()
+        stop_alarm()
         _stop_track.clear()
         _log(reason + "：启动测谎 box=" + str(abs_box))
         _begin_debug_session(reason)
@@ -1675,6 +1749,8 @@ def start_tracker(reason="手动启动", abs_box=None, force=False,
                               daemon=True, name="lie-track")
         _track_thread = th
         th.start()
+        if alarm:
+            play_alarm()
         return {"ok": True, "running": True}
 
 
@@ -1711,6 +1787,7 @@ def _watch_loop():
                     _state["auto"] = cfg["auto"]
                     _state["save_frames"] = cfg["save_frames"]
                     _state["stop_bot_on_fail"] = cfg["stop_bot_on_fail"]
+                    _state["alarm"] = cfg["alarm"]
                     running = _state["running"]
                     if not running:
                         _state["stage"] = "watching" if cfg["auto"] else "idle"
@@ -1745,7 +1822,8 @@ def _watch_loop():
                          + " box=" + str(box))
                     start_tracker("自动触发", abs_box,
                                   skip_start_wait=(_start_detector is not None),
-                                  wait_for_shape=(_start_detector is None))
+                                  wait_for_shape=(_start_detector is None),
+                                  alarm=True)
             else:
                 hits = 0
             if last_err:

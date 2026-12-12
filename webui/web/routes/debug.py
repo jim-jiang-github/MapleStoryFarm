@@ -357,7 +357,7 @@ def _build(frames, timeline, states):
             z.writestr(f"state/{name}.json", _dump(data))
         _export_map(z)
         for name in CONFIG_FILES:
-            p = apppaths.DATA_DIR / name
+            p = apppaths.global_data_file(name) if name == "bars.json" else apppaths.DATA_DIR / name
             if p.is_file():
                 z.write(p, f"config/{name}")
         z.writestr("logs/service.log", _log_tail())

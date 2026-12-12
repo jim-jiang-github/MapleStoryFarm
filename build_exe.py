@@ -141,7 +141,8 @@ def lie_flags():
     flags = []
     for rel in ("lie_detector/track_core.py", "lie_detector/best_ft3_seg_v2.pt",
                 "lie_detector_assets/start.png", "lie_detector_assets/end.png",
-                "lie_detector_assets/die_failed.png"):
+                "lie_detector_assets/die_failed.png",
+                "lie_detector_assets/alarm.wav"):
         src = ROOT / rel
         if not src.exists():
             log(f"缺少测谎资源（跳过）：{src}")

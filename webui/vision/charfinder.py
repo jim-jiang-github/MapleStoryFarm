@@ -25,7 +25,7 @@ CHAR_TPL_FILE = apppaths.data_file("chartpl.png")
 CHAR_CONF_FILE = apppaths.data_file("charconf.json")
 CHAR_THRESH_DEFAULT = 0.80
 CHAR_MIN_W, CHAR_MIN_H = 24, 8      # 比这还小的框多半是框歪了
-CHAR_LOST_AFTER = 3.0               # 没命中后按住旧位置多久才当真丢了（秒）。
+CHAR_LOST_AFTER = 6.0               # 没命中后按住旧位置多久才当真丢了（秒）。
                                     # 人物经常只是名字牌被挡（怪贴脸/掉落物/特效
                                     # 盖住），等一会儿自己就恢复：期间按住最后
                                     # 认到的位置不动（画面标记照画、bot 拿旧框
@@ -155,6 +155,11 @@ CHAR_DIST_PENALTY = 0.05   # 多候选时对「离上次位置远」的轻微惩
 # 前提是峰值离原位置不超过 CHAR_TRACK_PX（真的没动），位置对不上就老实判丢。
 CHAR_TRACK_DROP = 0.06
 CHAR_TRACK_PX = 8.0
+# 名字牌被怪名 / 掉落物 / 对话框盖住一角时，整块模板分数会掉到门限以下。
+# 用模板左 / 中 / 右三段在旧框附近兜底匹配，只要一段仍清楚、位置也紧贴旧框，
+# 就按整块名字牌的位置继续跟，不让 ME 标记在挂机途中突然消失。
+CHAR_PARTIAL_MIN_SCORE = 0.62
+CHAR_PARTIAL_NEAR_PX = 12.0
 # 屏幕 HUD 区（底部状态栏/顶部/左右两条）里也印着玩家名字，而且那处白字的形状和
 # 名字牌完全一样（实测分数 0.92，只比真身低 0.06）。人物走出画面时全图搜索会锁到
 # 那儿去，看起来就是「框突然跳到左下角」。落在这些区域里的候选要额外扣分。
@@ -444,6 +449,45 @@ def _local_search(g, tpl_w, box, radius):
     return [bx, by, bx + tw, by + th], float(mx)
 
 
+def _local_search_partial(g, tpl_w, box, radius):
+    """用名字牌的左/中/右三段在旧框附近兜底，返回 (整框, 分数) 或 None。
+
+    整块匹配在遮挡时会掉到 0.3~0.7，但未被盖住的那段字仍然很清晰。这里只认
+    靠近旧框的结果，避免把 HUD 里的同名文字或怪名当成人物。
+    """
+    th, tw = tpl_w.shape[:2]
+    H, W = g.shape[:2]
+    x1, y1 = max(0, int(box[0]) - radius), max(0, int(box[1]) - radius)
+    x2, y2 = min(W, int(box[2]) + radius), min(H, int(box[3]) + radius)
+    if x2 - x1 < tw * 0.6 or y2 - y1 < th:
+        return None
+    local = _white_map(g[y1:y2, x1:x2])
+    seg_w = max(12, int(round(tw * 0.6)))
+    starts = (0, max(0, (tw - seg_w) // 2), tw - seg_w)
+    best = None
+    for sx in starts:
+        seg = tpl_w[:, sx:sx + seg_w]
+        sh, sw = seg.shape[:2]
+        if local.shape[0] < sh or local.shape[1] < sw:
+            continue
+        res = cv2.matchTemplate(local, seg, cv2.TM_CCOEFF_NORMED)
+        _, mx, _, loc = cv2.minMaxLoc(res)
+        if mx < CHAR_PARTIAL_MIN_SCORE:
+            continue
+        if (loc[0] <= 1 or loc[1] <= 1 or
+                loc[0] >= res.shape[1] - 2 or loc[1] >= res.shape[0] - 2):
+            continue
+        fx, fy = x1 + loc[0] - sx, y1 + loc[1]
+        if fx < 0 or fy < 0 or fx + tw > W or fy + th > H:
+            continue
+        full = [fx, fy, fx + tw, fy + th]
+        if _bbox_dist(full, box) > CHAR_PARTIAL_NEAR_PX:
+            continue
+        if best is None or mx > best[1]:
+            best = (full, float(mx))
+    return best
+
+
 def _track_ok(hit, lb, thresh):
     """跟踪这一级采不采信这次命中（lb = 上一帧的框，块内坐标）。"""
     b, sc = hit
@@ -490,6 +534,9 @@ def find_char(frame):
                 return hit[0], hit[1]
             if hit is not None and radius == CHAR_WIDE_RADIUS:
                 break
+        partial = _local_search_partial(g, tpl_w, last, CHAR_LOCAL_RADIUS)
+        if partial is not None:
+            return partial[0], partial[1]
 
     fw = _white_map(g)
     res = cv2.matchTemplate(fw, tpl_w, cv2.TM_CCOEFF_NORMED)

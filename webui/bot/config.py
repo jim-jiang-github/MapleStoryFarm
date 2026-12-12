@@ -59,10 +59,14 @@ DEFAULTS = {
     "pick_ms": 130,      # 拾取按键间隔（毫秒）
     "single_slow": False,      # 攻击范围内只有 1 只怪时降低出手频率，等确认它真的死了
     "single_slow_ms": 600,     # 单怪降频时的最小出手间隔（毫秒）
-    # （旧的「定时换向巡逻」已删）找怪只有一种走法：圈了小地图范围就
-    # 从左扫到右、到边掉头；没圈范围就站在原地等怪，怪出现了照常追着打。
-    "move": True,        # 怪在技能范围外时走过去
-    "patrol": False,     # 视窗里没有可打目标时，按小地图黄点从一端走到另一端来回巡逻
+    # 走位逻辑由 bot_mode 唯一控制：
+    #   fixed = 原地不动，只对技能范围内的目标左右转向攻击
+    #   area  = 范围：在 mm_zone 两条竖线之间追怪，无怪时左右往返
+    # 旧的 patrol / patrol=true 会迁移成 area，默认两条竖线覆盖整张小地图。
+    "bot_mode": "fixed",
+    # 下面两项只用于读取旧配置；运行时行为统一由 bot_mode 决定。
+    "move": True,
+    "patrol": False,
     "dy_tol": 150,       # 纵向容差：目标候选带在技能范围并集之下再扩这么多（像素）
     "base_w": 0,
     # ↑ 技能范围是按「画面宽度 = base_w」量的基准（0 = 未知，1:1 用）。
@@ -73,12 +77,9 @@ DEFAULTS = {
                          # vm 发给虚拟机里的输入代理（tools/vm_input_agent.py）
     "hid_port": "",      # 硬件串口，留空自动扫描（CH9329 通常挂在 CH343 那个口上）
     "vm_host": "",       # VM 输入代理地址，留空＝从画面 UDP 推流的源地址自动发现
-    # 小地图限位：mm_zone 圈了范围才启用。mm_box 是小地图在画面上的位置
-    # （归一化 x1,y1,x2,y2，默认就是左上角那块）；mm_zone 是允许人物活动的
-    # 范围（在 mm_box 里的归一化坐标，面板上对着小地图截图圈）。server 每
-    # 100ms 在小地图里找人物黄点喂给 bot（st["dot"]），黄点贴边就把出界方向
-    # 封死——这是世界坐标的绝对墙，追怪/巡逻都不越。
-    "mm_box": [0.00, 0.00, 0.17, 0.26],
+    # 小地图范围：mm_zone 保留四位格式以兼容旧配置，但只用 x1/x2 做左右
+    # 边界，坐标就是导航识别出的小地图 HUD 内的归一化 X，y1/y2 固定为 0/1。
+    # 黄点直接取导航定位结果，不再单独保存小地图框。
     "mm_zone": [],
 }
 
@@ -88,6 +89,7 @@ _KEY_NAMES = tuple(keymap.CODE_VK) + keymap.POT_KEYS
 ENUMS = {"pot_key": _KEY_NAMES, "mp_key": _KEY_NAMES,
          "jump_key": tuple(keymap.CODE_VK),
          "pick_key": tuple(keymap.CODE_VK),
+         "bot_mode": ("fixed", "area", "patrol"),
          "input": ("auto", "hid", "soft", "vm")}
 
 CLAMP = {
@@ -181,7 +183,7 @@ def _clamp_skills(v, dflt):
 
 def _clamp_rect01(v, dflt):
     """归一化矩形 [x1,y1,x2,y2]：4 个 0~1、自动排好 x1<x2 / y1<y2，太窄不要。
-    坏值退回 dflt（mm_zone 传 [] = 关掉限位，mm_box 传默认框）。"""
+    坏值退回 dflt（mm_zone 传 [] = 关掉限位）。"""
     if isinstance(v, list) and len(v) == 4:
         try:
             xs = sorted((float(v[0]), float(v[2])))
@@ -213,6 +215,7 @@ def clamp_cfg(raw):
     raw = dict(raw or {})
     missing_pot_thresholds = "pot_thresholds" not in raw
     missing_mp_thresholds = "mp_thresholds" not in raw
+    missing_bot_mode = "bot_mode" not in raw
     out = dict(DEFAULTS)
     for k, dv in DEFAULTS.items():
         if k not in raw:
@@ -221,11 +224,9 @@ def clamp_cfg(raw):
         if k == "skills":
             out[k] = _clamp_skills(v, dv)
             continue
-        if k == "mm_box":
-            out[k] = _clamp_rect01(v, dv)
-            continue
         if k == "mm_zone":
-            out[k] = _clamp_rect01(v, [])
+            zone = _clamp_rect01(v, [])
+            out[k] = [zone[0], 0.0, zone[2], 1.0] if zone else []
             continue
         if k in ("pot_thresholds", "mp_thresholds"):
             vals = []
@@ -261,6 +262,21 @@ def clamp_cfg(raw):
                 continue
             lo, hi = CLAMP.get(k, (dv, dv))
             out[k] = round(min(hi, max(lo, v)), 2)
+    # 老配置迁移：旧巡逻和范围挂机现在统一成“范围”。旧巡逻没保存过
+    # 范围时，默认两条竖线覆盖整张小地图，之后可在界面上直接拖动。
+    if missing_bot_mode:
+        if raw.get("patrol"):
+            out["bot_mode"] = "area"
+        elif raw.get("mm_zone"):
+            out["bot_mode"] = "area"
+        else:
+            out["bot_mode"] = "fixed"
+    if out["bot_mode"] == "patrol":
+        out["bot_mode"] = "area"
+    if out["bot_mode"] == "area" and not out["mm_zone"]:
+        if raw.get("patrol") or (not missing_bot_mode and raw.get("bot_mode") == "patrol"):
+            out["mm_zone"] = [0.0, 0.0, 1.0, 1.0]
+    out["patrol"] = False
     # 老配置没有这个键：原来挂机开着就必定喝药/拾取，升级后保持这个行为。
     if "auto_supplies" not in raw:
         out["auto_supplies"] = bool(raw.get("on", False))

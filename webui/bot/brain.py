@@ -71,9 +71,16 @@ class Bot:
             return dict(self.cfg), dict(self._status)
 
     def update_cfg(self, patch, save=True):
+        patch = dict(patch or {})
         with self._lock:
+            # 兼容还开着旧页面发来的 patrol 开关：新逻辑只有 bot_mode。
+            if "bot_mode" not in patch and "patrol" in patch:
+                if patch.get("patrol"):
+                    patch["bot_mode"] = "patrol"
+                elif self.cfg.get("bot_mode") == "patrol":
+                    patch["bot_mode"] = "fixed"
             merged = dict(self.cfg)
-            merged.update(patch or {})
+            merged.update(patch)
             self.cfg = config.clamp_cfg(merged)
             cfg = dict(self.cfg)
         if save:
@@ -186,6 +193,29 @@ class Bot:
     def _can_walk(self, side):
         """Only the minimap boundary can block walking now."""
         return self._mm_wall != side
+
+    def _area_walk(self, zone, dot, now):
+        """按黄点 X 在活动范围内左右往返，越界时先朝圈内走。"""
+        if not zone or not dot or len(dot) < 2:
+            return
+        u = float(dot[0])
+        return_dir = geometry._mm_return_dir(zone, dot)
+        if return_dir is not None:
+            self._patrol_dir = return_dir
+            act = "范围：已越界，正在返回范围内"
+        else:
+            if not self._can_walk(self._patrol_dir):
+                self._patrol_dir = -self._patrol_dir
+            act = "范围：左右往返"
+        self._patrol_last_u = u
+        self._patrol_stall_since = now
+        if self._can_walk(self._patrol_dir):
+            self._set_dir(self._patrol_dir)
+            self._face = self._patrol_dir
+            self._set_status(act=act, err="")
+        else:
+            self._set_dir(0)
+            self._set_status(act="范围：到达边界，等待黄点更新", err="")
 
     def _reset_face(self):
         """朝向记忆作废（死亡/失焦回来/丢定位）：锚点一起清，从当前位移重新攒。"""
@@ -379,6 +409,9 @@ class Bot:
             self._reset_face()
 
         now = time.time() if now is None else float(now)
+        bot_mode = cfg.get("bot_mode", "fixed")
+        if bot_mode not in ("fixed", "area", "patrol"):
+            bot_mode = "fixed"
 
         # 自动补给是独立功能：挂机关着也能喝药、喝蓝和拾取。
         auto_supplies = bool(cfg.get("auto_supplies", cfg.get("on", False)))
@@ -425,13 +458,41 @@ class Bot:
                 self._set_status(act=f"空中待出招 {keymap._key_label(jkey)}", err="")
             return
 
-        # 小地图限位：黄点贴到允许范围的边，出界方向封死（_can_walk 里查）。
-        # 黄点丢了/没圈范围 = None，不做额外拦挡。
-        self._mm_wall = geometry._mm_block(cfg.get("mm_zone"), st.get("dot"))
+        # 小地图限位只在范围模式生效。巡逻模式必须忽略旧范围，才能走完整张
+        # 地图；范围模式没有黄点时不发移动键，避免无法判断左右边界时误走出去。
+        # 范围只限制 X，黄点的 Y 不参与判断。
+        dot = st.get("dot")
+        area_zone = cfg.get("mm_zone") if bot_mode == "area" else []
+        # 横向越界时仍允许迈回范围，不能把已经出界直接变成永久停走。
+        area_ready = bot_mode != "area" or (
+            bool(area_zone) and dot is not None)
+        self._mm_wall = (geometry._mm_block(area_zone, dot)
+                         if bot_mode == "area" else None)
 
         size = st.get("size")
         char = st.get("char")
         if not char:
+            # 定点不能靠移动找人；范围模式只按导航黄点的 X 判断，因为黄点
+            # 还在时即使名字牌短暂丢失，也能安全地继续往返或先走回范围内。
+            if bot_mode == "fixed":
+                self._set_dir(0)
+                self._reset_face()
+                self._lost_since = None
+                self._set_status(act="定点模式：人物未识别，停止移动", target="", err="")
+                return
+            if bot_mode == "area":
+                self._reset_face()
+                self._lost_since = None
+                if not area_zone:
+                    self._set_dir(0)
+                    self._set_status(act="范围：请先圈定活动范围", target="", err="")
+                elif dot is None:
+                    self._set_dir(0)
+                    self._set_status(act="范围：黄点丢失，停止移动", target="", err="")
+                else:
+                    self._area_walk(area_zone, dot, now)
+                return
+            # 旧 patrol 配置仍保留兼容：识别不到人时反向搜索，直到找回人物。
             # 识别不到人时不拿画面中心当假锚点继续打。沿着最后移动方向
             # 反走并等待识别恢复，走一阵还没找回来说明方向猜反了，掉头再找。
             if not size:
@@ -468,7 +529,12 @@ class Bot:
         self._lost_since = None
         self._last_cx = geometry._cx(char)
         self._watch_face(char)    # 朝向跟实际位移走：手动走两步也能翻框
-
+        # 已经越界时先回范围，哪怕当前站位刚好能打到怪，也不能借攻击把
+        # 人物继续留在圈外。回到两条范围线之间后才恢复正常追怪/攻击。
+        if (bot_mode == "area" and area_zone and dot is not None
+                and geometry._mm_return_dir(area_zone, dot) is not None):
+            self._area_walk(area_zone, dot, now)
+            return
         # 3) 技能选择：逐个技能算判定框（skill_rects），数框里的怪。
         #    列表顺序 = 严格优先触发顺序；从第一个罩到怪且 CD 已转好的技能开始，
         #    前面的技能在 CD 里就顺延到下一个。地面框罩到 = 直接放；只在跳放框里 =
@@ -493,6 +559,36 @@ class Bot:
                     min(band[0], rect[0]), min(band[1], rect[1]),
                     max(band[2], rect[2]), max(band[3], rect[3])]
 
+        if not cands and bot_mode == "fixed":
+            # 定点模式仍要打左右两侧。当前朝向打不到时，检查反方向是否在
+            # 技能框里；只点一下方向键转身，不离开站位。
+            best_fixed = None
+            for sk in cfg.get("skills") or []:
+                if not sk.get("key"):
+                    continue
+                for face in (-1, 1):
+                    g, j = geometry.skill_rects(sk, char, face, k)
+                    hits = [
+                        m for m in monsters
+                        if m.get("box") and (
+                            geometry._intersects(g, m["box"])
+                            or (j and geometry._intersects(j, m["box"])))
+                    ]
+                    for m in hits:
+                        dist = abs(geometry._cx(m["box"]) - geometry._cx(char))
+                        if best_fixed is None or dist < best_fixed[0]:
+                            best_fixed = (dist, face, m)
+            if best_fixed:
+                _, side, target = best_fixed
+                self._set_dir(0)
+                self._tap("right" if side > 0 else "left", tuning.TURN_TAP_MS)
+                self._face = side
+                self._t_turn = now
+                self._set_status(
+                    target=f"{target.get('name', '?')} {int(best_fixed[0])}px",
+                    act="定点转身朝目标", err="")
+                return
+
         if not cands:
             # 没有技能罩得住的怪：朝最近的目标走 / 巡逻
             self._set_status(target="")
@@ -501,6 +597,7 @@ class Bot:
             # 纵向差太多，走过去也打不到；以前这里直接站住，现在换目标。
             remaining = list(monsters)
             tgt, why, tgt_below = None, "", False
+            can_chase = bot_mode != "fixed" and area_ready
             while remaining:
                 cand = geometry._band_target(char, remaining, band, cfg["dy_tol"] * k)
                 if cand is None:
@@ -519,8 +616,15 @@ class Bot:
                     below = tb[1] >= band[3]
                 else:
                     below = False
-                if not cfg["move"]:
-                    why = "目标太远"
+                if not can_chase:
+                    if bot_mode == "fixed":
+                        why = "定点模式：目标不在攻击范围"
+                    elif not area_zone:
+                        why = "范围：请先圈定活动范围"
+                    elif dot is None:
+                        why = "范围：黄点丢失，停止移动"
+                    else:
+                        why = "目标太远"
                     break
                 if self._mm_wall == side:
                     why = "怪在小地图范围外"
@@ -548,13 +652,24 @@ class Bot:
                 self._patrol_last_u = None
                 self._patrol_stall_since = now
                 return
-            patrol_on = bool(cfg.get("patrol"))
-            dot = st.get("dot")
-            if patrol_on or (bool(cfg.get("mm_zone")) and dot is not None):
+            patrol_on = bot_mode == "patrol"
+            area_on = bot_mode == "area" and bool(area_zone)
+            if bot_mode == "area" and not area_zone:
+                self._patrol_last_u = None
+                self._patrol_stall_since = now
+                self._set_dir(0)
+                self._set_status(act="范围：请先圈定活动范围")
+            elif bot_mode == "area" and dot is None:
+                self._patrol_last_u = None
+                self._patrol_stall_since = now
+                self._set_dir(0)
+                self._set_status(act="范围：黄点丢失，停止移动")
+            elif area_on:
+                self._area_walk(area_zone, dot, now)
+            elif patrol_on:
                 u = None
-                if patrol_on and dot is not None and len(dot) >= 2:
-                    # 黄点走到小地图最左/最右就掉头：整张地图来回扫，
-                    # 不再只在 mm_zone 圈出来的一小块里打转。
+                if dot is not None and len(dot) >= 2:
+                    # 旧全图 patrol 兼容：看整张地图边缘，并靠长期无推进兜底掉头。
                     u = max(0.0, min(1.0, float(dot[0])))
                     if u >= 1.0 - tuning.PATROL_U_EDGE and self._patrol_dir > 0:
                         self._patrol_dir = -1
@@ -568,12 +683,9 @@ class Bot:
                         self._patrol_last_u = u
                         self._patrol_stall_since = now
                     elif abs(u - self._patrol_last_u) >= tuning.PATROL_U_PROGRESS:
-                        # 黄点确实在挪，说明还没卡边，重新开始计时。
                         self._patrol_last_u = u
                         self._patrol_stall_since = now
                     elif now - self._patrol_stall_since >= tuning.PATROL_STALL_SEC:
-                        # 小地图框偏了、黄点贴边没到阈值，或人物被地形卡住时，
-                        # 不能一直顶着同一个方向走。
                         self._patrol_dir = -self._patrol_dir
                         self._patrol_last_u = u
                         self._patrol_stall_since = now
@@ -581,7 +693,6 @@ class Bot:
                     self._patrol_last_u = None
                     self._patrol_stall_since = now
                 if not self._can_walk(self._patrol_dir):
-                    # 撞到小地图墙：立刻掉头，别顶着墙一直走
                     self._patrol_dir = -self._patrol_dir
                     if u is not None:
                         self._patrol_last_u = u
@@ -589,15 +700,15 @@ class Bot:
                 if self._can_walk(self._patrol_dir):
                     self._set_dir(self._patrol_dir)
                     self._face = self._patrol_dir
-                    self._set_status(act="小地图巡逻" if patrol_on else "扫范围找怪", err="")
+                    self._set_status(act="全图巡逻往返", err="")
                 else:
                     self._set_dir(0)
-                    self._set_status(act="扫到头了（小地图边界）")
+                    self._set_status(act="全图巡逻边界，等待黄点更新")
             else:
                 self._patrol_last_u = None
                 self._patrol_stall_since = now
                 self._set_dir(0)
-                self._set_status(act=why or "守株待兔")
+                self._set_status(act=why or "定点守候")
             return
 
         # 严格按配置顺序优先触发：cands 已按 cfg["skills"] 顺序排列，选第一个

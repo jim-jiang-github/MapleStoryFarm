@@ -35,8 +35,11 @@ import time
 
 FRAME_HEAD = b"\x57\xab"
 ADDR = 0x00
-CMD_KEYBOARD = 0x02
 CMD_INFO = 0x01
+CMD_KEYBOARD = 0x02
+CMD_MOUSE_ABS = 0x04
+CMD_MOUSE_REL = 0x05
+MOUSE_BTN_LEFT = 0x01
 
 # 键名与 bot.py 的 VK 表一一对应，这样后端可以直接当 sender 用
 MOD = {"attack": 0x01, "jump": 0x04}                    # Ctrl / Alt
@@ -106,6 +109,29 @@ def keyboard_frame(ctrl, codes):
     """拼一帧键盘状态。codes 里最多 6 个键码（USB HID 的限制）。"""
     data = bytes([ctrl & 0xFF, 0x00]) + bytes(list(codes)[:6]).ljust(6, b"\x00")
     return _frame(CMD_KEYBOARD, data)
+
+
+def absolute_mouse_frame(x, y, width, height, buttons=0):
+    """CH9329 绝对鼠标帧；芯片把坐标映射到 0..4095。"""
+    width, height = max(1, int(width)), max(1, int(height))
+    mx = max(0, min(4095, int(int(x) * 4096 / width)))
+    my = max(0, min(4095, int(int(y) * 4096 / height)))
+    data = (bytes([0x02, int(buttons) & 0x1F])
+            + mx.to_bytes(2, "little")
+            + my.to_bytes(2, "little")
+            + b"\x00")
+    return _frame(CMD_MOUSE_ABS, data)
+
+
+def relative_mouse_frame(dx=0, dy=0, buttons=0):
+    """CH9329 相对鼠标帧；dx/dy 为有符号字节。"""
+    dx = max(-127, min(127, int(dx)))
+    dy = max(-127, min(127, int(dy)))
+    data = (bytes([0x01, int(buttons) & 0x1F])
+            + dx.to_bytes(1, "little", signed=True)
+            + dy.to_bytes(1, "little", signed=True)
+            + b"\x00")
+    return _frame(CMD_MOUSE_REL, data)
 
 
 class HidUnavailable(RuntimeError):
@@ -205,6 +231,17 @@ class HidKeyboard:
         self(name, True)
         time.sleep(max(1, int(ms)) / 1000.0)
         self(name, False)
+
+    def move_mouse_abs(self, x, y, width, height):
+        """用硬件鼠标把光标移到目标机屏幕坐标。"""
+        with self._lock:
+            self._write(absolute_mouse_frame(x, y, width, height))
+
+    def send_mouse_button(self, down=True):
+        """按下或松开硬件鼠标左键，不改变坐标。"""
+        buttons = MOUSE_BTN_LEFT if down else 0
+        with self._lock:
+            self._write(relative_mouse_frame(buttons=buttons))
 
     def info(self):
         """读芯片应答，确认对面真的是 CH9329。"""

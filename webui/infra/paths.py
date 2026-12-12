@@ -69,6 +69,7 @@ if not DATA_DIR.is_dir():
 PROFILE_SWITCHING = False
 
 DEFAULT_CONFIGS = frozenset({"bars.json", "masks.json", "botconf.json", "detconf.json"})
+GLOBAL_CONFIGS = frozenset({"bars.json"})
 
 
 def set_profile_switching(value):
@@ -112,6 +113,30 @@ def data_file(name):
         if src.exists() and src.resolve() != dst.resolve():
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(src, dst)
+    return dst
+
+
+def global_data_file(name):
+    """全角色共享的可写配置。
+
+    状态条颜色/坐标属于客户端 UI，换角色不会变，所以放在 DATA_ROOT 下。
+    旧版本把它存在角色目录，第一次运行时迁移当前角色的那份，避免丢标定。
+    """
+    if name not in GLOBAL_CONFIGS:
+        raise ValueError(f"未知的全局配置: {name}")
+    dst = DATA_ROOT / name
+    if dst.exists():
+        return dst
+    src = DATA_DIR / name
+    if not src.exists() and ACTIVE_PROFILE != "default":
+        src = profiles.directory(DATA_ROOT, "default") / name
+    if not src.exists():
+        src = default_config_file(name)
+        if not src.is_file():
+            raise FileNotFoundError(f"默认配置不存在: {src}")
+    if src.resolve() != dst.resolve():
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src, dst)
     return dst
 
 

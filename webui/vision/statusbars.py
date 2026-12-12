@@ -18,11 +18,15 @@ from vision import masks
 # 三条是固定 UI：位置固定、颜色固定、只沿水平方向变化。所以不走训练/推理，
 # 直接按"色相 + 饱和度"逐列扫描，既准（逐像素）又快（3 个 ~160x15 的 ROI，
 # 亚毫秒级），也完全不受模型召回率影响。
-BAR_FILE = apppaths.data_file("bars.json")
+BAR_FILE = apppaths.global_data_file("bars.json")
 BAR_KINDS = ("hp", "mp", "exp")
 BAR_LABEL = {"hp": "HP", "mp": "MP", "exp": "EXP"}
 BAR_HUE_TOL = 30        # 色相容差（OpenCV 色相 0~180，对应 0~360°）
-BAR_S_MIN, BAR_V_MIN = 50, 25   # 填充色看"够艳"，受伤变暗时 V 会掉到 50 左右
+BAR_S_MIN, BAR_V_MIN = 50, 25   # 常态填充色看"够艳"
+# 受伤闪动的中间色会变成低饱和亮色，但色相仍是该状态条的固定色系。
+# 例如暗蓝闪动行的 HSV 可能是 S≈30、V≈220；只按 S>50 会把它误读成空槽。
+BAR_FLASH_S_MIN = 20
+BAR_FLASH_V_MIN = 150
 BAR_TEXT_GAP_RATIO = 0.03       # 条上文字会打断几列，允许合并的小断口
 BAR_LEAD_GAP_RATIO = 0.12       # 左侧文字/边框最多遮住这么多宽度，仍算填充起点
 BAR_EDGE_V = 110        # 槽内（含右侧浅灰空槽）V>=150，槽外 HUD 底板 V≈68，取中间值
@@ -36,6 +40,14 @@ BAR_JUMP_MIN = 12       # 相邻列中位色的跳变阈值（BGR 三通道差�
 DEFAULT_BARS = json.loads(
     apppaths.default_config_file("bars.json").read_text(encoding="utf-8")
 )["bars"]
+
+# 三条槽的填充色是固定风格。自动标定偶尔会采到受伤红框、相邻槽或高亮边框，
+# 因此 HP/MP/EXP 各自限定一个合理的色相范围，异常值直接退回该条默认色相。
+BAR_HUE_RANGES = {
+    "hp": ((0, 35), (145, 180)),
+    "mp": ((80, 145),),
+    "exp": ((15, 65),),
+}
 
 bar_lock = threading.Lock()
 BAR_CFG = {}
@@ -76,6 +88,21 @@ def _clean_rect(raw):
             "x2": round(x2, 4), "y2": round(y2, 4)}
 
 
+def bar_hue_plausible(kind, hue):
+    """色相是否像该状态条的正常填充色。"""
+    hue = _clean_hue(hue)
+    if hue is None:
+        return False
+    ranges = BAR_HUE_RANGES.get(kind)
+    return not ranges or any(lo <= hue <= hi for lo, hi in ranges)
+
+
+def bar_hue_or_default(kind, hue):
+    """过滤自动采样误得到的红色 MP、蓝色 HP 等异常值。"""
+    hue = _clean_hue(hue)
+    return hue if bar_hue_plausible(kind, hue) else float(DEFAULT_BARS[kind]["hue"])
+
+
 def load_bars():
     cfg = {k: dict(v) for k, v in DEFAULT_BARS.items()}
     meta = {"source": "auto", "res": None}
@@ -96,7 +123,7 @@ def load_bars():
                 rect = _clean_rect(item)
                 if rect is None:
                     continue
-                cfg[k] = {**rect, "hue": _clean_hue(item.get("hue"))}
+                cfg[k] = {**rect, "hue": bar_hue_or_default(k, item.get("hue"))}
         except Exception as e:  # noqa: BLE001
             print(f"[bars] 读取 {BAR_FILE.name} 失败，改用默认坐标: {e}")
     BAR_META.update(meta)
@@ -104,8 +131,6 @@ def load_bars():
 
 
 def save_bars():
-    if apppaths.PROFILE_SWITCHING:
-        return
     with bar_lock:
         data = {k: dict(v) for k, v in BAR_CFG.items()}
         meta = dict(BAR_META)
@@ -132,20 +157,13 @@ def bar_snapshot():
 
 
 def reload_profile():
-    global BAR_FILE, _profile_generation
-    BAR_FILE = apppaths.data_file("bars.json")
+    """状态条配置是全局的；切角色只重读同一份文件，不重置当前读数。"""
+    global BAR_FILE
+    BAR_FILE = apppaths.global_data_file("bars.json")
     cfg = load_bars()
     with bar_lock:
         BAR_CFG.clear()
         BAR_CFG.update(cfg)
-        bar_state["values"] = {k: None for k in BAR_KINDS}
-        bar_state["valid"] = {k: False for k in BAR_KINDS}
-        bar_state["display_values"] = {k: None for k in BAR_KINDS}
-        bar_state["updated"] = 0.0
-        bar_state["error"] = ""
-        bar_state["note"] = ""
-        bar_state["black"] = False
-        _profile_generation += 1
 
 
 def _roi_px(rect, w, h):
@@ -231,6 +249,9 @@ def find_bar_slots(frame):
         for i in range(len(rs) - 2):
             trio = rs[i:i + 3]
             ws = [t[1] - t[0] + 1 for t in trio]
+            center = (trio[0][0] + trio[-1][1]) / (2 * w)
+            if not (0.28 <= center <= 0.72):
+                continue
             gaps = [trio[j + 1][0] - trio[j][1] - 1 for j in range(2)]
             if not all(0 <= g <= max(6, int(0.12 * max(ws))) for g in gaps):
                 continue
@@ -266,9 +287,9 @@ def autolocate_bars(frame):
     for kind, (x1, y1, x2, y2) in zip(BAR_KINDS, slots):
         rect = {"x1": round(x1 / w, 4), "y1": round(y1 / h, 4),
                 "x2": round(x2 / w, 4), "y2": round(y2 / h, 4)}
-        hue = sample_bar_hue(frame, rect)
+        hue = sample_bar_hue(frame, rect, kind=kind)
         hues[kind] = hue
-        if hue is None:                       # 空条采样不到，退回该条默认色相
+        if hue is None:                       # 空条或异常色采样不到，退回该条默认色相
             hue = DEFAULT_BARS[kind]["hue"]
         cfg[kind] = {**rect, "hue": hue}
     # 三条全采样不到颜色 -> 多半是把别的东西（白底对话框之类）当成了槽，别覆盖原配置
@@ -285,12 +306,12 @@ def autolocate_bars(frame):
     return True, "已自动定位", cfg
 
 
-def sample_bar_hue(frame, rect):
+def sample_bar_hue(frame, rect, kind=None):
     """从条内左侧 1/4 采样填充色相。
 
     三条都是从左往右填充，左侧几乎总有颜色，所以标定那一刻顺手把颜色学下来，
-    之后就不用猜"这个条是红是蓝"。采样不到（空条/框歪了）返回 None，测量时
-    自动退化为纯饱和度+亮度判定。
+    之后就不用猜"这个条是红是蓝"。采样不到（空条/框歪了）或采到不符合该条
+    固定风格的异常颜色（例如受伤红框污染 MP）时返回 None。
     """
     h, w = frame.shape[:2]
     x1, y1, x2, y2 = _roi_px(rect, w, h)
@@ -303,7 +324,10 @@ def sample_bar_hue(frame, rect):
     m = (hsv[..., 1] > BAR_S_MIN) & (hsv[..., 2] > BAR_V_MIN)
     if int(m.sum()) < 8:
         return None
-    return _clean_hue(np.median(hsv[..., 0][m]))
+    hue = _clean_hue(np.median(hsv[..., 0][m]))
+    if kind is not None and not bar_hue_plausible(kind, hue):
+        return None
+    return hue
 
 
 def _bar_x_limits(kind, cfg, w, h):
@@ -351,22 +375,85 @@ def _bar_inner_bounds(frame, rect, x_limits=None):
     if x_limits:
         sx1 = max(sx1, x_limits[0])
         sx2 = min(sx2, x_limits[1])
-    # 深色皮肤的槽（EXP 常见：空槽是暗的、不"亮"）会让 slot_bounds 把"彩色填充段"
-    # 误当成整条槽 —— 分母缩到填充宽度，读数永远 100%。槽不可能比 ROI 还窄，
-    # 遇到这种明显缩水的就退回用 ROI 当分母。
-    if sx2 - sx1 < (x2 - x1) * 0.6:
+    # 深色皮肤或受伤浅色闪动会让 slot_bounds 只认到空槽高亮段，把左侧填充排除掉。
+    # 配置框本身就是整条槽，检测结果明显缩水或从中间起步时退回 ROI，避免分母缩到
+    # 空槽宽度后把 MP 读成 0。
+    span = x2 - x1
+    if (sx2 - sx1 < span * 0.6
+            or sx1 > x1 + span * 0.08
+            or sx2 < x2 - span * 0.08):
         sx1, sx2 = x1, x2
+        if x_limits:
+            sx1 = max(sx1, x_limits[0])
+            sx2 = min(sx2, x_limits[1])
     x1, x2 = sx1 + 1, sx2                # 去掉左右 1px 边框，numpy 切片末端正好排掉右框
     if x2 - x1 < 4:
         return None
     return x1, y1, x2, y2
 
 
+def _longest_true_run(row):
+    """一段布尔序列里连续 True 的最大长度。"""
+    d = np.diff(np.r_[False, row, False].astype(np.int8))
+    starts = np.flatnonzero(d == 1)
+    ends = np.flatnonzero(d == -1)
+    if not len(starts):
+        return 0
+    return int((ends - starts).max())
+
+
+def bars_damage_flash(frame, cfg=None):
+    """HP/MP 是否正处在受伤时的红框闪动中。
+
+    受伤瞬间游戏会在 HP/MP 槽外缘套一圈纯红描边，并把槽内颜色短暂改暗/改亮。
+    槽本身是红色时不能用"有红色像素"判断，所以这里只扫描 ROI 边界及外侧的
+    上下左右四条窄边，要求左右两条竖线和上下至少一条横线同时够长，避免把 HP
+    填充或文字误判成闪动。
+    """
+    if frame is None:
+        return False
+    h, w = frame.shape[:2]
+    cfg = bar_snapshot() if cfg is None else cfg
+    need_v = 8
+    need_h = 20
+
+    for kind in ("hp", "mp"):
+        rect = cfg.get(kind)
+        if not rect:
+            continue
+        x1, y1, x2, y2 = _roi_px(rect, w, h)
+        band = 8
+        # 描边经常正好压在 ROI 的左边界列上，扫描要包含这条边，否则 MP 闪动
+        # 会被漏掉，随后暗蓝色填充会被 measure_bar 读成接近 0%。
+        xa, xb = max(0, x1 - band), min(w, x1 + 1)
+        xc, xd = max(0, x2 - 1), min(w, x2 + band)
+        ya, yb = max(0, y1 - band), min(h, y1)
+        yc, yd = max(0, y2), min(h, y2 + band)
+        if xb <= xa or xd <= xc or yb <= ya or yd <= yc:
+            continue
+
+        def red_mask(area):
+            b, g, r = cv2.split(area.astype(np.int16))
+            return (r > 150) & (g < 100) & (b < 100)
+
+        left = red_mask(frame[ya:min(h, y2 + band), xa:xb])
+        right = red_mask(frame[ya:min(h, y2 + band), xc:xd])
+        top = red_mask(frame[ya:yb, max(0, x1 - band):min(w, x2 + band)])
+        bottom = red_mask(frame[yc:yd, max(0, x1 - band):min(w, x2 + band)])
+        v_ok = (max((_longest_true_run(col) for col in left.T), default=0) >= need_v
+                and max((_longest_true_run(col) for col in right.T), default=0) >= need_v)
+        h_ok = (max((_longest_true_run(row) for row in top), default=0) >= need_h
+                or max((_longest_true_run(row) for row in bottom), default=0) >= need_h)
+        if v_ok and h_ok:
+            return True
+    return False
+
+
 def measure_bar(frame, rect, hue=None, x_limits=None):
     """返回填充比例 0~1；ROI 无效返回 None。
 
     先把框自动补齐成整条槽（slot_bounds），再切成一列列：每列看中间 60% 高度的
-    像素，够艳够亮（且色相对得上填充色）就算已填充。然后从左边数连续填充列，
+    像素，三种闪动色调中任意一种对上色相就算已填充。然后从左边数连续填充列，
     允许中间断 2 列（条上的高光/渐变会把个别列盖掉），断更多就认为到了空槽。
     分母是槽的内部宽度（去掉左右各 1px 边框），不是彩色填充的宽度。
     """
@@ -384,7 +471,12 @@ def measure_bar(frame, rect, hue=None, x_limits=None):
     b = max(a + 1, int(hh * 0.8))
     Hh, S, V = Hh[a:b], S[a:b], V[a:b]
 
-    m = (S > BAR_S_MIN) & (V > BAR_V_MIN)
+    # 三条状态条在闪动时会混用三种色调：常态深色、闪动暗色和低饱和亮色。
+    # 三者都保持相同的色相，因此把低饱和亮色也纳入填充判定；灰白空槽的 S≈0，
+    # 仍会被排除，不会把整条空槽误判成已填充。
+    colored = ((S > BAR_S_MIN)
+               | ((S > BAR_FLASH_S_MIN) & (V > BAR_FLASH_V_MIN)))
+    m = colored & (V > BAR_V_MIN)
     if hue is not None:
         d = np.abs(Hh - int(round(hue)))
         m &= np.minimum(d, 180 - d) <= BAR_HUE_TOL
@@ -444,6 +536,8 @@ def bars_valid(frame, cfg=None):
         rect = cfg.get(kind)
         if not rect:
             return False, f"{BAR_LABEL[kind]} 还没有坐标"
+        if not bar_hue_plausible(kind, rect.get("hue")):
+            return False, f"{BAR_LABEL[kind]} 的色相不对，需要重新采样"
         x1, y1, x2, y2 = _roi_px(rect, w, h)
         if x2 - x1 < 8 or y2 - y1 < 2:
             return False, f"{BAR_LABEL[kind]} 的框太小"
@@ -467,71 +561,13 @@ def bars_valid(frame, cfg=None):
         widths.append(ws)
     if widths and max(widths) - min(widths) > 0.3 * max(widths):
         return False, "三条槽宽度差太多"
+    hp = cfg.get("hp") or {}
+    exp = cfg.get("exp") or {}
+    if hp and exp:
+        center = (float(hp.get("x1", 0.0)) + float(exp.get("x2", 0.0))) / 2
+        if not (0.28 <= center <= 0.72):
+            return False, "三条状态条位置偏离画面中部"
     return True, ""
-
-
-def _longest_true_run(row):
-    """一段布尔序列里连续 True 的最大长度。"""
-    d = np.diff(np.r_[False, row, False].astype(np.int8))
-    starts = np.flatnonzero(d == 1)
-    ends = np.flatnonzero(d == -1)
-    if not len(starts):
-        return 0
-    return int((ends - starts).max())
-
-
-def _flash_freeze_active(kind, now, flash_started):
-    """受伤闪动是否还要冻结读数。闪动超过上限后恢复常规测量。"""
-    started = flash_started.get(kind)
-    if started is None:
-        flash_started[kind] = now
-        return True
-    return now - started < BAR_FLASH_FREEZE_SEC
-
-
-def bars_damage_flash(frame, cfg=None):
-    """HP/MP 是否正处在受伤时的红框闪动中。
-
-    受伤瞬间游戏会在 HP/MP 槽外缘套一圈纯红描边，并把槽内颜色短暂改暗/改亮。
-    槽本身是红色时不能用"有红色像素"判断，所以这里只扫描 ROI 外侧的上下左右
-    四条窄边，要求左右两条竖线和上下至少一条横线同时够长，避免把 HP 填充
-    或文字误判成闪动。
-    """
-    if frame is None:
-        return False
-    h, w = frame.shape[:2]
-    cfg = bar_snapshot() if cfg is None else cfg
-    need_v = 8
-    need_h = 20
-
-    for kind in ("hp", "mp"):
-        rect = cfg.get(kind)
-        if not rect:
-            continue
-        x1, y1, x2, y2 = _roi_px(rect, w, h)
-        band = 8
-        xa, xb = max(0, x1 - band), min(w, x1)
-        xc, xd = max(0, x2), min(w, x2 + band)
-        ya, yb = max(0, y1 - band), min(h, y1)
-        yc, yd = max(0, y2), min(h, y2 + band)
-        if xb <= xa or xd <= xc or yb <= ya or yd <= yc:
-            continue
-
-        def red_mask(area):
-            b, g, r = cv2.split(area.astype(np.int16))
-            return (r > 150) & (g < 100) & (b < 100)
-
-        left = red_mask(frame[ya:min(h, y2 + band), xa:xb])
-        right = red_mask(frame[ya:min(h, y2 + band), xc:xd])
-        top = red_mask(frame[ya:yb, max(0, x1 - band):min(w, x2 + band)])
-        bottom = red_mask(frame[yc:yd, max(0, x1 - band):min(w, x2 + band)])
-        v_ok = (max((_longest_true_run(col) for col in left.T), default=0) >= need_v
-                and max((_longest_true_run(col) for col in right.T), default=0) >= need_v)
-        h_ok = (max((_longest_true_run(row) for row in top), default=0) >= need_h
-                or max((_longest_true_run(row) for row in bottom), default=0) >= need_h)
-        if v_ok and h_ok:
-            return True
-    return False
 
 
 def bars_black_info(frame):
@@ -566,23 +602,52 @@ def bars_black_frame(frame):
     return bars_black_info(frame)["black"]
 
 
+def _bar_overlay_label(kind, val):
+    """叠加层文字只用 OpenCV Hershey 字体支持的 ASCII。"""
+    return (f"{BAR_LABEL[kind]} --" if val is None
+            else f"{BAR_LABEL[kind]} {val * 100:.1f}%")
+
+
+def _all_bars_look_unrecognized(raws, held_values):
+    """三条同时读成 0，但上一帧还有非零值，认为是切画面/识别失败。
+
+    单条读到 0 仍然按真实读数处理；只有三条一起归零才判定为整组失效，
+    避免一条正常空槽把另外两条的有效读数一起带到旧值。
+    held_values 在测量循环里是比例，在 bar_state 里是百分数，阈值取二者都适用的小值。
+    """
+    if not raws or any(v is None or v > 0.001 for v in raws.values()):
+        return False
+    return any((held_values.get(kind) or 0) > 0.001 for kind in BAR_KINDS)
+
+
 def bars_overlay_frame(frame, thresh=0.5):
     """在画面上标出 HP / MP / EXP 当前识别到的填充终点。
 
-    正常帧的竖线位置 = measure_bar 对当前帧的原始测量，标签也显示同一个结果。
-    黑屏或识别失败时改用最后一次有效值，避免把空画面画成 0%。只画线，不画框，
-    避免遮住状态条本身。
+    竖线位置 = 当前帧的实时测量。切画面导致槽位自检失败，或三条同时被读成 0
+    而上一帧仍有值时，静默沿用最后一次有效读数，不画成 0%。只画线，不画框。
     """
     out = frame.copy()
     h, w = out.shape[:2]
     cfg = bar_snapshot()
     x_limits = {k: _bar_x_limits(k, cfg, w, h) for k in BAR_KINDS}
     black = bars_black_info(frame)["black"]
+    try:
+        # 切到别的画面后，旧坐标可能还会框到一块颜色平整的区域。此时
+        # measure_bar 会把空区域读成 0%，必须先确认三条槽还在原位。
+        layout_ok = not black and bars_valid(frame, cfg)[0]
+    except Exception:  # noqa: BLE001
+        layout_ok = False
+    with bar_lock:
+        held_values = dict(bar_state["values"])
+        held_bounds = dict(bar_state.get("inner_bounds", {}))
+        held_bounds_res = bar_state.get("inner_bounds_res")
     colors = {
         "hp": (255, 0, 255),    # 品红
         "mp": (0, 255, 255),    # 青色
         "exp": (0, 255, 0),     # 绿色
     }
+    raws = {}
+    measured = {}
     for kind in BAR_KINDS:
         rect = cfg.get(kind)
         if not rect:
@@ -591,34 +656,38 @@ def bars_overlay_frame(frame, thresh=0.5):
         bounds = _bar_inner_bounds(frame, rect, limits)
         if bounds is None:
             continue
-        x1, y1, x2, y2 = bounds
         raw = None
-        if not black:
+        if not black and layout_ok:
             try:
                 raw = measure_bar(frame, rect, rect.get("hue"), limits)
             except Exception:  # noqa: BLE001
                 raw = None
-        stale = raw is None
+        raws[kind] = raw
+        measured[kind] = (rect, limits, bounds)
+    if _all_bars_look_unrecognized(raws, held_values):
+        raws = {k: None for k in BAR_KINDS}
+    for kind, (rect, limits, bounds) in measured.items():
+        x1, y1, x2, y2 = bounds
+        raw = raws.get(kind)
+        held = held_values.get(kind)
+        stale = raw is None or black
         if stale:
-            # 切图黑屏/识别失败时保持上一次有效读数，不画成 0%
-            with bar_lock:
-                held = bar_state["values"].get(kind)
             val = None if held is None else held / 100.0
+            trusted = held_bounds.get(kind)
+            if trusted and held_bounds_res == (w, h):
+                x1, y1, x2, y2 = trusted
         else:
             val = raw
         ratio = 0.0 if val is None else min(1.0, max(0.0, val))
         fx = int(round(x1 + ratio * max(1, x2 - x1)))
         fx = max(x1, min(x2, fx))
         color = colors[kind]
-        top, bottom = max(0, y1 - 20), min(h - 1, y2 + 8)
+        top, bottom = max(0, y1 - 20), min(h - 1, y2 + 12)
         # 黑描边保证在红/蓝/黄底上都能看清
         cv2.line(out, (fx, top), (fx, bottom), (0, 0, 0), 4, cv2.LINE_AA)
         cv2.line(out, (fx, top), (fx, bottom), color, 2, cv2.LINE_AA)
 
-        label = (f"{BAR_LABEL[kind]} --" if val is None
-                 else f"{BAR_LABEL[kind]} {val * 100:.1f}%")
-        if stale:
-            label += " 保持"
+        label = _bar_overlay_label(kind, val)
         font = cv2.FONT_HERSHEY_SIMPLEX
         scale = 0.45
         (tw, th), base = cv2.getTextSize(label, font, scale, 1)
@@ -656,6 +725,9 @@ bar_state = {
     # 同一个 values 给界面和挂机共用；valid 只说明这次值是否来自当前帧成功识别。
     "valid": {k: False for k in BAR_KINDS},
     "display_values": {k: None for k in BAR_KINDS},
+    # 最近一次可信测量使用的内部边界，供黑屏/识别失败时仍能画出有效标尺。
+    "inner_bounds": {k: None for k in BAR_KINDS},
+    "inner_bounds_res": None,
     "updated": 0.0,
     "error": "",
     "note": "",          # 自检/自动定位的结果说明，给前端显示
@@ -675,10 +747,7 @@ _bar_thread_started = [False]
 BAR_CHECK_EVERY = 20        # 每 20 帧（约 2s）做一次自检
 BAR_RETRY_SEC = 5.0         # 自检不过时，最多每 5s 重定位一次，别把 CPU 吃满
 
-# 防抖参数暂时未接入测量链路，保留供恢复时直接使用。
-BAR_DROP_CONFIRM = 3        # HP/MP 掉血要连续这么多帧确认，挡单帧误识别导致的乱喝药
-BAR_FLASH_FREEZE_SEC = 1.0  # 红框闪动最多冻结这么久，连续挨打也不能一直卡在旧血量
-BAR_DISPLAY_WINDOW_SEC = 2.0  # WebUI 血条只看最近 2 秒，过滤受伤时约 1 秒的闪动
+BAR_DISPLAY_WINDOW_SEC = 2.0  # WebUI 面板显示取最近 2 秒中位数
 BAR_DISPLAY_DEADBAND = 0.7    # 小于约 1 像素的百分比变化不更新显示
 
 
@@ -740,9 +809,10 @@ def _stable_display_value(kind, value, prev, samples, now):
 
 
 def bars_loop():
-    """实验版：读数直接取当前帧原始测量，黑屏或识别失败沿用上一次有效值。"""
+    prev = {}
+    display_prev = {}
+    display_samples = {}
     profile_generation = _profile_generation
-    last_values = {}
     n, t0 = 0, time.perf_counter()
     tick = 0
     while True:
@@ -751,13 +821,10 @@ def bars_loop():
             continue
         if profile_generation != _profile_generation:
             profile_generation = _profile_generation
-            last_values.clear()
-            with bar_lock:
-                bar_state["valid"] = {k: False for k in BAR_KINDS}
+            prev.clear()
+            display_prev.clear()
+            display_samples.clear()
         if not bar_state["enabled"] or not screen.grabber.window_found:
-            with bar_lock:
-                bar_state["black"] = False
-                bar_state["valid"] = {k: False for k in BAR_KINDS}
             time.sleep(0.25)
             continue
         frame = screen.grabber.snapshot()
@@ -767,7 +834,9 @@ def bars_loop():
         if not black and (tick == 1 or tick % BAR_CHECK_EVERY == 1):
             try:
                 if maybe_autolocate(frame):
-                    last_values.clear()
+                    prev.clear()
+                    display_prev.clear()
+                    display_samples.clear()
                     continue           # 换了一套坐标，这一帧作废，下一帧用新坐标算
             except Exception as e:  # noqa: BLE001
                 bar_state["error"] = f"autolocate: {type(e).__name__}: {e}"
@@ -777,31 +846,54 @@ def bars_loop():
         vals = {}
         display_vals = {}
         valid = {}
+        # 黑屏帧不重新测量；正常和闪动帧都直接更新当前边界与读数。
+        with bar_lock:
+            trusted_bounds = {k: v for k, v in bar_state.get("inner_bounds", {}).items()
+                              if v is not None}
+            trusted_bounds_res = bar_state.get("inner_bounds_res")
+        now = time.monotonic()
+        try:
+            layout_ok = not black and bars_valid(frame, cfg)[0]
+        except Exception:  # noqa: BLE001
+            layout_ok = False
+        raws = {}
         for kind in BAR_KINDS:
             rect = cfg.get(kind)
-            p = None
-            if not black:
-                try:
-                    p = (measure_bar(frame, rect, rect.get("hue"), x_limits.get(kind))
-                         if rect else None)
-                except Exception as e:  # noqa: BLE001
-                    bar_state["error"] = f"{kind}: {type(e).__name__}: {e}"
-                    p = None
-            if p is None:
-                # 黑屏、ROI 无效或测量失败：沿用上一次有效值，绝不读成 0%。
-                vals[kind] = last_values.get(kind)
-                valid[kind] = False
-            else:
+            try:
+                p = (measure_bar(frame, rect, rect.get("hue"), x_limits.get(kind))
+                     if rect and not black and layout_ok else None)
+            except Exception as e:  # noqa: BLE001
+                bar_state["error"] = f"{kind}: {type(e).__name__}: {e}"
+                p = None
+            raws[kind] = p
+        if _all_bars_look_unrecognized(raws, prev):
+            # 整组归零且上一帧还有值：切图/错帧，全部沿用旧值。
+            raws = {k: None for k in BAR_KINDS}
+        for kind in BAR_KINDS:
+            p = raws[kind]
+            if p is not None:
+                rect = cfg.get(kind)
+                bounds = _bar_inner_bounds(frame, rect, x_limits.get(kind))
+                if bounds is not None:
+                    trusted_bounds[kind] = bounds
+                    trusted_bounds_res = (w, h)
+                prev[kind] = p
                 vals[kind] = round(p * 100, 1)
-                last_values[kind] = vals[kind]
                 valid[kind] = True
-            display_vals[kind] = vals[kind]
+            else:
+                held = prev.get(kind)
+                vals[kind] = None if held is None else round(held * 100, 1)
+                valid[kind] = False
+            display_vals[kind] = _stable_display_value(
+                kind, vals[kind], display_prev, display_samples, now)
         if profile_generation != _profile_generation:
             continue
         with bar_lock:
             bar_state["values"] = vals
             bar_state["valid"] = valid
             bar_state["display_values"] = display_vals
+            bar_state["inner_bounds"] = trusted_bounds
+            bar_state["inner_bounds_res"] = trusted_bounds_res
             bar_state["updated"] = time.time()
             bar_state["black"] = black
             bar_state["black_info"] = black_info
