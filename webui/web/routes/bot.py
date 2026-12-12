@@ -1,10 +1,13 @@
 # -*- coding: utf-8 -*-
 """挂机（自动打怪）接口与面板 UI 状态。"""
+import asyncio
+
 from fastapi import Body
 from fastapi.responses import JSONResponse
 from fastapi import APIRouter
 
 from capture import screen
+from capture import window
 from runtime import botrun
 from runtime import uistate
 from vision import charfinder
@@ -12,6 +15,14 @@ from vision import detector
 from vision import statusbars
 
 router = APIRouter()
+
+
+async def _focus_game_for_bot_start():
+    """开挂机前先把游戏窗口抬到前台，让第一帧状态和按键都发给游戏。"""
+    try:
+        return await asyncio.to_thread(window.bring_to_front)
+    except Exception as e:
+        return False, f"前置失败：{e}"
 
 
 # ---------------- 挂机（自动打怪）接口 ----------------
@@ -44,8 +55,10 @@ async def bot_get():
 async def bot_set(payload: dict = Body(...)):
     """改挂机参数（可只传一部分）。传了 on 就走开关那条路，保证线程起停一致。"""
     data = dict(payload or {})
+    prev_cfg, _ = botrun.game_bot.snapshot()
     on = data.pop("on", None)
     auto_supplies = data.pop("auto_supplies", None)
+    focus_ok, focus_msg = True, ""
     # 技能范围是像素、按「量的时候画面多宽」才有意义：前端拖框用的就是当前
     # 画面的像素，所以保存技能的同时把基准宽度记下来。以后换分辨率 / 换系统
     # 缩放（游戏 DPI-unaware，窗口会被位图拉伸）/ RDP 重连，都能按比例复原。
@@ -55,27 +68,43 @@ async def bot_set(payload: dict = Body(...)):
             data["base_w"] = int(cw)
     cfg = botrun.game_bot.update_cfg(data)
     if on is not None:
+        if on and not prev_cfg.get("on"):
+            focus_ok, focus_msg = await _focus_game_for_bot_start()
         cfg["on"] = botrun.game_bot.set_on(on)
     if auto_supplies is not None:
         cfg["auto_supplies"] = botrun.game_bot.set_auto_supplies(auto_supplies)
-    return JSONResponse({"cfg": cfg})
+    return JSONResponse({"cfg": cfg, "focus_ok": focus_ok, "focus_msg": focus_msg})
 
 
 @router.post("/api/bot/toggle")
-async def bot_toggle():
+async def bot_toggle(payload: dict = Body(default=None)):
     cfg, _ = botrun.game_bot.snapshot()
-    on = botrun.game_bot.set_on(not cfg["on"])
+    data = dict(payload or {})
+    if "on" in data:
+        desired = bool(data["on"])
+    else:
+        desired = not cfg["on"]
+    focus_ok, focus_msg = True, ""
+    if desired and not cfg["on"]:
+        focus_ok, focus_msg = await _focus_game_for_bot_start()
+    on = botrun.game_bot.set_on(desired)
     if not on:
         botrun.game_bot.release_all()      # 关掉时把按住的键全部松开，别让角色一直跑
     cfg, st = botrun.game_bot.snapshot()
-    return JSONResponse({"on": on, "cfg": cfg, "status": st})
+    return JSONResponse({"on": on, "cfg": cfg, "status": st,
+                         "focus_ok": focus_ok, "focus_msg": focus_msg})
 
 
 @router.post("/api/bot/auto-toggle")
-async def bot_auto_toggle():
-    """自动回血/回魔/拾取的独立开关，和挂机互不影响。"""
+async def bot_auto_toggle(payload: dict = Body(default=None)):
+    """自动回血/回魔/拾取开关；挂机开启时会强制保持开启。"""
     cfg, _ = botrun.game_bot.snapshot()
-    on = botrun.game_bot.set_auto_supplies(not cfg.get("auto_supplies", False))
+    data = dict(payload or {})
+    if "on" in data:
+        desired = bool(data["on"])
+    else:
+        desired = not cfg.get("auto_supplies", False)
+    on = botrun.game_bot.set_auto_supplies(desired)
     cfg, st = botrun.game_bot.snapshot()
     return JSONResponse({"on": on, "cfg": cfg, "status": st})
 

@@ -956,6 +956,11 @@ b.set_on(False, save=False)
 check("关闭挂机后自动补给保持开启",
       not b.cfg["on"] and b.cfg["auto_supplies"], b.cfg)
 
+b.set_on(True, save=False)
+b.set_auto_supplies(False, save=False)
+check("挂机中不能关闭自动补给", b.cfg["auto_supplies"] is True, b.cfg)
+b.set_on(False, save=False)
+
 b.cfg["auto_supplies"] = False
 b.cfg["pick"] = False
 b.set_auto_supplies(True, save=False)

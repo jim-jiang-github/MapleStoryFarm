@@ -604,6 +604,17 @@
   button:disabled { opacity: .55; cursor: default; }
   button.on { background: #eaf3de; border-color: #b5cf8f; }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .actions-toggle {
+    display: inline-flex; align-items: center; gap: 7px;
+    min-width: 104px; height: 32px; padding: 0 12px;
+    border: 1px solid var(--border); border-radius: 6px;
+    background: #fff; color: var(--text); font-size: 12.5px;
+    user-select: none;
+  }
+  .actions-toggle.disabled { opacity: .55; cursor: default; }
+  .actions-toggle.disabled .switch,
+  .actions-toggle.disabled .switch input { cursor: default; }
+  .switch input:disabled + .knob { opacity: .55; }
   /* 外网穿透：按钮下面那行公网地址（点一下复制完整链接） */
   .wanline {
     margin-top: 8px; padding: 6px 9px; display: none;
@@ -1653,12 +1664,17 @@
 
       <div class="side">
         <div class="actions">
-          <button id="supplyBtn" title="自动喝血药、自动喝蓝药和自动拾取。和挂机独立，挂机关闭时也能单独开启；只有游戏窗口在前台时才会发按键">自动补给: 关</button>
-          <button id="botBtn" title="只负责自动打怪；开启时会自动打开自动补给（回血/回魔/拾取）。只有游戏窗口在前台时才会发按键">挂机: 关</button>
+          <div id="supplyWrap" class="actions-toggle" title="自动喝血药、自动喝蓝药和自动拾取。挂机关闭时可单独开关；挂机开启时会自动保持开启。只有游戏窗口在前台时才会发按键">
+            <label class="switch"><input id="supplyToggle" type="checkbox"><span class="knob"></span></label>
+            <span>自动补给</span>
+          </div>
+          <div id="botWrap" class="actions-toggle" title="只负责自动打怪；开启时会自动打开并锁定自动补给（回血/回魔/拾取）。只有游戏窗口在前台时才会发按键">
+            <label class="switch"><input id="botToggle" type="checkbox"><span class="knob"></span></label>
+            <span>挂机</span>
+          </div>
           <button id="lieLogBtn" title="查看/收起测谎日志">测谎日志</button>
           <button id="bgBtn" title="预览里要不要显示游戏画面。关 = 黑底上只留标注（识别框、人物标记、状态条框、地形线）；框选小地图 / 范围时会临时显示画面。只影响这个页面的预览，识别和挂机照常">画面: 关</button>
           <button id="exportBtn" title="导出时记录约 10 秒坐标和识别状态，并采集截图、配置、日志及当前地图的标注、全景图、小地图和掩码。截图可能包含角色名和聊天内容，请检查后再分享">导出调试包</button>
-          <button id="focusBtn" title="把游戏窗口抬到最前并给焦点（截图前必做）">前置游戏</button>
           <button id="wanBtn" title="一键内网穿透：生成一个 https 公网地址，手机在外面（4G/别处 WiFi）也能看画面。建立时按钮上有进度条；好了以后点它复制链接">外网: 关</button>
           <button id="wanStop" class="mini" hidden title="关掉外网隧道（地址随之失效）">✕</button>
           <input type="file" id="charFile" accept="image/*" hidden>
@@ -3324,18 +3340,6 @@
     window.dispatchEvent(new Event("nav-frame-size"));
   });
 
-  $("focusBtn").addEventListener("click", async () => {
-    $("focusBtn").disabled = true;
-    try {
-      const r = await (await fetch("/api/window/focus", { cache: "no-store" })).json();
-      toast(r.ok ? "游戏已前置" : (r.msg || "前置失败"), !r.ok);
-    } catch (e) {
-      toast("前置失败：服务未响应", true);
-    } finally {
-      $("focusBtn").disabled = false;
-    }
-  });
-
   // 画面断了通常就两种：窗口没了、窗口被最小化。最小化时角标变可点，
   // 点一下直接还原+前置，省得再去任务栏里翻——挂机最常撞的就是这个。
   $("badge").addEventListener("click", async () => {
@@ -4078,15 +4082,20 @@
   }
   $("patrolBtn").addEventListener("click", () => toggleBotFlag("patrol", $("patrolBtn")));
   $("singleSlowBtn").addEventListener("click", () => toggleBotFlag("single_slow", $("singleSlowBtn")));
-  function paintSupplyBtn(cfg) {
-    const on = !!cfg.auto_supplies;
-    $("supplyBtn").textContent = on ? "自动补给: 开" : "自动补给: 关";
-    $("supplyBtn").className = on ? "on" : "";
+  function paintSupplyToggle(cfg) {
+    const toggle = $("supplyToggle");
+    const wrap = $("supplyWrap");
+    const locked = !!cfg.on;
+    toggle.checked = !!cfg.auto_supplies;
+    toggle.disabled = locked;
+    wrap.classList.toggle("disabled", locked);
+    wrap.title = locked
+      ? "挂机开启时自动补给会保持开启，不能关闭"
+      : "自动喝血药、自动喝蓝药和自动拾取；挂机关闭时可单独开关";
   }
 
-  function paintBotBtn(cfg) {
-    $("botBtn").textContent = cfg.on ? "挂机: 开" : "挂机: 关";
-    $("botBtn").className = cfg.on ? "on" : "";
+  function paintBotToggle(cfg) {
+    $("botToggle").checked = !!cfg.on;
   }
 
   function paintBotCfg(cfg) {
@@ -4102,36 +4111,55 @@
     $("patrolBtn").textContent = cfg.patrol ? "开" : "关";
     $("singleSlowBtn").classList.toggle("on", !!cfg.single_slow);
     $("singleSlowBtn").textContent = cfg.single_slow ? "开" : "关";
-    paintSupplyBtn(cfg);
-    paintBotBtn(cfg);
+    paintSupplyToggle(cfg);
+    paintBotToggle(cfg);
   }
 
-  $("supplyBtn").addEventListener("click", async () => {
-    const btn = $("supplyBtn");
-    btn.disabled = true;
+  $("supplyToggle").addEventListener("change", async (e) => {
+    const toggle = e.currentTarget;
+    const desired = toggle.checked;
+    toggle.disabled = true;
     try {
-      const r = await botFetch("/api/bot/auto-toggle", { method: "POST" });
-      paintSupplyBtn(r.cfg);
-      toast(r.on ? "自动补给已开启：回血 · 回魔 · 拾取（挂机可以保持关闭）"
-                 : "自动补给已关闭（挂机不受影响）");
+      const r = await botFetch("/api/bot/auto-toggle", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ on: desired }),
+      });
+      botCfgNow = r.cfg;
+      paintSupplyToggle(r.cfg);
+      toast(r.cfg.auto_supplies ? "自动补给已开启：回血 · 回魔 · 拾取"
+                                : "自动补给已关闭（挂机不受影响）");
     } catch (e) {
+      toggle.checked = !desired;
+      paintSupplyToggle(botCfgNow);
       toast("切换失败：" + (e && e.message ? e.message : e));
-    } finally {
-      btn.disabled = false;
     }
   });
 
-  $("botBtn").addEventListener("click", async () => {
-    $("botBtn").disabled = true;
+  $("botToggle").addEventListener("change", async (e) => {
+    const toggle = e.currentTarget;
+    const desired = toggle.checked;
+    toggle.disabled = true;
     try {
-      const r = await botFetch("/api/bot/toggle", { method: "POST" });
+      const r = await botFetch("/api/bot/toggle", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ on: desired }),
+      });
       paintBotCfg(r.cfg);
-      toast(r.on ? "挂机已开启：自动补给同步开启 · 按技能列表打范围内的怪"
-                 : "挂机已关闭；自动补给按当前开关继续运行");
+      if (r.on && r.focus_ok === false) {
+        toast(`前置失败：${r.focus_msg || "请手动点一下游戏窗口"}；挂机已开启`
+              + "，切回游戏后会继续", true);
+      } else {
+        toast(r.on ? "挂机已开启：游戏已前置 · 自动补给同步开启"
+                   : "挂机已关闭；自动补给按当前开关继续运行");
+      }
     } catch (e) {
+      toggle.checked = !desired;
+      paintBotToggle(botCfgNow);
       toast("切换失败：" + (e && e.message ? e.message : e));
     } finally {
-      $("botBtn").disabled = false;
+      toggle.disabled = false;
     }
   });
 
@@ -4849,7 +4877,7 @@
       const res = await fetch("/api/bot", { cache: "no-store" });
       if (!res.ok) {
         // 接口 404 = 服务进程还是旧代码（页面已经更新了，进程没重启）
-        $("botBtn").title = res.status === 404
+        $("botWrap").title = res.status === 404
           ? "服务在跑旧代码，重启后可用" : `接口 ${res.status}`;
         return;
       }
@@ -4861,7 +4889,7 @@
       const warn = st.err
         || (r.detect_on ? "" : "识别没开，脚本看不到怪（只会巡逻）")
         || (r.cfg.on && !r.foreground ? "只有游戏窗口在前台时才能发按键：切回游戏就会自己继续" : "");
-      $("botBtn").title = (st.act ? `当前：${st.act}${st.target ? ` · ${st.target}` : ""}\n` : "") + warn;
+      $("botWrap").title = (st.act ? `当前：${st.act}${st.target ? ` · ${st.target}` : ""}\n` : "") + warn;
 
       // 按键出口：真用上 CH9329F 才显示端口号，退到软件注入就明说（降级要看得见）
       const inp = r.input || {};
@@ -5541,7 +5569,7 @@
   const toggle = document.getElementById("navToggle");
   const close = document.getElementById("navClose");
   const lockIds = ["navToggle", "lieEnable", "lieManual", "lieSaveFrames",
-                   "botBtn", "supplyBtn", "focusBtn", "wanBtn", "wanStop"];
+                   "botToggle", "supplyToggle", "wanBtn", "wanStop"];
   function setStep(id, done, num) {
     const el = document.getElementById(id);
     el.classList.toggle("ng-ok", done);

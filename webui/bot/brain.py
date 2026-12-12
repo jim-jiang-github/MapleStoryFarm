@@ -120,8 +120,10 @@ class Bot:
         return on
 
     def set_auto_supplies(self, on, save=True):
-        """自动喝血/喝魔/拾取的独立总开关；挂机关闭时也能单独运行。"""
+        """自动喝血/喝魔/拾取的独立总开关；挂机开启时强制保持开启。"""
         on = bool(on)
+        if self.cfg.get("on", False) and not on:
+            on = True
         patch = {"auto_supplies": on}
         if on:
             # 自动补给包含拾取；老配置里 pick 关着也要跟着这组开关一起打开。
