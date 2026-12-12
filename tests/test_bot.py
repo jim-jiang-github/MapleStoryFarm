@@ -957,9 +957,10 @@ check("关闭挂机后自动补给保持开启",
       not b.cfg["on"] and b.cfg["auto_supplies"], b.cfg)
 
 b.cfg["auto_supplies"] = False
+b.cfg["pick"] = False
 b.set_auto_supplies(True, save=False)
-check("可以在挂机关闭时单独打开自动补给",
-      not b.cfg["on"] and b.cfg["auto_supplies"], b.cfg)
+check("可以在挂机关闭时单独打开自动补给并带上拾取",
+      not b.cfg["on"] and b.cfg["auto_supplies"] and b.cfg["pick"], b.cfg)
 
 print("\n通过 {} / {}".format(ok, ok + fail))
 sys.exit(1 if fail else 0)

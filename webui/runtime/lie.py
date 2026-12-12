@@ -97,6 +97,7 @@ _state = {
     "roi": None,
     "bot_was_on": False,
     "auto_supply_was_on": False,
+    "pick_was_on": False,
     "detector_was_on": False,
     "forced": False,
 }
@@ -338,7 +339,8 @@ def set_config(patch):
 def status():
     with _state_lock:
         d = {k: v for k, v in _state.items()
-             if k not in ("bot_was_on", "auto_supply_was_on", "detector_was_on")}
+             if k not in ("bot_was_on", "auto_supply_was_on", "pick_was_on",
+                          "detector_was_on")}
     with _frame_lock:
         d["debug_session_id"] = str(_debug_session.get("id") or "")
         d["debug_dir"] = str(_debug_session.get("dir") or "")
@@ -377,6 +379,7 @@ def reload_profile():
             roi=None,
             bot_was_on=False,
             auto_supply_was_on=False,
+            pick_was_on=False,
             detector_was_on=False,
         )
     with _log_lock:
@@ -1023,6 +1026,7 @@ def _suspend_bot_and_detector():
         if _state["auto_supply_was_on"]:
             botrun.game_bot.set_auto_supplies(False)
             _log("已暂停自动补给（鼠标跟随期间不能按键）")
+        _state["pick_was_on"] = bool(cfg.get("pick"))
         _state["detector_was_on"] = bool(detector.det_state["enabled"])
         if _state["detector_was_on"]:
             with detector.det_lock:
@@ -1042,6 +1046,7 @@ def _restore_bot_and_detector(restore_bot=True):
         was_det = _state["detector_was_on"]
         was_bot = _state["bot_was_on"]
         was_supply = _state["auto_supply_was_on"]
+        was_pick = _state["pick_was_on"]
     if was_det:
         with detector.det_lock:
             detector.det_state["enabled"] = True
@@ -1054,6 +1059,14 @@ def _restore_bot_and_detector(restore_bot=True):
         # 测谎结束后把挂机切回测谎前的状态（测谎开始前是开的就继续开）。
         botrun.game_bot.set_on(True)
         _log("已恢复挂机")
+        if not was_supply:
+            # 开启挂机会默认带出自动补给；测谎前它是关着的就关回去。
+            botrun.game_bot.set_auto_supplies(False)
+    if restore_bot and (was_bot or was_supply):
+        # 两个总开关打开时都会把拾取一起打开，这里再还原测谎前的拾取状态。
+        cfg, _ = botrun.game_bot.snapshot()
+        if cfg.get("pick") != was_pick:
+            botrun.game_bot.update_cfg({"pick": was_pick}, save=False)
 
 
 def _stop_farm_scripts():
@@ -1503,6 +1516,7 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
             if stop_farm:
                 _state["bot_was_on"] = False
                 _state["auto_supply_was_on"] = False
+                _state["pick_was_on"] = False
         if stop_farm:
             _stop_farm_scripts()
             _restore_bot_and_detector(restore_bot=False)
