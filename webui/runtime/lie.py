@@ -5,6 +5,7 @@ start.png 命中就进入测谎模式并立即开始逐帧取证；白色图形�
 接管鼠标的时间点。debug 模式检测到开始信号时同样立即开录。追踪复用
 lie_detector/track_core.py 的 YoloTracker（白团/漩涡匀速跟踪），识别中心来自
 检测框中心（权重带掩码时用 float32 轮廓矩质心），鼠标用 150Hz 临界阻尼弹簧平滑跟随目标。
+调试模式和真实模式使用同一条鼠标控制线程；Esc 全局暂停/恢复跟随。
 调试模式用同一份权重直接检测高置信 white_shape，作为真正开始条件。
 """
 import ctypes
@@ -59,6 +60,7 @@ FAIL_CONFIRM_HITS = 2          # 连续命中这么多次才判定失败
 FAIL_YELLOW_MIN = 80           # 失败图下半部的黄色名字最少像素数
 AUTO_STOP_LOST_S = 6.0
 VK_F12 = 0x7B
+VK_ESCAPE = 0x1B
 VK_CONTROL = 0x11
 VK_MENU = 0x12
 VK_S = 0x53
@@ -75,6 +77,15 @@ def _load_cfg():
     return {"auto": bool(raw.get("auto", False)),
             "save_frames": bool(raw.get("save_frames", True)),
             "stop_bot_on_fail": bool(raw.get("stop_bot_on_fail", True))}
+
+
+def _debug_replay_active():
+    """调试回放以图片帧为输入，不能再次生成过程取证帧。"""
+    return screen.grabber.debug_frames is not None or screen.grabber.mode == "debug_frames"
+
+
+def _save_frames_allowed():
+    return bool(_state.get("save_frames", True)) and not _debug_replay_active()
 
 
 _state_lock = threading.Lock()
@@ -95,6 +106,12 @@ _state = {
     "pos": None,
     "tracker_state": "",
     "roi": None,
+    "mouse_control": "inactive",
+    "mouse_enabled": False,
+    "mouse_actual": None,
+    "mouse_target": None,
+    "mouse_set_ok": 0,
+    "mouse_error": "",
     "bot_was_on": False,
     "auto_supply_was_on": False,
     "pick_was_on": False,
@@ -159,7 +176,7 @@ def clear_log():
 
 def _begin_debug_session(reason):
     """一局测谎开始：清空上一局缓冲，并立即建好本局的取证目录。"""
-    save_frames = bool(_state.get("save_frames", True))
+    save_frames = _save_frames_allowed()
     sid = time.strftime("%Y%m%d-%H%M%S") + f"-{int(time.time() * 1000) % 1000:03d}"
     out = DEBUG_DIR / sid
     if save_frames:
@@ -201,7 +218,7 @@ def _record_frame(frame, meta, raw_frame=None):
     所以改成每帧落盘。750x500 的 JPEG 约几十 KB，对这条本来就被 YOLO
     主导的循环几乎没影响。
     """
-    if not _state.get("save_frames", True):
+    if not _save_frames_allowed():
         return
     try:
         out = raw_frame if raw_frame is not None else frame
@@ -315,8 +332,11 @@ def save_cfg():
 
 def set_config(patch):
     disable_auto = False
+    save_locked = _debug_replay_active()
     with _state_lock:
         for key in ("auto", "save_frames", "stop_bot_on_fail"):
+            if key == "save_frames" and save_locked:
+                continue
             if key in patch:
                 _state[key] = bool(patch[key])
         disable_auto = "auto" in patch and not bool(patch["auto"])
@@ -329,7 +349,8 @@ def set_config(patch):
             _state["error"] = ""
             _state["stage"] = "watching" if auto else "idle"
     save_cfg()
-    _log("配置更新 auto=" + str(auto) + " save_frames=" + str(save)
+    save_note = "（调试回放已锁定关闭）" if save_locked else ""
+    _log("配置更新 auto=" + str(auto) + " save_frames=" + str(save) + save_note
          + " stop_bot_on_fail=" + str(stop_bot))
     if disable_auto:
         stop_tracker("自动监听已关闭")
@@ -348,6 +369,9 @@ def status():
                              if _debug_session.get("live")
                              else int(_debug_session.get("saved_frames") or 0))
         d["debug_live"] = bool(_debug_session.get("live"))
+    debug_replay = _debug_replay_active()
+    d["debug_capture_lock"] = debug_replay
+    d["save_frames_effective"] = bool(d.get("save_frames")) and not debug_replay
     d["log"] = recent_log()
     d["log_file"] = str(LOG_FILE)
     d["weights_ok"] = WEIGHTS.exists()
@@ -377,6 +401,12 @@ def reload_profile():
             pos=None,
             tracker_state="",
             roi=None,
+            mouse_control="inactive",
+            mouse_enabled=False,
+            mouse_actual=None,
+            mouse_target=None,
+            mouse_set_ok=0,
+            mouse_error="",
             bot_was_on=False,
             auto_supply_was_on=False,
             pick_was_on=False,
@@ -647,27 +677,68 @@ def _publish_locked_contour(lock, track_pos, angle, frame_roi, source_shape):
 
 
 class _SmoothMouse:
+    """150 Hz cursor controller with an explicit global Esc pause/resume key."""
+
     def __init__(self, ox, oy, sx, sy, hz=150.0, tau=0.07):
         self.ox, self.oy = ox, oy
         self.sx, self.sy = sx, sy
         self._mapping_lock = threading.Lock()
+        self._status_lock = threading.Lock()
         self.dt = 1.0 / hz
         c = 2.0 / tau
         self.k = (c / 2.0) ** 2
         self.c = c
-        pt = ctypes.wintypes.POINT()
-        ctypes.windll.user32.GetCursorPos(ctypes.byref(pt))
+        self._user32 = ctypes.WinDLL("user32", use_last_error=True)
+        self._user32.GetCursorPos.argtypes = [ctypes.POINTER(ctypes.wintypes.POINT)]
+        self._user32.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
+        self._user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
+        self._user32.GetAsyncKeyState.restype = ctypes.c_short
+        pt = self._read_cursor() or ctypes.wintypes.POINT(0, 0)
         self.x = (pt.x - ox) / max(sx, 1e-6)
         self.y = (pt.y - oy) / max(sy, 1e-6)
         self.vx = self.vy = 0.0
         self.tx, self.ty = self.x, self.y
         self.last_set = (pt.x, pt.y)
-        self.user_override = False
+        self.start_pos = (pt.x, pt.y)
+        self.enabled = True
+        self._escape_down = self._escape_pressed()
+        self._set_calls = 0
+        self._set_ok = 0
+        self._resume_count = 0
+        self._status = {
+            "state": "starting",
+            "enabled": True,
+            "actual": self.start_pos,
+            "target": self.start_pos,
+            "last_set": self.start_pos,
+            "set_calls": 0,
+            "set_ok": 0,
+            "resume_count": 0,
+            "moved_pixels": 0.0,
+            "last_error": "",
+        }
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._loop, daemon=True, name="lie-mouse")
         self._thread.start()
         with _movers_lock:
             _movers.add(self)
+
+    def _read_cursor(self):
+        pt = ctypes.wintypes.POINT()
+        if not self._user32.GetCursorPos(ctypes.byref(pt)):
+            return None
+        return pt
+
+    def _escape_pressed(self):
+        return bool(self._user32.GetAsyncKeyState(VK_ESCAPE) & 0x8000)
+
+    def _set_status(self, **changes):
+        with self._status_lock:
+            self._status.update(changes)
+
+    def control_status(self):
+        with self._status_lock:
+            return dict(self._status)
 
     def set_target(self, x, y):
         self.tx, self.ty = float(x), float(y)
@@ -677,17 +748,39 @@ class _SmoothMouse:
             self.ox, self.oy = float(ox), float(oy)
             self.sx, self.sy = float(sx), float(sy)
 
+    def _resume_from_cursor(self, actual):
+        with self._mapping_lock:
+            ox, oy, sx, sy = self.ox, self.oy, self.sx, self.sy
+        self.x = (actual[0] - ox) / max(sx, 1e-6)
+        self.y = (actual[1] - oy) / max(sy, 1e-6)
+        self.vx = self.vy = 0.0
+        self.last_set = actual
+        self._resume_count += 1
+        self._set_status(state="controlled", enabled=True, actual=actual,
+                         resume_count=self._resume_count, last_error="")
+
+    def _handle_escape(self, actual):
+        escape_down = self._escape_pressed()
+        if escape_down and not self._escape_down:
+            self.enabled = not self.enabled
+            if self.enabled:
+                self._resume_from_cursor(actual)
+            else:
+                self._set_status(state="paused", enabled=False,
+                                 actual=actual, last_error="")
+        self._escape_down = escape_down
+
     def _loop(self):
         while not self._stop.is_set():
-            # 用户把鼠标从程序刚放置的位置拽开 = 要自己用鼠标，让出控制。
-            # 这样即使测谎正在跟踪，也能把光标移到 WebUI 点「停止测谎」。
-            pt = ctypes.wintypes.POINT()
-            ctypes.windll.user32.GetCursorPos(ctypes.byref(pt))
-            if (abs(pt.x - self.last_set[0]) + abs(pt.y - self.last_set[1])) > 80:
-                self.user_override = True
-            if self.user_override:
-                self._stop.wait(0.05)
+            pt = self._read_cursor()
+            actual = (pt.x, pt.y) if pt is not None else self.last_set
+            self._handle_escape(actual)
+
+            if not self.enabled:
+                self._set_status(state="paused", enabled=False, actual=actual)
+                self._stop.wait(self.dt)
                 continue
+
             ax = self.k * (self.tx - self.x) - self.c * self.vx
             ay = self.k * (self.ty - self.y) - self.c * self.vy
             self.vx += ax * self.dt
@@ -700,8 +793,22 @@ class _SmoothMouse:
                 break
             target = (int(round(ox + self.x * sx)),
                       int(round(oy + self.y * sy)))
-            ctypes.windll.user32.SetCursorPos(target[0], target[1])
-            self.last_set = target
+            self._set_calls += 1
+            if self._user32.SetCursorPos(target[0], target[1]):
+                self._set_ok += 1
+                self.last_set = target
+                moved = math.hypot(actual[0] - self.start_pos[0],
+                                   actual[1] - self.start_pos[1])
+                self._set_status(state="controlled", enabled=True, actual=actual,
+                                 target=target, last_set=target,
+                                 set_calls=self._set_calls, set_ok=self._set_ok,
+                                 moved_pixels=round(moved, 1), last_error="")
+            else:
+                err = ctypes.get_last_error()
+                message = str(ctypes.WinError(err)) if err else "SetCursorPos 返回 0"
+                self._set_status(state="set_failed", enabled=True, actual=actual,
+                                 target=target, set_calls=self._set_calls,
+                                 set_ok=self._set_ok, last_error=message)
             self._stop.wait(self.dt)
 
     def stop(self):
@@ -1269,11 +1376,13 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
             "source_size": [game_frame.shape[1], game_frame.shape[0]],
             "source_roi": list(frame_roi),
         })
-        if _state.get("save_frames", True):
+        if _save_frames_allowed():
             recorder = _FrameRecorder(latest_meta, recorder_roi,
                                       source_shape, recorder_stop)
             recorder.start()
             _log(f"取证录制已启动：目标 {DEBUG_RECORD_FPS} FPS（进入测谎模式即开始）")
+        elif _debug_replay_active():
+            _log("调试回放模式不保存过程截图：输入帧只用于本次识别")
         else:
             _log("测谎过程截图保存已关闭：本局不写取证帧")
 
@@ -1345,7 +1454,7 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
             _state["roi"] = [roi["left"], roi["top"], roi["width"], roi["height"]]
         _log("测谎小游戏区域就绪，鼠标跟随开始 roi=" + str(roi["left"]) + ","
              + str(roi["top"]) + " " + str(roi["width"]) + "x" + str(roi["height"])
-             + "（F12 或面板停止）")
+             + "（Esc 暂停/恢复鼠标，F12 或面板停止）")
         last_frame_ts = screen.grabber.stamp()
         prev = time.perf_counter()
         t_stat, n_frame, n_det = time.time(), 0, 0
@@ -1434,6 +1543,7 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
             _set_debug_session_info(track_fps=round(fps, 1))
             if trk.pos is not None:
                 mover.set_target(trk.pos[0], trk.pos[1])
+            mouse_status = mover.control_status()
             pos_raw = ([roi["left"] + trk.pos[0] * roi["width"] / TRACK_W,
                         roi["top"] + trk.pos[1] * roi["height"] / TRACK_H]
                        if trk.pos is not None else None)
@@ -1450,6 +1560,12 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
                 _state["tracker_state"] = st
                 _state["roi"] = [round(roi["left"], 1), round(roi["top"], 1),
                                  round(roi["width"], 1), round(roi["height"], 1)]
+                _state["mouse_control"] = mouse_status.get("state", "unknown")
+                _state["mouse_enabled"] = bool(mouse_status.get("enabled"))
+                _state["mouse_actual"] = mouse_status.get("actual")
+                _state["mouse_target"] = mouse_status.get("target")
+                _state["mouse_set_ok"] = int(mouse_status.get("set_ok") or 0)
+                _state["mouse_error"] = mouse_status.get("last_error") or ""
             latest_meta.clear()
             latest_meta.update({
                 "state": st,
@@ -1467,6 +1583,7 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
                 "spin": round(float(trk.spin), 3),
                 "axis_angle": (round(float(trk.angle), 3)
                                if trk.angle is not None else None),
+                "mouse": mouse_status,
             })
             n_frame += 1
             n_det += len(dets)
@@ -1508,6 +1625,12 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
             _state["fps"] = 0.0
             _state["tracker_state"] = ""
             _state["roi"] = None
+            _state["mouse_control"] = "inactive"
+            _state["mouse_enabled"] = False
+            _state["mouse_actual"] = None
+            _state["mouse_target"] = None
+            _state["mouse_set_ok"] = 0
+            _state["mouse_error"] = ""
             _state["forced"] = False
             _state["last_stop"] = time.time()
             _state["cooldown_until"] = time.time() + COOLDOWN_S

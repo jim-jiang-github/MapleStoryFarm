@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import statistics
 import sys
 import tempfile
 import threading
@@ -534,9 +535,25 @@ class VideoSimulator:
         if times:
             base = times[0]
             times = [max(0.0, value - base) for value in times]
+            # 手动删掉中间截图后，保留下来的首尾帧之间会留下几十秒空洞。
+            # 回放时按正常帧间隔跳过，否则画面会长时间停住，看着像播完不重播。
+            normal_gaps = []
             for index in range(1, len(times)):
-                if times[index] <= times[index - 1]:
-                    times[index] = times[index - 1] + 0.001
+                gap = times[index] - times[index - 1]
+                if 0 < gap <= 1.0:
+                    normal_gaps.append(gap)
+            typical_gap = (statistics.median(normal_gaps) if normal_gaps
+                           else 1.0 / max(1.0, fallback_fps))
+            max_gap = max(0.25, typical_gap * 3.0)
+            skipped_gaps = 0
+            for index in range(1, len(times)):
+                gap = times[index] - times[index - 1]
+                if gap <= 0:
+                    gap = 0.001
+                elif gap > max_gap:
+                    gap = typical_gap
+                    skipped_gaps += 1
+                times[index] = times[index - 1] + gap
             last_gap = max(0.001, 1.0 / max(1.0, fallback_fps))
             if len(times) >= 2:
                 last_gap = max(0.001, times[-1] - times[-2])
@@ -562,8 +579,10 @@ class VideoSimulator:
         self.play_pos = 0.0
         self._set_client_size(*self.frame_size)
         self._load_frame_at(0)
+        gap_note = "，跳过 " + str(skipped_gaps) + " 处时间空洞" if skipped_gaps else ""
         print("[sim] 播放取证文件夹: " + str(directory) + " ("
-              + str(len(self.frame_paths)) + " 帧, " + format(self.fps, ".1f") + "fps)",
+              + str(len(self.frame_paths)) + " 帧, " + format(self.fps, ".1f") + "fps"
+              + gap_note + ")",
               flush=True)
         return True
 

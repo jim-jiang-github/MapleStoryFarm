@@ -830,6 +830,8 @@
   }
   .lierow .switch { flex: 0 0 auto; }
   .lierow label.check { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+  .lierow label.check.option-disabled { opacity: .45; cursor: not-allowed; }
+  .lierow label.check.option-disabled input { cursor: not-allowed; }
   .lierow span:last-child { margin-left: auto; color: var(--hint); }
   #lieLogPanel {
     margin-top: 8px; border: 1px solid var(--border); border-radius: 7px;
@@ -1690,12 +1692,12 @@
         </div>
         <div class="lierow">
           <label class="check" title="自动监听测谎开始画面"><input id="lieEnable" type="checkbox">启用测谎</label>
-          <label class="switch" title="手动启动/停止测谎；鼠标被接管时按 F12 或 Ctrl+Alt+S 也能停止">
+          <label class="switch" title="手动启动/停止测谎；Esc 暂停/恢复鼠标跟随，F12 或 Ctrl+Alt+S 停止测谎">
             <input id="lieManual" type="checkbox">
             <span class="knob"></span>
           </label>
           <span>手动开启</span>
-          <label class="check" title="测谎过程中保存逐帧截图和帧时间，设置会写入角色配置"><input id="lieSaveFrames" type="checkbox" checked>测谎过程截图保存</label>
+          <label class="check" id="lieSaveFramesLabel" title="测谎过程中保存逐帧截图和帧时间；调试回放模式会强制关闭"><input id="lieSaveFrames" type="checkbox" checked>测谎过程截图保存</label>
           <label class="check" title="启用后，测谎失败时自动停止自动打怪和自动寻路，并释放所有按键"><input id="lieStopBotOnFail" type="checkbox" checked>测谎失败停挂机</label>
           <span id="lieStat">待机</span>
           <span id="lieDebug" title="测谎取证保存位置和已保存帧数" style="color:#94a3b8;font-size:12px;word-break:break-all">取证：无</span>
@@ -3672,15 +3674,39 @@
     lieState = s;
     lieEnable.checked = !!s.auto;
     lieManual.checked = !!s.running;
-    lieSaveFrames.checked = s.save_frames !== false;
+    const saveFramesLocked = !!s.debug_capture_lock;
+    lieSaveFrames.checked = s.save_frames_effective !== false;
+    lieSaveFrames.disabled = saveFramesLocked;
     lieStopBotOnFail.checked = s.stop_bot_on_fail !== false;
-    lieStat.textContent = s.running
+    const saveFramesLabel = document.getElementById("lieSaveFramesLabel");
+    if (saveFramesLabel) {
+      saveFramesLabel.classList.toggle("option-disabled", saveFramesLocked);
+      saveFramesLabel.title = saveFramesLocked
+        ? "调试回放的画面已经来自图片帧，本模式固定不保存过程截图"
+        : "测谎过程中保存逐帧截图和帧时间，设置会写入角色配置";
+    }
+    let statusText = s.running
       ? (s.stage === "loading" ? "加载模型"
         : (s.stage === "waiting_start" ? "等待开始画面消失"
         : (s.stage === "waiting_shape" ? "等待白色图形"
         : (s.stage === "stopping" ? "停止中"
           : (s.forced ? "强制跟踪取证中" : "跟踪中")))))
       : (s.error ? ("错误: " + s.error) : (s.auto ? "监听中" : "待机"));
+    let mouseTitle = "";
+    if (s.running && s.mouse_control === "controlled") {
+      statusText += " · 鼠标控制中";
+      mouseTitle = "实际 " + JSON.stringify(s.mouse_actual || null)
+        + "，目标 " + JSON.stringify(s.mouse_target || null)
+        + "，成功移动 " + Number(s.mouse_set_ok || 0) + " 次";
+    } else if (s.running && s.mouse_control === "paused") {
+      statusText += " · 鼠标已暂停（Esc 恢复）";
+      mouseTitle = "按 Esc 恢复跟随权重目标的鼠标控制";
+    } else if (s.running && s.mouse_control === "set_failed") {
+      statusText += " · 鼠标移动失败";
+      mouseTitle = s.mouse_error || "SetCursorPos 失败";
+    }
+    lieStat.textContent = statusText;
+    lieStat.title = mouseTitle;
     if (s.debug_session_id || s.debug_frames > 0) {
       const full = String(s.debug_dir || "");
       const short = full.replace(/\\/g, "/").split("/").slice(-2).join("/");
@@ -3727,13 +3753,19 @@
     } finally { lieManual.disabled = false; }
   });
   lieSaveFrames.addEventListener("change", async () => {
+    if (lieState && lieState.debug_capture_lock) {
+      paintLie(lieState);
+      return;
+    }
     lieSaveFrames.disabled = true;
     try {
       const s = await postJSON("/api/lie/set", { save_frames: lieSaveFrames.checked });
       paintLie(s);
       toast(lieSaveFrames.checked ? "测谎过程截图已开启" : "测谎过程截图已关闭");
     } catch (e) { toast("设置失败: " + e, true); }
-    finally { lieSaveFrames.disabled = false; }
+    finally {
+      lieSaveFrames.disabled = !!(lieState && lieState.debug_capture_lock);
+    }
   });
   lieStopBotOnFail.addEventListener("change", async () => {
     lieStopBotOnFail.disabled = true;
@@ -5568,7 +5600,7 @@
   const frame = document.getElementById("navFrame");
   const toggle = document.getElementById("navToggle");
   const close = document.getElementById("navClose");
-  const lockIds = ["navToggle", "lieEnable", "lieManual", "lieSaveFrames",
+  const lockIds = ["navToggle", "lieEnable", "lieManual",
                    "botToggle", "supplyToggle", "wanBtn", "wanStop"];
   function setStep(id, done, num) {
     const el = document.getElementById(id);
