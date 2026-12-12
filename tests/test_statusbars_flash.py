@@ -70,5 +70,22 @@ check("相邻亮区不把 HP 分母翻倍",
       and limited > 0.7 and unlimited < limited * 0.7,
       (limited, unlimited))
 
+print("[状态条] 黑屏时沿用上一次有效血量")
+black = np.zeros((768, 1366, 3), dtype=np.uint8)
+normal = np.full((768, 1366, 3), 80, dtype=np.uint8)
+check("纯黑帧判定为切图黑屏", statusbars.bars_black_frame(black))
+check("普通暗画面不算黑屏", not statusbars.bars_black_frame(normal))
+black_info = statusbars.bars_black_info(black)
+check("黑屏状态带检测指标",
+      black_info["black"] and black_info["mean"] == 0.0
+      and black_info["bright_ratio"] == 0.0, black_info)
+statusbars.bar_state["values"]["hp"] = 70.0
+out = statusbars.bars_overlay_frame(black)
+b, g, r = cv2.split(out)
+line = ((r > 180) & (b > 180) & (g < 120))[746:758, :].sum(axis=0)
+col = int(np.argmax(line))
+check("黑屏竖线保持 70%", 580 <= col <= 583, col)
+statusbars.bar_state["values"]["hp"] = None
+
 print("\n通过 {} / {}".format(ok, ok + fail))
 sys.exit(1 if fail else 0)

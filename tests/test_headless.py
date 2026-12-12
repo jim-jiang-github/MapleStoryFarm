@@ -631,7 +631,7 @@ SKILLS = [
 ]
 code, r = post("/api/bot/set", {
     "skills": SKILLS, "pot_key": "Digit1",
-    "pot_chain": ["Digit2", "Digit3", "Digit4", "Digit5"],
+    "pot_chain": ["Digit2", "Digit3", "Digit4"],
     "mp_key": "Digit9", "mp_chain": [], "pot_sec": 0.5, "hp_pct": 40, "mp_pct": 30,
     "pick": False, "patrol": False, "move": True})
 check("挂机参数下发 ok（技能表原样保存）",

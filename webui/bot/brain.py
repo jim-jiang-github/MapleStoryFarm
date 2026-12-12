@@ -37,7 +37,7 @@ class Bot:
                                        self.cfg.get("vm_host", ""))
         self._lock = threading.Lock()
         self._status = {"act": "空闲", "target": "", "hp": None, "face": 0,
-                        "atk": 0, "pot": 0, "pick": 0, "jmp": 0, "err": ""}
+                        "atk": 0, "pot": 0, "mpot": 0, "pick": 0, "jmp": 0, "err": ""}
         self._thread = None
         self._held = 0            # 当前按住的左右方向：-1 / 0 / 1
         self._down = set()        # 当前真的按住没松的键（别对没按的键发抬起）
@@ -48,13 +48,12 @@ class Bot:
         self._lost_dir = 1        # 丢定位期间往哪边走
         self._t_turn = 0.0        # 上一次转身的时刻：转完要等一帧再打，否则打的是旧朝向
         self._was_fg = False      # 上一轮游戏是否在前台（重新拿回焦点时朝向不可信）
-        self._t_pots = [0.0] * 4  # 每格红药上次按下的时刻，四格各自冷却
+        self._t_pots = [0.0] * config.POT_SLOTS  # 每格红药上次按下的时刻，各格独立冷却
         self._pot_key = None      # 当前在用的红药键
         self._pot_slot = -1       # 最近一次选中的红药格，用于状态说明
-        self._t_mpot = 0.0
-        self._mp_key = None       # 蓝药侧的状态，和上面三个一一对应
-        self._mp_wait = False
-        self._mp_mp0 = 0.0
+        self._t_mpots = [0.0] * config.POT_SLOTS  # 每格蓝药上次按下的时刻，各格独立冷却
+        self._mp_key = None       # 当前在用的蓝药键
+        self._mp_slot = -1        # 最近一次选中的蓝药格，用于状态说明
         self._t_atk = 0.0
         self._t_jump = 0.0
         self._t_sk = {}         # 每个技能上次出手的时刻（键 = 技能键名）
@@ -103,7 +102,12 @@ class Bot:
 
     def set_on(self, on, save=True):
         on = bool(on)
-        self.update_cfg({"on": on}, save=save)
+        patch = {"on": on}
+        if on:
+            # 挂机打开时默认把三项自动补给一起打开；单独关掉后可以保持关闭。
+            patch["auto_supplies"] = True
+            patch["pick"] = True
+        self.update_cfg(patch, save=save)
         if on:
             self.release_all()        # 启动时清掉所有残留按键状态，重发第一帧
             self._reset_face()        # 刚开：不知道角色现在朝哪，第一下必须转身
@@ -112,6 +116,17 @@ class Bot:
             self._patrol_stall_since = 0.0
             self._ensure_thread()
         else:
+            self.release_all()
+        return on
+
+    def set_auto_supplies(self, on, save=True):
+        """自动喝血/喝魔/拾取的独立总开关；挂机关闭时也能单独运行。"""
+        on = bool(on)
+        self.update_cfg({"auto_supplies": on}, save=save)
+        if on:
+            self.release_all()
+            self._ensure_thread()
+        elif not self.cfg.get("on", False):
             self.release_all()
         return on
 
@@ -206,9 +221,10 @@ class Bot:
         while True:
             with self._lock:
                 cfg = dict(self.cfg)
-            if not cfg["on"]:
+            active = bool(cfg.get("on")) or bool(cfg.get("auto_supplies"))
+            if not active:
                 self.release_all()
-                # 挂机关着也继续观测朝向：画面上的身前技能框得跟着你手动转向翻
+                # 全停时也继续观测朝向：画面上的身前技能框得跟着你手动转向翻
                 st = self.get_state() or {}
                 if st.get("char"):
                     self._watch_face(st["char"])
@@ -223,11 +239,10 @@ class Bot:
                 self._set_status(act="出错", err=f"{type(e).__name__}: {e}")
             time.sleep(self.TICK)
 
-    POT_VERIFY_MS = 800      # 蓝药按下后等多久确认「蓝量回来没有」
-    POT_COOLDOWN_MS = 2000   # 任意一格红药按下后，2 秒内不再判断任何红药格
+    POT_COOLDOWN_MS = 1000   # 每格药水按下后，这一格 1 秒内不再按
 
     def _pot_chain(self, cfg):
-        """喝药尝试顺序：界面 4 格药水链就是完整顺序；老配置没链才退回 pot_key。"""
+        """喝药尝试顺序：界面药水链就是完整顺序；老配置没链才退回 pot_key。"""
         seen, order = set(), []
         for k in cfg.get("pot_chain", []) or []:
             if k and k not in seen:
@@ -236,7 +251,7 @@ class Bot:
         return order or [cfg["pot_key"]]
 
     def _pot_entries(self, cfg):
-        """界面 4 格红药的原始格位、键和血量阈值，按界面从左到右。"""
+        """界面红药的原始格位、键和血量阈值，按界面从左到右。"""
         def to_thr(raw):
             try:
                 n = float(raw)
@@ -258,22 +273,36 @@ class Bot:
             entries.append((0, cfg["pot_key"], to_thr(raw)))
         return entries
 
-    def _mp_chain(self, cfg):
-        """喝蓝药尝试顺序：同红药，界面 mp_chain 优先，老配置退回 mp_key。"""
-        seen, order = set(), []
-        for k in cfg.get("mp_chain", []) or []:
-            if k and k not in seen:
-                seen.add(k)
-                order.append(k)
-        return order or [cfg["mp_key"]]
+    def _mp_entries(self, cfg):
+        """界面蓝药的原始格位、键和蓝量阈值，按界面从左到右。"""
+        def to_thr(raw):
+            try:
+                n = float(raw)
+            except (TypeError, ValueError):
+                return 0.0
+            if n != n:
+                return 0.0
+            return round(min(95.0, max(0.0, n)), 1)
+
+        thresholds = cfg.get("mp_thresholds") or []
+        entries = []
+        for i, key in enumerate(cfg.get("mp_chain", []) or []):
+            if not key:
+                continue
+            raw = thresholds[i] if i < len(thresholds) else cfg["mp_pct"]
+            entries.append((i, key, to_thr(raw)))
+        if not entries:
+            raw = thresholds[0] if thresholds else cfg["mp_pct"]
+            entries.append((0, cfg["mp_key"], to_thr(raw)))
+        return entries
 
     def _pot_step(self, cfg, hp, now):
-        """红药按界面 4 格从左到右逐格判断。
+        """红药按界面格位从左到右逐格判断。
 
         每格有自己的血量阈值，0 = 关闭；血量 <= 阈值就按这一格并停手。
         正常把最低血量才吃的药放第一格：满血时第一格被跳过，再看第二格，
         以此类推。每次先确定当前第一个命中的格位，再只检查这一格自己的
-        2 秒冷却。该格冷却时停在原地等待，不会顺带把后面的药连续喝掉；
+        1 秒冷却。该格冷却时停在原地等待，不会顺带把后面的药连续喝掉；
         血量继续下降并命中更靠前的紧急格位时，仍可立即升级。
         """
         selected = None
@@ -297,39 +326,31 @@ class Bot:
         self._set_status(act=f"喝药 {keymap._key_label(key)}（血量≤{thr:g}%）", err="")
 
     def _mpot_step(self, cfg, mp, now):
-        """喝蓝药状态机：和 _pot_step 同一套状态机，只是量的是蓝、按键是 mp_key。
+        """蓝药和红药同一套规则：按界面格位从左到右逐格判断。
 
-        正常：蓝量 < 蓝线且过了喝药间隔 → 按当前蓝药键，进入 0.8s 验证期。
-        验证：蓝量比按下那一刻高＝喝到了；到点没涨＝这格药空了 → 换备用键接着按。
-        兜底：整条链绕完一圈就停手，回到正常间隔再从头试。
+        每格有自己的蓝量阈值，0 = 关闭；蓝量 <= 阈值就按这一格并停手。
+        正常把最低蓝量才吃的药放第一格；每次只检查当前命中格的 1 秒冷却，
+        冷却期间不连带把后面的药连续喝掉。
         """
-        chain = self._mp_chain(cfg)
-        if self._mp_key not in chain:
-            self._mp_key = chain[0]
-        thr = cfg["mp_pct"]
-        press = False
-        if self._mp_wait:
-            if mp > self._mp_mp0 + 0.3:
-                self._mp_wait = False
-                self._set_status(act=f"喝蓝 {keymap._key_label(self._mp_key)} 生效", err="")
-            elif (now - self._t_mpot) * 1000.0 >= self.POT_VERIFY_MS:
-                self._mp_wait = False
-                idx = chain.index(self._mp_key)
-                if idx == len(chain) - 1:
-                    self._mp_key = chain[0]
-                    self._set_status(act="蓝药键全按过一轮都没回蓝，歇一会儿再试", err="蓝药可能喝完了")
-                else:
-                    self._mp_key = chain[idx + 1]
-                    self._set_status(act=f"{keymap._key_label(chain[idx])} 没反应，换 {keymap._key_label(self._mp_key)}", err="")
-                    press = True
-        elif mp < thr and now - self._t_mpot >= cfg["pot_sec"]:
-            press = True
-        if press:
-            self._tap(self._mp_key)
-            self._t_mpot = now
-            self._mp_mp0 = mp
-            self._mp_wait = True
-            self._set_status(act=f"喝蓝 {keymap._key_label(self._mp_key)}", err="")
+        selected = None
+        for i, key, thr in self._mp_entries(cfg):
+            if thr > 0 and mp <= thr:
+                selected = (i, key, thr)
+                break
+        if selected is None:
+            self._mp_slot = -1
+            return
+
+        slot, key, thr = selected
+        self._mp_slot = slot
+        self._mp_key = key
+        if (now - self._t_mpots[slot]) * 1000.0 < self.POT_COOLDOWN_MS:
+            return
+
+        self._tap(key)
+        self._t_mpots[slot] = now
+        self._count("mpot")
+        self._set_status(act=f"喝蓝 {keymap._key_label(key)}（蓝量≤{thr:g}%）", err="")
 
     def _step(self, cfg, now=None):
         """跑一轮决策。now 只有测试会传（假时钟），线上留空取真实时间。"""
@@ -353,21 +374,33 @@ class Bot:
 
         now = time.time() if now is None else float(now)
 
-        # 1) 喝药：按格位顺序找第一个到阈值且本格不在冷却中的药
-        if hp is not None:
-            self._pot_step(cfg, hp, now)
+        # 自动补给是独立功能：挂机关着也能喝药、喝蓝和拾取。
+        auto_supplies = bool(cfg.get("auto_supplies", cfg.get("on", False)))
+        if auto_supplies:
+            # 1) 喝药：按格位顺序找第一个到阈值且本格不在冷却中的药
+            if hp is not None:
+                self._pot_step(cfg, hp, now)
 
-        # 1.5) 喝蓝：低于蓝线按蓝药键，逻辑和红药完全一致
-        mp = st.get("mp")
-        self._set_status(mp=mp)
-        if mp is not None:
-            self._mpot_step(cfg, mp, now)
+            # 1.5) 喝蓝：按格位顺序找第一个到阈值且本格不在冷却中的药
+            mp = st.get("mp")
+            self._set_status(mp=mp)
+            if mp is not None:
+                self._mpot_step(cfg, mp, now)
 
-        # 2) 拾取：无脑一直按，跟其它动作不冲突（不同键）
-        if cfg["pick"] and (now - self._t_pick) * 1000.0 >= cfg["pick_ms"]:
-            self._tap(cfg["pick_key"], 25)
-            self._t_pick = now
-            self._count("pick")
+            # 2) 拾取：无脑一直按，跟其它动作不冲突（不同键）
+            if cfg["pick"] and (now - self._t_pick) * 1000.0 >= cfg["pick_ms"]:
+                self._tap(cfg["pick_key"], 25)
+                self._t_pick = now
+                self._count("pick")
+
+        if not cfg.get("on", False):
+            # 只开自动补给时绝不攻击/走位；方向键保持松开，朝向继续跟着手动走位翻。
+            self._set_dir(0)
+            self._jcast = None
+            if st.get("char"):
+                self._watch_face(st["char"])
+            self._set_status(act="自动补给中" if auto_supplies else "已停止")
+            return
 
         # 2.5) 跳放空中段：上一帧（或前几帧）起跳了，现在到点 → 按技能键。
         #      这 100ms 里循环照常每 20ms 一拍跑（喝药/拾取/失焦检查都不停），

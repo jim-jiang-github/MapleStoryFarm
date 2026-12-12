@@ -45,6 +45,7 @@ async def bot_set(payload: dict = Body(...)):
     """改挂机参数（可只传一部分）。传了 on 就走开关那条路，保证线程起停一致。"""
     data = dict(payload or {})
     on = data.pop("on", None)
+    auto_supplies = data.pop("auto_supplies", None)
     # 技能范围是像素、按「量的时候画面多宽」才有意义：前端拖框用的就是当前
     # 画面的像素，所以保存技能的同时把基准宽度记下来。以后换分辨率 / 换系统
     # 缩放（游戏 DPI-unaware，窗口会被位图拉伸）/ RDP 重连，都能按比例复原。
@@ -55,6 +56,8 @@ async def bot_set(payload: dict = Body(...)):
     cfg = botrun.game_bot.update_cfg(data)
     if on is not None:
         cfg["on"] = botrun.game_bot.set_on(on)
+    if auto_supplies is not None:
+        cfg["auto_supplies"] = botrun.game_bot.set_auto_supplies(auto_supplies)
     return JSONResponse({"cfg": cfg})
 
 
@@ -64,6 +67,15 @@ async def bot_toggle():
     on = botrun.game_bot.set_on(not cfg["on"])
     if not on:
         botrun.game_bot.release_all()      # 关掉时把按住的键全部松开，别让角色一直跑
+    cfg, st = botrun.game_bot.snapshot()
+    return JSONResponse({"on": on, "cfg": cfg, "status": st})
+
+
+@router.post("/api/bot/auto-toggle")
+async def bot_auto_toggle():
+    """自动回血/回魔/拾取的独立开关，和挂机互不影响。"""
+    cfg, _ = botrun.game_bot.snapshot()
+    on = botrun.game_bot.set_auto_supplies(not cfg.get("auto_supplies", False))
     cfg, st = botrun.game_bot.snapshot()
     return JSONResponse({"on": on, "cfg": cfg, "status": st})
 

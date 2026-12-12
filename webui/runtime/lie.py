@@ -96,6 +96,7 @@ _state = {
     "tracker_state": "",
     "roi": None,
     "bot_was_on": False,
+    "auto_supply_was_on": False,
     "detector_was_on": False,
     "forced": False,
 }
@@ -337,7 +338,7 @@ def set_config(patch):
 def status():
     with _state_lock:
         d = {k: v for k, v in _state.items()
-             if k not in ("bot_was_on", "detector_was_on")}
+             if k not in ("bot_was_on", "auto_supply_was_on", "detector_was_on")}
     with _frame_lock:
         d["debug_session_id"] = str(_debug_session.get("id") or "")
         d["debug_dir"] = str(_debug_session.get("dir") or "")
@@ -375,6 +376,7 @@ def reload_profile():
             tracker_state="",
             roi=None,
             bot_was_on=False,
+            auto_supply_was_on=False,
             detector_was_on=False,
         )
     with _log_lock:
@@ -1017,6 +1019,10 @@ def _suspend_bot_and_detector():
         if _state["bot_was_on"]:
             botrun.game_bot.set_on(False)
             _log("已暂停挂机（鼠标跟随期间不能按键）")
+        _state["auto_supply_was_on"] = bool(cfg.get("auto_supplies"))
+        if _state["auto_supply_was_on"]:
+            botrun.game_bot.set_auto_supplies(False)
+            _log("已暂停自动补给（鼠标跟随期间不能按键）")
         _state["detector_was_on"] = bool(detector.det_state["enabled"])
         if _state["detector_was_on"]:
             with detector.det_lock:
@@ -1035,11 +1041,15 @@ def _restore_bot_and_detector(restore_bot=True):
     with _state_lock:
         was_det = _state["detector_was_on"]
         was_bot = _state["bot_was_on"]
+        was_supply = _state["auto_supply_was_on"]
     if was_det:
         with detector.det_lock:
             detector.det_state["enabled"] = True
             detector.det_state["next_infer"] = 0.0
         _log("已恢复怪物识别")
+    if was_supply and restore_bot:
+        botrun.game_bot.set_auto_supplies(True)
+        _log("已恢复自动补给")
     if was_bot and restore_bot:
         # 测谎结束后把挂机切回测谎前的状态（测谎开始前是开的就继续开）。
         botrun.game_bot.set_on(True)
@@ -1052,9 +1062,10 @@ def _stop_farm_scripts():
         cfg, _ = botrun.game_bot.snapshot()
         if cfg.get("on"):
             botrun.game_bot.set_on(False)
-        else:
-            botrun.game_bot.release_all()
-        _log("已停止自动打怪并释放按键")
+        if cfg.get("auto_supplies"):
+            botrun.game_bot.set_auto_supplies(False)
+        botrun.game_bot.release_all()
+        _log("已停止自动打怪和自动补给并释放按键")
     except Exception as e:                                  # noqa: BLE001
         _log("停止自动打怪失败：" + type(e).__name__ + ": " + str(e))
     try:
@@ -1491,6 +1502,7 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
             stop_farm = failed and _state["stop_bot_on_fail"]
             if stop_farm:
                 _state["bot_was_on"] = False
+                _state["auto_supply_was_on"] = False
         if stop_farm:
             _stop_farm_scripts()
             _restore_bot_and_detector(restore_bot=False)

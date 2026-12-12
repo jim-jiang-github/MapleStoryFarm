@@ -1,13 +1,26 @@
 {
   "on": false,
+  "auto_supplies": false,
   "hp_pct": 40.0,
   "pot_sec": 3.0,
   "pot_key": "pot8",
-  "pot_chain": ["", "", "", ""],
-  "pot_thresholds": [40.0, 40.0, 40.0, 40.0],
+  "pot_chain": [
+    "",
+    "",
+    ""
+  ],
+  "pot_thresholds": [
+    40.0,
+    40.0,
+    40.0
+  ],
   "mp_pct": 30.0,
   "mp_key": "pot9",
-  "mp_chain": ["", "", "", ""],
+  "mp_chain": [
+    "",
+    "",
+    ""
+  ],
   "jump_key": "AltLeft",
   "pick_key": "KeyZ",
   "skills": [
@@ -15,19 +28,43 @@
       "key": "ControlLeft",
       "type": "aoe",
       "dir": "center",
-      "ground": [100, 100, 60, 60],
+      "ground": [
+        100,
+        100,
+        60,
+        60
+      ],
       "jump": true,
-      "jrect": [100, 100, 200, 60],
+      "jrect": [
+        100,
+        100,
+        200,
+        60
+      ],
       "cd_ms": 0
     }
   ],
+  "single_slow": false,
+  "single_slow_ms": 600,
   "pick": true,
   "pick_ms": 130,
   "move": true,
+  "patrol": false,
   "dy_tol": 150,
   "base_w": 0,
   "input": "auto",
   "hid_port": "",
-  "mm_box": [0.0, 0.0, 0.17, 0.26],
-  "mm_zone": []
+  "vm_host": "",
+  "mm_box": [
+    0.0,
+    0.0,
+    0.17,
+    0.26
+  ],
+  "mm_zone": [],
+  "mp_thresholds": [
+    30.0,
+    30.0,
+    30.0
+  ]
 }

@@ -70,8 +70,11 @@ def _bot_state():
     if cbox is not None and (cts <= 0 or time.time() - cts > charfinder.CHAR_LOST_AFTER):
         cbox = None                      # 遮挡兜底的保持窗也过了：真丢了，别拿旧位置继续打
     with statusbars.bar_lock:
-        hp = statusbars.bar_state["values"].get("hp")
-        mp = statusbars.bar_state["values"].get("mp")
+        vals = statusbars.bar_state["values"]
+        valid = statusbars.bar_state.get("valid", {})
+        # 喝药和界面读同一个 values；valid 只说明这组值是不是本帧识别到的。
+        hp = vals.get("hp") if valid.get("hp", True) else None
+        mp = vals.get("mp") if valid.get("mp", True) else None
     with detector.det_lock:
         mons = list(detector.det_state["vis"])
     # 画面尺寸：丢定位时 bot 靠它决定往画面哪边找回来，技能范围换算也要用
@@ -90,5 +93,5 @@ def _bot_state():
 game_bot = botmod.Bot(_bot_state)
 # 上次关着/开着都不自动续跑：重启服务器就自己开始按键盘太吓人了。
 # 参数（血线、距离…）照旧从 botconf.json 读，只有开关强制回关。
-game_bot.update_cfg({"on": False}, save=False)
+game_bot.update_cfg({"on": False, "auto_supplies": False}, save=False)
 minimap.set_config_source(lambda: game_bot.snapshot()[0])

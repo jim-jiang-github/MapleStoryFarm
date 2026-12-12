@@ -153,6 +153,7 @@ async def stats():
         "show_hits": detector.det_state["show_hits"],
         "max_fps": detector.det_state["max_fps"],
         "bot_on": botrun.game_bot.snapshot()[0]["on"],
+        "auto_supplies_on": botrun.game_bot.snapshot()[0].get("auto_supplies", False),
         "mm": minimap.mm_info(),
         "nav": navfeature.info(),
         "pending": detector.tracker.pending,

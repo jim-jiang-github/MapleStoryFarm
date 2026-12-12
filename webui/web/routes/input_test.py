@@ -96,7 +96,8 @@ def _input_info():
 
 
 def _bot_is_on():
-    return bool(botrun.game_bot.snapshot()[0].get("on"))
+    cfg = botrun.game_bot.snapshot()[0]
+    return bool(cfg.get("on") or cfg.get("auto_supplies"))
 
 
 def _debug_mode_enabled():

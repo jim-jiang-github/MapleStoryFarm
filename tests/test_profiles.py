@@ -238,6 +238,7 @@ class ProfilesTest(unittest.TestCase):
         )
         bot = types.SimpleNamespace(
             set_on=lambda on, save: calls.append(("bot", on, save)),
+            set_auto_supplies=lambda on, save: calls.append(("supplies", on, save)),
             release_all=lambda: calls.append("release"),
         )
         navdbg = types.SimpleNamespace(
@@ -253,9 +254,10 @@ class ProfilesTest(unittest.TestCase):
         with patch.dict(sys.modules, {"runtime": runtime, "navui": navui}):
             stopped = profile_runtime.prepare_profile_switch()
         self.assertEqual(calls, [
-            "lie", "movers", "nav", ("bot", False, False), "release",
+            "lie", "movers", "nav", ("bot", False, False),
+            ("supplies", False, False), "release",
         ])
-        self.assertEqual(stopped, ["测谎接管", "寻路和标定", "挂机"])
+        self.assertEqual(stopped, ["测谎接管", "寻路和标定", "自动补给", "挂机"])
 
     def test_hot_switch_reloads_character_settings_in_process(self):
         code = """

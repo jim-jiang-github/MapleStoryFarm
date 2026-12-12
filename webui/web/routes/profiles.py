@@ -97,8 +97,8 @@ async def restart(request: Request):
     if restart_service is None:
         return JSONResponse({"error": "当前启动方式不支持重启"}, status_code=503)
     cfg, _ = botrun.game_bot.snapshot()
-    if cfg["on"]:
-        return JSONResponse({"error": "请先停止挂机"}, status_code=409)
+    if cfg["on"] or cfg.get("auto_supplies"):
+        return JSONResponse({"error": "请先停止挂机和自动补给"}, status_code=409)
     if navfeature.available:
         dbg = navfeature.navdbg.dbg
         with dbg.lock:

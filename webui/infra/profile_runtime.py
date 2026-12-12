@@ -52,7 +52,9 @@ def prepare_profile_switch():
         stopped.append("寻路和标定")
 
     botrun.game_bot.set_on(False, save=False)
+    botrun.game_bot.set_auto_supplies(False, save=False)
     botrun.game_bot.release_all()
+    stopped.append("自动补给")
     stopped.append("挂机")
     return stopped
 

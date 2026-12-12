@@ -11,21 +11,28 @@ from inputs import keymap
 
 CONF_FILE = apppaths.data_file("botconf.json")
 
+# 红药/蓝药各 3 格；链、阈值、冷却都按这个长度。
+POT_SLOTS = 3
+
 
 # ---------------- 配置 ----------------
 DEFAULTS = {
     "on": False,
+    # 自动回血/回魔/拾取总开关：独立于挂机；挂机开启时会默认打开。
+    "auto_supplies": False,
     "hp_pct": 40.0,      # 血低于这个百分比就喝药
-    "pot_sec": 3.0,      # 蓝药两次喝药的最小间隔（秒）；红药按每格阈值直接触发
+    "pot_sec": 3.0,      # 旧版蓝药间隔，仅兼容老配置；现在红蓝都按每格阈值 + 独立冷却
     "pot_key": "pot8",   # 旧版红药主键；只有 pot_chain 全空时才退回它
-    "pot_chain": ["", "", "", ""],
+    "pot_chain": ["", "", ""],
     # ↑ 界面上的红药完整顺序（从左到右）
-    "pot_thresholds": [40.0, 40.0, 40.0, 40.0],
+    "pot_thresholds": [40.0, 40.0, 40.0],
     # ↑ 每格红药的血量阈值（%）。按界面顺序逐格判断；血量≤阈值就按该格；0=关闭。
-    "mp_pct": 30.0,      # 蓝低于这个百分比就喝蓝药
+    "mp_pct": 30.0,      # 旧版全局蓝线；老配置没有 mp_thresholds 时继承它
     "mp_key": "pot9",    # 旧版蓝药主键；只有 mp_chain 全空时才退回它
-    "mp_chain": ["", "", "", ""],
-    # ↑ 界面上的蓝药完整顺序（从左到右）；按完没回蓝就依次试下一格
+    "mp_chain": ["", "", ""],
+    # ↑ 界面上的蓝药完整顺序（从左到右）
+    "mp_thresholds": [30.0, 30.0, 30.0],
+    # ↑ 每格蓝药的蓝量阈值（%）。按界面顺序逐格判断；蓝量≤阈值就按该格；0=关闭。
     "jump_key": "AltLeft",      # 跳跃键（跳放连招用）
     "pick_key": "KeyZ",         # 拾取键
     # 技能列表：最多 5 个，顺序 = 严格优先触发顺序（面板上 ⠿ 拖动排序）。
@@ -205,6 +212,7 @@ def clamp_cfg(raw):
         }]
     raw = dict(raw or {})
     missing_pot_thresholds = "pot_thresholds" not in raw
+    missing_mp_thresholds = "mp_thresholds" not in raw
     out = dict(DEFAULTS)
     for k, dv in DEFAULTS.items():
         if k not in raw:
@@ -219,16 +227,16 @@ def clamp_cfg(raw):
         if k == "mm_zone":
             out[k] = _clamp_rect01(v, [])
             continue
-        if k == "pot_thresholds":
+        if k in ("pot_thresholds", "mp_thresholds"):
             vals = []
             if isinstance(v, list):
-                for x in v[:4]:
+                for x in v[:POT_SLOTS]:
                     try:
                         n = float(x)
                     except (TypeError, ValueError):
                         n = 0.0
                     vals.append(0.0 if n != n else round(min(95.0, max(0.0, n)), 1))
-            out[k] = vals + [0.0] * (4 - len(vals))
+            out[k] = vals + [0.0] * (POT_SLOTS - len(vals))
             continue
         if isinstance(dv, bool):
             out[k] = bool(v)
@@ -253,8 +261,13 @@ def clamp_cfg(raw):
                 continue
             lo, hi = CLAMP.get(k, (dv, dv))
             out[k] = round(min(hi, max(lo, v)), 2)
+    # 老配置没有这个键：原来挂机开着就必定喝药/拾取，升级后保持这个行为。
+    if "auto_supplies" not in raw:
+        out["auto_supplies"] = bool(raw.get("on", False))
     if missing_pot_thresholds:
-        out["pot_thresholds"] = [out["hp_pct"]] * 4
+        out["pot_thresholds"] = [out["hp_pct"]] * POT_SLOTS
+    if missing_mp_thresholds:
+        out["mp_thresholds"] = [out["mp_pct"]] * POT_SLOTS
     for k in ("pick_ms", "single_slow_ms", "dy_tol", "base_w"):   # 毫秒/像素：整数更好读
         out[k] = int(out[k])
     return out

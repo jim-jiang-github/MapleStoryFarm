@@ -139,10 +139,12 @@ def reload_profile():
         BAR_CFG.clear()
         BAR_CFG.update(cfg)
         bar_state["values"] = {k: None for k in BAR_KINDS}
+        bar_state["valid"] = {k: False for k in BAR_KINDS}
         bar_state["display_values"] = {k: None for k in BAR_KINDS}
         bar_state["updated"] = 0.0
         bar_state["error"] = ""
         bar_state["note"] = ""
+        bar_state["black"] = False
         _profile_generation += 1
 
 
@@ -532,18 +534,50 @@ def bars_damage_flash(frame, cfg=None):
     return False
 
 
+def bars_black_info(frame):
+    """返回切图黑屏判定和原始指标，指标供 WebUI 显示、方便核对阈值。
+
+    切图黑屏里状态槽根本不在画面上，measure_bar 会把空画面读成 0%。两个条件同时
+    满足才算黑屏，避免把本身较暗的地图误判掉。
+    """
+    if frame is None:
+        return {
+            "black": True,
+            "mean": None,
+            "bright_ratio": None,
+            "threshold_mean": BAR_BLACK_MEAN,
+            "threshold_bright_ratio": BAR_BLACK_BRIGHT_RATIO,
+        }
+    small = cv2.resize(frame, (80, 45), interpolation=cv2.INTER_AREA)
+    gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+    mean = float(gray.mean())
+    bright = float((gray > 40).mean())
+    return {
+        "black": mean < BAR_BLACK_MEAN and bright < BAR_BLACK_BRIGHT_RATIO,
+        "mean": round(mean, 3),
+        "bright_ratio": round(bright, 6),
+        "threshold_mean": BAR_BLACK_MEAN,
+        "threshold_bright_ratio": BAR_BLACK_BRIGHT_RATIO,
+    }
+
+
+def bars_black_frame(frame):
+    """整帧接近纯黑时视为切图黑屏。"""
+    return bars_black_info(frame)["black"]
+
+
 def bars_overlay_frame(frame, thresh=0.5):
     """在画面上标出 HP / MP / EXP 当前识别到的填充终点。
 
-    竖线位置 = measure_bar 对当前帧的原始测量，标签也显示同一个结果，方便直接
-    核对"识别值"落在画面的哪个像素。这里故意不沿用挂机逻辑的冻结值：受伤闪动
-    时挂机读数会短暂冻结以避免误喝药，但叠加线要暴露当前帧到底识别到了哪里。
-    只画线，不画框，避免遮住状态条本身。
+    正常帧的竖线位置 = measure_bar 对当前帧的原始测量，标签也显示同一个结果。
+    黑屏或识别失败时改用最后一次有效值，避免把空画面画成 0%。只画线，不画框，
+    避免遮住状态条本身。
     """
     out = frame.copy()
     h, w = out.shape[:2]
     cfg = bar_snapshot()
     x_limits = {k: _bar_x_limits(k, cfg, w, h) for k in BAR_KINDS}
+    black = bars_black_info(frame)["black"]
     colors = {
         "hp": (255, 0, 255),    # 品红
         "mp": (0, 255, 255),    # 青色
@@ -558,10 +592,20 @@ def bars_overlay_frame(frame, thresh=0.5):
         if bounds is None:
             continue
         x1, y1, x2, y2 = bounds
-        try:
-            val = measure_bar(frame, rect, rect.get("hue"), limits)
-        except Exception:  # noqa: BLE001
-            val = None
+        raw = None
+        if not black:
+            try:
+                raw = measure_bar(frame, rect, rect.get("hue"), limits)
+            except Exception:  # noqa: BLE001
+                raw = None
+        stale = raw is None
+        if stale:
+            # 切图黑屏/识别失败时保持上一次有效读数，不画成 0%
+            with bar_lock:
+                held = bar_state["values"].get(kind)
+            val = None if held is None else held / 100.0
+        else:
+            val = raw
         ratio = 0.0 if val is None else min(1.0, max(0.0, val))
         fx = int(round(x1 + ratio * max(1, x2 - x1)))
         fx = max(x1, min(x2, fx))
@@ -573,6 +617,8 @@ def bars_overlay_frame(frame, thresh=0.5):
 
         label = (f"{BAR_LABEL[kind]} --" if val is None
                  else f"{BAR_LABEL[kind]} {val * 100:.1f}%")
+        if stale:
+            label += " 保持"
         font = cv2.FONT_HERSHEY_SIMPLEX
         scale = 0.45
         (tw, th), base = cv2.getTextSize(label, font, scale, 1)
@@ -601,20 +647,35 @@ def bars_debug_frame(frame):
     return out
 
 
+BAR_BLACK_MEAN = 12          # 全帧平均灰度低于这个值才可能是切图黑屏
+BAR_BLACK_BRIGHT_RATIO = 0.01  # 亮像素占比也要极低，避免误伤暗地图
+
 bar_state = {
     "enabled": True,
     "values": {k: None for k in BAR_KINDS},
+    # 同一个 values 给界面和挂机共用；valid 只说明这次值是否来自当前帧成功识别。
+    "valid": {k: False for k in BAR_KINDS},
     "display_values": {k: None for k in BAR_KINDS},
     "updated": 0.0,
     "error": "",
     "note": "",          # 自检/自动定位的结果说明，给前端显示
     "fps": 0.0,
+    "black": False,
+    "black_info": {
+        "black": False,
+        "mean": None,
+        "bright_ratio": None,
+        "threshold_mean": BAR_BLACK_MEAN,
+        "threshold_bright_ratio": BAR_BLACK_BRIGHT_RATIO,
+    },
 }
 _bar_thread_started = [False]
 
 
 BAR_CHECK_EVERY = 20        # 每 20 帧（约 2s）做一次自检
 BAR_RETRY_SEC = 5.0         # 自检不过时，最多每 5s 重定位一次，别把 CPU 吃满
+
+# 防抖参数暂时未接入测量链路，保留供恢复时直接使用。
 BAR_DROP_CONFIRM = 3        # HP/MP 掉血要连续这么多帧确认，挡单帧误识别导致的乱喝药
 BAR_FLASH_FREEZE_SEC = 1.0  # 红框闪动最多冻结这么久，连续挨打也不能一直卡在旧血量
 BAR_DISPLAY_WINDOW_SEC = 2.0  # WebUI 血条只看最近 2 秒，过滤受伤时约 1 秒的闪动
@@ -679,12 +740,9 @@ def _stable_display_value(kind, value, prev, samples, now):
 
 
 def bars_loop():
-    prev = {}
-    drop_streak = {}
-    flash_started = {}
-    display_prev = {}
-    display_samples = {}
+    """实验版：读数直接取当前帧原始测量，黑屏或识别失败沿用上一次有效值。"""
     profile_generation = _profile_generation
+    last_values = {}
     n, t0 = 0, time.perf_counter()
     tick = 0
     while True:
@@ -693,82 +751,60 @@ def bars_loop():
             continue
         if profile_generation != _profile_generation:
             profile_generation = _profile_generation
-            prev.clear()
-            drop_streak.clear()
-            flash_started.clear()
-            display_prev.clear()
-            display_samples.clear()
+            last_values.clear()
+            with bar_lock:
+                bar_state["valid"] = {k: False for k in BAR_KINDS}
         if not bar_state["enabled"] or not screen.grabber.window_found:
+            with bar_lock:
+                bar_state["black"] = False
+                bar_state["valid"] = {k: False for k in BAR_KINDS}
             time.sleep(0.25)
             continue
         frame = screen.grabber.snapshot()
+        black_info = bars_black_info(frame)
+        black = black_info["black"]
         tick += 1
-        if tick == 1 or tick % BAR_CHECK_EVERY == 1:
+        if not black and (tick == 1 or tick % BAR_CHECK_EVERY == 1):
             try:
                 if maybe_autolocate(frame):
-                    prev.clear()
-                    drop_streak.clear()
-                    flash_started.clear()
-                    display_prev.clear()
-                    display_samples.clear()
+                    last_values.clear()
                     continue           # 换了一套坐标，这一帧作废，下一帧用新坐标算
             except Exception as e:  # noqa: BLE001
                 bar_state["error"] = f"autolocate: {type(e).__name__}: {e}"
         cfg = bar_snapshot()
         h, w = frame.shape[:2]
         x_limits = {k: _bar_x_limits(k, cfg, w, h) for k in BAR_KINDS}
-        flashing = bars_damage_flash(frame, cfg)
         vals = {}
         display_vals = {}
-        now = time.monotonic()
+        valid = {}
         for kind in BAR_KINDS:
             rect = cfg.get(kind)
-            freeze_flash = False
-            if flashing and kind in ("hp", "mp"):
-                freeze_flash = _flash_freeze_active(kind, now, flash_started)
+            p = None
+            if not black:
+                try:
+                    p = (measure_bar(frame, rect, rect.get("hue"), x_limits.get(kind))
+                         if rect else None)
+                except Exception as e:  # noqa: BLE001
+                    bar_state["error"] = f"{kind}: {type(e).__name__}: {e}"
+                    p = None
+            if p is None:
+                # 黑屏、ROI 无效或测量失败：沿用上一次有效值，绝不读成 0%。
+                vals[kind] = last_values.get(kind)
+                valid[kind] = False
             else:
-                flash_started.pop(kind, None)
-            if freeze_flash:
-                # 受伤闪动帧丢弃：读数、显示和喝药判断都沿用上一次可信值。
-                # 最多只挡 BAR_FLASH_FREEZE_SEC，连续挨打时不会永远卡在旧血量。
-                drop_streak[kind] = 0
-                held = prev.get(kind)
-                vals[kind] = None if held is None else round(held * 100, 1)
-                display_vals[kind] = display_prev.get(kind)
-                continue
-            try:
-                p = (measure_bar(frame, rect, rect.get("hue"), x_limits.get(kind))
-                     if rect else None)
-            except Exception as e:  # noqa: BLE001
-                bar_state["error"] = f"{kind}: {type(e).__name__}: {e}"
-                p = None
-            if p is not None:
-                last = prev.get(kind)
-                # 掉血要立刻反映（alpha 大），回血慢慢跟上（alpha 小）
-                alpha = 0.9 if last is None or p < last else 0.35
-                smooth = p if last is None else last + (p - last) * alpha
-                if kind in ("hp", "mp") and last is not None and smooth < last:
-                    # 单帧误读（槽边高光/UI 遮挡）会把读数瞬间拉低，进而触发乱喝药。
-                    # 掉血连续确认 BAR_DROP_CONFIRM 帧才采信；这期间维持上一次读数。
-                    n_drop = drop_streak.get(kind, 0) + 1
-                    drop_streak[kind] = n_drop
-                    if n_drop < BAR_DROP_CONFIRM:
-                        smooth = last
-                else:
-                    drop_streak[kind] = 0
-                prev[kind] = smooth
-                vals[kind] = round(smooth * 100, 1)
-            else:
-                drop_streak[kind] = 0
-                vals[kind] = None
-            display_vals[kind] = _stable_display_value(
-                kind, vals[kind], display_prev, display_samples, now)
+                vals[kind] = round(p * 100, 1)
+                last_values[kind] = vals[kind]
+                valid[kind] = True
+            display_vals[kind] = vals[kind]
         if profile_generation != _profile_generation:
             continue
         with bar_lock:
             bar_state["values"] = vals
+            bar_state["valid"] = valid
             bar_state["display_values"] = display_vals
             bar_state["updated"] = time.time()
+            bar_state["black"] = black
+            bar_state["black_info"] = black_info
         explog.exp_record(vals.get("exp"))
         n += 1
         dt = time.perf_counter() - t0
