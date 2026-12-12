@@ -48,10 +48,9 @@ class Bot:
         self._lost_dir = 1        # 丢定位期间往哪边走
         self._t_turn = 0.0        # 上一次转身的时刻：转完要等一帧再打，否则打的是旧朝向
         self._was_fg = False      # 上一轮游戏是否在前台（重新拿回焦点时朝向不可信）
-        self._t_pot = 0.0
-        self._pot_key = None      # 当前在用的药水键（喝空了会顺着备用链往下换）
-        self._pot_wait = False    # 刚按过药水键，正在等血量回到线以上
-        self._pot_hp0 = 0.0       # 按下那一刻的血量：比它高就算喝到了
+        self._t_pots = [0.0] * 4  # 每格红药上次按下的时刻，四格各自冷却
+        self._pot_key = None      # 当前在用的红药键
+        self._pot_slot = -1       # 最近一次选中的红药格，用于状态说明
         self._t_mpot = 0.0
         self._mp_key = None       # 蓝药侧的状态，和上面三个一一对应
         self._mp_wait = False
@@ -224,63 +223,78 @@ class Bot:
                 self._set_status(act="出错", err=f"{type(e).__name__}: {e}")
             time.sleep(self.TICK)
 
-    POT_VERIFY_MS = 800      # 按下药水键后等多久确认「血量回来没有」
+    POT_VERIFY_MS = 800      # 蓝药按下后等多久确认「蓝量回来没有」
+    POT_COOLDOWN_MS = 2000   # 任意一格红药按下后，2 秒内不再判断任何红药格
 
     def _pot_chain(self, cfg):
-        """喝药尝试顺序：主键在最前，备用 1~4 只留设了值的，去重。"""
+        """喝药尝试顺序：界面 4 格药水链就是完整顺序；老配置没链才退回 pot_key。"""
         seen, order = set(), []
-        for k in [cfg["pot_key"], *cfg.get("pot_chain", [])]:
+        for k in cfg.get("pot_chain", []) or []:
             if k and k not in seen:
                 seen.add(k)
                 order.append(k)
         return order or [cfg["pot_key"]]
 
+    def _pot_entries(self, cfg):
+        """界面 4 格红药的原始格位、键和血量阈值，按界面从左到右。"""
+        def to_thr(raw):
+            try:
+                n = float(raw)
+            except (TypeError, ValueError):
+                return 0.0
+            if n != n:                      # NaN
+                return 0.0
+            return round(min(95.0, max(0.0, n)), 1)
+
+        thresholds = cfg.get("pot_thresholds") or []
+        entries = []
+        for i, key in enumerate(cfg.get("pot_chain", []) or []):
+            if not key:                     # 空格跳过；每格独立，同键也可占多格
+                continue
+            raw = thresholds[i] if i < len(thresholds) else cfg["hp_pct"]
+            entries.append((i, key, to_thr(raw)))
+        if not entries:
+            raw = thresholds[0] if thresholds else cfg["hp_pct"]
+            entries.append((0, cfg["pot_key"], to_thr(raw)))
+        return entries
+
     def _mp_chain(self, cfg):
-        """喝蓝药尝试顺序：和红药同一套规则。"""
+        """喝蓝药尝试顺序：同红药，界面 mp_chain 优先，老配置退回 mp_key。"""
         seen, order = set(), []
-        for k in [cfg["mp_key"], *cfg.get("mp_chain", [])]:
+        for k in cfg.get("mp_chain", []) or []:
             if k and k not in seen:
                 seen.add(k)
                 order.append(k)
         return order or [cfg["mp_key"]]
 
     def _pot_step(self, cfg, hp, now):
-        """喝药状态机。
+        """红药按界面 4 格从左到右逐格判断。
 
-        正常：血量 < 血线且过了喝药间隔 → 按当前药水键，进入 0.8s 验证期。
-        验证：血量比按下那一刻高（哪怕还在血线下）＝喝到了，键不变；
-              到点没涨 ＝ 这一格的药空了 → 立刻换备用键的下一格接着按，
-              不等喝药间隔——药空了还等 3 秒人早没了。
-        兜底：整条链绕完一圈（含主键全空）就停手，回到正常间隔再从头试。
+        每格有自己的血量阈值，0 = 关闭；血量 <= 阈值就按这一格并停手。
+        正常把最低血量才吃的药放第一格：满血时第一格被跳过，再看第二格，
+        以此类推。每次先确定当前第一个命中的格位，再只检查这一格自己的
+        2 秒冷却。该格冷却时停在原地等待，不会顺带把后面的药连续喝掉；
+        血量继续下降并命中更靠前的紧急格位时，仍可立即升级。
         """
-        chain = self._pot_chain(cfg)
-        if self._pot_key not in chain:
-            self._pot_key = chain[0]          # 首次 / 配置刚改过
-        thr = cfg["hp_pct"]
-        press = False
-        if self._pot_wait:
-            if hp > self._pot_hp0 + 0.3:      # 回血了＝喝到了，键留用
-                self._pot_wait = False
-                self._set_status(act=f"喝药 {keymap._key_label(self._pot_key)} 生效", err="")
-            elif (now - self._t_pot) * 1000.0 >= self.POT_VERIFY_MS:
-                self._pot_wait = False
-                idx = chain.index(self._pot_key)
-                if idx == len(chain) - 1:     # 到 5 号（或只有主键）还没喝上
-                    self._pot_key = chain[0]  # 整条链空转了一圈，歇完从头再来
-                    self._set_status(act="药水键全按过一轮都没回血，歇一会儿再试", err="药可能喝完了")
-                else:
-                    self._pot_key = chain[idx + 1]
-                    self._set_status(act=f"{keymap._key_label(chain[idx])} 没反应，换 {keymap._key_label(self._pot_key)}", err="")
-                    press = True              # 空瓶不等人，立刻按下一格
-        elif hp < thr and now - self._t_pot >= cfg["pot_sec"]:
-            press = True
-        if press:
-            self._tap(self._pot_key)
-            self._t_pot = now
-            self._pot_hp0 = hp
-            self._pot_wait = True
-            self._count("pot")
-            self._set_status(act=f"喝药 {keymap._key_label(self._pot_key)}", err="")
+        selected = None
+        for i, key, thr in self._pot_entries(cfg):
+            if thr > 0 and hp <= thr:
+                selected = (i, key, thr)
+                break
+        if selected is None:
+            self._pot_slot = -1
+            return
+
+        slot, key, thr = selected
+        self._pot_slot = slot
+        self._pot_key = key
+        if (now - self._t_pots[slot]) * 1000.0 < self.POT_COOLDOWN_MS:
+            return
+
+        self._tap(key)
+        self._t_pots[slot] = now
+        self._count("pot")
+        self._set_status(act=f"喝药 {keymap._key_label(key)}（血量≤{thr:g}%）", err="")
 
     def _mpot_step(self, cfg, mp, now):
         """喝蓝药状态机：和 _pot_step 同一套状态机，只是量的是蓝、按键是 mp_key。
@@ -339,7 +353,7 @@ class Bot:
 
         now = time.time() if now is None else float(now)
 
-        # 1) 喝药：低于血线按当前药水键；按完没见血量涨回来就顺着备用键换
+        # 1) 喝药：按格位顺序找第一个到阈值且本格不在冷却中的药
         if hp is not None:
             self._pot_step(cfg, hp, now)
 

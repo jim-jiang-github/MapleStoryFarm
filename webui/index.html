@@ -304,11 +304,37 @@
     content: ""; position: absolute;
     left: -8px; right: -8px; top: -6px; bottom: -2px;
   }
-  /* 给三角留出探出轨道的余量，别怼到下一行上 */
-  .bar[data-k="hp"] { margin-bottom: 3px; }
+  /* HP 轨道上给 1~4 号红药拖手留出空间 */
+  .bar[data-k="hp"] { margin-top: 9px; margin-bottom: 9px; }
   .bar[data-k="mp"] { margin-bottom: 3px; }
   /* 蓝线的三角用蓝色，一眼分清哪条管红药哪条管蓝药 */
   .bar[data-k="mp"] .btrack .thr { border-bottom-color: #2563eb; }
+  /* HP 条上的 1~4 号红药触发线：每格一个拖手，号码就是下方药水格编号 */
+  .btrack .pot-thr {
+    position: absolute; top: -10px; left: 0%;
+    transform: translateX(-50%);
+    width: 14px; height: 14px; border: 1px solid #dc2626; border-radius: 50%;
+    background: #fff; color: #dc2626;
+    font-size: 9px; line-height: 12px; font-weight: 700; text-align: center;
+    font-style: normal; text-decoration: none; cursor: ew-resize;
+    pointer-events: auto; touch-action: none; z-index: 3;
+  }
+  .btrack .pot-thr::after {
+    content: ""; position: absolute;
+    left: -7px; right: -7px; top: -7px; bottom: -7px;
+  }
+  .btrack .pot-thr::before {
+    content: attr(data-pct);
+    position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%);
+    padding: 0 4px; border: 1px solid #fecaca; border-radius: 4px;
+    background: #fff; color: #991b1b; font-size: 10px; line-height: 16px;
+    font-weight: 700; white-space: nowrap; pointer-events: none;
+    opacity: 0; transition: opacity .12s ease;
+  }
+  .btrack .pot-thr.active { background: #dc2626; color: #fff; box-shadow: 0 0 0 3px #fee2e2; z-index: 4; }
+  .btrack .pot-thr.active::before, .btrack .pot-thr.dragging::before { opacity: 1; }
+  .btrack .pot-thr.off { opacity: .38; border-style: dashed; }
+  .btrack .pot-thr.empty { display: none; }
   /* 键位格子：药水链贴在 HP/MP 条下面，动作键（攻击/跳/拾取/喝药主键）在面板里 */
   .potrow { display: flex; gap: 4px; }
   .slot {
@@ -319,6 +345,7 @@
     cursor: pointer; padding: 0 6px; font-family: inherit;
     font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden;
   }
+  .slot.active { border-color: #dc2626; box-shadow: 0 0 0 1px #fecaca inset; }
   .row .slot { flex: 0 0 64px; }
   .slot:hover { border-color: #dc2626; color: var(--muted); }
   .slot.set { color: var(--text); font-weight: 600; }
@@ -1531,12 +1558,12 @@
         <!-- 宽屏：血条在左、指标在右并排；手机屏（≤560px）自动变回上下排列 -->
         <div class="gauge">
           <div class="bars" id="bars">
-            <div class="bar" data-k="hp"><span class="bk">HP</span><span class="bv">—</span><span class="btrack"><i></i><u class="mark" title="喝药线：血量掉到这条线就自动喝药"></u><u class="thr"></u></span></div>
-            <div class="potrow" id="potChain" title="红药键：点格子后按游戏里实际绑药水的那个键。冒险岛默认快捷槽 1~8 是 Shift / Ctrl / Ins / Home / PgUp / End / Del / PgDn，不是数字 5~8；按了没回血会按顺序换下一格。Del 清空，Esc 取消">
+            <div class="bar" data-k="hp"><span class="bk">HP</span><span class="bv">—</span><span class="btrack"><i></i><u class="pot-thr" data-i="0">1</u><u class="pot-thr" data-i="1">2</u><u class="pot-thr" data-i="2">3</u><u class="pot-thr" data-i="3">4</u></span></div>
+            <div class="potrow" id="potChain" title="红药键：点某一格后，拖 HP 条上同编号的 1~4 号圆点设置这一格的触发血量。按从左到右判断，血量≤该格阈值就按这一格并停手；第一格放最低血量才吃的药。拖到最左边=关闭该格。Del 清空，Esc 取消">
               <button class="slot" data-i="0" type="button"></button><button class="slot" data-i="1" type="button"></button><button class="slot" data-i="2" type="button"></button><button class="slot" data-i="3" type="button"></button>
             </div>
             <div class="bar" data-k="mp"><span class="bk">MP</span><span class="bv">—</span><span class="btrack"><i></i><u class="mark" title="喝蓝线：蓝量掉到这条线就自动喝蓝药"></u><u class="thr"></u></span></div>
-            <div class="potrow" id="mpChain" title="蓝药键：点格子后按游戏里实际绑蓝药的那个键。冒险岛默认快捷槽 1~8 是 Shift / Ctrl / Ins / Home / PgUp / End / Del / PgDn；按了没回蓝会按顺序换下一格。Del 清空，Esc 取消">
+            <div class="potrow" id="mpChain" title="蓝药键：点格子后按游戏里实际绑蓝药的那个键。冒险岛默认快捷槽 1~8 是 Shift / Ctrl / Ins / Home / PgUp / End / Del / PgDn；4 格就是完整尝试顺序，从左到右；按了没回蓝会接着按下一格。Del 清空，Esc 取消">
               <button class="slot" data-i="0" type="button"></button><button class="slot" data-i="1" type="button"></button><button class="slot" data-i="2" type="button"></button><button class="slot" data-i="3" type="button"></button>
             </div>
             <div class="bar" data-k="exp"><span class="bk">EXP</span><span class="bv">—</span><span class="btrack"><i></i></span></div>
@@ -1742,7 +1769,7 @@
 <script>
   const $ = (id) => document.getElementById(id);
   const view = $("view");
-  const overlayOn = false;        // 调试线默认关闭：要核对识别框时再手动打开
+  const overlayOn = true;         // 状态条识别竖线常开，方便核对当前读数位置
 
   /* 画面只有一条路：MJPEG（/stream）。本地和局域网带宽充足，这条最省事、延迟最低，
      编辑屏蔽区 / 标定姿态条也靠它。
@@ -2693,7 +2720,7 @@
 
   (function bindCharRange() {
     const inp = $("charRange"), val = $("charVal");
-    let timer = null;
+    let pointerEditing = false;
     const send = () => {
       charLockUntil = Date.now() + 800;
       fetch("/api/char/conf?v=" + inp.value, { cache: "no-store" })
@@ -2706,13 +2733,23 @@
         })
         .catch(() => {});
     };
+    const finishPointerEdit = () => {
+      if (!pointerEditing) return;
+      pointerEditing = false;
+      charLockUntil = Date.now() + 900;
+    };
+    inp.addEventListener("pointerdown", () => {
+      pointerEditing = true;
+      charLockUntil = Number.MAX_SAFE_INTEGER;
+    });
+    inp.addEventListener("pointerup", finishPointerEdit);
+    inp.addEventListener("pointercancel", finishPointerEdit);
+    inp.addEventListener("blur", finishPointerEdit);
     inp.addEventListener("input", () => {
       val.textContent = Number(inp.value).toFixed(2);
-      charLockUntil = Date.now() + 900;
-      clearTimeout(timer);
-      timer = setTimeout(send, 120);
+      if (!pointerEditing) charLockUntil = Date.now() + 900;
     });
-    inp.addEventListener("change", () => { clearTimeout(timer); send(); });
+    inp.addEventListener("change", send);       // 松开后只保存一次
   })();
 
   function renderBars(vals) {
@@ -3671,7 +3708,6 @@
   const botUI = {
     singleSlowMs: [$("singleSlowMs"), $("singleSlowMsVal"), "single_slow_ms",
                    (v) => String(Math.round(Number(v) || 600)) + "ms"],
-    hp: [$("hpRange"), $("hpVal"), "hp_pct", (v) => `${Math.round(v)}%`],
     mp: [$("mpRange"), $("mpVal"), "mp_pct", (v) => `${Math.round(v)}%`],
   };
   let botLockUntil = 0;
@@ -3684,7 +3720,6 @@
     // 血线/蓝线同步画到 HP/MP 条上（--thr 驱动各自的三角和黑竖线）：
     // 拖滑块、拖三角、轮询回填都走这里，一处更新两边一致。
     const thrBars = [
-      ['.bar[data-k="hp"]', "hpRange", 40],
       ['.bar[data-k="mp"]', "mpRange", 30],
     ];
     for (const [sel, rid, def] of thrBars) {
@@ -3752,7 +3787,7 @@
 
   let botErrAt = 0;
   function botFail(e) {
-    // 拖滑块会连发请求，同样的错别刷屏
+    // 同一类保存失败短时间内不要反复弹窗
     if (Date.now() - botErrAt < 4000) return;
     botErrAt = Date.now();
     toast("挂机设置失败：" + (e && e.message ? e.message : e));
@@ -3760,15 +3795,25 @@
 
   for (const k in botUI) {
     const [inp, , key] = botUI[k];
-    let timer = null;
+    let pointerEditing = false;
     const send = () => { setBot({ [key]: Number(inp.value) }).catch(botFail); };
-    inp.addEventListener("input", () => {
-      paintBotVals();
+    const finishPointerEdit = () => {
+      if (!pointerEditing) return;
+      pointerEditing = false;
       botLockUntil = Date.now() + 900;
-      clearTimeout(timer);
-      timer = setTimeout(send, 150);
+    };
+    inp.addEventListener("pointerdown", () => {
+      pointerEditing = true;
+      botLockUntil = Number.MAX_SAFE_INTEGER;   // 按住期间不让轮询回填旧值
     });
-    inp.addEventListener("change", () => { clearTimeout(timer); send(); });
+    inp.addEventListener("pointerup", finishPointerEdit);
+    inp.addEventListener("pointercancel", finishPointerEdit);
+    inp.addEventListener("blur", finishPointerEdit);
+    inp.addEventListener("input", () => {
+      paintBotVals();                           // 拖动中只更新界面，不发请求
+      if (!pointerEditing) botLockUntil = Date.now() + 900;
+    });
+    inp.addEventListener("change", send);       // 松开或提交后再保存
   }
 
   /* 血线/蓝线三角直接在条上拖：按住左右滑，松手落库。
@@ -3807,12 +3852,11 @@
         thr.addEventListener("pointercancel", up);
       });
     };
-    bindThr('.bar[data-k="hp"]', "hpRange");
     bindThr('.bar[data-k="mp"]', "mpRange");
   })();
 
   /* 键位录制：点格子 → 按一个键 → 存进对应配置。共用一套逻辑的有——
-     两条备用药水链（红/蓝，4 格）+ 五个动作键（攻击/跳跃/拾取/红药主键/蓝药主键）。
+     两条药水键链（红/蓝，4 格）+ 两个动作键（跳跃/拾取）。药水链就是完整顺序，界面配完即生效。
    键名收的是 KeyboardEvent.code，跟 bot.py 的 CODE_VK 白名单一一对应。 */
   const KEY_CODE_RE = /^(?:Key[A-Z]|Digit\d|Numpad\d|F(?:[1-9]|1[0-2])|Insert|Delete|Home|End|PageUp|PageDown|Shift(?:Left|Right)|Control(?:Left|Right)|Alt(?:Left|Right)|Space|Enter|Semicolon|Quote|Comma|Period|Slash|Backslash|BracketLeft|BracketRight|Minus|Equal)$/;
 
@@ -3854,7 +3898,7 @@
     return slot;
   }
 
-  // 药水链：4 格，存 pot_chain / mp_chain
+  // 药水完整顺序：4 格，存 pot_chain / mp_chain
   const CHAINS = [
     { root: $("potChain"), key: "pot_chain" },
     { root: $("mpChain"), key: "mp_chain" },
@@ -3864,7 +3908,9 @@
       el,
       () => el.dataset.key || "",
       (v) => { el.dataset.key = v; },
-      () => setBot({ [c.key]: c.slots.map((s) => s.el.dataset.key || "") }).catch(botFail),
+      () => setBot({ [c.key]: c.slots.map((s) => s.el.dataset.key || "") })
+        .then((cfg) => paintChains(cfg))
+        .catch(botFail),
     ));
   });
   function paintChain(chain, keys) {
@@ -3876,7 +3922,85 @@
   }
   function paintChains(cfg) {
     CHAINS.forEach((c) => paintChain(c, cfg ? cfg[c.key] : null));
+    paintPotHandles(cfg);
   }
+
+  // HP 条上的 1~4 号红药触发线：点药水格选中编号，拖动同编号圆点连续设置阈值
+  const potHandleEls = [...document.querySelectorAll('.bar[data-k="hp"] .btrack .pot-thr')];
+  let activePotSlot = 0;
+  const potPct = (v) => Number(v).toFixed(1) + "%";
+
+  function setActivePotSlot(i) {
+    activePotSlot = Math.max(0, Math.min(3, Number(i) || 0));
+    if (CHAINS[0]) {
+      CHAINS[0].slots.forEach((s, n) => s.el.classList.toggle("active", n === activePotSlot));
+    }
+    potHandleEls.forEach((el, n) => el.classList.toggle("active", n === activePotSlot));
+  }
+
+  function paintPotHandles(cfg) {
+    const vals = (cfg && cfg.pot_thresholds) || [];
+    const keys = (cfg && cfg.pot_chain) || [];
+    potHandleEls.forEach((el, i) => {
+      if (el.classList.contains("dragging")) return;   // 拖动期间不许轮询用旧值回填
+      const n = Number(vals[i]);
+      const val = Number.isFinite(n) ? Math.min(95, Math.max(0, n)) : 0;
+      const hasKey = !!(keys[i] || (CHAINS[0] && CHAINS[0].slots[i] && CHAINS[0].slots[i].get()));
+      el.dataset.val = String(val);
+      el.dataset.pct = potPct(val);
+      el.style.left = val + "%";
+      el.classList.toggle("empty", !hasKey);
+      el.classList.toggle("off", val === 0);
+      el.classList.toggle("active", i === activePotSlot);
+      el.title = `第 ${i + 1} 格红药：当前 ${potPct(val)}，血量≤${potPct(val)} 时启用${val === 0 ? "（已关闭）" : ""}${hasKey ? "" : "；这一格还没设置按键"}。按住左右拖动`;
+    });
+    if (CHAINS[0]) {
+      CHAINS[0].slots.forEach((s, i) => s.el.classList.toggle("active", i === activePotSlot));
+    }
+  }
+
+  if (CHAINS[0]) {
+    CHAINS[0].slots.forEach((s, i) => {
+      s.el.addEventListener("click", () => setActivePotSlot(i));
+      s.el.addEventListener("focus", () => setActivePotSlot(i));
+    });
+  }
+
+  potHandleEls.forEach((handle, i) => {
+    handle.addEventListener("pointerdown", (e) => {
+      setActivePotSlot(i);
+      handle.setPointerCapture(e.pointerId);
+      handle.classList.add("dragging");
+      e.preventDefault();
+      const track = handle.closest(".btrack");
+      const valueAt = (clientX) => {
+        const r = track.getBoundingClientRect();
+        const raw = r.width ? ((clientX - r.left) / r.width) * 100 : 0;
+        return Math.min(95, Math.max(0, raw));
+      };
+      const move = (ev) => {
+        const val = valueAt(ev.clientX);
+        handle.dataset.val = String(val);
+        handle.dataset.pct = potPct(val);
+        handle.style.left = val + "%";
+        const hasKey = !!(botCfgNow.pot_chain && botCfgNow.pot_chain[i]);
+        handle.classList.toggle("empty", !hasKey);
+        handle.classList.toggle("off", val === 0);
+        handle.title = `第 ${i + 1} 格红药：当前 ${potPct(val)}，血量≤${potPct(val)} 时启用${val === 0 ? "（已关闭）" : ""}`;
+      };
+      const up = () => {
+        handle.removeEventListener("pointermove", move);
+        handle.removeEventListener("pointerup", up);
+        handle.removeEventListener("pointercancel", up);
+        handle.classList.remove("dragging");
+        const vals = potHandleEls.map((el) => Number(el.dataset.val) || 0);
+        setBot({ pot_thresholds: vals }).then((cfg) => paintPotHandles(cfg)).catch(botFail);
+      };
+      handle.addEventListener("pointermove", move);
+      handle.addEventListener("pointerup", up);
+      handle.addEventListener("pointercancel", up);
+    });
+  });
 
   // 动作键：单格（攻击键已并入技能列表，药水主键在血条卡片那排格子里，都不在这里）
   const ACTION_SLOTS = {};
@@ -3967,7 +4091,7 @@
       $("mpRange").value = cfg.mp_pct;
       $("inputSel").value = cfg.input;
       paintBotVals();
-      paintChains(cfg);                   // 红/蓝备用药水键显示成键名
+      paintChains(cfg);                   // 红/蓝药水键和 HP 条上的 1~4 号触发线
       paintActionKeys();                  // 跳跃/拾取/红蓝药主键
       syncSkills(cfg);                    // 技能卡片（没变不重画）
     }
@@ -4239,13 +4363,9 @@
     renderSkills();
   }
 
-  // 改完别每动一下就往后端打：停手 250ms 再落库。滑块拖着的时候画面上的框
-  // 要跟着变，所以这个间隔不能太长（以前是 400ms，拖起来明显滞后）。
-  let skillCommitT = 0;
-  function queueSkillCommit() {
-    skillLockUntil = Date.now() + 1500;      // 拖动期间别让轮询把卡片重画（会跟手打架）
-    clearTimeout(skillCommitT);
-    skillCommitT = setTimeout(() => commitSkills(), 250);
+  // 滑块拖动期间只在本地更新数字并阻止轮询回填，松手 change 后统一保存。
+  function markSkillEditing() {
+    skillLockUntil = Number.MAX_SAFE_INTEGER;
   }
 
   function renderSkills() {
@@ -4398,18 +4518,29 @@
       };
       paintBars(); paintHint(); paintSum();
       bars.forEach((el) => {
+        let pointerEditing = false;
+        const finishPointerEdit = () => {
+          if (!pointerEditing) return;
+          pointerEditing = false;
+          skillLockUntil = Date.now() + 1200;
+        };
+        el.addEventListener("pointerdown", () => {
+          pointerEditing = true;
+          markSkillEditing();
+        });
+        el.addEventListener("pointerup", finishPointerEdit);
+        el.addEventListener("pointercancel", finishPointerEdit);
+        el.addEventListener("blur", finishPointerEdit);
         el.addEventListener("input", () => {
           const t = at();
           if (!t) return;
-          // 画面上的框由后端每帧按这份配置重画，拖到这里就等于拖着画面上的框
           setBar(el, Number(el.value), barMax(el));
           const out = el.parentElement.querySelector("output");
           if (out) out.textContent = barVal(el);
-          queueSkillCommit();
+          if (!pointerEditing) skillLockUntil = Date.now() + 1200;
         });
-        // 松手立刻落库，不用等防抖那 250ms
+        // 松开或键盘提交后一次性落库
         el.addEventListener("change", () => {
-          clearTimeout(skillCommitT);
           if (at()) commitSkills();
         });
         // 滑块里按方向键别被全局键位录制抢走
@@ -4731,7 +4862,7 @@
   wanPoll();        // 刷新页面后把「外网: 开/关」和已有链接恢复出来
 
   /* 面板上两个实时参数：识别阈值（浮点）和稳定帧数（整数）。共用一套绑定：
-     拖动时先改数字（立刻有反馈），停手 120ms 再发请求，避免每一像素都打一次后端。 */
+     拖动时只改数字并锁定轮询回填，松手后才发一次保存请求。 */
   const confRange = $("confRange"), confVal = $("confVal");
   const hitRange = $("hitRange"), hitVal = $("hitVal");
   let confLockUntil = 0;
@@ -4739,7 +4870,7 @@
   const paintHits = (v) => { hitVal.textContent = String(Math.round(v)); };
 
   function bindRange(input, paint, url) {
-    let timer = null;
+    let pointerEditing = false;
     const send = () => {
       confLockUntil = Date.now() + 800;    // 这段时间内别让轮询把滑块拽回去
       fetch(url + "?v=" + input.value, { cache: "no-store" })
@@ -4751,13 +4882,23 @@
         })
         .catch(() => {});
     };
+    const finishPointerEdit = () => {
+      if (!pointerEditing) return;
+      pointerEditing = false;
+      confLockUntil = Date.now() + 900;
+    };
+    input.addEventListener("pointerdown", () => {
+      pointerEditing = true;
+      confLockUntil = Number.MAX_SAFE_INTEGER;
+    });
+    input.addEventListener("pointerup", finishPointerEdit);
+    input.addEventListener("pointercancel", finishPointerEdit);
+    input.addEventListener("blur", finishPointerEdit);
     input.addEventListener("input", () => {
       paint(input.value);
-      confLockUntil = Date.now() + 900;
-      clearTimeout(timer);
-      timer = setTimeout(send, 120);
+      if (!pointerEditing) confLockUntil = Date.now() + 900;
     });
-    input.addEventListener("change", () => { clearTimeout(timer); send(); });
+    input.addEventListener("change", send);      // 松开后只保存一次
   }
   bindRange(confRange, paintConf, "/api/detect/conf");
   bindRange(hitRange, paintHits, "/api/detect/stability");

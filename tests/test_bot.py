@@ -170,16 +170,16 @@ check("状态是走向下方目标", b.snapshot()[1]["act"] == "走向下方目�
 
 print("[7] 血低于 40% → 喝 8")
 b = make()
-c = step(b, hp=30.0)
+t = 100.0
+c = step(b, now=t, hp=30.0)
 check("按 8 且不干别的", down_keys(c)[0] == "pot8"
       and not any(k in down_keys(c) for k in ("ControlLeft", "right")), c)
 
-print("[8] 喝药冷却：距上次不到 3 秒不再按")
-c = step(b, hp=35.0)
-check("没再按 8", "pot8" not in down_keys(c), c)
-b._t_pot -= 3.0          # 手动把冷却拨回去
-c = step(b, hp=35.0)
-check("冷却到了又按 8", "pot8" in down_keys(c), c)
+print("[8] 红药同一格按下后冷却 2 秒")
+c = step(b, now=t + 1.95, hp=35.0)
+check("同一格不到 2 秒不重复喝", "pot8" not in down_keys(c), c)
+c = step(b, now=t + 2.05, hp=35.0)
+check("同一格满 2 秒后重新判断并喝药", "pot8" in down_keys(c), c)
 
 print("[9] 血量读不到（None）→ 不瞎按")
 b = make()
@@ -556,34 +556,45 @@ oldcfg = bot.clamp_cfg({"skills": [{"key": "KeyA"}]})
 check("老配置没写 cd_ms → 补 0（行为不变）", oldcfg["skills"][0]["cd_ms"] == 0,
       oldcfg["skills"][0])
 
-print("[22] 喝药链：主键按了血量没涨 → 按备用 1→4 换着喝")
-pot_presses = lambda c: [n for n, d in c if d and (n.startswith("pot") or n in ("KeyA", "KeyS"))]
-b = make(hp=30.0)
-b.cfg["pot_chain"] = ["KeyA", "KeyS"]
+print("[22] 红药每格独立冷却：高血档刚喝过，低血档仍能紧急升级")
+pot_presses = lambda c: [n for n, d in c if d and (n.startswith("pot") or n in ("KeyA", "KeyS", "KeyD", "KeyF"))]
+b = make(hp=65.0)
+b.cfg["pot_chain"] = ["KeyA", "", "KeyD", ""]
+b.cfg["pot_thresholds"] = [30.0, 0.0, 70.0, 0.0]
 t = 100.0
-c = step(b, now=t, hp=30.0)
-check("血量低于线 → 按主键 pot8", pot_presses(c) == ["pot8"], pot_presses(c))
-c = step(b, now=t + 0.5, hp=30.0)
-check("验证期内（<0.8s）不连按", pot_presses(c) == [], pot_presses(c))
-c = step(b, now=t + 0.9, hp=30.0)
-check("主键没反应 → 立刻换备用1 KeyA", pot_presses(c) == ["KeyA"], pot_presses(c))
-c = step(b, now=t + 1.2, hp=55.0)
-check("血量涨回来 → 认定喝到，停手", pot_presses(c) == [], pot_presses(c))
-c = step(b, now=t + 10.0, hp=20.0)
-check("下次低血直接用生效的 KeyA", pot_presses(c) == ["KeyA"], pot_presses(c))
-c = step(b, now=t + 10.9, hp=20.0)
-check("KeyA 也空 → 换 KeyS", pot_presses(c) == ["KeyS"], pot_presses(c))
-c = step(b, now=t + 11.8, hp=20.0)
-check("链全空绕完一圈 → 停手等间隔", pot_presses(c) == [], pot_presses(c))
-c = step(b, now=t + 11.8 + 3.1, hp=20.0)
-check("歇完间隔从头（pot8）再试", pot_presses(c) == ["pot8"], pot_presses(c))
+c = step(b, now=t, hp=65.0)
+check("65%：按第三格 KeyD", pot_presses(c) == ["KeyD"], pot_presses(c))
+c = step(b, now=t + 0.05, hp=25.0)
+check("KeyD 冷却中，25% 仍立刻按第一格 KeyA", pot_presses(c) == ["KeyA"], pot_presses(c))
+c = step(b, now=t + 1.95, hp=25.0)
+check("两格各自冷却中，不重复喝", pot_presses(c) == [], pot_presses(c))
+c = step(b, now=t + 2.05, hp=25.0)
+check("第一格满 2 秒后从第一格重新判断并喝 KeyA", pot_presses(c) == ["KeyA"], pot_presses(c))
 
-print("[23] 边掉血边喝：没回到线以上但比按下时高，也算喝到")
-b2 = make(hp=30.0)
+print("[22b] 第一格冷却时不会继续把后面满足阈值的药连喝一遍")
+b1 = make(hp=25.0)
+b1.cfg["pot_chain"] = ["KeyA", "KeyS", "KeyD", "KeyF"]
+b1.cfg["pot_thresholds"] = [30.0, 50.0, 70.0, 80.0]
+t1 = 150.0
+c = step(b1, now=t1, hp=25.0)
+check("低血先按第一格 KeyA", pot_presses(c) == ["KeyA"], pot_presses(c))
+c = step(b1, now=t1 + 0.2, hp=25.0)
+check("第一格冷却中，不继续按第二格 KeyS", pot_presses(c) == [], pot_presses(c))
+c = step(b1, now=t1 + 1.0, hp=20.0)
+check("第一格仍冷却，不继续按第三、四格", pot_presses(c) == [], pot_presses(c))
+c = step(b1, now=t1 + 2.05, hp=20.0)
+check("第一格冷却结束后回到第一格", pot_presses(c) == ["KeyA"], pot_presses(c))
+
+print("[23] 同一档内血量回升也继续按，不再要求「涨回来才算生效」")
+b2 = make(hp=40.0)
+b2.cfg["pot_chain"] = ["KeyA", "KeyS", "", ""]
+b2.cfg["pot_thresholds"] = [30.0, 50.0, 0.0, 0.0]
 t2 = 200.0
-step(b2, now=t2, hp=30.0)
-c = step(b2, now=t2 + 0.9, hp=32.0)
-check("涨了 2% 就算生效，不换键", pot_presses(c) == [], pot_presses(c))
+step(b2, now=t2, hp=40.0)
+c = step(b2, now=t2 + 1.95, hp=42.0)
+check("2 秒冷却内不重复按 KeyS", pot_presses(c) == [], pot_presses(c))
+c = step(b2, now=t2 + 2.05, hp=42.0)
+check("冷却结束且还在 50% 档内 → 再按 KeyS", pot_presses(c) == ["KeyS"], pot_presses(c))
 
 print("[24] 备用药水键的配置清洗")
 check("只收认识的键", bot.clamp_cfg({"pot_chain": ["KeyA", "BadKey", "F5"]})["pot_chain"]
@@ -594,30 +605,76 @@ check("默认全空", bot.DEFAULTS["pot_chain"] == ["", "", "", ""])
 check("蓝药链同样清洗", bot.clamp_cfg({"mp_chain": ["KeyZ", "BadKey"]})["mp_chain"]
       == ["KeyZ", "", "", ""],
       bot.clamp_cfg({"mp_chain": ["KeyZ", "BadKey"]})["mp_chain"])
+check("界面药水链是完整顺序，不再拼旧主键",
+      b._pot_chain({"pot_key": "pot8", "pot_chain": ["Digit5", "Digit6", "Digit7", "Digit8"]})
+      == ["Digit5", "Digit6", "Digit7", "Digit8"])
+check("老配置没有药水链才退回 pot_key",
+      b._pot_chain({"pot_key": "pot9", "pot_chain": ["", "", "", ""]}) == ["pot9"])
+check("蓝药链同理",
+      b._mp_chain({"mp_key": "pot9", "mp_chain": ["Digit9", "Digit0", "Minus", "Equal"]})
+      == ["Digit9", "Digit0", "Minus", "Equal"])
 
-print("[25] 喝蓝药：和红药同一套状态机，量的是蓝、按的是 mp_key")
+print("[24b] 红药每格独立血线：最低血量的药放第一格")
+b4 = make(hp=65.0)
+b4.cfg["pot_chain"] = ["KeyA", "KeyS", "KeyD", "KeyF"]
+b4.cfg["pot_thresholds"] = [30.0, 50.0, 70.0, 0.0]
+t4 = 500.0
+c = step(b4, now=t4, hp=65.0)
+check("65%：前两格跳过 → 按 70% 档 KeyD", pot_presses(c) == ["KeyD"], pot_presses(c))
+c = step(b4, now=t4 + 2.2, hp=45.0)
+check("45%：第一格跳过 → 按 50% 档 KeyS", pot_presses(c) == ["KeyS"], pot_presses(c))
+c = step(b4, now=t4 + 4.4, hp=25.0)
+check("25%：第一格命中 → 按最强档 KeyA", pot_presses(c) == ["KeyA"], pot_presses(c))
+c = step(b4, now=t4 + 6.6, hp=80.0)
+check("80%：四格全跳过", pot_presses(c) == [], pot_presses(c))
+check("阈值为 0 的第四格始终不启用", "KeyF" not in [n for n, _ in calls], calls)
+
+print("[24c] 完全按格位顺序判断，不按阈值大小重新排序")
+b5 = make(hp=45.0)
+b5.cfg["pot_chain"] = ["KeyA", "KeyS", "KeyD", "KeyF"]
+b5.cfg["pot_thresholds"] = [60.0, 40.0, 50.0, 0.0]
+c = step(b5, now=700.0, hp=45.0)
+check("第一格阈值先到就按 KeyA", pot_presses(c) == ["KeyA"], pot_presses(c))
+
+b6 = make(hp=80.0)
+b6.cfg["pot_chain"] = ["", "KeyS", "", ""]
+b6.cfg["pot_thresholds"] = [95.0, 85.0, 0.0, 0.0]
+c = step(b6, now=800.0, hp=80.0)
+check("空键那格即使填了阈值也跳过", pot_presses(c) == ["KeyS"], pot_presses(c))
+
+check("pot_thresholds 按 4 格补齐/裁剪/钳位",
+      bot.clamp_cfg({"pot_thresholds": [70, 50, -3, 120, 9]})["pot_thresholds"]
+      == [70.0, 50.0, 0.0, 95.0],
+      bot.clamp_cfg({"pot_thresholds": [70, 50, -3, 120, 9]})["pot_thresholds"])
+check("非法阈值全部归零",
+      bot.clamp_cfg({"pot_thresholds": ["x", None, "", "bad"]})["pot_thresholds"]
+      == [0.0, 0.0, 0.0, 0.0])
+check("老配置没写阈值时继承原血线",
+      bot.clamp_cfg({"hp_pct": 35})["pot_thresholds"] == [35.0] * 4,
+      bot.clamp_cfg({"hp_pct": 35})["pot_thresholds"])
+
+print("[25] 喝蓝药：界面 mp_chain 就是完整顺序")
 mp_presses = lambda c: [n for n, d in c if d and (n.startswith("pot") or n in ("KeyM", "KeyN"))]
 b3 = make(hp=50.0, mp=25.0)
 b3.cfg["mp_pct"] = 30.0
-b3.cfg["mp_key"] = "pot9"
-b3.cfg["mp_chain"] = ["KeyM", "KeyN"]
+b3.cfg["mp_chain"] = ["KeyM", "KeyN", "", ""]
 t3 = 300.0
 c = step(b3, now=t3, hp=50.0, mp=25.0)
-check("蓝量低于线 → 按主键 pot9", mp_presses(c) == ["pot9"], mp_presses(c))
+check("蓝量低于线 → 按第一格 KeyM", mp_presses(c) == ["KeyM"], mp_presses(c))
 c = step(b3, now=t3 + 0.5, hp=50.0, mp=25.0)
 check("验证期内不连按", mp_presses(c) == [], mp_presses(c))
 c = step(b3, now=t3 + 0.9, hp=50.0, mp=25.0)
-check("主键没反应 → 立刻换备用1 KeyM", mp_presses(c) == ["KeyM"], mp_presses(c))
+check("第一格没反应 → 立刻换下一格 KeyN", mp_presses(c) == ["KeyN"], mp_presses(c))
 c = step(b3, now=t3 + 1.2, hp=50.0, mp=60.0)
 check("蓝量涨回来 → 认定喝到，停手", mp_presses(c) == [], mp_presses(c))
 c = step(b3, now=t3 + 10.0, hp=50.0, mp=20.0)
-check("下次低蓝直接用生效的 KeyM", mp_presses(c) == ["KeyM"], mp_presses(c))
+check("下次低蓝直接用生效的 KeyN", mp_presses(c) == ["KeyN"], mp_presses(c))
 c = step(b3, now=t3 + 10.9, hp=50.0, mp=20.0)
-check("KeyM 也空 → 换 KeyN", mp_presses(c) == ["KeyN"], mp_presses(c))
+check("KeyN 也空 → 链尾绕回第一格，但这帧不连按", mp_presses(c) == [] and b3._mp_key == "KeyM", (mp_presses(c), b3._mp_key))
 c = step(b3, now=t3 + 11.8, hp=50.0, mp=20.0)
 check("链全空绕完一圈 → 停手等间隔", mp_presses(c) == [], mp_presses(c))
 c = step(b3, now=t3 + 11.8 + 3.1, hp=50.0, mp=20.0)
-check("歇完间隔从头（pot9）再试", mp_presses(c) == ["pot9"], mp_presses(c))
+check("歇完间隔从头（KeyM）再试", mp_presses(c) == ["KeyM"], mp_presses(c))
 check("蓝够时不按蓝药键", mp_presses(step(b3, now=t3 + 20.0, hp=50.0, mp=80.0)) == [])
 
 print("[26] 朝向跟观察到的位移走（手动走两步，框也要跟着翻）")

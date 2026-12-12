@@ -4,6 +4,7 @@
   "pot_sec": 3.0,
   "pot_key": "pot8",
   "pot_chain": ["", "", "", ""],
+  "pot_thresholds": [40.0, 40.0, 40.0, 40.0],
   "mp_pct": 30.0,
   "mp_key": "pot9",
   "mp_chain": ["", "", "", ""],

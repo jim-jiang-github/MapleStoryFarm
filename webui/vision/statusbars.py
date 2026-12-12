@@ -304,19 +304,51 @@ def sample_bar_hue(frame, rect):
     return _clean_hue(np.median(hsv[..., 0][m]))
 
 
-def measure_bar(frame, rect, hue=None):
-    """返回填充比例 0~1；ROI 无效返回 None。
+def _bar_x_limits(kind, cfg, w, h):
+    """某个槽允许外扩到的左右边界，用相邻槽的中线隔开三条槽。
 
-    先把框自动补齐成整条槽（slot_bounds），再切成一列列：每列看中间 60% 高度的
-    像素，够艳够亮（且色相对得上填充色）就算已填充。然后从左边数连续填充列，
-    允许中间断 2 列（条上的高光/渐变会把个别列盖掉），断更多就认为到了空槽。
-    分母是槽的内部宽度（去掉左右各 1px 边框），不是彩色填充的宽度。
+    受伤闪动时 MP 槽外缘会整圈变亮，slot_bounds 会把 HP 和 MP 连成一条亮区，
+    分母直接翻倍，HP 84.7% 会被读成 41.9%。三条槽位置固定，用相邻 ROI 的中线
+    当硬边界，既保留"手动只框了填充段"时的自动补齐，又不会跨到隔壁槽。
+    """
+    rects = {}
+    for k in BAR_KINDS:
+        r = (cfg or {}).get(k)
+        if r:
+            a, _, b, _ = _roi_px(r, w, h)
+            rects[k] = (a, b)
+    if kind not in rects:
+        return None
+    x1, x2 = rects[kind]
+    idx = BAR_KINDS.index(kind)
+    span = max(1, x2 - x1)
+    prev_k = BAR_KINDS[idx - 1] if idx > 0 else None
+    next_k = BAR_KINDS[idx + 1] if idx + 1 < len(BAR_KINDS) else None
+    if prev_k in rects:
+        lo = (rects[prev_k][1] + x1) // 2
+    else:
+        lo = x1 - int(span * 0.15)
+    if next_k in rects:
+        hi = (x2 + rects[next_k][0]) // 2
+    else:
+        hi = x2 + int(span * 0.15)
+    return max(0, lo), min(w, hi)
+
+
+def _bar_inner_bounds(frame, rect, x_limits=None):
+    """返回 measure_bar 实际采用的内部槽范围 (x1, y1, x2, y2)。
+
+    叠加线和读数必须共用这一套边界，否则 slot_bounds 的兜底修正会让两者错位。
+    x_limits 来自 _bar_x_limits，用来阻止亮区跨到相邻槽。
     """
     h, w = frame.shape[:2]
     x1, y1, x2, y2 = _roi_px(rect, w, h)
     if x2 - x1 < 8 or y2 - y1 < 2:
         return None
     sx1, sx2 = slot_bounds(frame, x1, y1, x2, y2)
+    if x_limits:
+        sx1 = max(sx1, x_limits[0])
+        sx2 = min(sx2, x_limits[1])
     # 深色皮肤的槽（EXP 常见：空槽是暗的、不"亮"）会让 slot_bounds 把"彩色填充段"
     # 误当成整条槽 —— 分母缩到填充宽度，读数永远 100%。槽不可能比 ROI 还窄，
     # 遇到这种明显缩水的就退回用 ROI 当分母。
@@ -325,6 +357,21 @@ def measure_bar(frame, rect, hue=None):
     x1, x2 = sx1 + 1, sx2                # 去掉左右 1px 边框，numpy 切片末端正好排掉右框
     if x2 - x1 < 4:
         return None
+    return x1, y1, x2, y2
+
+
+def measure_bar(frame, rect, hue=None, x_limits=None):
+    """返回填充比例 0~1；ROI 无效返回 None。
+
+    先把框自动补齐成整条槽（slot_bounds），再切成一列列：每列看中间 60% 高度的
+    像素，够艳够亮（且色相对得上填充色）就算已填充。然后从左边数连续填充列，
+    允许中间断 2 列（条上的高光/渐变会把个别列盖掉），断更多就认为到了空槽。
+    分母是槽的内部宽度（去掉左右各 1px 边框），不是彩色填充的宽度。
+    """
+    bounds = _bar_inner_bounds(frame, rect, x_limits)
+    if bounds is None:
+        return None
+    x1, y1, x2, y2 = bounds
     hsv = cv2.cvtColor(frame[y1:y2, x1:x2], cv2.COLOR_BGR2HSV)
     Hh = hsv[..., 0].astype(np.int16)
     S = hsv[..., 1].astype(np.int16)
@@ -389,6 +436,7 @@ def bars_valid(frame, cfg=None):
     """
     cfg = bar_snapshot() if cfg is None else cfg
     h, w = frame.shape[:2]
+    x_limits = {k: _bar_x_limits(k, cfg, w, h) for k in BAR_KINDS}
     widths = []
     for kind in BAR_KINDS:
         rect = cfg.get(kind)
@@ -398,6 +446,10 @@ def bars_valid(frame, cfg=None):
         if x2 - x1 < 8 or y2 - y1 < 2:
             return False, f"{BAR_LABEL[kind]} 的框太小"
         sx1, sx2 = slot_bounds(frame, x1, y1, x2, y2)
+        limits = x_limits.get(kind)
+        if limits:
+            sx1 = max(sx1, limits[0])
+            sx2 = min(sx2, limits[1])
         ws = sx2 - sx1
         if ws > max(int((x2 - x1) * 2.2), (x2 - x1) + 40):
             return False, f"{BAR_LABEL[kind]} 附近不是一条槽"
@@ -416,37 +468,120 @@ def bars_valid(frame, cfg=None):
     return True, ""
 
 
-def bars_overlay_frame(frame, thresh=0.5):
-    """把状态条的定位结果画在画面上（只给人看，不参与测量）。
+def _longest_true_run(row):
+    """一段布尔序列里连续 True 的最大长度。"""
+    d = np.diff(np.r_[False, row, False].astype(np.int8))
+    starts = np.flatnonzero(d == 1)
+    ends = np.flatnonzero(d == -1)
+    if not len(starts):
+        return 0
+    return int((ends - starts).max())
 
-    三种线各说一件事：
-      白框  —— 参与判定的 ROI（bars.json 里存的那个框，实测会再自动外扩成整条槽）
-      洋红框 —— slot_bounds 找出来的"整条槽"，也就是百分比的分母
-      黄竖线 —— 当前算出来的填充终点（位置 = 读数）
+
+def _flash_freeze_active(kind, now, flash_started):
+    """受伤闪动是否还要冻结读数。闪动超过上限后恢复常规测量。"""
+    started = flash_started.get(kind)
+    if started is None:
+        flash_started[kind] = now
+        return True
+    return now - started < BAR_FLASH_FREEZE_SEC
+
+
+def bars_damage_flash(frame, cfg=None):
+    """HP/MP 是否正处在受伤时的红框闪动中。
+
+    受伤瞬间游戏会在 HP/MP 槽外缘套一圈纯红描边，并把槽内颜色短暂改暗/改亮。
+    槽本身是红色时不能用"有红色像素"判断，所以这里只扫描 ROI 外侧的上下左右
+    四条窄边，要求左右两条竖线和上下至少一条横线同时够长，避免把 HP 填充
+    或文字误判成闪动。
     """
-    out = frame.copy()
-    h, w = out.shape[:2]
-    cfg = bar_snapshot()
-    for kind in BAR_KINDS:
+    if frame is None:
+        return False
+    h, w = frame.shape[:2]
+    cfg = bar_snapshot() if cfg is None else cfg
+    need_v = 8
+    need_h = 20
+
+    for kind in ("hp", "mp"):
         rect = cfg.get(kind)
         if not rect:
             continue
         x1, y1, x2, y2 = _roi_px(rect, w, h)
+        band = 8
+        xa, xb = max(0, x1 - band), min(w, x1)
+        xc, xd = max(0, x2), min(w, x2 + band)
+        ya, yb = max(0, y1 - band), min(h, y1)
+        yc, yd = max(0, y2), min(h, y2 + band)
+        if xb <= xa or xd <= xc or yb <= ya or yd <= yc:
+            continue
+
+        def red_mask(area):
+            b, g, r = cv2.split(area.astype(np.int16))
+            return (r > 150) & (g < 100) & (b < 100)
+
+        left = red_mask(frame[ya:min(h, y2 + band), xa:xb])
+        right = red_mask(frame[ya:min(h, y2 + band), xc:xd])
+        top = red_mask(frame[ya:yb, max(0, x1 - band):min(w, x2 + band)])
+        bottom = red_mask(frame[yc:yd, max(0, x1 - band):min(w, x2 + band)])
+        v_ok = (max((_longest_true_run(col) for col in left.T), default=0) >= need_v
+                and max((_longest_true_run(col) for col in right.T), default=0) >= need_v)
+        h_ok = (max((_longest_true_run(row) for row in top), default=0) >= need_h
+                or max((_longest_true_run(row) for row in bottom), default=0) >= need_h)
+        if v_ok and h_ok:
+            return True
+    return False
+
+
+def bars_overlay_frame(frame, thresh=0.5):
+    """在画面上标出 HP / MP / EXP 当前识别到的填充终点。
+
+    竖线位置 = measure_bar 对当前帧的原始测量，标签也显示同一个结果，方便直接
+    核对"识别值"落在画面的哪个像素。这里故意不沿用挂机逻辑的冻结值：受伤闪动
+    时挂机读数会短暂冻结以避免误喝药，但叠加线要暴露当前帧到底识别到了哪里。
+    只画线，不画框，避免遮住状态条本身。
+    """
+    out = frame.copy()
+    h, w = out.shape[:2]
+    cfg = bar_snapshot()
+    x_limits = {k: _bar_x_limits(k, cfg, w, h) for k in BAR_KINDS}
+    colors = {
+        "hp": (255, 0, 255),    # 品红
+        "mp": (0, 255, 255),    # 青色
+        "exp": (0, 255, 0),     # 绿色
+    }
+    for kind in BAR_KINDS:
+        rect = cfg.get(kind)
+        if not rect:
+            continue
+        limits = x_limits.get(kind)
+        bounds = _bar_inner_bounds(frame, rect, limits)
+        if bounds is None:
+            continue
+        x1, y1, x2, y2 = bounds
         try:
-            val = measure_bar(frame, rect, rect.get("hue"))
+            val = measure_bar(frame, rect, rect.get("hue"), limits)
         except Exception:  # noqa: BLE001
             val = None
-        sx1, sx2 = slot_bounds(frame, x1, y1, x2, y2)
-        top, bot = max(0, y1 - 2), min(h - 1, y2 + 2)
-        # 槽（分母）：洋红，画在条上下的空白处，不压条本身
-        cv2.rectangle(out, (sx1, top), (sx2 - 1, bot), (255, 0, 255), 1)
-        # 填充终点：黄竖线
-        if val is not None:
-            fx = int(round(sx1 + 1 + val * max(1, sx2 - sx1 - 2)))
-            cv2.line(out, (fx, max(0, y1 - 5)), (fx, min(h - 1, y2 + 5)), (0, 255, 255), 1)
-        # ROI：白描边（画在框外一圈，因为条本身可能是白的/红的）
-        cv2.rectangle(out, (max(0, x1 - 1), max(0, y1 - 1)),
-                      (min(w - 1, x2 + 1), min(h - 1, y2 + 1)), (255, 255, 255), 1)
+        ratio = 0.0 if val is None else min(1.0, max(0.0, val))
+        fx = int(round(x1 + ratio * max(1, x2 - x1)))
+        fx = max(x1, min(x2, fx))
+        color = colors[kind]
+        top, bottom = max(0, y1 - 20), min(h - 1, y2 + 8)
+        # 黑描边保证在红/蓝/黄底上都能看清
+        cv2.line(out, (fx, top), (fx, bottom), (0, 0, 0), 4, cv2.LINE_AA)
+        cv2.line(out, (fx, top), (fx, bottom), color, 2, cv2.LINE_AA)
+
+        label = (f"{BAR_LABEL[kind]} --" if val is None
+                 else f"{BAR_LABEL[kind]} {val * 100:.1f}%")
+        font = cv2.FONT_HERSHEY_SIMPLEX
+        scale = 0.45
+        (tw, th), base = cv2.getTextSize(label, font, scale, 1)
+        lx = min(max(0, fx - tw // 2), max(0, w - tw))
+        ly = top - 4 if top >= th + base + 6 else min(h - 1, y2 + 8 + th)
+        cv2.rectangle(out, (max(0, lx - 3), max(0, ly - th - 4)),
+                      (min(w - 1, lx + tw + 3), min(h - 1, ly + base + 2)),
+                      (0, 0, 0), -1)
+        cv2.putText(out, label, (lx, ly), font, scale, color, 1, cv2.LINE_AA)
     return out
 
 
@@ -481,6 +616,7 @@ _bar_thread_started = [False]
 BAR_CHECK_EVERY = 20        # 每 20 帧（约 2s）做一次自检
 BAR_RETRY_SEC = 5.0         # 自检不过时，最多每 5s 重定位一次，别把 CPU 吃满
 BAR_DROP_CONFIRM = 3        # HP/MP 掉血要连续这么多帧确认，挡单帧误识别导致的乱喝药
+BAR_FLASH_FREEZE_SEC = 1.0  # 红框闪动最多冻结这么久，连续挨打也不能一直卡在旧血量
 BAR_DISPLAY_WINDOW_SEC = 2.0  # WebUI 血条只看最近 2 秒，过滤受伤时约 1 秒的闪动
 BAR_DISPLAY_DEADBAND = 0.7    # 小于约 1 像素的百分比变化不更新显示
 
@@ -545,6 +681,7 @@ def _stable_display_value(kind, value, prev, samples, now):
 def bars_loop():
     prev = {}
     drop_streak = {}
+    flash_started = {}
     display_prev = {}
     display_samples = {}
     profile_generation = _profile_generation
@@ -558,6 +695,7 @@ def bars_loop():
             profile_generation = _profile_generation
             prev.clear()
             drop_streak.clear()
+            flash_started.clear()
             display_prev.clear()
             display_samples.clear()
         if not bar_state["enabled"] or not screen.grabber.window_found:
@@ -569,19 +707,38 @@ def bars_loop():
             try:
                 if maybe_autolocate(frame):
                     prev.clear()
+                    drop_streak.clear()
+                    flash_started.clear()
                     display_prev.clear()
                     display_samples.clear()
                     continue           # 换了一套坐标，这一帧作废，下一帧用新坐标算
             except Exception as e:  # noqa: BLE001
                 bar_state["error"] = f"autolocate: {type(e).__name__}: {e}"
         cfg = bar_snapshot()
+        h, w = frame.shape[:2]
+        x_limits = {k: _bar_x_limits(k, cfg, w, h) for k in BAR_KINDS}
+        flashing = bars_damage_flash(frame, cfg)
         vals = {}
         display_vals = {}
         now = time.monotonic()
         for kind in BAR_KINDS:
             rect = cfg.get(kind)
+            freeze_flash = False
+            if flashing and kind in ("hp", "mp"):
+                freeze_flash = _flash_freeze_active(kind, now, flash_started)
+            else:
+                flash_started.pop(kind, None)
+            if freeze_flash:
+                # 受伤闪动帧丢弃：读数、显示和喝药判断都沿用上一次可信值。
+                # 最多只挡 BAR_FLASH_FREEZE_SEC，连续挨打时不会永远卡在旧血量。
+                drop_streak[kind] = 0
+                held = prev.get(kind)
+                vals[kind] = None if held is None else round(held * 100, 1)
+                display_vals[kind] = display_prev.get(kind)
+                continue
             try:
-                p = measure_bar(frame, rect, rect.get("hue")) if rect else None
+                p = (measure_bar(frame, rect, rect.get("hue"), x_limits.get(kind))
+                     if rect else None)
             except Exception as e:  # noqa: BLE001
                 bar_state["error"] = f"{kind}: {type(e).__name__}: {e}"
                 p = None
