@@ -2,8 +2,6 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
-<!-- 不要写死 http://127.0.0.1:8765：页面被内网穿透/反代到别的域名时，写死的 base
-     会让所有相对请求跑回本机，外网打开就是一片空白 -->
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%231c1917'/%3E%3Ccircle cx='8' cy='8' r='3.2' fill='%2322c55e'/%3E%3C/svg%3E" />
 <title>Capture 预览</title>
@@ -410,6 +408,10 @@
   }
   .skjbox input[type=range] { accent-color: #d97706; }   /* 跳放那组用橙，和地面绿区分 */
   .skjnote { font-size: 10px; color: var(--hint); line-height: 1.3; }
+  .skmp { min-width: 0; }
+  .skmp > span:first-child { flex: 0 0 11px; }
+  .skmp output { flex: 0 0 38px; }
+  .skmp input[type=range] { accent-color: #2563eb; }
   .skhead { display: flex; align-items: center; gap: 7px; }
   .skhnd { cursor: grab; color: var(--hint); font-size: 13px; padding: 0 1px; user-select: none; }
   .skhnd:active { cursor: grabbing; }
@@ -433,10 +435,12 @@
             color: var(--muted); cursor: pointer; user-select: none; }
   .skjump input { margin: 0; }
   /* 技能自己的 CD：数字输入 + 单位，跟「可跳放」同一行风格 */
-  .skcd {
+  .skcd, .skdelay {
     display: flex; align-items: center; gap: 5px; font-size: 11px;
     color: var(--muted); user-select: none;
   }
+  .skdelay { margin-top: 6px; }
+  .skjorder { min-width: 88px; white-space: nowrap; }
   .skcd input {
     width: 64px; margin: 0; padding: 2px 5px;
     font: inherit; font-size: 11.5px; color: var(--text);
@@ -629,25 +633,6 @@
   .actions-toggle.disabled .switch,
   .actions-toggle.disabled .switch input { cursor: default; }
   .switch input:disabled + .knob { opacity: .55; }
-  /* 外网穿透：按钮下面那行公网地址（点一下复制完整链接） */
-  .wanline {
-    margin-top: 8px; padding: 6px 9px; display: none;
-    font-size: 11.5px; line-height: 1.5; color: #1d4ed8;
-    background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 7px;
-    word-break: break-all; cursor: pointer;
-  }
-  .wanline.show { display: block; }
-  .wanline b { color: #7c2d12; font-weight: 600; }
-  /* 建立中：按钮本体当进度条——橙色从左往右灌，灌到 92% 停住等地址（真实
-     总时长不好估，走「假进度 + 到点补满」的常规做法，别让用户对着死按钮等） */
-  #wanBtn.busy {
-    background: linear-gradient(90deg, #fdba74 0 var(--p, 0%),
-                #fff7ed var(--p, 0%) 100%);
-    border-color: #fdba74; color: #9a3412;
-  }
-  #wanBtn.on { color: #166534; }
-  #wanStop { margin-left: 0; }    /* 紧贴外网按钮，不要 mini 默认那 6px 间距 */
-  /* 包按钮用的 span：display:contents 让里面的按钮仍按 .actions 的 flex 排 */
   #calBox { display: contents; }
   #calBox[hidden] { display: none; }
   button {
@@ -1008,10 +993,10 @@
   #mapMatchBox .status.bad { color:#ff9aa5; }
   @media (max-width:760px) { #mapMatchBox .body { grid-template-columns:1fr; } }
 
-  /* 右下角技能入口：白色半透明背景压在画面上，五个槽位直达技能配置 */
+  /* 右下角技能入口：白色半透明背景压在画面上，三个槽位直达技能配置 */
   #skillDock {
-    position:absolute; right:0; bottom:0; width:clamp(300px,36%,420px);
-    display:grid; grid-template-columns:repeat(5,1fr); gap:5px;
+    position:absolute; right:0; bottom:0; width:clamp(180px,20%,240px);
+    display:grid; grid-template-columns:repeat(3,1fr); gap:5px;
     padding:8px; z-index:45;
     background:rgba(255,255,255,.8); border-radius:12px;
     box-shadow:0 8px 24px rgba(0,0,0,.16); backdrop-filter:blur(6px);
@@ -1084,7 +1069,7 @@
   #skillModal select { background:#fff; color:var(--text); border-color:var(--border); }
   #skillModal .skjbox { background:#fff; border-color:var(--border); }
   #skillModal .skhint, #skillModal .skjnote, #skillModal .skrow,
-  #skillModal .skjump, #skillModal .skcd, #skillModal .sktag,
+  #skillModal .skjump, #skillModal .skcd, #skillModal .skdelay, #skillModal .sktag,
   #skillModal .sksum, #skillModal .gsum, #skillModal .skhnd { color:var(--muted); }
   #skillModal .skhnd { cursor:default; }
 
@@ -1575,8 +1560,6 @@
           <button class="skdock-btn" data-slot="0" type="button" draggable="false">技能 1<small>未配置</small></button>
           <button class="skdock-btn" data-slot="1" type="button" draggable="false">技能 2<small>未配置</small></button>
           <button class="skdock-btn" data-slot="2" type="button" draggable="false">技能 3<small>未配置</small></button>
-          <button class="skdock-btn" data-slot="3" type="button" draggable="false">技能 4<small>未配置</small></button>
-          <button class="skdock-btn" data-slot="4" type="button" draggable="false">技能 5<small>未配置</small></button>
         </div>
       </div>
       <!-- 遮罩层放在 tile 外面：tile 有 overflow:hidden 会把贴边的把手裁掉 -->
@@ -1701,8 +1684,6 @@
           <button id="lieLogBtn" title="查看/收起测谎日志">测谎日志</button>
           <button id="bgBtn" title="预览里要不要显示游戏画面。关 = 黑底上只留标注（识别框、人物标记、状态条框、地形线）；框选小地图 / 范围时会临时显示画面。只影响这个页面的预览，识别和挂机照常">画面: 关</button>
           <button id="exportBtn" title="导出时记录约 10 秒坐标和识别状态，并采集截图、配置、日志及当前地图的标注、全景图、小地图和掩码。截图可能包含角色名和聊天内容，请检查后再分享">导出调试包</button>
-          <button id="wanBtn" title="一键内网穿透：生成一个 https 公网地址，手机在外面（4G/别处 WiFi）也能看画面。建立时按钮上有进度条；好了以后点它复制链接">外网: 关</button>
-          <button id="wanStop" class="mini" hidden title="关掉外网隧道（地址随之失效）">✕</button>
           <input type="file" id="charFile" accept="image/*" hidden>
           <!-- 标定/自动定位平时用不上：auto 定位在后台自己跑，坐标存在 webui/bars.json。
                真要手动框的时候在地址后面加 ?cal=1 把这两个按钮放出来。 -->
@@ -1736,12 +1717,11 @@
           <button id="partyJoinBtn" class="mini" title="识别当前画面中的组队邀请并点击一次加入按钮">加入组队</button>
           <span id="partyStat">待机</span>
         </div>
-        <div class="wanline" id="wanLine"></div>
       </div>
     </div>
   </div>
 
-  <p class="note">底栏固定高度的屏蔽区始终生效，不需要配置。其它自定义排除区：双击进入编辑（拖动移动 · 拉角缩放 · 右上角 ✕ 删除）· 右键画面可添加 · 改动即时保存到 webui/masks.json · 三条状态条由后台自动定位，换客户端/换分辨率会自己重定位；画面上始终画出定位框（白框=判定区，洋红框=整条槽，黄线=填充终点）。技能入口在画面右下角，最多配置 5 个技能，点击只编辑当前技能，拖动按钮调整优先触发顺序；画面上那条橙框只用来对照，不能拖。坐标真要手动框时，在地址后面加 <code>?cal=1</code> 放出「标定条」按钮</p>
+  <p class="note">底栏固定高度的屏蔽区始终生效，不需要配置。其它自定义排除区：双击进入编辑（拖动移动 · 拉角缩放 · 右上角 ✕ 删除）· 右键画面可添加 · 改动即时保存到 webui/masks.json · 三条状态条由后台自动定位，换客户端/换分辨率会自己重定位；画面上始终画出定位框（白框=判定区，洋红框=整条槽，黄线=填充终点）。技能入口在画面右下角，最多配置 3 个技能，点击只编辑当前技能，拖动按钮调整技能使用顺序；画面上那条橙框只用来对照，不能拖。坐标真要手动框时，在地址后面加 <code>?cal=1</code> 放出「标定条」按钮</p>
 </div>
 
 <div class="wrap" id="navPanel" hidden>
@@ -1786,7 +1766,7 @@
       <button class="sm-close" id="skillModalClose" type="button" aria-label="关闭技能配置" title="关闭">×</button>
     </header>
     <div class="sm-host" id="skillModalHost">
-      <div class="sm-hint" id="skillModalHint">点击技能按钮弹出对应配置；按住并拖动按钮可调整优先触发顺序，最多配置 5 个技能。</div>
+      <div class="sm-hint" id="skillModalHint">点击技能按钮弹出对应配置；按住并拖动按钮可调整技能使用顺序，最多配置 3 个技能。</div>
       <details class="group" data-cap="技能" open>
         <summary hidden><b>技能</b><span class="gsum" id="sumSkills">—</span></summary>
         <div class="gbody">
@@ -1849,14 +1829,6 @@
   /* 画面只有一条路：MJPEG（/stream）。本地和局域网带宽充足，这条最省事、延迟最低，
      编辑屏蔽区 / 标定姿态条也靠它。
 
-     经内网穿透时隧道会把 MJPEG 的长连接憋住（一个字节都不给），所以从公网打开
-     本页会直接转到手机页 /m —— 那里是 640px 缩略图、两秒一张、约 50 kbps，
-     隧道再烂也看得动。本页的编辑功能（屏蔽区、标定条、YOLO检测）本来就是给
-     坐在电脑前的你用的；真要在公网上强行开本页，加 ?full=1。 */
-  const TUNNEL_HOST = /(^|\.)(trycloudflare\.com|ngrok[^.]*\.(app|io)|tunnelmole\.(net|com)|loca\.lt|serveo\.net|localhost\.run|lhr\.life)$/i;
-  const isTunnel = TUNNEL_HOST.test(location.hostname);
-  const FORCE_FULL = new URLSearchParams(location.search).has("full");
-  if (isTunnel && !FORCE_FULL) location.replace("/m" + location.search);
 
   /* 按"画面上真正占的像素"去要素材，别让服务端傻推 1366 宽的原图：
      原图每帧 200KB+，浏览器每帧都要完整解一次；推流压到 800 宽 / q75 后，
@@ -2680,6 +2652,14 @@
   }
   async function refreshCharAfterProfile() {
     try {
+      // 角色切换后导航框、小地图 HUD 和视窗缓存全部换一套，先收起旧角色的框，
+      // 再用新角色的导航状态重画，避免短暂显示上一张地图的识别区。
+      if (typeof hudView !== "undefined") hudView.style.display = "none";
+      lastMiniView = null;
+      viewA = null;
+      viewB = null;
+      if (viewRaf) { cancelAnimationFrame(viewRaf); viewRaf = null; }
+      if (typeof refreshSetup === "function") await refreshSetup();
       const c = await (await fetch("/api/char", { cache: "no-store" })).json();
       const loaded = c.has_tpl ? waitImageLoad($("charImg")) : Promise.resolve();
       paintChar(c, true);          // 即使两个角色都有模板，也要换成新角色的图片
@@ -4050,7 +4030,7 @@
   /* 技能列表的状态（模块实现在后面「技能列表」一段）。提前声明：
      paintGroupSums 在脚本加载时就跑第一次，得让它读得到。 */
   let skillsNow = [];            // 当前技能配置（和后端 cfg.skills 同步）
-  const SK_MAX = 5;              // 最多 5 个技能；卡片顺序就是优先触发顺序
+  const SK_MAX = 3;              // 最多 3 个技能；卡片顺序就是技能使用顺序
   let activeSkillIndex = -1;     // 弹窗当前只展示这一个技能槽位
   let skillLockUntil = 0;        // 本地刚改过技能：这段时间别让轮询覆盖
   let skillSnap = "";            // 上次同步的 skills JSON（没变不重画）
@@ -4066,7 +4046,7 @@
       key("confVal"), key("hitVal") + "帧", opt("fpsSel").replace("（跑满）", ""),
     ].join(" · "));
     set("sumSkills", skillsNow.length
-      ? `${skillsNow.length}/${SK_MAX} 个 · 按列表顺序优先 · ` + skillsNow.map((s) => potKeyLabel(s.key) || "?").join(" ")
+      ? `${skillsNow.length}/${SK_MAX} 个 · 按排列顺序使用 · ` + skillsNow.map((s) => potKeyLabel(s.key) || "?").join(" ")
       : "未设置");
   }
   paintGroupSums();
@@ -4463,138 +4443,9 @@
     }
   });
 
-  /* ================= 外网穿透（一键） =================
-     后端 /api/tunnel/start 自己起 cloudflared（没有就退 tunnelmole），公网地址从
-     子进程输出里抓。这里管四件事：
-       建立中  → 按钮本体当进度条（橙色从左往右灌，假进度到 92% 等地址）
-       起来了  → 按钮变「复制外网链接」：点一下把手机版链接放进剪贴板
-       关隧道  → 按钮旁的 ✕（开着外网时才出现）
-       地址行  → 按钮下面那行，点一下同样能复制
-     内网（手机连家里 WiFi 直连局域网地址）照常访问，全程不要口令。 */
-  let wanTimer = null;
-  let wanTries = 0;
-  const WAN_WAIT_S = 8;   // 进度条走满的预期秒数（地址一般 3~8 秒出来）
-
-  async function copyText(txt) {
-    try {
-      await navigator.clipboard.writeText(txt);
-      return true;
-    } catch (_) { /* 局域网 http 直连时没有 clipboard API */ }
-    try {
-      const ta = document.createElement("textarea");
-      ta.value = txt; ta.style.position = "fixed"; ta.style.opacity = "0";
-      document.body.appendChild(ta); ta.select();
-      const ok = document.execCommand("copy");
-      document.body.removeChild(ta);
-      return ok;
-    } catch (_) { return false; }
-  }
-
-  function paintWan(d) {
-    const btn = $("wanBtn"), stop = $("wanStop"), line = $("wanLine");
-    const waiting = d.running && !d.url && !d.err;   // 隧道活着但地址还没分下来
-    btn.classList.toggle("on", !!d.running);
-    btn.classList.toggle("busy", waiting);
-    if (waiting) {
-      btn.textContent = "外网: 建立中…";
-      // 假进度：按已耗时灌到 92% 封顶。真实总时长估不准，进度条的意义是
-      // 「没死机，还在动」；地址一到（或报错）会切到别的状态收尾
-      btn.style.setProperty("--p",
-        Math.min(92, (d.elapsed || 0) / WAN_WAIT_S * 100).toFixed(1) + "%");
-    } else {
-      btn.textContent = d.running ? "外网: 开" : "外网: 关";
-      btn.style.removeProperty("--p");
-    }
-    stop.hidden = !(d.running || waiting);
-    if (d.url) {
-      line.dataset.url = d.mobile || d.url;
-      line.classList.add("show");
-      line.innerHTML = "手机打开 → <b>" + (d.mobile || d.url) + "</b>（点这里复制）";
-      line.title = "桌面版：" + (d.desktop || d.url);
-    } else if (d.err) {
-      line.dataset.url = "";
-      line.classList.add("show");
-      line.textContent = "外网没起来：" + d.err;
-    } else if (d.hint) {
-      // 进程半路退了（网络/防火墙）：把它的最后一行输出当线索
-      line.dataset.url = "";
-      line.classList.add("show");
-      line.textContent = "外网断了：" + d.hint;
-    } else {
-      line.dataset.url = "";
-      line.classList.remove("show");
-    }
-  }
-
-  async function wanPoll() {
-    let d = null;
-    try {
-      d = await fetch("/api/tunnel", { cache: "no-store" }).then(r => r.json());
-    } catch (_) { return; }
-    paintWan(d);
-    if (d.running && !d.url && !d.err && wanTries++ < 40) {
-      wanTimer = setTimeout(wanPoll, 700);        // 等分配地址，最多约 28 秒
-    } else if (d.running) {
-      wanTimer = setTimeout(wanPoll, 5000);       // 起来了：5 秒看一眼进程还在不在
-    } else {
-      wanTimer = null;
-    }
-  }
-
-  $("wanBtn").addEventListener("click", async () => {
-    const btn = $("wanBtn");
-    if (btn.classList.contains("busy")) return;   // 建立中不响应，别把节奏打断
-    btn.disabled = true;
-    try {
-      const cur = await fetch("/api/tunnel", { cache: "no-store" }).then(r => r.json());
-      if (cur.running && cur.url) {
-        // 开着：点按钮 = 复制外网链接（手机版优先，分享给谁都能直接打开）
-        const u = cur.mobile || cur.url;
-        toast(await copyText(u) ? "已复制外网链接：" + u : u);
-        return;
-      }
-      if (cur.running && !cur.url) {
-        toast("正在建立公网地址，地址出来前别急…");
-        return;
-      }
-      await postJSON("/api/tunnel/start", {});
-      paintWan({ running: true, url: "", err: "", elapsed: 0 });  // 立刻进「建立中」
-      toast("正在建立公网地址，按钮上的进度条会走完…");
-      wanTries = 0;
-      clearTimeout(wanTimer);
-      wanTimer = setTimeout(wanPoll, 700);
-    } catch (e) {
-      toast("外网操作失败：" + (e && e.message ? e.message : e));
-      wanPoll();
-    } finally {
-      btn.disabled = false;
-    }
-  });
-
-  $("wanStop").addEventListener("click", async () => {
-    $("wanStop").disabled = true;
-    try {
-      await postJSON("/api/tunnel/stop", {});
-      clearTimeout(wanTimer); wanTimer = null;
-      paintWan({ running: false, url: "", err: "" });
-      toast("外网已关闭（地址失效，内网访问不受影响）");
-    } catch (e) {
-      toast("关闭失败：" + (e && e.message ? e.message : e));
-      wanPoll();
-    } finally {
-      $("wanStop").disabled = false;
-    }
-  });
-
-  $("wanLine").addEventListener("click", async () => {
-    const u = $("wanLine").dataset.url;
-    if (!u) return;
-    toast(await copyText(u) ? "已复制：" + u : u);
-  });
-
   /* ================= 技能列表 =================
      键位分组整个换成了技能：每个技能一张卡（快捷键 / 群攻单体 / 方向 / 可跳放），
-     最多 5 个；卡片顺序 = 严格优先触发顺序（⠿ 拖动换位）。
+     最多 3 个；卡片顺序 = 技能使用顺序（⠿ 拖动换位）。
      范围只填 宽 / 上 / 下（单位是画面像素，以人物身体中心为基准、按「朝右」量）。
      左/右不再单独填：以人物为中心 = 宽两边各一半，正前方 = 从人物中心往前量宽。
      选项里的 left/right 是旧值，clamp 会归类，这里不用管。
@@ -4602,7 +4453,18 @@
      以前在画面上拖框那套已经删掉。 */
   const skillList = $("skillList");
   const SK_DFLT = { key: "", type: "aoe", dir: "center", ground: [150, 150, 50, 40],
-                    jump: false, jrect: [210, 210, 120, 40], cd_ms: 0 };
+                    jump: false, jump_delay_ms: -100, jrect: [210, 210, 120, 40],
+                    cd_ms: 0, mp_min_pct: 0 };
+  const clampJumpDelay = (v) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.max(-3000, Math.min(3000, Math.round(n))) : -100;
+  };
+  const jumpDelayLabel = (v) => {
+    const n = clampJumpDelay(v);
+    if (n < 0) return `跳→技能 ${-n}ms`;
+    if (n > 0) return `技能→跳 ${n}ms`;
+    return "技能+跳 同时";
+  };
 
   /* 折叠 / 选中：都是**面板状态**，不进 botconf（那不是挂机参数）。
      - 折叠只收起「范围」那几行，键位/类型/方向留在头部照旧能改；
@@ -4672,7 +4534,9 @@
     for (let i = 0; i < a.length; i++) {
       const x = a[i], y = b[i];
       if (x.key !== y.key || x.type !== y.type || (x.dir || "center") !== (y.dir || "center")
-          || !!x.jump !== !!y.jump || Number(x.cd_ms || 0) !== Number(y.cd_ms || 0)) return false;
+          || !!x.jump !== !!y.jump || clampJumpDelay(x.jump_delay_ms) !== clampJumpDelay(y.jump_delay_ms)
+          || Number(x.cd_ms || 0) !== Number(y.cd_ms || 0)
+          || Number(x.mp_min_pct || 0) !== Number(y.mp_min_pct || 0)) return false;
       if (!x.ground.every((v, j) => near(v, y.ground[j]))) return false;
       if (!!x.jump && !x.jrect.every((v, j) => near(v, y.jrect[j]))) return false;
     }
@@ -4695,8 +4559,10 @@
       return {
         key: s.key || "", type: s.type || "aoe", dir,
         ground: sc(normSkillRect(s.ground || SK_DFLT.ground, dir)),
-        jump: !!s.jump, jrect: sc(normSkillRect(s.jrect || SK_DFLT.jrect, dir)),
+        jump: !!s.jump, jump_delay_ms: clampJumpDelay(s.jump_delay_ms),
+        jrect: sc(normSkillRect(s.jrect || SK_DFLT.jrect, dir)),
         cd_ms: Number(s.cd_ms) || 0,
+        mp_min_pct: Math.max(0, Math.min(100, Number(s.mp_min_pct) || 0)),
       };
     });
     if (sameSkills(next, skillsNow)) {          // 只是回显：不重画，别打断输入
@@ -4743,23 +4609,32 @@
       card.dataset.i = i;
       card.innerHTML = `
         <div class="skhead">
-          <span class="skhnd" title="按住拖动，调整优先触发顺序（排前面的先触发）">⠿</span>
+          <span class="skhnd" title="按住拖动，调整技能使用顺序（排在前面的先用）">⠿</span>
           <button class="skfold" type="button" title="折叠 / 展开这张卡：只收起「范围」那几行，键位、类型、方向留在头部照旧能改">▾</button>
           <button class="slot skkey" type="button" data-hint="按键" title="这个技能的快捷键，跟游戏里的技能键位对应。点格子 → 按一个键即设置；Del 清空、Esc 取消"></button>
           <select class="sktype" title="技能类型标记；实际触发顺序严格按卡片排列，拖动 ⠿ 调整"><option value="aoe">群攻</option><option value="single">单体</option></select>
           <select class="skdir" title="以人物为中心：框左右对称，人物两侧都打，出手前不用转身；正前方：框从人物身体中心往前伸，只打面前那半边，出手前会先转身对正。两种都跟着人物朝向翻（画面上那条框 = 这一下真正能够着的区域）。"><option value="center">以人物为中心</option><option value="front">正前方</option></select>
-          <button class="skpick" type="button" title="只看这个技能的范围">◎</button><span class="sktag" title="优先触发顺序">优先 ${i + 1}</span>
+          <button class="skpick" type="button" title="只看这个技能的范围">◎</button><span class="sktag" title="技能使用顺序">顺序 ${i + 1}</span>
           <button class="skdel" type="button" title="删除这个技能">✕</button>
         </div>
         <div class="sksum"></div>
         <div class="skbody">
           <div class="skrow"><span>范围</span>${numRow("g")}</div>
           <span class="skhint"></span>
-          <label class="skjump"><input type="checkbox" class="skjp"> 可跳放（空中施放：跳 → 100ms → 技能键）</label>
+          <label class="skjump"><input type="checkbox" class="skjp"> 可跳放（空中施放）</label>
           <label class="skcd" title="这个技能自己的冷却（毫秒），照游戏里的 CD 填。没转好就顺延到列表里的下一个技能。0 = 不单独限（只有 150ms 的按键防抖底线）">
             技能CD <input type="number" class="skcdv" min="0" max="30000" step="50"> ms
           </label>
+          <label class="skaxis skmp" title="这个技能的最低魔法百分比。当前魔法值高于等于它才允许使用；0 = 不限制">
+            <span>蓝</span>
+            <input type="range" class="skmpv" min="0" max="100" step="1">
+            <output>0%</output>
+          </label>
           <div class="skjbox">
+            <label class="skdelay" title="负数 = 先跳，绝对值毫秒后放技能；正数 = 先放技能，毫秒后再跳；0 = 同一轮触发。范围 -3000~3000ms">
+              跳放延迟 <input type="number" class="skjdv" min="-3000" max="3000" step="10"> ms
+              <span class="skjorder"></span>
+            </label>
             <div class="skrow"><span>跳放</span>${numRow("j")}</div>
             <span class="skjnote">这套只管「跳起来那一下」，和上面的地面范围完全独立。两套都实时画在左边的画面上：实线橙 = 地面，虚线青 = 跳放。</span>
           </div>
@@ -4803,8 +4678,24 @@
       card.querySelector(".skdir").value = s.dir === "front" ? "front" : "center";
       card.querySelector(".skjp").checked = !!s.jump;
       card.querySelector(".skjbox").style.display = s.jump ? "" : "none";
+      const jdEl = card.querySelector(".skjdv");
+      const jdOrder = card.querySelector(".skjorder");
+      const paintJumpDelay = () => {
+        const n = clampJumpDelay(at() && at().jump_delay_ms);
+        jdEl.value = n;
+        jdOrder.textContent = jumpDelayLabel(n);
+      };
+      paintJumpDelay();
       const cdEl = card.querySelector(".skcdv");
       cdEl.value = s.cd_ms || 0;
+      const mpEl = card.querySelector(".skmpv");
+      const mpOut = mpEl.parentElement.querySelector("output");
+      const paintMp = () => {
+        const v = Math.max(0, Math.min(100, Math.round(Number(at().mp_min_pct) || 0)));
+        mpEl.value = v;
+        mpOut.textContent = `${v}%`;
+      };
+      paintMp();
 
       // 三条滑块：把当前值填回去（用户正在拖的那条不覆盖，免得跟手打架）。
       // 配置里存的是 [左,右,上,下]（按朝右量的规范形态），面板只露 宽/上/下，
@@ -4858,8 +4749,9 @@
                                        : (Number(g[0]) || 0) + (Number(g[1]) || 0));
         sumEl.textContent = `宽 ${wd} · 上 ${Math.round(Number(g[2]) || 0)}`
           + ` · 下 ${Math.round(Number(g[3]) || 0)}`
-          + (t.jump ? " · 可跳放" : "")
-          + (t.cd_ms ? ` · CD ${t.cd_ms}ms` : "");
+          + (t.jump ? ` · 跳放 ${jumpDelayLabel(t.jump_delay_ms)}` : "")
+          + (t.cd_ms ? ` · CD ${t.cd_ms}ms` : "")
+          + (Number(t.mp_min_pct) > 0 ? ` · 蓝≥${Math.round(Number(t.mp_min_pct))}%` : "");
       };
       paintBars(); paintHint(); paintSum();
       bars.forEach((el) => {
@@ -4918,6 +4810,22 @@
         paintSum();
         commitSkills(); drawMasks();
       });
+      jdEl.addEventListener("input", () => {
+        if (!at()) return;
+        const n = clampJumpDelay(jdEl.value);
+        at().jump_delay_ms = n;
+        jdOrder.textContent = jumpDelayLabel(n);
+        paintSum();
+      });
+      jdEl.addEventListener("change", () => {
+        if (!at()) return;
+        const n = clampJumpDelay(jdEl.value);
+        at().jump_delay_ms = n;
+        paintJumpDelay();
+        paintSum();
+        commitSkills();
+      });
+      jdEl.addEventListener("keydown", (e) => e.stopPropagation());
       cdEl.addEventListener("change", () => {
         if (!at()) return;
         const n = Math.max(0, Math.min(30000, Math.round(Number(cdEl.value) || 0)));
@@ -4927,6 +4835,33 @@
         commitSkills();
       });
       cdEl.addEventListener("keydown", (e) => e.stopPropagation());
+      let mpPointerEditing = false;
+      const finishMpEdit = () => {
+        if (!mpPointerEditing) return;
+        mpPointerEditing = false;
+        skillLockUntil = Date.now() + 1200;
+      };
+      mpEl.addEventListener("pointerdown", () => {
+        mpPointerEditing = true;
+        markSkillEditing();
+      });
+      mpEl.addEventListener("pointerup", finishMpEdit);
+      mpEl.addEventListener("pointercancel", finishMpEdit);
+      mpEl.addEventListener("blur", finishMpEdit);
+      mpEl.addEventListener("input", () => {
+        if (!at()) return;
+        const v = Math.max(0, Math.min(100, Math.round(Number(mpEl.value) || 0)));
+        at().mp_min_pct = v;
+        mpOut.textContent = `${v}%`;
+        if (!mpPointerEditing) skillLockUntil = Date.now() + 1200;
+      });
+      mpEl.addEventListener("change", () => {
+        if (!at()) return;
+        paintMp();
+        paintSum();
+        commitSkills();
+      });
+      mpEl.addEventListener("keydown", (e) => e.stopPropagation());
       card.querySelector(".skdel").addEventListener("click", () => {
         skillsNow.splice(i, 1);
         // 折叠状态和选中项都按下标存，删掉一张后面整体前移，得跟着挪
@@ -4949,7 +4884,7 @@
   const skillPanel = skillList && skillList.closest("details");
   if (skillPanel) skillPanel.addEventListener("toggle", () => { if (skillPanel.open) renderSkills(); });
 
-  /* 右下角五个技能槽：点击弹出当前页面内的轻量配置窗；按住按钮拖动排序。 */
+  /* 右下角三个技能槽：点击弹出当前页面内的轻量配置窗；按住按钮拖动排序。 */
   const skillDock = $("skillDock");
   const skillModal = $("skillModal");
   const skillBtns = () => [...skillDock.querySelectorAll(".skdock-btn")];
@@ -4959,14 +4894,14 @@
 
   function paintSkillDock() {
     const buttons = skillBtns();
-    buttons.forEach((btn, priorityIndex) => {
+    buttons.forEach((btn, orderIndex) => {
       const slotIndex = Number(btn.dataset.slot);
       const skill = skillsNow[slotIndex];
       const key = skill && skill.key ? potKeyLabel(skill.key) : "";
       const label = key || "未配置";
       const name = btn.firstChild.textContent.trim();
       btn.querySelector("small").textContent = key ? `快捷键：${key}` : label;
-      btn.title = `点击配置${name}（${key ? `快捷键：${key}` : label}；当前优先 ${priorityIndex + 1}）；按住拖动按钮调整优先触发顺序`;
+      btn.title = `点击配置${name}（${key ? `快捷键：${key}` : label}；当前顺序 ${orderIndex + 1}）；按住拖动按钮调整技能使用顺序`;
     });
     paintGroupSums();
   }
@@ -5000,7 +4935,7 @@
     const titleEl = $("skillModalTitle");
     const hintEl = $("skillModalHint");
     if (titleEl) titleEl.textContent = `${displayName} 配置`;
-    if (hintEl) hintEl.textContent = `只显示${displayName}的配置；按住拖动右下角技能按钮可调整优先触发顺序。`;
+    if (hintEl) hintEl.textContent = `只显示${displayName}的配置；按住拖动右下角技能按钮可调整技能使用顺序。`;
     renderSkills();
     setFocus(slotIndex);
     skillPanel.open = true;
@@ -5015,7 +4950,7 @@
     const titleEl = $("skillModalTitle");
     const hintEl = $("skillModalHint");
     if (titleEl) titleEl.textContent = "技能配置";
-    if (hintEl) hintEl.textContent = "点击技能按钮弹出对应配置；按住并拖动按钮可调整优先触发顺序，最多配置 5 个技能。";
+    if (hintEl) hintEl.textContent = "点击技能按钮弹出对应配置；按住并拖动按钮可调整技能使用顺序，最多配置 3 个技能。";
     paintSkillDock();
   }
 
@@ -5088,7 +5023,7 @@
     if (activeSkillIndex >= 0) activeSkillIndex = remap(activeSkillIndex);
     commitSkills();
     renderSkills();
-    toast("已按新顺序优先触发");
+    toast("技能使用顺序已更新");
   }
 
   function onSkillPointerMove(event) {
@@ -5204,7 +5139,6 @@
   }
   pollBot();
   setInterval(pollBot, 500);
-  wanPoll();        // 刷新页面后把「外网: 开/关」和已有链接恢复出来
 
   /* 面板上两个实时参数：识别阈值（浮点）和稳定帧数（整数）。共用一套绑定：
      拖动时只改数字并锁定轮询回填，松手后才发一次保存请求。 */
@@ -5941,7 +5875,7 @@
   const toggle = document.getElementById("navToggle");
   const close = document.getElementById("navClose");
   const lockIds = ["navToggle", "lieEnable", "lieManual",
-                   "botToggle", "supplyToggle", "wanBtn", "wanStop"];
+                   "botToggle", "supplyToggle"];
   function setStep(id, done, num) {
     const el = document.getElementById(id);
     el.classList.toggle("ng-ok", done);
@@ -6077,6 +6011,14 @@
       const now = performance.now();
       const next = Array.isArray(d.view) ? d.view : null;
       const prev = Array.isArray(d.view_prev) ? d.view_prev : lastMiniView;
+      if (!next) {
+        // 新角色还没算出视窗时立刻收起旧角色的紫框，不要留着误导。
+        lastMiniView = null;
+        viewA = null;
+        viewB = null;
+        hudView.style.display = "none";
+        if (viewRaf) { cancelAnimationFrame(viewRaf); viewRaf = null; }
+      }
       if (next) {
         const moved = prev && next.some((v, i) => v !== prev[i]);
         viewA = moved ? prev : next;

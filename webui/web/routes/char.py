@@ -63,7 +63,7 @@ async def char_set_template(payload: dict = Body(...)):
     if not ok:
         return JSONResponse({"ok": False, "msg": "模板编码失败"}, status_code=500)
     charfinder.CHAR_TPL_FILE.write_bytes(buf.tobytes())
-    score, scale = charfinder._install_char_tpl(gray)
+    score, scale = charfinder._install_char_tpl(gray, preserve_existing=True)
     return JSONResponse({"ok": True, "size": [cw, ch], "score": round(score, 3),
                          "scale": scale, "thresh": charfinder.char_state["thresh"]})
 
@@ -103,7 +103,7 @@ async def char_upload(payload: dict = Body(...)):
     if not ok:
         return JSONResponse({"ok": False, "msg": "模板编码失败"}, status_code=500)
     charfinder.CHAR_TPL_FILE.write_bytes(buf.tobytes())
-    score, scale = await asyncio.to_thread(charfinder._install_char_tpl, gray)
+    score, scale = await asyncio.to_thread(charfinder._install_char_tpl, gray, True)
     return JSONResponse({"ok": True, "size": [w, h], "score": round(score, 3),
                          "scale": scale, "thresh": charfinder.char_state["thresh"]})
 

@@ -1502,6 +1502,16 @@ class NavDebugger:
                 self._log(f"黑屏结束（{self._dark_frames} 帧），重置定位缓存")
                 self._dark_frames = 0
 
+            # 角色切换会在别的线程把 nav 置空重建。这里刚好拿到旧帧时直接
+            # 跳过，等新角色的配置建好再跑，避免 None.update 把后台循环打挂。
+            if self.nav is None:
+                ready, why = self.setup_ready()
+                if not ready:
+                    self.err = why
+                    return
+                self._build_nav()
+                self._apply_manual_hud_box()
+                return
             st = self.nav.update(frame)
             self._last_localization_at = time.monotonic()
 

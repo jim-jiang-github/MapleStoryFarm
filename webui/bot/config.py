@@ -13,6 +13,8 @@ CONF_FILE = apppaths.data_file("botconf.json")
 
 # 红药/蓝药各 3 格；链、阈值、冷却都按这个长度。
 POT_SLOTS = 3
+# 技能列表固定最多 3 个；顺序就是技能使用顺序。
+MAX_SKILLS = 3
 
 
 # ---------------- 配置 ----------------
@@ -35,7 +37,7 @@ DEFAULTS = {
     # ↑ 每格蓝药的蓝量阈值（%）。按界面顺序逐格判断；蓝量≤阈值就按该格；0=关闭。
     "jump_key": "AltLeft",      # 跳跃键（跳放连招用）
     "pick_key": "KeyZ",         # 拾取键
-    # 技能列表：最多 5 个，顺序 = 严格优先触发顺序（面板上 ⠿ 拖动排序）。
+    # 技能列表：最多 3 个，顺序 = 技能使用顺序（面板上拖动排序）。
     #   key    快捷键（KeyboardEvent.code 名，空 = 还没录，决策时跳过）
     #   type   aoe 群攻 / single 单体：保留为技能类型标记，不再抢列表顺序
     #   dir    方向，只有两种：center 以人物为中心（左右对称，人物两侧都打，
@@ -46,14 +48,21 @@ DEFAULTS = {
     #          左=0（面板上填的「宽」就是从人物中心往前多少）。这里存的是规范
     #          形态，面板只是换了个更不容易填反的说法。
     #   jump   可跳放（空中施放）；jrect 跳放范围：怪在 jrect 内、ground 外
-    #          就按「跳 → 100ms → 技能键」的连招打
+    #          就按下面的 jump_delay_ms 顺序打连招
+    #   jump_delay_ms  两次按键的间隔（毫秒，可正可负）：
+    #                  负数 = 先跳，绝对值毫秒后放技能；
+    #                  正数 = 先放技能，毫秒后再跳；0 = 同一轮触发。
+    #                  旧配置缺省 -100，沿用原来的「跳 → 100ms → 技能键」。
     #   cd_ms  这个技能自己的冷却（毫秒），照游戏里的技能 CD 填。0 = 不单独
     #          限（只吃 150ms 的按键防抖底线）。没转好的技能顺延到列表里
     #          下一个转好了的技能，不干站着挨打。
+    #   mp_min_pct  这个技能的最低魔法百分比。当前蓝量 >= 它才允许放；
+    #              0 = 不限制（老配置就是这个行为）。
     "skills": [
         {"key": "ControlLeft", "type": "aoe", "dir": "center",
          "ground": [100, 100, 60, 60],
-         "jump": True, "jrect": [100, 100, 200, 60], "cd_ms": 0},
+         "jump": True, "jump_delay_ms": -100,
+         "jrect": [100, 100, 200, 60], "cd_ms": 0, "mp_min_pct": 0},
     ],
     "pick": True,        # 全程按 Z 拾取
     "pick_ms": 130,      # 拾取按键间隔（毫秒）
@@ -155,11 +164,11 @@ def _skill_dir(raw_dir, rect):
 
 
 def _clamp_skills(v, dflt):
-    """技能列表：逐项校验，最多 5 个；保留顺序作为优先触发顺序。"""
+    """技能列表：逐项校验，最多 3 个；保留顺序作为技能使用顺序。"""
     base = dflt[0]
     out = []
     if isinstance(v, list):
-        for s in v[:5]:
+        for s in v[:MAX_SKILLS]:
             if not isinstance(s, dict):
                 continue
             key = s.get("key")
@@ -169,14 +178,25 @@ def _clamp_skills(v, dflt):
                 cd = int(min(30000, max(0, float(s.get("cd_ms") or 0))))
             except (TypeError, ValueError):
                 cd = 0
+            try:                              # 最低蓝量：0~100%，非法退 0（不限制）
+                mp_min = round(min(100.0, max(0.0, float(s.get("mp_min_pct") or 0))), 1)
+            except (TypeError, ValueError):
+                mp_min = 0.0
+            try:                              # 跳放延迟：-3000~3000ms，旧配置退 -100
+                jump_delay = int(round(min(3000.0, max(-3000.0,
+                    float(s.get("jump_delay_ms", base["jump_delay_ms"]))))))
+            except (TypeError, ValueError):
+                jump_delay = base["jump_delay_ms"]
             out.append({
                 "key": key if key in keymap.CODE_VK else "",
                 "type": s.get("type") if s.get("type") in ("aoe", "single") else "aoe",
                 "dir": d,
                 "ground": norm_skill_rect(g, d),
                 "jump": bool(s.get("jump")),
+                "jump_delay_ms": jump_delay,
                 "jrect": norm_skill_rect(_clamp_rect4(s.get("jrect"), base["jrect"]), d),
                 "cd_ms": cd,
+                "mp_min_pct": mp_min,
             })
     return out
 

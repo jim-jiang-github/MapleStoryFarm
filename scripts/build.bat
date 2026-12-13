@@ -9,7 +9,8 @@ title Build MapleStoryFarm exe
 
 rem ---- pick a Python that has PyInstaller: system python first, then the fixed local install ----
 set "PICKED="
-for %%C in (".venv\Scripts\python.exe" "python" "C:\Users\JimJiang\.workbuddy\binaries\python\versions\3.13.12\python.exe") do (
+set "USER_VENV=%LOCALAPPDATA%\Programs\MapleStoryFarm\venv\Scripts\python.exe"
+for %%C in ("%USER_VENV%" ".venv\Scripts\python.exe" "python" "C:\Users\JimJiang\.workbuddy\binaries\python\versions\3.13.12\python.exe") do (
     if not defined PICKED (
         %%~C -c "import PyInstaller" >nul 2>nul
         if not errorlevel 1 set "PICKED=%%~C"

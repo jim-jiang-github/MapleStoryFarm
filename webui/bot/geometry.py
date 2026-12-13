@@ -135,6 +135,69 @@ def _mm_block(zone, dot):
     return None
 
 
+AREA_MOB_MARGIN = 0.0     # 范围外怪直接忽略；保留常量方便调边界容差
+
+
+def _mini_u_from_screen(view, screen_x, frame_w, hud=None):
+    """把画面里的 X 映射到小地图 HUD 的归一化 u。
+
+    view 是寻路模块算出的当前游戏视野，坐标是整帧归一化 [x0,y0,x1,y1]；
+    hud 是小地图内容区在原帧里的像素框 [x0,y0,x1,y1]。先把屏幕 X 投到
+    view，再换算到 hud 内，才和 mm_zone / mm.dot 的坐标系一致。
+
+    hud 缺失时退回旧行为（整帧归一化），只供老测试或无法拿到 HUD 时使用；
+    调用方 _area_mobs 会直接跳过过滤，避免用错坐标系把怪全部丢掉。
+    """
+    if (not view or len(view) < 4 or not frame_w
+            or screen_x is None):
+        return None
+    try:
+        x0 = float(view[0])
+        x1 = float(view[2])
+        sx = float(screen_x)
+        fw = float(frame_w)
+    except (TypeError, ValueError):
+        return None
+    span = x1 - x0
+    if span <= 0 or fw <= 0:
+        return None
+    u = x0 + (sx / fw) * span
+    if not hud or len(hud) < 4:
+        return u
+    try:
+        hx0 = float(hud[0])
+        hx1 = float(hud[2])
+    except (TypeError, ValueError):
+        return None
+    hud_w = hx1 - hx0
+    if hud_w <= 0:
+        return None
+    return (u * fw - hx0) / hud_w
+
+
+def _area_mobs(monsters, zone, view, size, margin=AREA_MOB_MARGIN, hud=None):
+    """范围模式里只保留小地图横坐标落在范围线内的怪。
+
+    范围线外的怪即使出现在屏幕上也当作没看见，避免人物在边界反复
+    尝试靠近却永远打不到。视野或 HUD 映射不可用时保持原列表（旧行为）。
+    """
+    mobs = list(monsters or [])
+    if (not zone or len(zone) < 4 or not view or not size or not size[0]
+            or not hud):
+        return mobs
+    kept = []
+    for m in mobs:
+        box = m.get("box") if isinstance(m, dict) else None
+        if not box or len(box) != 4:
+            kept.append(m)
+            continue
+        u = _mini_u_from_screen(view, _cx(box), size[0], hud=hud)
+        if u is None or (float(zone[0]) - margin <= u
+                         <= float(zone[2]) + margin):
+            kept.append(m)
+    return kept
+
+
 def _nearest_box(monsters, cx):
     """列表里水平离 cx 最近的一只怪的框（monsters 元素带 box）。"""
     best, best_d = None, None

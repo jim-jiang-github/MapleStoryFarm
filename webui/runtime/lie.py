@@ -52,7 +52,8 @@ SHAPE_WAIT_TIMEOUT_S = 15.0     # 进入测谎模式后等白色图形出现的�
 WATCH_INTERVAL = 0.30
 CONFIRM_HITS = 2
 COOLDOWN_S = 6.0
-TRACK_W, TRACK_H = 750, 500
+TRACK_W, TRACK_H = 750, 500           # YOLO/模板跟踪使用的中心裁剪尺寸
+RECORD_W, RECORD_H = 1366, 768        # 测谎取证图片保存为完整游戏区域
 GAME_LIE_ROI = (0.22, 0.11, 0.78, 0.90)  # 追踪裁剪边界，相对游戏客户区
 END_MATCH_THRESH = 0.86        # end.png 匹配阈值，低了会把开始对话框认成结束
 END_CONFIRM_HITS = 2           # 连续命中这么多次才点确认
@@ -94,6 +95,7 @@ def _save_frames_allowed():
 _alarm_lock = threading.Lock()
 _alarm_stop = threading.Event()
 _alarm_beep_thread = None
+_alarm_on = False
 
 
 def _alarm_beep_loop():
@@ -111,14 +113,17 @@ def _alarm_beep_loop():
 
 def play_alarm():
     """自动检测到测谎后循环播放报警音，直到 stop_alarm()。"""
-    global _alarm_beep_thread
+    global _alarm_beep_thread, _alarm_on
     if os.environ.get("MAPLE_HEADLESS") == "1":
+        _log("报警音未启动：无头模式")
         return
     if not bool(_state.get("alarm", True)):
+        _log("报警音未启动：配置 alarm=0")
         return
     try:
         import winsound
     except ImportError:
+        _log("报警音未启动：当前环境没有 winsound")
         return
     with _alarm_lock:
         _alarm_stop.clear()
@@ -128,30 +133,39 @@ def play_alarm():
                     str(ALARM_FILE),
                     winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_LOOP,
                 )
+                _alarm_on = True
+                _log("报警音已启动：wav=" + ALARM_FILE.name)
                 return
-            except Exception:
-                pass
+            except Exception as e:
+                _log("报警音 wav 启动失败：" + type(e).__name__ + ": " + str(e)
+                     + "，改用系统提示音")
         if _alarm_beep_thread is None or not _alarm_beep_thread.is_alive():
             _alarm_beep_thread = threading.Thread(
                 target=_alarm_beep_loop, daemon=True, name="lie-alarm-beep"
             )
             _alarm_beep_thread.start()
+        _alarm_on = True
+        _log("报警音已启动：系统提示音循环")
 
 
 def stop_alarm():
     """测谎结束、失败或手动停止时调用，停止循环报警。"""
-    global _alarm_beep_thread
+    global _alarm_beep_thread, _alarm_on
     try:
         import winsound
     except ImportError:
         return
     with _alarm_lock:
+        was_on = _alarm_on
         _alarm_stop.set()
         try:
             winsound.PlaySound(None, 0)
         except Exception:
             pass
         _alarm_beep_thread = None
+        _alarm_on = False
+    if was_on:
+        _log("报警音已停止")
 
 
 _state_lock = threading.Lock()
@@ -281,9 +295,8 @@ def _debug_event(reason):
 def _record_frame(frame, meta, raw_frame=None):
     """把一帧编码成 JPEG 实时写盘；旧行为是内存缓存，结束后批量写。
 
-    实测用户更难接受「跑完看不到文件」和「停止按钮点不到导致取证全丢」，
-    所以改成每帧落盘。750x500 的 JPEG 约几十 KB，对这条本来就被 YOLO
-    主导的循环几乎没影响。
+    测谎取证保存完整游戏区域，统一成 1366x768。编码仍放在实时线程里，
+    但只处理取证副本，不改变 YOLO 识别使用的中心裁剪。
     """
     if not _save_frames_allowed():
         return
@@ -745,6 +758,35 @@ def _publish_locked_contour(lock, track_pos, angle, frame_roi, source_shape):
                             lock.cls, lock.conf)
 
 
+def _mouse_output_log():
+    """测谎鼠标当前实际走软件注入；顺带记下 CH9329 是否可用。"""
+    try:
+        from runtime import botrun
+        hid = getattr(botrun.game_bot.sender, "hid", None)
+        if hid is not None and getattr(hid, "alive", False):
+            hw = "CH9329可用(" + str(getattr(hid, "port", "?")) + ")"
+        else:
+            hw = "CH9329不可用"
+    except Exception as e:  # noqa: BLE001
+        hw = "CH9329状态未知(" + type(e).__name__ + ")"
+    try:
+        admin = bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:  # noqa: BLE001
+        admin = None
+    return ("route=software(SetCursorPos/SendInput) " + hw
+            + " service_admin=" + str(admin))
+
+
+def _mouse_status_text(status):
+    return ("state=" + str(status.get("state"))
+            + " enabled=" + str(status.get("enabled"))
+            + " set=" + str(status.get("set_ok")) + "/" + str(status.get("set_calls"))
+            + " actual=" + str(status.get("actual"))
+            + " target=" + str(status.get("target"))
+            + " moved=" + str(status.get("moved_pixels"))
+            + " err=" + str(status.get("last_error") or "-"))
+
+
 class _SmoothMouse:
     """150 Hz cursor controller with an explicit global Esc pause/resume key."""
 
@@ -787,10 +829,15 @@ class _SmoothMouse:
             "last_error": "",
         }
         self._stop = threading.Event()
+        self._reported_start = False
+        self._reported_fail = False
         self._thread = threading.Thread(target=self._loop, daemon=True, name="lie-mouse")
         self._thread.start()
         with _movers_lock:
             _movers.add(self)
+        _log("鼠标跟随线程启动 " + _mouse_output_log()
+             + " start=" + str(self.start_pos)
+             + " roi_scale=" + str((round(sx, 4), round(sy, 4))))
 
     def _read_cursor(self):
         pt = ctypes.wintypes.POINT()
@@ -834,9 +881,11 @@ class _SmoothMouse:
             self.enabled = not self.enabled
             if self.enabled:
                 self._resume_from_cursor(actual)
+                _log("鼠标跟随已恢复（Esc），从当前光标继续 " + str(actual))
             else:
                 self._set_status(state="paused", enabled=False,
                                  actual=actual, last_error="")
+                _log("鼠标跟随已暂停（Esc），当前不接管鼠标 " + str(actual))
         self._escape_down = escape_down
 
     def _loop(self):
@@ -875,12 +924,21 @@ class _SmoothMouse:
                                  target=target, last_set=target,
                                  set_calls=self._set_calls, set_ok=self._set_ok,
                                  moved_pixels=round(moved, 1), last_error="")
+                if not self._reported_start:
+                    self._reported_start = True
+                    _log("鼠标移动指令已发出：actual=" + str(actual)
+                         + " target=" + str(target) + " " + _mouse_output_log())
             else:
                 err = ctypes.get_last_error()
                 message = str(ctypes.WinError(err)) if err else "SetCursorPos 返回 0"
                 self._set_status(state="set_failed", enabled=True, actual=actual,
                                  target=target, set_calls=self._set_calls,
                                  set_ok=self._set_ok, last_error=message)
+                if not self._reported_fail:
+                    self._reported_fail = True
+                    _log("鼠标移动指令失败：actual=" + str(actual)
+                         + " target=" + str(target) + " err=" + message
+                         + " " + _mouse_output_log())
             self._stop.wait(self.dt)
 
     def stop(self):
@@ -902,6 +960,18 @@ def _stop_all_movers():
             mover.stop()
         except Exception:  # noqa: BLE001
             pass
+
+
+def _prepare_record_crop(crop):
+    """取证副本固定为完整游戏区域 1366x768。"""
+    if crop.shape[1] == RECORD_W and crop.shape[0] == RECORD_H:
+        return crop
+    interpolation = (cv2.INTER_AREA
+                     if crop.shape[1] >= RECORD_W
+                     and crop.shape[0] >= RECORD_H
+                     else cv2.INTER_LINEAR)
+    return cv2.resize(crop, (RECORD_W, RECORD_H),
+                      interpolation=interpolation)
 
 
 class _FrameRecorder(threading.Thread):
@@ -941,9 +1011,7 @@ class _FrameRecorder(threading.Thread):
             if crop.size == 0:
                 self.stop_event.wait(0.02)
                 continue
-            if crop.shape[1] != TRACK_W or crop.shape[0] != TRACK_H:
-                crop = cv2.resize(crop, (TRACK_W, TRACK_H),
-                                  interpolation=cv2.INTER_AREA)
+            crop = _prepare_record_crop(crop)
             now = time.perf_counter()
             wall = time.time()
             if self.prev_wall:
@@ -1431,15 +1499,18 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
             game_frame, abs_box, window.screen_region())
         source_shape = game_frame.shape
         fallback_region = window.screen_region()
+        record_roi = (0, 0, game_frame.shape[1], game_frame.shape[0])
+        recorder_roi["value"] = list(record_roi)
         _set_debug_session_info(roi=[roi["left"], roi["top"],
                                      roi["width"], roi["height"]],
                                 source_size=[game_frame.shape[1],
                                              game_frame.shape[0]],
                                 source_roi=list(frame_roi),
+                                capture_roi=list(record_roi),
+                                record_size=[RECORD_W, RECORD_H],
                                 track_size=[TRACK_W, TRACK_H],
                                 preview_fps=screen.grabber.capture_fps,
                                 abs_box=abs_box)
-        recorder_roi["value"] = list(frame_roi)
         latest_meta.clear()
         latest_meta.update({
             "state": "entered",
@@ -1447,6 +1518,8 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
             "pos_raw": None,
             "source_size": [game_frame.shape[1], game_frame.shape[0]],
             "source_roi": list(frame_roi),
+            "capture_roi": list(record_roi),
+            "record_size": [RECORD_W, RECORD_H],
         })
         if _save_frames_allowed():
             recorder = _FrameRecorder(latest_meta, recorder_roi,
@@ -1485,6 +1558,8 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
                     finish = {"result": "fail", "reason": "开始对话框一直没消失"}
                 else:
                     finish = {"result": "stopped", "reason": "前端/服务停止"}
+                _log("鼠标接管未启动：等待开始对话框返回 " + str(waited)
+                     + "，本局未创建鼠标跟随线程")
                 return
             _debug_event("开始对话框消失")
         if wait_for_shape:
@@ -1504,6 +1579,8 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
                     finish = {"result": "fail", "reason": "白色图形一直没出现"}
                 else:
                     finish = {"result": "stopped", "reason": "前端/服务停止"}
+                _log("鼠标接管未启动：等待白色图形返回 " + str(waited)
+                     + "，本局未创建鼠标跟随线程")
                 return
             _debug_event("白色图形出现")
         latest_meta["state"] = "tracking"
@@ -1547,7 +1624,7 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
                 frame_roi, source_shape, fallback_region, sct)
             current_region = _frame_screen_region(game_frame, fallback_region)
             roi = _screen_roi_from_frame(frame_roi, source_shape, current_region)
-            recorder_roi["value"] = list(frame_roi)
+            recorder_roi["value"] = [0, 0, game_frame.shape[1], game_frame.shape[0]]
             mover.set_mapping(roi["left"], roi["top"],
                               roi["width"] / TRACK_W,
                               roi["height"] / TRACK_H)
@@ -1647,6 +1724,8 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
                             if pos_raw is not None else None),
                 "source_size": [game_frame.shape[1], game_frame.shape[0]],
                 "source_roi": list(frame_roi),
+                "capture_roi": [0, 0, game_frame.shape[1], game_frame.shape[0]],
+                "record_size": [RECORD_W, RECORD_H],
                 "screen_roi": [round(roi["left"], 1), round(roi["top"], 1),
                                round(roi["width"], 1), round(roi["height"], 1)],
                 "infer_fps": round(fps, 1),
@@ -1661,7 +1740,8 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
             n_det += len(dets)
             if time.time() - t_stat >= 2.0:
                 _log("跟踪 " + str(st) + " pos=" + str(_state["pos"])
-                     + " det=" + format(n_det / max(1, n_frame), ".1f") + "/帧")
+                     + " det=" + format(n_det / max(1, n_frame), ".1f") + "/帧"
+                     + " 鼠标 " + _mouse_status_text(mouse_status))
                 t_stat, n_frame, n_det = time.time(), 0, 0
             if st == "lost":
                 if lost_since is None:
@@ -1688,6 +1768,8 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
             recorder_stop.set()
             recorder.join(timeout=1.0)
         _flush_debug_session(finish["result"], finish["reason"])
+        if mover is not None:
+            _log("鼠标跟随结束汇总 " + _mouse_status_text(mover.control_status()))
         _stop_all_movers()          # 连残留的旧 mover 一起停，别只停当前这个
         if sct:
             sct.close()

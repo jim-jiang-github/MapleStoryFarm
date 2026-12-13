@@ -27,6 +27,7 @@ class Bot:
     TICK = 0.02          # 主循环节拍
     TAP_MS = 55          # 「点一下」的按住时长：够游戏识别成一次按键，又不至于走出一步
     LOST_FLIP_SEC = 2.0  # 丢定位后往一边走这么久还没认回来 → 掉头往另一边找
+    MP_READ_HOLD_SEC = 0.6  # 蓝条闪动读不到时，短暂沿用最近一次有效 MP
 
     def __init__(self, get_state, sender=None):
         self.get_state = get_state
@@ -54,21 +55,48 @@ class Bot:
         self._t_mpots = [0.0] * config.POT_SLOTS  # 每格蓝药上次按下的时刻，各格独立冷却
         self._mp_key = None       # 当前在用的蓝药键
         self._mp_slot = -1        # 最近一次选中的蓝药格，用于状态说明
+        self._last_mp = None      # 最近一次有效 MP，供短暂识别失败期间判断技能可用性
+        self._last_mp_at = 0.0
         self._t_atk = 0.0
         self._t_jump = 0.0
         self._t_sk = {}         # 每个技能上次出手的时刻（键 = 技能键名）
         self._t_pick = 0.0
-        self._jcast = None      # 跳放空中段：(技能键, 起跳时刻)。非 None = 跳已按、
-                                # 技能键还没按；到点那一轮按出去后清空（详见 _step）
+        self._jcast = None      # 跳放待续段：(待按动作, 按键, 到期时刻)。负数延迟先跳、
+                                # 后补技能；正数延迟先放技能、后补跳；到期后清空。
         self._patrol_dir = 1
         self._patrol_last_u = None     # 上次确认有推进时的小地图黄点横坐标
         self._patrol_stall_since = 0.0  # 黄点多久没按巡逻方向推进
         self._mm_wall = None      # 小地图墙（-1/1/None），每帧按黄点重算
+        # 只读诊断：导出调试包时把「YOLO 看到什么、挂机按什么规则筛掉」一起带出去。
+        # 更新它不改任何按键或走位，只记录当前一轮决策的现场。
+        self._diag = {}
 
     # ---- 对外 ----
     def snapshot(self):
         with self._lock:
             return dict(self.cfg), dict(self._status)
+
+    def diag_snapshot(self):
+        with self._lock:
+            return dict(self._diag)
+
+    @staticmethod
+    def _diag_mobs(monsters, limit=16):
+        rows = []
+        for m in list(monsters or [])[:limit]:
+            box = m.get("box") if isinstance(m, dict) else None
+            try:
+                box = [float(v) for v in box] if box and len(box) == 4 else None
+            except (TypeError, ValueError):
+                box = None
+            rows.append({"name": m.get("name") if isinstance(m, dict) else None,
+                         "box": box,
+                         "conf": m.get("conf") if isinstance(m, dict) else None})
+        return rows
+
+    def _set_diag(self, **kw):
+        with self._lock:
+            self._diag.update(kw)
 
     def update_cfg(self, patch, save=True):
         patch = dict(patch or {})
@@ -332,6 +360,41 @@ class Bot:
             entries.append((0, cfg["mp_key"], to_thr(raw)))
         return entries
 
+    def _skill_mp_value(self, mp, now):
+        """返回技能判断可用的 MP，并在短暂识别失败时沿用最近有效值。"""
+        if mp is not None:
+            try:
+                value = float(mp)
+            except (TypeError, ValueError):
+                value = None
+            if value is not None and value == value:
+                self._last_mp = value
+                self._last_mp_at = now
+                return value
+        if (self._last_mp is not None
+                and now - self._last_mp_at <= self.MP_READ_HOLD_SEC):
+            return self._last_mp
+        return None
+
+    def _skill_mp_ok(self, sk, mp):
+        """这个技能自己的最低蓝量门限。0 = 不限制，老配置就是这个行为。
+
+        蓝量读不到且没有可沿用的最近值时，设置了门限的技能暂时不可释放。
+        技能范围仍会参与走位判断，防止把视野中的怪误判成不存在后直接穿过去。
+        """
+        try:
+            need = float(sk.get("mp_min_pct") or 0)
+        except (TypeError, ValueError):
+            return True
+        if need != need or need <= 0:
+            return True
+        if mp is None:
+            return False
+        try:
+            return float(mp) >= need
+        except (TypeError, ValueError):
+            return False
+
     def _pot_step(self, cfg, hp, now):
         """红药按界面格位从左到右逐格判断。
 
@@ -392,7 +455,25 @@ class Bot:
         """跑一轮决策。now 只有测试会传（假时钟），线上留空取真实时间。"""
         st = self.get_state() or {}
         hp = st.get("hp")
-        self._set_status(hp=hp)
+        mp = st.get("mp")
+        now = time.time() if now is None else float(now)
+        self._set_diag(
+            t=now,
+            on=bool(cfg.get("on")),
+            mode=cfg.get("bot_mode"),
+            fg=bool(st.get("fg")),
+            hp=hp, mp=mp,
+            char=list(st.get("char")) if st.get("char") else None,
+            size=list(st.get("size")) if st.get("size") else None,
+            face=self._face,
+            raw_monster_count=len(st.get("monsters") or []),
+            raw_monsters=self._diag_mobs(st.get("monsters")),
+            dot=list(st.get("dot")) if st.get("dot") else None,
+            view=list(st.get("view")) if st.get("view") else None,
+            hud=list(st.get("hud")) if st.get("hud") else None,
+            area_zone=list(cfg.get("mm_zone") or []) if cfg.get("bot_mode") == "area" else [],
+        )
+        self._set_status(hp=hp, mp=mp)
         if hp is not None and hp <= 0:
             # 死了：复活点出生时朝向右，之前的朝向记忆不可信
             self._reset_face()
@@ -408,7 +489,6 @@ class Bot:
             self._was_fg = True
             self._reset_face()
 
-        now = time.time() if now is None else float(now)
         bot_mode = cfg.get("bot_mode", "fixed")
         if bot_mode not in ("fixed", "area", "patrol"):
             bot_mode = "fixed"
@@ -421,8 +501,6 @@ class Bot:
                 self._pot_step(cfg, hp, now)
 
             # 1.5) 喝蓝：按格位顺序找第一个到阈值且本格不在冷却中的药
-            mp = st.get("mp")
-            self._set_status(mp=mp)
             if mp is not None:
                 self._mpot_step(cfg, mp, now)
 
@@ -441,33 +519,43 @@ class Bot:
             self._set_status(act="自动补给中" if auto_supplies else "已停止")
             return
 
-        # 2.5) 跳放空中段：上一帧（或前几帧）起跳了，现在到点 → 按技能键。
-        #      这 100ms 里循环照常每 20ms 一拍跑（喝药/拾取/失焦检查都不停），
-        #      到点那一轮续招、然后回到正常决策。连招期间不出别的招（人在空中，
-        #      转身/站放都来不及生效），直接 return。
+        # 2.5) 跳放连招的等待段：先跳时这里等技能，先放技能时这里等补跳。
+        #      等待期间循环照常每 20ms 一拍跑（喝药/拾取/失焦检查都不停），
+        #      到点那一轮续招、然后回到正常决策。连招期间不出别的招，直接 return。
         if self._jcast is not None:
-            jkey, jt = self._jcast
-            if (now - jt) * 1000.0 >= tuning.JUMP_CAST_MS:
+            action, jkey, due_at = self._jcast
+            if now >= due_at:
                 self._jcast = None
-                self._tap(jkey)
-                self._t_atk = now
-                self._t_sk[jkey] = now
-                self._count("atk")
-                self._set_status(act=f"跳放 {keymap._key_label(jkey)}", err="")
+                if action == "skill":
+                    self._tap(jkey)
+                    self._t_atk = now
+                    self._t_sk[jkey] = now
+                    self._count("atk")
+                    self._set_status(act=f"跳放 {keymap._key_label(jkey)}", err="")
+                else:
+                    self._tap(jkey)
+                    self._t_jump = now
+                    self._count("jmp")
+                    self._set_status(act="跳放连招补跳", err="")
             else:
-                self._set_status(act=f"空中待出招 {keymap._key_label(jkey)}", err="")
+                self._set_status(act=(f"空中待出招 {keymap._key_label(jkey)}"
+                                      if action == "skill" else "等待补跳"), err="")
             return
 
         # 小地图限位只在范围模式生效。巡逻模式必须忽略旧范围，才能走完整张
         # 地图；范围模式没有黄点时不发移动键，避免无法判断左右边界时误走出去。
         # 范围只限制 X，黄点的 Y 不参与判断。
         dot = st.get("dot")
+        view = st.get("view")
+        hud = st.get("hud")
         area_zone = cfg.get("mm_zone") if bot_mode == "area" else []
         # 横向越界时仍允许迈回范围，不能把已经出界直接变成永久停走。
         area_ready = bot_mode != "area" or (
             bool(area_zone) and dot is not None)
         self._mm_wall = (geometry._mm_block(area_zone, dot)
                          if bot_mode == "area" else None)
+        self._set_diag(mm_wall=self._mm_wall, area_ready=area_ready,
+                       area_zone=list(area_zone) if area_zone else [])
 
         size = st.get("size")
         char = st.get("char")
@@ -536,13 +624,23 @@ class Bot:
             self._area_walk(area_zone, dot, now)
             return
         # 3) 技能选择：逐个技能算判定框（skill_rects），数框里的怪。
-        #    列表顺序 = 严格优先触发顺序；从第一个罩到怪且 CD 已转好的技能开始，
+        #    列表顺序 = 技能使用顺序；从第一个罩到怪且 CD 已转好的技能开始，
         #    前面的技能在 CD 里就顺延到下一个。地面框罩到 = 直接放；只在跳放框里 =
         #    跳 → 100ms → 技能键。全部技能都罩不到 → 走路 / 巡逻。
         monsters = st.get("monsters") or []
+        if bot_mode == "area" and area_zone:
+            # 范围外的怪当没看见：先于技能候选和追怪候选过滤，防止在边界来回抽。
+            monsters = geometry._area_mobs(monsters, area_zone, view, size,
+                                           hud=hud)
+        self._set_diag(filtered_monster_count=len(monsters),
+                       filtered_monsters=self._diag_mobs(monsters))
         k = geometry.skill_scale(cfg, size)   # 换分辨率/换 DPI 后技能范围等比换算
-        cands = []          # (skill, 地面框, 跳放框, 地面怪, 跳放怪)
-        band = None         # 所有判定框的并集：走路目标的候选带
+        skill_mp = self._skill_mp_value(mp, now)
+        cands = []          # 当前真正可释放、且罩到怪的技能
+        blocked_cands = []  # 范围罩到怪，但因蓝量门限暂时不能释放的技能
+        band = None         # 所有已录按键技能的并集
+        cast_band = None    # 当前可释放技能的并集，用来决定是否需要继续靠近
+        diag_skills = []
         for sk in cfg.get("skills") or []:
             if not sk.get("key"):
                 continue                     # 还没录按键的技能不参与
@@ -552,12 +650,35 @@ class Bot:
             g, j = geometry.skill_rects(sk, char, st_face, k)
             gm = [m for m in monsters if m.get("box") and geometry._intersects(g, m["box"])]
             jm = [m for m in monsters if j and m.get("box") and geometry._intersects(j, m["box"])]
+            mp_ok = self._skill_mp_ok(sk, skill_mp)
+            diag_skills.append({
+                "key": sk.get("key"), "dir": sk.get("dir"),
+                "ground": list(sk.get("ground") or []),
+                "jrect": list(sk.get("jrect") or []),
+                "mp_min_pct": sk.get("mp_min_pct"), "mp_ok": mp_ok,
+                "rect": list(g), "jump_rect": list(j) if j else None,
+                "ground_hits": self._diag_mobs(gm), "jump_hits": self._diag_mobs(jm),
+            })
             if gm or jm:
-                cands.append((sk, g, j, gm, jm))
+                row = (sk, g, j, gm, jm)
+                if mp_ok:
+                    cands.append(row)
+                else:
+                    blocked_cands.append(row)
             for rect in ([g] if j is None else [g, j]):
                 band = rect if band is None else [
                     min(band[0], rect[0]), min(band[1], rect[1]),
                     max(band[2], rect[2]), max(band[3], rect[3])]
+                if mp_ok:
+                    cast_band = rect if cast_band is None else [
+                        min(cast_band[0], rect[0]), min(cast_band[1], rect[1]),
+                        max(cast_band[2], rect[2]), max(cast_band[3], rect[3])]
+        self._set_diag(skill_scale=k, skill_mp=skill_mp,
+                       skills=diag_skills,
+                       cand_keys=[c[0].get("key") for c in cands],
+                       blocked_keys=[c[0].get("key") for c in blocked_cands],
+                       band=list(band) if band else None,
+                       cast_band=list(cast_band) if cast_band else None)
 
         if not cands and bot_mode == "fixed":
             # 定点模式仍要打左右两侧。当前朝向打不到时，检查反方向是否在
@@ -566,6 +687,8 @@ class Bot:
             for sk in cfg.get("skills") or []:
                 if not sk.get("key"):
                     continue
+                if not self._skill_mp_ok(sk, skill_mp):
+                    continue                 # 定点转身也不考虑蓝量不够的技能
                 for face in (-1, 1):
                     g, j = geometry.skill_rects(sk, char, face, k)
                     hits = [
@@ -588,6 +711,22 @@ class Bot:
                     target=f"{target.get('name', '?')} {int(best_fixed[0])}px",
                     act="定点转身朝目标", err="")
                 return
+
+        if not cands and blocked_cands and cast_band is None:
+            # 只有当前没有任何技能可释放时，技能框里的怪才需要原地等待。
+            # 若另一个技能不耗蓝或蓝量足够，仍要继续接近目标，让该技能进入
+            # 攻击范围；不能因为远处技能暂时不可用而冻结整个人物。
+            hits = [m for c in blocked_cands for m in c[3] + c[4]]
+            blocked = min(hits, key=lambda m: abs(
+                geometry._cx(m["box"]) - geometry._cx(char)))
+            dist = abs(geometry._cx(blocked["box"]) - geometry._cx(char))
+            self._set_dir(0)
+            self._set_status(
+                target=f"{blocked.get('name', '?')} {int(dist)}px",
+                act=("蓝量不足，等待技能可用" if skill_mp is not None
+                     else "魔法识别中，等待技能可用"),
+                err="")
+            return
 
         if not cands:
             # 没有技能罩得住的怪：朝最近的目标走 / 巡逻
@@ -637,6 +776,9 @@ class Bot:
                 tgt = cand
                 tgt_below = below
                 break
+            self._set_diag(no_cand_reason=why, can_chase=can_chase,
+                           chase_target=self._diag_mobs([tgt]) if tgt else [],
+                           chase_below=tgt_below)
             side = 0
             if tgt:
                 tb = tgt["box"]
@@ -711,7 +853,7 @@ class Bot:
                 self._set_status(act=why or "定点守候")
             return
 
-        # 严格按配置顺序优先触发：cands 已按 cfg["skills"] 顺序排列，选第一个
+        # 按配置排列顺序依次尝试：cands 已按 cfg["skills"] 顺序排列，选第一个
         # 罩到怪且自身 CD 已转好的技能；前面的技能没转好就顺延到下一个，
         # 全部没转好时仍盯第一个，状态栏报「等CD」。
         def _cand_targets(c):
@@ -732,6 +874,7 @@ class Bot:
         sk, g, j, gm, jm = sel
         eff_cd_ms = _eff_cd_ms(sel)
         single_slow_on = bool(cfg.get("single_slow")) and _cand_targets(sel) == 1
+        self._set_diag(selected_key=sk.get("key"), selected_hits=self._diag_mobs(gm or jm))
 
         def _cd_left_s():
             return max(0.0, eff_cd_ms
@@ -752,6 +895,8 @@ class Bot:
         # 塞得进攻击冷却里，几乎不损攻速）。
         calibrated = self._t_turn > self._t_atk
         one_sided = (sk.get("dir") or "center") == "front"  # 正前方：出手前先对正
+        self._set_diag(side=side, atk_gap_ms=atk_gap_ms, atk_ready=atk_ready,
+                       settling=settling, calibrated=calibrated, one_sided=one_sided)
 
         # 进范围了：普通技能先站住。单侧技能要一直按着方向键到技能出手那一刻，
         # 游戏是看「按技能的瞬间」方向键决定朝向的；提前松开再打就会朝反方向放。
@@ -809,10 +954,35 @@ class Bot:
                        + f"{_cd_left_s():.1f}s")
                 self._set_status(act=act)
                 return
-            self._tap(cfg["jump_key"])
-            self._t_jump = now
-            # 不再 sleep(JUMP_CAST_MS) 卡住整个循环：记下要出的技能键，
-            # 到点后的某一轮（上面的 2.5 段）把它按出去
-            self._jcast = (sk["key"], now)
-            self._count("jmp")
-            self._set_status(act=f"起跳（准备空中放 {keymap._key_label(sk['key'])}）", err="")
+            try:
+                delay_ms = max(-3000, min(3000,
+                    int(sk.get("jump_delay_ms", -tuning.JUMP_CAST_MS))))
+            except (TypeError, ValueError):
+                delay_ms = -tuning.JUMP_CAST_MS
+            skill_label = keymap._key_label(sk["key"])
+            if delay_ms == 0:
+                # 0 = 不等：同一轮把两次按键都发出去
+                self._tap(sk["key"])
+                self._t_atk = now
+                self._t_sk[sk["key"]] = now
+                self._count("atk")
+                self._tap(cfg["jump_key"])
+                self._t_jump = now
+                self._count("jmp")
+                self._set_status(act=f"跳放 {skill_label}（同时起跳）", err="")
+                return
+            if delay_ms < 0:
+                # 负数：先跳，等待 |delay| ms 后在上面的 2.5 段放技能
+                self._tap(cfg["jump_key"])
+                self._t_jump = now
+                self._jcast = ("skill", sk["key"], now - delay_ms / 1000.0)
+                self._count("jmp")
+                self._set_status(act=f"起跳（准备空中放 {skill_label}）", err="")
+            else:
+                # 正数：先放技能，等待 delay ms 后在上面的 2.5 段补跳
+                self._tap(sk["key"])
+                self._t_atk = now
+                self._t_sk[sk["key"]] = now
+                self._jcast = ("jump", cfg["jump_key"], now + delay_ms / 1000.0)
+                self._count("atk")
+                self._set_status(act=f"放技能 {skill_label}（准备补跳）", err="")

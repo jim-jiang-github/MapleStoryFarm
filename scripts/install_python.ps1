@@ -5,8 +5,7 @@ $pythonInstall = Join-Path $env:LOCALAPPDATA 'Programs\MapleStoryFarm\Python313'
 $managedPython = Join-Path $pythonInstall 'python.exe'
 $installerPath = Join-Path $env:TEMP "python-$pythonVersion-amd64.exe"
 $downloadUrl = "https://www.python.org/ftp/python/$pythonVersion/python-$pythonVersion-amd64.exe"
-$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$venvPath = Join-Path $repoRoot '.venv'
+$venvPath = Join-Path $pythonInstall 'venv'
 $venvPython = Join-Path $venvPath 'Scripts\python.exe'
 
 try {
@@ -20,9 +19,18 @@ try {
         Invoke-WebRequest -UseBasicParsing -Uri $downloadUrl -OutFile $installerPath
 
         Write-Host 'Installing Python for the current Windows user...'
-        & $installerPath /quiet InstallAllUsers=0 PrependPath=0 Include_launcher=0 Include_test=0 Include_pip=1 "TargetDir=$pythonInstall"
-        if ($LASTEXITCODE -ne 0) {
-            throw "Python installer exited with code $LASTEXITCODE."
+        $installerArgs = @(
+            '/quiet'
+            'InstallAllUsers=0'
+            'PrependPath=0'
+            'Include_launcher=0'
+            'Include_test=0'
+            'Include_pip=1'
+            "TargetDir=$pythonInstall"
+        )
+        $installerProcess = Start-Process -FilePath $installerPath -ArgumentList $installerArgs -Wait -PassThru
+        if ($installerProcess.ExitCode -notin @(0, 3010)) {
+            throw "Python installer exited with code $($installerProcess.ExitCode)."
         }
         if (-not (Test-Path $managedPython)) {
             throw "Python was not found at the expected path: $managedPython"
@@ -46,12 +54,12 @@ try {
     if ($LASTEXITCODE -ne 0) {
         throw "Updating pip failed with code $LASTEXITCODE."
     }
-    & $venvPython -m pip install mss opencv-python fastapi uvicorn pywin32 numpy scipy
+    & $venvPython -m pip install mss opencv-python fastapi uvicorn pywin32 numpy scipy ultralytics openvino pyserial
     if ($LASTEXITCODE -ne 0) {
         throw "Installing runtime dependencies failed with code $LASTEXITCODE."
     }
 
-    & $venvPython -c "import cv2, fastapi, mss, numpy, scipy, uvicorn, win32gui, sys; print('Python ' + sys.version.split()[0] + ' environment is ready.')"
+    & $venvPython -c "import cv2, fastapi, mss, numpy, openvino, scipy, ultralytics, uvicorn, win32gui, sys; print('Python ' + sys.version.split()[0] + ' environment is ready.')"
     if ($LASTEXITCODE -ne 0) {
         throw 'The installed environment did not pass its import check.'
     }

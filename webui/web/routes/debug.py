@@ -12,7 +12,7 @@
   logs/          service.log 末尾 + 寻路调试器日志
   env.json       代码版本、Python 与依赖版本、系统信息
 
-访问口令（PREVIEW_TOKEN）会从日志里抹掉；截图里有角色名，发出去前自己掂量。
+截图里有角色名，发出去前自己掂量。
 """
 import asyncio
 import io
@@ -223,17 +223,13 @@ def _env():
             "nav": navfeature.info()}
 
 
-def _scrub(text):
-    return text.replace(settings.PREVIEW_TOKEN, "<token>") if settings.PREVIEW_TOKEN else text
-
-
 def _log_tail():
     try:
         with open(bootstrap.LOG_FILE, "rb") as f:
             f.seek(0, 2)
             size = f.tell()
             f.seek(max(0, size - LOG_TAIL))
-            return _scrub(f.read().decode("utf-8", "replace"))
+            return f.read().decode("utf-8", "replace")
     except OSError as e:
         return f"(读不到 {bootstrap.LOG_FILE}: {e})"
 
@@ -330,9 +326,9 @@ def _export_map(z):
                     except FileNotFoundError:
                         result["missing"].append(name)
                     except (OSError, ValueError) as e:
-                        result["errors"][name] = f"{type(e).__name__}: {_scrub(str(e))}"
+                        result["errors"][name] = f"{type(e).__name__}: {e}"
             except (OSError, ValueError) as e:
-                result["errors"]["map"] = f"{type(e).__name__}: {_scrub(str(e))}"
+                result["errors"]["map"] = f"{type(e).__name__}: {e}"
     z.writestr("mapdata.json", _dump(result))
 
 
@@ -363,7 +359,7 @@ def _build(frames, timeline, states):
         z.writestr("logs/service.log", _log_tail())
         dbg = _nav_dbg()
         if dbg is not None:
-            z.writestr("logs/navdbg.log", _scrub("\n".join(str(x) for x in list(dbg.log))))
+            z.writestr("logs/navdbg.log", "\n".join(str(x) for x in list(dbg.log)))
     return buf.getvalue()
 
 

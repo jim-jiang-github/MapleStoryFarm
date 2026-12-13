@@ -18,13 +18,13 @@
 | 2 管理员权限启动 | 软件注入按键、寻路调试需要（会弹 UAC） | `scripts\navdbg_admin.bat --open` |
 | 3 调试模式启动 | 检查并增量构建「mdxs」视频模拟器，然后启动调试服务 | `启动.bat 3` |
 | 4 打包脚本 | 运行 PyInstaller 生成 exe | `scripts\build.bat` |
-| 5 安装 Python 环境 | 安装 Python 和运行依赖到项目本地虚拟环境 | `scripts\install_python.ps1` |
+| 5 安装 Python 环境 | 安装 Python 和完整运行环境到当前用户目录 | `scripts\install_python.ps1` |
 
-也可以带参数跳过菜单：`启动.bat 1`、`启动.bat 2`、`启动.bat 4` 或 `启动.bat 5`。外网访问、寻路和校准脚本仍可从 `scripts\` 单独运行。
+也可以带参数跳过菜单：`启动.bat 1`、`启动.bat 2`、`启动.bat 4` 或 `启动.bat 5`。寻路和校准脚本仍可从 `scripts\` 单独运行。
 
 选择「3 调试模式启动」时会先运行 build_simulator.py --if-needed，把 tools/input_simulator.py 打成 dist/MapleStoryFarmSimulator/MapleStoryFarmSimulator.exe。源码和构建脚本都没变时会直接复用已有 exe。随后调试服务优先打开这个 exe，服务端会抓取这个窗体，WebUI 预览直接显示它的画面。把 mp4 / avi / mkv / mov / webm 等视频直接放在应用目录（或 videos / sim_videos 子目录）即可，播放器按文件名顺序循环播放，窗体客户区会自动变成视频原始尺寸。视频上叠加红色鼠标点和最近收到的按键名称；鼠标数据来自 `/api/vminput/mouse`，按键来自模拟窗体收到的键盘事件。播放器会自动连接调试服务，测试前请先停止挂机并让模拟窗体保持前台。普通模式不会抓取这个模拟窗体。
 
-首次运行或看到「No usable Python found」时选 5：安装 Python 3.13.12（仅当前 Windows 用户），在项目目录创建 `.venv` 并安装服务运行依赖。安装完成后再选 1 或 3 启动；构建 exe 所需的 PyInstaller、ultralytics 和 OpenVINO 仍需按下方打包说明单独安装。
+选择「5 安装Python环境」时，会在当前 Windows 用户目录下安装 Python 3.13.12 和独立虚拟环境，包含服务、识别与挂机所需的全部依赖。每个账号各用一份环境，共享项目目录时不会互相覆盖。安装完成后再选 1 或 3 启动；构建 exe 所需的 PyInstaller 仍按下方打包说明单独安装。
 
 每个角色的运行配置和相关资源集中在 `profiles\<角色ID>\` 文件夹；全局 `profiles.json` 只保存角色名称和当前选择。旧版默认角色根目录中的运行配置会在启动时迁移到 `profiles\default\`，冲突文件会保存在该目录的 `_legacy_root\` 下，不会覆盖。调试模式的截图放在当前角色文件夹的 `debug_frames\`：源码模式是 `webui\profiles\<角色ID>\debug_frames\`，打包版是 `data\profiles\<角色ID>\debug_frames\`。截图按文件名排序、每秒切换；目录为空时使用 1366×768 的黑色空白画面。
 
@@ -44,43 +44,16 @@
 
 角色配置保存在数据目录的 `profiles/`，选择记录为 `profiles.json`，均不提交 Git；默认角色也保存在 `profiles/default/`。切换设备或备份时应同时保留整个 `profiles/` 目录和 `profiles.json`。
 
-## 外网访问
-
-```
-scripts\wan.bat
-```
-
-脚本会做三件事：
-
-1. 带口令（默认 `msfarm2026`）启动预览服务；
-2. 起一条免注册隧道，**优先 cloudflared**，没有就退回 tunnelmole；
-3. 把 `https://xxxx/m?k=口令`（手机页）打出来并复制到剪贴板 —— 手机加到主屏幕就能用。
-
-口令不带 `?k=` 打不开；打开过一次浏览器记 7 天，不用每次输。
-
-### 为什么优先 cloudflared
-
-| | cloudflared（quick tunnel） | tunnelmole |
-|---|---|---|
-| 转发方式 | Cloudflare 边缘，HTTP/2 流式 | 中转节点，会**整段缓冲**长连接 |
-| 单次往返 | 0.3~0.8s | 0.7~3s（偶发十几秒） |
-| 装法 | 把 `cloudflared.exe` 丢进 `tools\bin\` 即可（脚本自动发现） | `npx` 自动下载，免安装 |
-
-> cloudflared 首次运行 Windows 会弹防火墙提示，点 **Allow** 就行（它只往外连，不开本地端口）。
-
 ## 两个页面，各管各的
 
 | | 本地页面 `/` | 手机页 `/m` |
 |---|---|---|
-| 给谁 | 坐在电脑前调东西 | 在外面瞄一眼 |
-| 画面 | MJPEG 实时流（局域网一样流畅） | 640px 缩略图，2 秒一张 |
-| 流量 | 局域网随便跑；隧道撑不住 | 约 50 kbps，20 MB/小时 |
+| 给谁 | 坐在电脑前调东西 | 同一 WiFi 下瞄一眼 |
+| 画面 | MJPEG 实时流 | 640px 缩略图，2 秒一张 |
+| 流量 | 局域网随便跑 | 约 50 kbps，20 MB/小时 |
 | 功能 | 识别开关、硬件模式、定位框、**屏蔽区编辑** | 状态大字 + 缩略图 + 血蓝经验 + 动静折线 |
 
-**公网打开 `/` 会自动跳到 `/m`**：隧道会把 MJPEG 长连接整段憋住，主页面在公网上
-只会是一片黑，不如直接去手机页。真要强开加 `?full=1`。
-
-编辑（屏蔽区）本来就该在本地做 —— 拖框需要实时反馈，穿隧道的画面上根本拖不准。
+编辑（屏蔽区）本来就该在本地做，拖框需要实时反馈。
 
 三条状态条默认自动定位、画面上默认画出定位框（白框=判定区，洋红框=整条槽，
 黄竖线=填充终点），平时不用管；只有自动定位失效、需要手动框坐标时，才在地址后面
@@ -100,32 +73,6 @@ scripts\wan.bat
 - 编码放到线程里跑，不再阻塞事件循环（血条/统计请求不用排队）。
 
 实测每帧 156KB、30.0fps、帧间隔中位 33ms、画面延迟 14ms，体积比原来小一半。
-
-### 为什么砍掉了 H.264
-
-之前为了"外网也能看实时画面"上过一整套 H.264：ffmpeg 编码 → fMP4 分片 → MSE / HLS 播放。
-折腾很久，结论是**免费隧道的物理上限压不下去**：
-
-| 指标 | 实测 |
-|---|---|
-| cloudflared quick tunnel 单请求固定往返 | **1.1~1.6 秒**（压不下去的成本） |
-| 有效吞吐 | 200 kbps ~ 1.2 Mbps（同一节点一天之内就能掉这么多） |
-| 家宽上行到 CF 边缘 | 6~9 Mbps（不是瓶颈） |
-| 900k 码流 + 2 秒分片 | 拉一段要 2 秒 → 追不上，必然周期性卡死 |
-
-也就是说：链路好的时候码流能跑，链路一抖就卡，而链路抖动你控制不了。
-既然需求只是"在外面看一眼挂机有没有在动"，就没必要跟这个上限较劲了 ——
-一张 12 KB 的缩略图在 200 kbps 上有 4 倍余量，永远看得动。
-
-代码上已经把 video.py、`/video/*`、画质档位、测速端点全部删掉，只留 MJPEG + 手机页。
-
-### 免费隧道的替代方案
-
-如果哪天真的需要"在外面也像本地一样顺"：
-
-1. 手机和电脑同一个 WiFi → 用局域网地址（往返几毫秒）；
-2. [Tailscale](https://tailscale.com/)（免费，P2P 打洞，能跑满你那 6~9 Mbps 上行）；
-3. 路由器把 8765 端口映射出去，或自己的 VPS 跑 frp。
 
 ## 目标跟踪与锁定
 
@@ -384,7 +331,7 @@ dist/MapleStoryFarm/
 ```
 webui/
   server.py        入口，只做装配：进程环境、挂路由、拉起后台线程
-  settings.py      服务级配置（监听地址 / 端口 / 推流画质 / 访问口令）
+  settings.py      服务级配置（监听地址 / 端口 / 推流画质）
   capture/         window.py 游戏窗口查找与前置；screen.py BitBlt 抓屏线程
   vision/          statusbars（HP/MP/EXP）、detector（YOLO 检测）、tracking（跟踪器）、
                    charfinder（名字牌定位）、minimap（小地图黄点）、masks（UI 排除区）、
@@ -393,10 +340,10 @@ webui/
   inputs/          按键出口：keymap、sendinput（软件注入）、hid（CH9329）、sender（出口选择）
   runtime/         运行时胶水：botrun（识别结果 → Bot）、navbridge（人物定位 → 寻路）、uistate
   navui/           寻路调试器 debugger、小地图标注 maptool、可选加载门面 feature
-  web/             app.py（FastAPI + 口令门）、tunnel.py（内网穿透）、routes/（按功能分的接口）
+  web/             app.py（FastAPI）、routes/（按功能分的接口）
   infra/           paths、jsonstore（配置原子读写）、netinfo、bootstrap（提权 / 端口 / 日志）
 nav/               寻路核心（定位、导航图、Pilot、AutoRunner），不依赖 webui
-tools/             命令行工具（真机寻路、标定、量化、隧道…）
+tools/             命令行工具（真机寻路、标定、量化…）
 scripts/           启动脚本（由根目录 启动.bat 的菜单调用）
 tests/             自测脚本
 ```
@@ -422,9 +369,7 @@ tests/             自测脚本
 ## 依赖
 
 ```bash
-pip install mss opencv-python fastapi uvicorn pywin32 numpy scipy
-pip install imageio-ffmpeg     # 外网视频用，自带 ffmpeg 可执行文件（不用单独装 50MB 的 ffmpeg）
-pip install pyserial           # 挂机走 CH9329F 硬件按键时才需要；没装会自动退到 SendInput
+pip install mss opencv-python fastapi uvicorn pywin32 numpy scipy ultralytics openvino pyserial
 ```
 
 CH9329F 小板还需要装 CH343 串口驱动（设备管理器里出现 `USB-Enhanced-SERIAL CH343` 就是好了）。挂机服务会把 COM 口占住，这时 `hidbot.exe` 用不了同一个口。

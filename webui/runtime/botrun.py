@@ -84,10 +84,16 @@ def _bot_state():
     # 小地图黄点（fresh 才给，丢了喂 None：bot 的墙自动失效开放）
     with minimap.mm_lock:
         d = minimap.mm_state["dot"]
+        v = minimap.mm_state.get("view")
+        hud = minimap.mm_state.get("hud")
         dts = minimap.mm_state["ts"]
-    dot = d if (d and dts > 0 and time.time() - dts <= botmod.MM_DOT_STALE) else None
+    fresh = dts > 0 and time.time() - dts <= botmod.MM_DOT_STALE
+    dot = d if (d and fresh) else None
+    view = v if (v and fresh) else None
+    hud = hud if (hud and fresh) else None
     return {"fg": _game_foreground(), "hp": hp, "mp": mp, "char": cbox,
-            "size": size, "monsters": mons, "dot": dot}
+            "size": size, "monsters": mons, "dot": dot, "view": view,
+            "hud": hud}
 
 
 game_bot = botmod.Bot(_bot_state)

@@ -10,8 +10,10 @@ import bot as botmod
 
 MM_FPS = 10
 mm_lock = threading.Lock()
-mm_state = {"dot": None, "px": None, "ts": 0.0}
+mm_state = {"dot": None, "px": None, "view": None, "hud": None, "ts": 0.0}
 # dot = [u, v]：导航识别出的小地图 HUD 内归一化坐标；px = 全画面像素坐标。
+# view = 当前游戏视野的整帧归一化框；hud = 小地图内容区的原帧像素框。
+# 两者一起换算后才能判断怪物在不在范围线内。
 
 _cfg_source = [lambda: {}]
 
@@ -30,11 +32,11 @@ def _nav_mini():
     try:
         from navui import feature as navfeature
     except Exception:
-        return {"dot": None, "hud": None, "px": None}
+        return {"dot": None, "hud": None, "px": None, "view": None}
     dbg_mod = getattr(navfeature, "navdbg", None)
     dbg = getattr(dbg_mod, "dbg", None) if dbg_mod is not None else None
     if dbg is None:
-        return {"dot": None, "hud": None, "px": None}
+        return {"dot": None, "hud": None, "px": None, "view": None}
     try:
         with dbg.lock:
             st = getattr(dbg, "_last_st", None) or {}
@@ -43,6 +45,8 @@ def _nav_mini():
             hud = list(mini["hud"]) if mini.get("hud") else None
             px = ([float(v) for v in info["mini_dot_px"]]
                   if info.get("mini_dot_px") else None)
+            view = ([float(v) for v in info["mini_view_norm"]]
+                    if info.get("mini_view_norm") else None)
             # mini.dot 是导航参考小地图里的像素坐标，范围线用的是 0~1
             # 归一化坐标。统一用黄点在全画面的像素位置换算到 hud 内，
             # 否则 105 这样的像素值会被当成远超右边界，越界判断永远错。
@@ -53,9 +57,9 @@ def _nav_mini():
                 if w > 0 and h > 0:
                     dot = [(px[0] - float(hud[0])) / w,
                            (px[1] - float(hud[1])) / h]
-            return {"dot": dot, "hud": hud, "px": px}
+            return {"dot": dot, "hud": hud, "px": px, "view": view}
     except Exception:
-        return {"dot": None, "hud": None, "px": None}
+        return {"dot": None, "hud": None, "px": None, "view": None}
 
 
 def mm_loop():
@@ -67,6 +71,8 @@ def mm_loop():
                 with mm_lock:
                     mm_state["dot"] = None
                     mm_state["px"] = None
+                    mm_state["view"] = None
+                    mm_state["hud"] = None
                     mm_state["ts"] = 0.0
                 time.sleep(0.3)
                 continue
@@ -75,6 +81,8 @@ def mm_loop():
                 with mm_lock:
                     mm_state["dot"] = nav["dot"]
                     mm_state["px"] = nav["px"]
+                    mm_state["view"] = nav["view"]
+                    mm_state["hud"] = nav["hud"]
                     mm_state["ts"] = time.time()
         except Exception:
             pass
@@ -92,6 +100,8 @@ def mm_info():
     with mm_lock:
         dot = list(mm_state["dot"]) if mm_state["dot"] else None
         px = list(mm_state["px"]) if mm_state["px"] else None
+        view = list(mm_state["view"]) if mm_state.get("view") else None
+        hud = list(mm_state["hud"]) if mm_state.get("hud") else None
         ts = mm_state["ts"]
     fresh = dot is not None and ts > 0 and time.time() - ts <= botmod.MM_DOT_STALE
     in_zone = bool(fresh and len(zone) >= 4
@@ -103,6 +113,8 @@ def mm_info():
         "v": dot[1] if fresh else None,
         "in_zone": in_zone if fresh and zone else None,
         "px": px if fresh else None,
+        "view": view if fresh else None,
+        "hud_state": hud if fresh else None,
         "age_ms": round((time.time() - ts) * 1000, 0) if ts else -1,
     }
 

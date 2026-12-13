@@ -34,7 +34,8 @@ def step(b, now=None, **kw):
           "mp": kw.get("mp"), "char": kw.get("char", CHAR),
           "size": kw.get("size"),
           "monsters": kw.get("monsters", list(kw.get("m", []))),
-          "dot": kw.get("dot")}
+          "dot": kw.get("dot"), "view": kw.get("view"),
+          "hud": kw.get("hud")}
     b.get_state = lambda: st
     calls.clear()
     b._step(b.cfg, now=now)
@@ -75,6 +76,8 @@ sk0 = bot.DEFAULTS["skills"][0]
 check("默认技能 1 个、键 ControlLeft", sk0["key"] == "ControlLeft", sk0)
 check("默认地面范围 左右100 上下60", sk0["ground"] == [100, 100, 60, 60], sk0["ground"])
 check("默认可跳放、跳放上扩 200", sk0["jump"] and sk0["jrect"][2] == 200, sk0["jrect"])
+check("默认跳放延迟 -100ms（先跳后放技能）",
+      sk0["jump_delay_ms"] == -100, sk0["jump_delay_ms"])
 check("喝药间隔默认 3.0s", bot.DEFAULTS["pot_sec"] == 3.0, bot.DEFAULTS["pot_sec"])
 check("放技能间隔已移除（节奏由各技能 CD 管）", "atk_ms" not in bot.DEFAULTS,
       bot.DEFAULTS.get("atk_ms"))
@@ -127,6 +130,49 @@ c = step(b, m=[{"name": "Stump", "box": [940, 300, 1000, 360], "conf": 0.9}])   
 check("按住 right", down_keys(c) == ["right"] and up_keys(c) == [], c)
 check("状态是走向目标", b.snapshot()[1]["act"] == "走向目标", b.snapshot()[1])
 
+b_walk = b
+print("[4b] 高蓝技能不可用时，不耗蓝近程技能仍会继续接近目标")
+narrow_sk = {"key": "KeyA", "type": "single", "dir": "center",
+             "ground": [0, 20, 40, 40], "jump": False,
+             "jrect": [0, 20, 120, 40], "cd_ms": 0, "mp_min_pct": 0}
+wide_mp_sk = {"key": "KeyB", "type": "single", "dir": "center",
+              "ground": [0, 500, 100, 100], "jump": False,
+              "jrect": [0, 500, 200, 100], "cd_ms": 0, "mp_min_pct": 25}
+b = make(mode="patrol")
+b.cfg["skills"] = [narrow_sk, wide_mp_sk]
+b._was_fg = True
+c = step(b, now=50.0, mp=10.0, m=[{"name": "Stump", "box": [940, 300, 1000, 360],
+                                   "conf": 0.9}])
+check("低蓝时高蓝技能虽罩住怪，近程技能仍推动人物向右接近",
+      "right" in down_keys(c), c)
+check("状态是走向目标而不是蓝量等待",
+      b.snapshot()[1]["act"] == "走向目标", b.snapshot()[1])
+
+print("[4b2] 所有技能都不可释放时，才在技能框内原地等待")
+narrow_mp_sk = dict(narrow_sk, mp_min_pct=25)
+b = make(mode="patrol")
+b.cfg["skills"] = [narrow_mp_sk, wide_mp_sk]
+b._was_fg = True
+c = step(b, now=50.0, mp=10.0, m=[{"name": "Stump", "box": [940, 300, 1000, 360],
+                                   "conf": 0.9}])
+check("没有任何可释放技能时不往右穿过去", "right" not in down_keys(c), c)
+check("状态提示蓝量不足", "蓝量不足" in b.snapshot()[1]["act"],
+      b.snapshot()[1])
+
+print("[4c] MP 短暂丢失时沿用最近有效值，继续使用高蓝技能")
+b = make(mode="patrol")
+b.cfg["skills"] = [narrow_sk, wide_mp_sk]
+b._was_fg = True
+step(b, now=60.0, mp=80.0, m=[])
+c = step(b, now=60.2, mp=None, m=[{"name": "Stump", "box": [940, 300, 1000, 360],
+                                   "conf": 0.9}])
+check("0.2 秒内沿用 80% MP → 高蓝技能正常出手", "KeyB" in down_keys(c), c)
+c = step(b, now=61.0, mp=None, m=[{"name": "Stump", "box": [940, 300, 1000, 360],
+                                   "conf": 0.9}])
+check("超过 0.6 秒后高蓝技能停用，但近程技能仍继续接近",
+      "right" in down_keys(c), c)
+b = b_walk
+
 print("[5] 进入范围后松开方向键")
 c = step(b, m=[{"name": "Stump", "box": [690, 300, 750, 360], "conf": 0.9}])
 check("右方向先松开", up_keys(c)[0] == "right", c)
@@ -155,6 +201,35 @@ check("状态是跳放", b.snapshot()[1]["act"] == f"跳放 {bot.brain.keymap._k
       b.snapshot()[1])
 c = step(b, now=100.5, m=top_mon)
 check("跳跃冷却内不再跳", (JUMP, True) not in c, c)
+
+print("[6b2] 跳放延迟为正 → 先放技能，再补跳")
+b = make()
+b.cfg["skills"] = [{**bot.DEFAULTS["skills"][0], "jump_delay_ms": 150}]
+c = step(b, now=200.0, m=top_mon)
+check("正数那一帧先按技能键", down_keys(c) == [ATK], c)
+check("状态说明还要补跳", "准备补跳" in b.snapshot()[1]["act"], b.snapshot()[1])
+c = step(b, now=200.1, m=top_mon)
+check("150ms 未到：不补跳", down_keys(c) == [], c)
+c = step(b, now=200.2, m=top_mon)
+check("到点后补跳", down_keys(c) == [JUMP], c)
+check("补跳后跳跃冷却从按键时开始", (now_jump := b._t_jump) == 200.2, now_jump)
+
+print("[6b3] 跳放延迟为负 → 先跳，再放技能（自定义间隔）")
+b = make()
+b.cfg["skills"] = [{**bot.DEFAULTS["skills"][0], "jump_delay_ms": -250}]
+c = step(b, now=300.0, m=top_mon)
+check("负数那一帧先按跳键", down_keys(c) == [JUMP], c)
+c = step(b, now=300.15, m=top_mon)
+check("250ms 未到：不放技能", down_keys(c) == [], c)
+c = step(b, now=300.3, m=top_mon)
+check("到点后放技能", down_keys(c) == [ATK], c)
+
+print("[6b4] 跳放延迟为 0 → 同一轮触发技能和跳")
+b = make()
+b.cfg["skills"] = [{**bot.DEFAULTS["skills"][0], "jump_delay_ms": 0}]
+c = step(b, now=400.0, m=top_mon)
+check("技能和跳在同一轮按出", down_keys(c) == [ATK, JUMP], c)
+check("没有留下待续连招", b._jcast is None, b._jcast)
 
 print("[6c] 头顶差太多的怪（超出跳跃判定框）→ 根本不进决策，去巡逻")
 b = make()
@@ -281,13 +356,21 @@ check("ground 逐项钳位（坏值退默认，center 再收成左右相等）",
       sc["ground"] == [600.0, 600.0, 60.0, 60.0], sc["ground"])
 check("jrect 不是 4 个数退回默认",
       sc["jrect"] == bot.DEFAULTS["skills"][0]["jrect"], sc["jrect"])
-check("技能超过 5 个截断",
-      len(bot.clamp_cfg({"skills": [{"key": "KeyA"}] * 20})["skills"]) == 5)
+check("旧配置缺少跳放延迟时补 -100ms",
+      sc["jump_delay_ms"] == -100, sc["jump_delay_ms"])
+jd_cfg = bot.clamp_cfg({"skills": [{"jump_delay_ms": -5000},
+                                   {"jump_delay_ms": 5000},
+                                   {"jump_delay_ms": 0}]})["skills"]
+check("跳放延迟正负都保留并钳到 ±3000ms",
+      [s["jump_delay_ms"] for s in jd_cfg] == [-3000, 3000, 0], jd_cfg)
+check("技能超过 3 个截断",
+      len(bot.clamp_cfg({"skills": [{"key": "KeyA"}] * 20})["skills"]) == 3)
 check("旧配置（atk_key+距离/高度）自动换成第一个技能",
       bot.clamp_cfg({"atk_key": "KeyX", "range_px": 80, "range_h": 100,
                      "jump_reach": 120})["skills"] ==
       [{"key": "KeyX", "type": "aoe", "dir": "center", "ground": [80.0, 80.0, 50.0, 50.0],
-        "jump": True, "jrect": [80.0, 80.0, 170.0, 50.0], "cd_ms": 0}])
+        "jump": True, "jump_delay_ms": -100, "jrect": [80.0, 80.0, 170.0, 50.0],
+        "cd_ms": 0, "mp_min_pct": 0}])
 check("旧配置 range_side=front 带进 dir",
       bot.clamp_cfg({"atk_key": "KeyX", "range_side": "front"})["skills"][0]["dir"] == "front")
 check("乱写的 dir 退回 center",
@@ -296,11 +379,11 @@ check("旧值 left/right 迁移成 front（没有固定单边的技能）",
       bot.clamp_cfg({"skills": [{"key": "KeyA", "dir": "left"},
                                 {"key": "KeyB", "dir": "right"}]})["skills"]
       == [{"key": "KeyA", "type": "aoe", "dir": "front",
-           "ground": [0.0, 100.0, 60.0, 60.0], "jump": False,
-           "jrect": [0.0, 100.0, 200.0, 60.0], "cd_ms": 0},
+           "ground": [0.0, 100.0, 60.0, 60.0], "jump": False, "jump_delay_ms": -100,
+           "jrect": [0.0, 100.0, 200.0, 60.0], "cd_ms": 0, "mp_min_pct": 0},
           {"key": "KeyB", "type": "aoe", "dir": "front",
-           "ground": [0.0, 100.0, 60.0, 60.0], "jump": False,
-           "jrect": [0.0, 100.0, 200.0, 60.0], "cd_ms": 0}])
+           "ground": [0.0, 100.0, 60.0, 60.0], "jump": False, "jump_delay_ms": -100,
+           "jrect": [0.0, 100.0, 200.0, 60.0], "cd_ms": 0, "mp_min_pct": 0}])
 
 
 def _dir_of(ground, d):
@@ -312,7 +395,8 @@ check("旧 both + 左右相等 → 归类成 center（就是「以人物为中�
 check("旧 both + 左右不等（左0 右140）→ 归类成 front（只打身前那半边）",
       _dir_of([0, 140, 55, 31], "both") ==
       {"key": "KeyA", "type": "aoe", "dir": "front", "ground": [0.0, 140.0, 55.0, 31.0],
-       "jump": False, "jrect": [0.0, 100.0, 200.0, 60.0], "cd_ms": 0})
+       "jump": False, "jump_delay_ms": -100, "jrect": [0.0, 100.0, 200.0, 60.0],
+       "cd_ms": 0, "mp_min_pct": 0})
 check("center 存成规范形态：左右相等（取大的一边）",
       _dir_of([20, 200, 55, 31], "center")["ground"] == [200.0, 200.0, 55.0, 31.0])
 check("front 存成规范形态：左恒为 0",
@@ -453,7 +537,7 @@ check("对正后起跳", down_keys(c) == [JUMP], c)
 c = step(b, now=5000.5, m=top_left)
 check("空中到点续招技能键", down_keys(c) == ["KeyA"], c)
 
-print("[21] 技能严格按列表顺序优先，类型只是标记")
+print("[21] 技能按列表排列顺序使用，类型只是标记")
 b = make()
 b.cfg["skills"] = [
     {"key": "KeyS", "type": "single", "ground": [200, 200, 60, 60],
@@ -488,7 +572,7 @@ settle(b)
 c = step(b, m=one)
 check("排在前面的 KeyQ 先用", down_keys(c) == ["KeyQ"], c)
 
-print("[21c] 前面的技能罩不到、后面的罩得到 → 用后面的（顺序 = 优先级，不阻塞）")
+print("[21c] 前面的技能罩不到、后面的罩得到 → 用后面的（按排列顺序顺延）")
 b = make()
 b.cfg["skills"] = [
     {"key": "KeyQ", "type": "aoe", "ground": [0, 40, 60, 60],        # 只盖右边 40px
@@ -905,6 +989,49 @@ c = step(b, m=far_r, size=(1366, 768), dot=[0.79, 0.5])
 check("黄点贴右墙：不往右追", "right" not in down_keys(c), c)
 check("目标被当不存在", b.snapshot()[1].get("target") == "", b.snapshot()[1])
 check("转成扫范围往回走（不是干站着）", "left" in down_keys(c), c)
+# 范围外的怪（画面能看到但小地图已经在范围线外）要直接当没看见。
+# view=[0.1,...,0.9]：画面右侧的怪映射到小地图 u≈0.86，超出 Z 的 0.8。
+b_out = make(mode="area")
+b_out.cfg["mm_zone"] = Z
+b_out._patrol_dir = -1
+outside = [{"name": "Stump", "box": [1260, 300, 1320, 360], "conf": 0.9}]
+c = step(b_out, m=outside, size=(1366, 768), dot=[0.5, 0.5],
+         view=[0.1, 0.0, 0.9, 1.0], hud=[0, 0, 1366, 768])
+check("范围外怪不追（不往右走）", "right" not in down_keys(c), c)
+check("范围外怪不显示目标", b_out.snapshot()[1].get("target") == "",
+      b_out.snapshot()[1])
+check("范围外怪按巡逻方向继续往左", "left" in down_keys(c), c)
+check("屏幕 X 正确映射到小地图 u",
+      abs(bot.geometry._mini_u_from_screen(
+          [0.1, 0.0, 0.9, 1.0], 683, 1366,
+          hud=[0, 0, 1366, 768]) - 0.5) < 1e-6)
+check("范围过滤保留范围内怪",
+      bot.geometry._area_mobs(outside, Z, [0.1, 0, 0.4, 1], (1366, 768),
+                              hud=[0, 0, 1366, 768]) == outside)
+check("范围过滤剔除范围外怪",
+      bot.geometry._area_mobs(outside, Z, [0.1, 0, 0.9, 1], (1366, 768),
+                              hud=[0, 0, 1366, 768]) == [])
+# 调试包回归：view 是整帧归一化，HUD 只占左上角一小块；怪物必须换算到
+# 与 mm_zone 同一坐标系，不能按整帧坐标直接过滤掉。
+dbg_zone = [0.385, 0.0, 0.663, 1.0]
+dbg_view = [0.0261, 0.1431, 0.0886, 0.2056]
+dbg_hud = [6, 72, 184, 175]
+dbg_mob = [{"name": "Stump", "box": [844.6, 621.6, 939.0, 672.4], "conf": 0.9}]
+dbg_u = bot.geometry._mini_u_from_screen(
+    dbg_view, bot.geometry._cx(dbg_mob[0]["box"]), 1366, hud=dbg_hud)
+check("调试包坐标系怪物换算到 HUD 范围",
+      dbg_u is not None and 0.4 < dbg_u < 0.55, dbg_u)
+check("调试包坐标系怪物不被过滤",
+      bot.geometry._area_mobs(dbg_mob, dbg_zone, dbg_view, (1366, 768),
+                              hud=dbg_hud) == dbg_mob)
+b_dbg = make(mode="area")
+b_dbg.cfg["mm_zone"] = dbg_zone
+b_dbg._was_fg = True
+b_dbg._face = 1
+near_dbg = [{"name": "Stump", "box": [700, 210, 760, 270], "conf": 0.9}]
+c = step(b_dbg, m=near_dbg, size=(1366, 768), dot=[0.5, 0.5],
+         view=dbg_view, hud=dbg_hud)
+check("调试包坐标系怪物仍可攻击", ATK in down_keys(c), c)
 # 黄点丢了：无法确认边界时必须停走，不能追出范围。
 b2 = make(mode="area")
 b2.cfg["mm_zone"] = Z

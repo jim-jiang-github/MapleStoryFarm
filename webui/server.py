@@ -56,12 +56,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import settings  # noqa: E402
 from capture import screen, window  # noqa: E402
 from infra import bootstrap  # noqa: E402
-from runtime import botrun, navbridge, partyinvite, uistate  # noqa: E402,F401
+from runtime import botrun, navbridge, partyinvite, uistate, upgrade  # noqa: E402,F401
 from runtime import lie  # noqa: E402,F401
 from vision import (charfinder, detector, explog, masks, minimap,  # noqa: E402,F401
                     motion, render, statusbars)
 from web import app as webapp  # noqa: E402
-from web import tunnel  # noqa: E402,F401
 from web.routes import bars as r_bars  # noqa: E402
 from web.routes import bot as r_bot  # noqa: E402
 from web.routes import char as r_char  # noqa: E402
@@ -71,12 +70,12 @@ from web.routes import input_test as r_input_test  # noqa: E402
 from web.routes import lie as r_lie  # noqa: E402
 from web.routes import masks as r_masks  # noqa: E402
 from web.routes import partyinvite as r_partyinvite  # noqa: E402
+from web.routes import upgrade as r_upgrade  # noqa: E402
 from web.routes import minimap as r_minimap  # noqa: E402
 from web.routes import pages as r_pages  # noqa: E402
 from web.routes import profiles as r_profiles  # noqa: E402
 from web.routes import status as r_status  # noqa: E402
 from web.routes import stream as r_stream  # noqa: E402
-from web.routes import tunnel as r_tunnel  # noqa: E402
 
 # 寻路依赖 mapdata/ 地图数据，是可选功能：统一经 navfeature 加载，缺数据时
 # 拿到的是空实现（见 navui/feature.py），其余功能照常。
@@ -104,10 +103,11 @@ charfinder.start()
 detector.start()
 lie.start()
 partyinvite.start()
+upgrade.start()
 
 # ---- 路由 ----
-app.include_router(r_tunnel.router)
 app.include_router(r_partyinvite.router)
+app.include_router(r_upgrade.router)
 navfeature.bind(
     screen.grabber,
     render.encode,
@@ -148,8 +148,7 @@ if __name__ == "__main__":
         _admin = False
 
     local = f"http://127.0.0.1:{settings.PORT}"
-    tail = f"/?k={settings.PREVIEW_TOKEN}" if settings.PREVIEW_TOKEN else "/"
-    open_url = local + tail if settings.PREVIEW_TOKEN else local
+    open_url = local
 
     bootstrap._diag_bootstrap()
     bootstrap._log(f"服务启动 port={settings.PORT} pid={os.getpid()} admin={_admin}")
@@ -162,7 +161,7 @@ if __name__ == "__main__":
         ips = bootstrap.lan_ipv4()          # 虚拟网卡（Hyper-V/WSL/VMware/VPN）的地址已被滤掉
         if ips:
             for ip in ips:
-                print(f"手机(同 WiFi) -> http://{ip}:{settings.PORT}{tail}   ← 在家就用这个，最流畅")
+                print(f"手机(同 WiFi) -> http://{ip}:{settings.PORT}   ← 在家就用这个，最流畅")
         else:
             print("手机(同 WiFi) -> 没找到可用地址（电脑没连 WiFi / 网线？）")
     if want_open:

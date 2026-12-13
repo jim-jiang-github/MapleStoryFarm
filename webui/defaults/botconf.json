@@ -35,13 +35,15 @@
         60
       ],
       "jump": true,
+      "jump_delay_ms": -100,
       "jrect": [
         100,
         100,
         200,
         60
       ],
-      "cd_ms": 0
+      "cd_ms": 0,
+      "mp_min_pct": 0
     }
   ],
   "single_slow": false,

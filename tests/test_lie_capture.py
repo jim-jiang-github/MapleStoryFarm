@@ -64,6 +64,16 @@ class LieCaptureTest(unittest.TestCase):
         grab.assert_called_once_with(123, frame_roi)
         self.assertEqual(frame.shape, (500, 750, 3))
 
+    def test_record_crop_keeps_full_game_frame_at_1366x768(self):
+        source = np.zeros((768, 1366, 3), dtype=np.uint8)
+        record = lie._prepare_record_crop(source)
+        self.assertEqual(record.shape, (768, 1366, 3))
+
+    def test_record_crop_rescales_dpi_scaled_full_game_frame(self):
+        source = np.zeros((1152, 2049, 3), dtype=np.uint8)
+        record = lie._prepare_record_crop(source)
+        self.assertEqual(record.shape, (768, 1366, 3))
+
     def test_high_resolution_source_is_resized_without_aspect_distortion(self):
         source = np.zeros((910, 1147, 3), dtype=np.uint8)
         region = {"left": 0, "top": 0, "width": 1366, "height": 768}

@@ -9,6 +9,7 @@ from runtime import botrun
 from runtime import uistate
 from vision import charfinder
 from vision import detector
+from vision import statusbars
 import bot as botmod
 import settings
 
@@ -41,12 +42,15 @@ def draw_skill_ranges(img, box):
 
     框 = 人物身体中心 ± [左,右,上,下] 偏移（bot.skill_rects 换算），bot 出手
     就是按这些矩形与怪物框求交判断的——所见即所打。标签 SK1/SK2… 对应面板
-    技能列表的顺序（= 释放优先级），带 J 的是跳放框（怪在里面但不在实线框里
+    技能列表的顺序（= 技能使用顺序），带 J 的是跳放框（怪在里面但不在实线框里
     时会跳起来放）。最多画 6 个，再多糊成一团。
 
     面板上点选了某张卡（UI 状态 skill_focus）就**只画那一张**：调范围的时候
     几层框叠在一起根本分不清哪条是自己拖的那条。选中只是显示过滤，bot 打击
     照旧看全部技能——别把这两件事混了。
+
+    蓝量不够的技能不画。选中的那张恰好放不出来时，预览退到「可释放技能里
+    排序第一」的那张，避免画面上还挂着 SK2 看着像马上能打，实际按出去没反应。
 
     方向（dir）只有两种：以人物为中心（左右对称）、正前方（从人物身体中心
     往前）。框本身**永远跟着朝向翻**：框是「朝右时」的形态，人物朝左就整体
@@ -60,12 +64,23 @@ def draw_skill_ranges(img, box):
     # 面板上点选的那个技能：画面上只画它这一个（地面实线 + 跳放虚线），调范围
     # 时不会被别的技能的框盖住。没选中（-1）或者那个技能已经删了 → 照旧全画。
     raw = cfg.get("skills") or []
+    # 预览直接读当前蓝量。挂机完全关着时 bot 状态不刷新，拿 game_bot 的
+    # status.mp 会看到旧值，技能可用性就会和画面上真实血蓝条对不上。
+    with statusbars.bar_lock:
+        bar_vals = statusbars.bar_state["values"]
+        bar_valid = statusbars.bar_state.get("valid", {})
+        mp = bar_vals.get("mp") if bar_valid.get("mp", True) else None
+    usable = [i for i, sk in enumerate(raw)
+              if sk.get("key") and botrun.game_bot._skill_mp_ok(sk, mp)]
     with uistate.ui_lock:
         focus = int(uistate.ui_state.get("skill_focus", -1))
     focus = focus if 0 <= focus < len(raw) else -1
     # 面板上的编号是「配置里的第几张卡」（没设键位的那张也算一张），所以按原始
     # 下标遍历、只跳过没键位的——不然面板写着 SK2、画面上却标 SK1。
-    order = [focus] if focus >= 0 else [i for i in range(len(raw)) if raw[i].get("key")]
+    if focus >= 0:
+        order = [focus] if focus in usable else usable[:1]
+    else:
+        order = usable
     on = cfg["on"]
     color = BOT_RANGE_ON if on else BOT_RANGE_OFF
     h, w = img.shape[:2]

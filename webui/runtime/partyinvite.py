@@ -160,10 +160,21 @@ def _hardware_mouse():
     return hid if hid is not None and getattr(hid, "alive", False) else None
 
 
+def input_route():
+    """当前鼠标出口：有可用 CH9329 就走硬件，否则走软件注入。"""
+    return "hid" if _hardware_mouse() is not None else "soft"
+
+
 def _primary_screen_size():
     """CH9329 绝对坐标映射到主显示器，不是 Windows 的虚拟桌面。"""
     user32 = ctypes.windll.user32
     return max(1, user32.GetSystemMetrics(0)), max(1, user32.GetSystemMetrics(1))
+
+
+def _park_point():
+    """点击完把鼠标挪到主屏幕右上角，别压在游戏画面上。"""
+    width, _ = _primary_screen_size()
+    return (max(0, width - 2), 1)
 
 
 def _move_cursor(point):
@@ -234,7 +245,7 @@ def _process_elevated(pid):
 
 def _uipi_would_block_click():
     """软件注入才受 UIPI 限制；CH9329 发的是硬件 HID 事件。"""
-    if _hardware_mouse() is not None:
+    if input_route() != "soft":
         return False
     hwnd = window.find_game_window()
     if not hwnd:
@@ -249,48 +260,78 @@ def _uipi_error_message():
             "请用 启动.bat 选 2「管理员权限启动」后重试")
 
 
-def _click_accept(frame, match):
-    score, x, y, width, height, scale = match
-    cx = x + ACCEPT_REL[0] * scale
-    cy = y + ACCEPT_REL[1] * scale
-    point = _screen_point(frame, cx, cy)
-    if point is None:
-        raise RuntimeError("无法把邀请按钮映射到屏幕坐标")
-
+def _focus_game():
     hwnd = window.find_game_window()
-    user32 = ctypes.windll.user32
-    if hwnd:
-        try:
-            user32.SetForegroundWindow(int(hwnd))
-        except Exception:  # noqa: BLE001
-            pass
-    _move_cursor(point)
-    hid = _hardware_mouse()
-    time.sleep(0.04)
-    if hid is not None:
+    if not hwnd:
+        return
+    try:
+        ctypes.windll.user32.SetForegroundWindow(int(hwnd))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _record_click(kind, x, y, width, height, route):
+    try:
+        from web.routes.input_test import record_mouse_event
+        record_mouse_event({"x": x, "y": y, "kind": kind, "input": route},
+                           width, height)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def click_point(point, kind, frame_point=None, frame=None):
+    """用挂机当前鼠标出口点击一次；point 是屏幕坐标。"""
+    if point is None:
+        raise RuntimeError("无法把按钮映射到屏幕坐标")
+    route = input_route()
+    x, y = frame_point if frame_point is not None else point
+    width = frame.shape[1] if frame is not None else None
+    height = frame.shape[0] if frame is not None else None
+
+    _focus_game()
+    hid = None
+    if route == "hid":
+        hid = _hardware_mouse()
+        if hid is None:
+            raise RuntimeError("CH9329 鼠标不可用")
+        screen_w, screen_h = _primary_screen_size()
+        hid.move_mouse_abs(point[0], point[1], screen_w, screen_h)
+        time.sleep(0.04)
         hid.send_mouse_button(True)
         time.sleep(0.05)
         hid.send_mouse_button(False)
     else:
+        _move_cursor(point)
+        time.sleep(0.04)
         if sendinput.send_mouse_button(True) < 1:
             raise RuntimeError("鼠标左键按下失败")
         time.sleep(0.05)
         if sendinput.send_mouse_button(False) < 1:
             raise RuntimeError("鼠标左键抬起失败")
 
-    try:
-        from web.routes.input_test import record_mouse_event
-        record_mouse_event({"x": cx, "y": cy, "kind": "party-invite"},
-                           frame.shape[1], frame.shape[0])
-    except Exception:  # noqa: BLE001
-        pass
+    time.sleep(0.02)
+    park = _park_point()
+    if hid is not None:
+        hid.move_mouse_abs(park[0], park[1], screen_w, screen_h)
+    else:
+        _move_cursor(park)
 
+    _record_click(kind, x, y, width, height, route)
+    return route
+
+
+def _click_accept(frame, match):
+    score, x, y, width, height, scale = match
+    cx = x + ACCEPT_REL[0] * scale
+    cy = y + ACCEPT_REL[1] * scale
+    point = _screen_point(frame, cx, cy)
+    route = click_point(point, "party-invite", (cx, cy), frame)
     with _lock:
         _state["clicks"] += 1
         _state["last_click"] = time.time()
         _state["error"] = ""
-    print(f"[party] 识别到组队邀请 score={score:.3f}，点击 ({point[0]}, {point[1]})",
-          flush=True)
+    print(f"[party] 识别到组队邀请 score={score:.3f}，点击 "
+          f"({point[0]}, {point[1]}) / {route}", flush=True)
 
 
 def _lie_running():

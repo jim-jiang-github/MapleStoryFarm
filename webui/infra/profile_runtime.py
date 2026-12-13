@@ -111,6 +111,15 @@ def _reload_profile_state():
             dbg.trail.clear()
             dbg.frame_jpg = b""
             dbg.err = ""
+            # 视窗框、黄点和状态文本都来自上一角色。切换时一并清掉，
+            # 免得新角色还没出第一帧时 UI 继续画旧的小地图识别区。
+            dbg._last_st = None
+            dbg._last_pw = None
+            dbg._last_feet = None
+            dbg._last_localization_at = 0.0
+            dbg._dark_frames = 0
+            dbg._last_grab_ts = 0.0
+            dbg.info = {}
 
 
 def _ensure_active_profile(data):

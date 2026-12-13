@@ -164,7 +164,7 @@ CHAR_PARTIAL_NEAR_PX = 12.0
 # 名字牌完全一样（实测分数 0.92，只比真身低 0.06）。人物走出画面时全图搜索会锁到
 # 那儿去，看起来就是「框突然跳到左下角」。落在这些区域里的候选要额外扣分。
 CHAR_HUD_PENALTY = 0.12
-CHAR_HUD_BOTTOM = 0.93     # y > 93%H
+CHAR_HUD_BOTTOM = 0.90     # y > 90%H；底部角色栏/状态栏里的同名文字比这还低
 CHAR_HUD_TOP = 0.05        # y < 5%H
 CHAR_HUD_SIDE = 0.09       # x < 9%W 或 x > 91%W（左侧小地图 / 右侧任务栏）
 
@@ -297,8 +297,18 @@ def _probe_scale(fw, gray, sc):
             or t.shape[0] >= H or t.shape[1] >= W):
         return None
     r = cv2.matchTemplate(fw, t, cv2.TM_CCOEFF_NORMED)
-    _, mx, _, _ = cv2.minMaxLoc(r)
-    return float(mx), sc, 1.0          # 第三项留给以后换度量用，CCOEFF 不需要
+    # 不能只取全局最高分：底部角色栏里也印着一样的名字，某些尺度下它的相关分
+    # 比真名字牌还高（实测 0.90 对 0.83）。先取多个峰，再按 HUD 位置扣分，
+    # 选第一个落在正常游戏区域的峰。
+    best = None
+    for score, px, py in _best_peaks(r, 8):
+        box = [px, py, px + t.shape[1], py + t.shape[0]]
+        value = score - _hud_penalty(box, W, H)
+        if best is None or value > best[0]:
+            best = (value, score)
+    if best is None:
+        return None
+    return float(best[1]), sc, 1.0     # 第三项留给以后换度量用，CCOEFF 不需要
 
 
 def _char_scale_sweep(gray, frame_gray):
@@ -316,6 +326,10 @@ def _char_scale_sweep(gray, frame_gray):
     """
     fw = _white_map(frame_gray)   # 全图搜索
     H, W = fw.shape[:2]
+    # 底部角色栏和顶部状态栏不参与尺度标定。它们会重复显示玩家名字，
+    # 相关峰可以高过人物脚下的真名字牌，把 scale 带偏（1.00 -> 1.08）。
+    fw[:int(H * CHAR_HUD_TOP), :] = CHAR_EPS
+    fw[int(H * CHAR_HUD_BOTTOM):, :] = CHAR_EPS
     best = None                          # (score, scale, sig)
     for sc in np.arange(0.30, 3.001, 0.05):
         got = _probe_scale(fw, gray, round(float(sc), 3))
@@ -337,11 +351,38 @@ def _char_scale_sweep(gray, frame_gray):
     return best[0], round(best[1], 3)
 
 
-def _install_char_tpl(gray):
-    """装模板并顺手标定尺度：返回 (score, scale)。"""
+def _install_char_tpl(gray, preserve_existing=False):
+    """装模板并标定尺度：返回 (score, scale)。
+
+    更新已有模板时优先保留原尺度。名字牌模板只是局部替换（同一角色、同一分辨率），
+    重新全尺度扫描会把底部角色栏里的同名文字当真身，之前正确的 1.00 被扫成
+    1.08，之后人物就认不到了。只有首次上传、或画面宽度确实变了才重新标定。
+    """
     frame = screen.grabber.snapshot()
     fg = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-    score, scale = _char_scale_sweep(gray, fg)
+    H, W = fg.shape[:2]
+    with char_lock:
+        had_tpl = char_state["tpl"] is not None
+        old_scale = float(char_state["scale"])
+        old_calib_w = char_state["calib_w"]
+        thresh = float(char_state["thresh"])
+
+    score = 0.0
+    scale = None
+    if preserve_existing and had_tpl and old_calib_w:
+        pred = old_scale
+        if abs(W - old_calib_w) >= 4:
+            pred = min(3.0, max(0.25, old_scale * float(W) / float(old_calib_w)))
+        tpl_w = _tpl_mask_at(gray, pred)
+        if tpl_w.shape[0] < H and tpl_w.shape[1] < W:
+            score = _char_score(fg, tpl_w)
+        # 旧尺度在当前画面仍然说得过去就沿用，包括同宽度的情况。当前配置本身
+        # 存着被误标出来的 1.08 时，它在真名字牌上的分数只有 0.68，明显低于
+        # 0.70，此时必须重新标定；否则「保留旧值」会把坏配置一直传下去。
+        if score >= max(0.70, thresh - 0.10):
+            scale = round(pred, 3)
+    if scale is None:
+        score, scale = _char_scale_sweep(gray, fg)
     _set_char_tpl(gray, scale)
     with char_lock:
         char_state["scale"] = scale
@@ -446,7 +487,10 @@ def _local_search(g, tpl_w, box, radius):
             loc[0] >= res.shape[1] - 2 or loc[1] >= res.shape[0] - 2):
         return None
     bx, by = x1 + int(loc[0]), y1 + int(loc[1])
-    return [bx, by, bx + tw, by + th], float(mx)
+    box = [bx, by, bx + tw, by + th]
+    if _hud_penalty(box, W, H) > 0:
+        return None
+    return box, float(mx)
 
 
 def _local_search_partial(g, tpl_w, box, radius):
@@ -481,6 +525,8 @@ def _local_search_partial(g, tpl_w, box, radius):
         if fx < 0 or fy < 0 or fx + tw > W or fy + th > H:
             continue
         full = [fx, fy, fx + tw, fy + th]
+        if _hud_penalty(full, W, H) > 0:
+            continue
         if _bbox_dist(full, box) > CHAR_PARTIAL_NEAR_PX:
             continue
         if best is None or mx > best[1]:
@@ -527,7 +573,9 @@ def find_char(frame):
     if th >= H or tw >= W:
         return None, 0.0
 
-    if last is not None and misses <= CHAR_REACQ_MISS:
+    # 已经锁在底部角色栏时，局部搜索只会在错误位置附近越跟越死，直接回全图重找。
+    if (last is not None and misses <= CHAR_REACQ_MISS
+            and _hud_penalty(last, W, H) == 0):
         for radius in (CHAR_LOCAL_RADIUS, CHAR_WIDE_RADIUS):
             hit = _local_search(g, tpl_w, last, radius)
             if hit is not None and _track_ok(hit, last, thresh):
@@ -631,8 +679,12 @@ def _char_score(frame_gray, tpl_mask):
     if fw.shape[0] <= tpl_mask.shape[0] or fw.shape[1] <= tpl_mask.shape[1]:
         return 0.0
     res = cv2.matchTemplate(fw, tpl_mask, cv2.TM_CCOEFF_NORMED)
-    _, mx, _, _ = cv2.minMaxLoc(res)
-    return float(mx)
+    for score, x, y in _best_peaks(res, 8):
+        box = [x, y, x + tpl_mask.shape[1], y + tpl_mask.shape[0]]
+        if _hud_penalty(box, fw.shape[1], fw.shape[0]) > 0:
+            continue
+        return float(score)
+    return 0.0
 
 
 def _apply_char_scale(tpl, scale, frame_gray):

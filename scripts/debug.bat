@@ -4,7 +4,8 @@ setlocal
 cd /d "%~dp0.."
 
 set "PICKED="
-for %%C in (".venv\Scripts\python.exe" "python" "C:\Users\JimJiang\.workbuddy\binaries\python\versions\3.13.12\python.exe") do (
+set "USER_VENV=%LOCALAPPDATA%\Programs\MapleStoryFarm\venv\Scripts\python.exe"
+for %%C in ("%USER_VENV%" ".venv\Scripts\python.exe" "python" "C:\Users\JimJiang\.workbuddy\binaries\python\versions\3.13.12\python.exe") do (
     if not defined PICKED (
         %%~C -c "import sys; assert sys.version_info >= (3,10)" >nul 2>nul
         if not errorlevel 1 set "PICKED=%%~C"

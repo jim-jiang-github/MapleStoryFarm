@@ -38,7 +38,8 @@ set "EXTRA=%*"
 if "%EXTRA%"=="--default" set "EXTRA="
 
 set "PICKED="
-for %%C in (".venv\Scripts\python.exe" "C:\Python312\python.exe" "python") do (
+set "USER_VENV=%LOCALAPPDATA%\Programs\MapleStoryFarm\venv\Scripts\python.exe"
+for %%C in ("%USER_VENV%" ".venv\Scripts\python.exe" "C:\Python312\python.exe" "python") do (
     if not defined PICKED (
         %%~C -c "import sys; assert sys.version_info >= (3,10); import numpy,cv2,win32gui,fastapi,uvicorn,mss,scipy" >nul 2>nul
         if not errorlevel 1 set "PICKED=%%~C"
