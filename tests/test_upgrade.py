@@ -51,53 +51,42 @@ if raw is not None:
         check("确认按钮相对坐标", upgrade.CONFIRM_REL == (90.0, 112.0),
               upgrade.CONFIRM_REL)
 
-print("[2] 鼠标出口跟随挂机配置")
-with patch.object(partyinvite, "_hardware_mouse", return_value=object()):
-    check("有 CH9329 时走硬件", partyinvite.input_route() == "hid",
+print("[2] 鼠标出口跟随界面选中的全局入口")
+with patch.object(partyinvite, "_input_sender",
+                  return_value=SimpleNamespace(active_route=lambda: "hid")):
+    check("选择 CH9329 时全部走硬件", partyinvite.input_route() == "hid",
           partyinvite.input_route())
-with patch.object(partyinvite, "_hardware_mouse", return_value=None):
-    check("没有 CH9329 时走软件注入", partyinvite.input_route() == "soft",
-          partyinvite.input_route())
+with patch.object(partyinvite, "_input_sender",
+                  return_value=SimpleNamespace(
+                      active_route=lambda: "soft", hid=object())):
+    check("选择软件时即使硬件在线也走软件",
+          partyinvite.input_route() == "soft", partyinvite.input_route())
 
 print("[3] 两条出口都只发一次左键点击，并把鼠标挪到右上角")
 frame = np.zeros((127, 189, 3), dtype=np.uint8)
-events = []
-hid = SimpleNamespace(
-    move_mouse_abs=lambda x, y, w, h: events.append(("move", x, y, w, h)),
-    send_mouse_button=lambda down: events.append(("button", down)),
-)
-with (
-    patch.object(partyinvite, "input_route", return_value="hid"),
-    patch.object(partyinvite, "_hardware_mouse", return_value=hid),
-    patch.object(partyinvite, "_primary_screen_size", return_value=(1920, 1080)),
-    patch.object(partyinvite, "_focus_game"),
-    patch.object(partyinvite.time, "sleep"),
-):
-    route = partyinvite.click_point(
-        (300, 400), "upgrade-confirm", frame_point=(90, 112), frame=frame)
-check("硬件点击返回 hid", route == "hid", route)
-check("硬件点击后停到右上角",
-      events == [("move", 300, 400, 1920, 1080),
-                 ("button", True), ("button", False),
-                 ("move", 1918, 1, 1920, 1080)], events)
+for expected in ("hid", "soft"):
+    events = []
 
-events = []
-with (
-    patch.object(partyinvite, "input_route", return_value="soft"),
-    patch.object(partyinvite, "_move_cursor",
-                 side_effect=lambda p: events.append(("move", p))),
-    patch.object(partyinvite, "_primary_screen_size", return_value=(1920, 1080)),
-    patch.object(partyinvite, "_focus_game"),
-    patch.object(partyinvite.sendinput, "send_mouse_button",
-                 side_effect=lambda down: events.append(("button", down)) or 1),
-    patch.object(partyinvite.time, "sleep"),
-):
-    route = partyinvite.click_point(
-        (300, 400), "upgrade-confirm", frame_point=(90, 112), frame=frame)
-check("软件点击返回 soft", route == "soft", route)
-check("软件点击后停到右上角",
-      events == [("move", (300, 400)), ("button", True), ("button", False),
-                 ("move", (1918, 1))], events)
+    def move(point, frame_point=None, frame=None):
+        events.append(("move", point))
+        return expected
+
+    def button(down, frame_point=None, frame=None):
+        events.append(("button", down))
+
+    with (
+        patch.object(partyinvite, "_move_cursor", side_effect=move),
+        patch.object(partyinvite, "_mouse_button", side_effect=button),
+        patch.object(partyinvite, "_primary_screen_size", return_value=(1920, 1080)),
+        patch.object(partyinvite, "_focus_game"),
+        patch.object(partyinvite.time, "sleep"),
+    ):
+        route = partyinvite.click_point(
+            (300, 400), "upgrade-confirm", frame_point=(90, 112), frame=frame)
+    check(f"{expected} 点击返回所选出口", route == expected, route)
+    check(f"{expected} 点击后停到右上角",
+          events == [("move", (300, 400)), ("button", True),
+                     ("button", False), ("move", (1918, 1))], events)
 
 print("[4] 自动升级常驻生效")
 with patch.object(botrun.game_bot, "snapshot",

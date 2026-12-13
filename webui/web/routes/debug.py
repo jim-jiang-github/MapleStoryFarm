@@ -34,6 +34,7 @@ from capture import screen
 from infra import bootstrap
 from infra import paths as apppaths
 from navui import feature as navfeature
+from runtime import botrun
 from vision import charfinder
 from vision import detector
 from vision import minimap
@@ -126,10 +127,12 @@ def _sample():
     with detector.det_lock:
         det = {
             "vis": list(detector.det_state["vis"]),
+            "raw": list(detector.det_state.get("raw") or []),
             "lock": detector.det_state["lock"],
         }
     with statusbars.bar_lock:
         bars = dict(statusbars.bar_state["values"])
+    cfg, bot_status = botrun.game_bot.snapshot()
     out = {
         "t": time.time(),
         "frame_ts": screen.grabber.last_frame_ts,
@@ -137,6 +140,11 @@ def _sample():
         "mm": mm,
         "detect": det,
         "bars": bars,
+        "bot": {
+            "on": bool(cfg.get("on")),
+            "status": bot_status,
+            "diag": botrun.game_bot.diag_snapshot(),
+        },
     }
     dbg = _nav_dbg()
     if dbg is not None:
@@ -366,12 +374,25 @@ def _build(frames, timeline, states):
 @router.get("/api/debug/export")
 async def debug_export():
     """打包当前现场（画面 + 识别结果 + 配置 + 日志）成 zip 下载。"""
+    cfg, _ = botrun.game_bot.snapshot()
+    inp = botrun.game_bot.input_info()
+    keep_running = (bool(cfg.get("on"))
+                    and inp.get("route") in ("hid", "vm"))
+    if keep_running:
+        botrun.game_bot.set_export_capture(True)
     try:
         frames, timeline = await asyncio.to_thread(_capture)
         states = {"stats": await _body(r_status.stats), "bot": await _body(r_bot.bot_get),
                   "char": await _body(r_char.char_status),
                   "bars": await _body(r_bars.bars_get),
                   "mm": await _body(r_minimap.mm_get)}
+        states["export"] = {
+            "keep_bot_running": keep_running,
+            "input": inp,
+            "note": ("硬件/VM 出口：导出期间挂机继续运行"
+                     if keep_running else
+                     "软件注入或挂机关闭：导出期间保持原状态，继续发键会打进 WebUI"),
+        }
         dbg = _nav_dbg()
         if dbg is not None:
             try:
@@ -382,6 +403,9 @@ async def debug_export():
     except Exception as e:  # noqa: BLE001
         return JSONResponse({"ok": False, "msg": f"导出失败：{type(e).__name__}: {e}"},
                             status_code=500)
+    finally:
+        if keep_running:
+            botrun.game_bot.set_export_capture(False)
     name = time.strftime("msfarm-debug-%Y%m%d-%H%M%S.zip")
     return Response(content=data, media_type="application/zip",
                     headers={"Content-Disposition": f'attachment; filename="{name}"',

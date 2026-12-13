@@ -1,6 +1,5 @@
 # -*- coding: utf-8 -*-
 """检测接口：开关、模式、门限、帧率、进度。"""
-import threading
 import time
 
 from fastapi.responses import JSONResponse
@@ -128,19 +127,12 @@ async def detect_mode(m: str = "cpu"):
 
 @router.get("/api/detect/toggle")
 async def detect_toggle():
-    detector.det_state["enabled"] = not detector.det_state["enabled"]
-    if detector.det_state["enabled"]:
-        th = detector.det_thread[0]
-        if th is None or not th.is_alive():
-            # 第一次开，或上一次线程崩了（导入失败/推理异常退出）：重新拉起并重走进度
-            detector.det_state["error"] = ""
-            detector.det_state["det_t0"] = time.perf_counter()
-            detector.det_state["loading"] = not detector.det_state["ready"]
-            detector.det_state["stage"] = "ready" if detector.det_state["ready"] else "import"
-            th = threading.Thread(target=detector.detect_loop, daemon=True, name="detect")
-            detector.det_thread[0] = th
-            th.start()
+    was_enabled = detector.det_state["enabled"]
+    if was_enabled:
+        detector.det_state["enabled"] = False
     else:
+        detector.ensure_enabled()
+    if not detector.det_state["enabled"]:
         with detector.det_lock:
             detector.det_state["annotated"] = None
             detector.det_state["base"] = None

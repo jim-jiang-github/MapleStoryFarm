@@ -5,7 +5,7 @@ start.png 命中就进入测谎模式并立即开始逐帧取证；白色图形�
 接管鼠标的时间点。debug 模式检测到开始信号时同样立即开录。追踪复用
 lie_detector/track_core.py 的 YoloTracker（白团/漩涡匀速跟踪），识别中心来自
 检测框中心（权重带掩码时用 float32 轮廓矩质心），鼠标用 150Hz 临界阻尼弹簧平滑跟随目标。
-调试模式和真实模式使用同一条鼠标控制线程；Esc 全局暂停/恢复跟随。
+调试模式和真实模式使用同一条鼠标控制线程；Esc 单向释放鼠标，跟踪和取证继续。
 调试模式用同一份权重直接检测高置信 white_shape，作为真正开始条件。
 """
 import ctypes
@@ -26,7 +26,6 @@ import numpy as np
 from capture import screen, window
 from infra import jsonstore
 from infra import paths as apppaths
-from inputs import sendinput
 from runtime import botrun
 from vision import detector
 
@@ -208,6 +207,10 @@ _track_thread = None
 _stop_track = threading.Event()
 _movers = set()                 # 所有还活着的鼠标跟随线程；停止时必须全部收掉
 _movers_lock = threading.Lock()
+_mouse_release_lock = threading.Lock()
+_mouse_release_requested = False
+_escape_watch_thread = None
+_escape_watch_stop = threading.Event()
 _start_lock = threading.Lock()
 _model = None
 _model_lock = threading.Lock()
@@ -758,27 +761,50 @@ def _publish_locked_contour(lock, track_pos, angle, frame_roi, source_shape):
                             lock.cls, lock.conf)
 
 
-def _mouse_output_log():
-    """测谎鼠标当前实际走软件注入；顺带记下 CH9329 是否可用。"""
+def _input_sender():
+    return getattr(botrun.game_bot, "sender", None)
+
+
+def _hardware_mouse():
+    """只在全局选择 CH9329 时返回已打开的硬件鼠标。"""
+    sender = _input_sender()
+    if sender is None or getattr(sender, "active_route", lambda: "")() != "hid":
+        return None
+    hid = getattr(sender, "hid", None)
+    alive = getattr(hid, "alive", False) if hid is not None else False
     try:
-        from runtime import botrun
-        hid = getattr(botrun.game_bot.sender, "hid", None)
-        if hid is not None and getattr(hid, "alive", False):
-            hw = "CH9329可用(" + str(getattr(hid, "port", "?")) + ")"
-        else:
-            hw = "CH9329不可用"
-    except Exception as e:  # noqa: BLE001
-        hw = "CH9329状态未知(" + type(e).__name__ + ")"
+        alive = bool(alive() if callable(alive) else alive)
+    except Exception:  # noqa: BLE001
+        alive = False
+    return hid if alive else None
+
+
+def _primary_screen_size():
+    user32 = ctypes.windll.user32
+    return max(1, user32.GetSystemMetrics(0)), max(1, user32.GetSystemMetrics(1))
+
+
+def _mouse_output_log(route=None):
+    """记录界面选择、实际输出路线和硬件可用状态。"""
+    sender = _input_sender()
+    selected = getattr(sender, "mode", "unknown")
+    if route is None:
+        route = (sender.active_route() if sender is not None
+                 and hasattr(sender, "active_route") else "unknown")
+    hid = _hardware_mouse()
+    hw = ("CH9329可用(" + str(getattr(hid, "port", "?")) + ")"
+          if hid is not None else "CH9329不可用")
     try:
         admin = bool(ctypes.windll.shell32.IsUserAnAdmin())
     except Exception:  # noqa: BLE001
         admin = None
-    return ("route=software(SetCursorPos/SendInput) " + hw
+    return ("selected=" + str(selected) + " route=" + str(route) + " " + hw
             + " service_admin=" + str(admin))
 
 
 def _mouse_status_text(status):
-    return ("state=" + str(status.get("state"))
+    return ("route=" + str(status.get("route"))
+            + " state=" + str(status.get("state"))
             + " enabled=" + str(status.get("enabled"))
             + " set=" + str(status.get("set_ok")) + "/" + str(status.get("set_calls"))
             + " actual=" + str(status.get("actual"))
@@ -788,20 +814,30 @@ def _mouse_status_text(status):
 
 
 class _SmoothMouse:
-    """150 Hz cursor controller with an explicit global Esc pause/resume key."""
+    """150 Hz cursor controller. Esc and the WebUI release button pause it once."""
 
-    def __init__(self, ox, oy, sx, sy, hz=150.0, tau=0.07):
+    def __init__(self, ox, oy, sx, sy, hz=150.0, tau=0.07,
+                 frame_region=None, frame_size=None):
         self.ox, self.oy = ox, oy
         self.sx, self.sy = sx, sy
+        self._frame_region = dict(frame_region or {})
+        self._frame_size = tuple(frame_size or ())
         self._mapping_lock = threading.Lock()
         self._status_lock = threading.Lock()
         self.dt = 1.0 / hz
         c = 2.0 / tau
         self.k = (c / 2.0) ** 2
         self.c = c
+        self.sender = _input_sender()
+        if self.sender is None or not hasattr(self.sender, "mouse_move_abs"):
+            raise RuntimeError("全局键鼠出口尚未初始化")
+        self.route = self.sender.active_route()
+        self.hid = _hardware_mouse()
+        self._screen_w, self._screen_h = _primary_screen_size()
+        self._hw_interval = 1.0 / 50.0 if self.route == "hid" else 0.0
+        self._next_hw_send = 0.0
         self._user32 = ctypes.WinDLL("user32", use_last_error=True)
         self._user32.GetCursorPos.argtypes = [ctypes.POINTER(ctypes.wintypes.POINT)]
-        self._user32.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
         self._user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
         self._user32.GetAsyncKeyState.restype = ctypes.c_short
         pt = self._read_cursor() or ctypes.wintypes.POINT(0, 0)
@@ -811,14 +847,14 @@ class _SmoothMouse:
         self.tx, self.ty = self.x, self.y
         self.last_set = (pt.x, pt.y)
         self.start_pos = (pt.x, pt.y)
-        self.enabled = True
-        self._escape_down = self._escape_pressed()
+        self.enabled = not _mouse_release_was_requested()
         self._set_calls = 0
         self._set_ok = 0
         self._resume_count = 0
         self._status = {
-            "state": "starting",
-            "enabled": True,
+            "route": self.route,
+            "state": "starting" if self.enabled else "paused",
+            "enabled": self.enabled,
             "actual": self.start_pos,
             "target": self.start_pos,
             "last_set": self.start_pos,
@@ -835,7 +871,7 @@ class _SmoothMouse:
         self._thread.start()
         with _movers_lock:
             _movers.add(self)
-        _log("鼠标跟随线程启动 " + _mouse_output_log()
+        _log("鼠标跟随线程启动 " + _mouse_output_log(self.route)
              + " start=" + str(self.start_pos)
              + " roi_scale=" + str((round(sx, 4), round(sy, 4))))
 
@@ -844,9 +880,6 @@ class _SmoothMouse:
         if not self._user32.GetCursorPos(ctypes.byref(pt)):
             return None
         return pt
-
-    def _escape_pressed(self):
-        return bool(self._user32.GetAsyncKeyState(VK_ESCAPE) & 0x8000)
 
     def _set_status(self, **changes):
         with self._status_lock:
@@ -864,35 +897,34 @@ class _SmoothMouse:
             self.ox, self.oy = float(ox), float(oy)
             self.sx, self.sy = float(sx), float(sy)
 
-    def _resume_from_cursor(self, actual):
+    def set_frame_context(self, region=None, frame_size=None):
         with self._mapping_lock:
-            ox, oy, sx, sy = self.ox, self.oy, self.sx, self.sy
-        self.x = (actual[0] - ox) / max(sx, 1e-6)
-        self.y = (actual[1] - oy) / max(sy, 1e-6)
-        self.vx = self.vy = 0.0
-        self.last_set = actual
-        self._resume_count += 1
-        self._set_status(state="controlled", enabled=True, actual=actual,
-                         resume_count=self._resume_count, last_error="")
+            if region is not None:
+                self._frame_region = dict(region)
+            if frame_size is not None:
+                self._frame_size = tuple(frame_size)
 
-    def _handle_escape(self, actual):
-        escape_down = self._escape_pressed()
-        if escape_down and not self._escape_down:
-            self.enabled = not self.enabled
-            if self.enabled:
-                self._resume_from_cursor(actual)
-                _log("鼠标跟随已恢复（Esc），从当前光标继续 " + str(actual))
-            else:
-                self._set_status(state="paused", enabled=False,
-                                 actual=actual, last_error="")
-                _log("鼠标跟随已暂停（Esc），当前不接管鼠标 " + str(actual))
-        self._escape_down = escape_down
+    def _frame_point(self, target):
+        with self._mapping_lock:
+            region = dict(self._frame_region)
+            size = tuple(self._frame_size)
+        if not region or len(size) < 2 or not region.get("width") or not region.get("height"):
+            return None
+        return ((target[0] - region["left"]) * size[0] / region["width"],
+                (target[1] - region["top"]) * size[1] / region["height"])
+
+    def pause(self, actual=None):
+        """Permanently yield mouse control for this tracking session."""
+        if actual is None:
+            actual = self.last_set
+        self.enabled = False
+        self._set_status(state="paused", enabled=False,
+                         actual=actual, last_error="")
 
     def _loop(self):
         while not self._stop.is_set():
             pt = self._read_cursor()
             actual = (pt.x, pt.y) if pt is not None else self.last_set
-            self._handle_escape(actual)
 
             if not self.enabled:
                 self._set_status(state="paused", enabled=False, actual=actual)
@@ -909,12 +941,36 @@ class _SmoothMouse:
                 ox, oy, sx, sy = self.ox, self.oy, self.sx, self.sy
             if self._stop.is_set():
                 break
+            active_route = self.sender.active_route()
+            if active_route != self.route:
+                self.route = active_route
+                self.hid = _hardware_mouse()
+                self._hw_interval = 1.0 / 50.0 if active_route == "hid" else 0.0
+                self._next_hw_send = 0.0
+                self._set_status(route=active_route)
+                _log("测谎鼠标出口已切换 " + _mouse_output_log(active_route))
             target = (int(round(ox + self.x * sx)),
                       int(round(oy + self.y * sy)))
+            message = ""
+            if self.route == "hid":
+                # CH9329 串口只有 9600 波特率，内部按 150Hz 平滑，
+                # 实际硬件帧限制到 50Hz，避免写串口把跟随线程堵住。
+                now = time.monotonic()
+                if now < self._next_hw_send:
+                    self._stop.wait(min(self.dt, self._next_hw_send - now))
+                    continue
+                self._next_hw_send = now + self._hw_interval
             self._set_calls += 1
-            moved = bool(self._user32.SetCursorPos(target[0], target[1]))
-            if not moved:
-                moved = bool(sendinput.move_mouse_abs(target[0], target[1]))
+            try:
+                frame_point = self._frame_point(target)
+                self.sender.mouse_move_abs(
+                    target[0], target[1], self._screen_w, self._screen_h,
+                    frame_point=frame_point,
+                    frame_size=self._frame_size or None)
+                moved = True
+            except Exception as e:  # noqa: BLE001
+                moved = False
+                message = type(e).__name__ + ": " + str(e)
             if moved:
                 self._set_ok += 1
                 self.last_set = target
@@ -927,10 +983,13 @@ class _SmoothMouse:
                 if not self._reported_start:
                     self._reported_start = True
                     _log("鼠标移动指令已发出：actual=" + str(actual)
-                         + " target=" + str(target) + " " + _mouse_output_log())
+                         + " target=" + str(target) + " "
+                         + _mouse_output_log(self.route))
             else:
-                err = ctypes.get_last_error()
-                message = str(ctypes.WinError(err)) if err else "SetCursorPos 返回 0"
+                if not message:
+                    err = ctypes.get_last_error()
+                    message = (str(ctypes.WinError(err)) if err
+                               else "全局鼠标移动失败")
                 self._set_status(state="set_failed", enabled=True, actual=actual,
                                  target=target, set_calls=self._set_calls,
                                  set_ok=self._set_ok, last_error=message)
@@ -938,7 +997,7 @@ class _SmoothMouse:
                     self._reported_fail = True
                     _log("鼠标移动指令失败：actual=" + str(actual)
                          + " target=" + str(target) + " err=" + message
-                         + " " + _mouse_output_log())
+                         + " " + _mouse_output_log(self.route))
             self._stop.wait(self.dt)
 
     def stop(self):
@@ -949,6 +1008,60 @@ class _SmoothMouse:
             self._thread.join(0.05)
         with _movers_lock:
             _movers.discard(self)
+
+
+def _mouse_release_was_requested():
+    with _mouse_release_lock:
+        return _mouse_release_requested
+
+
+def release_mouse(reason="手动释放鼠标"):
+    """Stop sending mouse movement for the current tracking session."""
+    global _mouse_release_requested
+    with _mouse_release_lock:
+        _mouse_release_requested = True
+    with _movers_lock:
+        movers = list(_movers)
+    for mover in movers:
+        try:
+            mover.pause()
+        except Exception:  # noqa: BLE001
+            pass
+    with _state_lock:
+        running = bool(_state["running"])
+        was_paused = _state["mouse_control"] == "paused"
+        if running:
+            _state["mouse_control"] = "paused"
+            _state["mouse_enabled"] = False
+    if running and not was_paused:
+        _log(reason + "：鼠标已释放，测谎跟踪和取证继续")
+    if running:
+        return {"ok": True, "mouse_control": "paused"}
+    if movers:
+        return {"ok": True, "mouse_control": "paused", "msg": "残留鼠标控制已停止"}
+    return {"ok": False, "mouse_control": "inactive", "msg": "测谎未运行"}
+
+
+def _escape_watch_step(was_down):
+    """Process one Esc polling edge; exported for deterministic unit tests."""
+    is_down = _key_pressed(VK_ESCAPE)
+    if is_down and not was_down:
+        release_mouse("Esc")
+    return is_down
+
+
+def _escape_watch_loop():
+    """Listen for Esc independently from the mouse sending thread."""
+    was_down = False
+    while not _escape_watch_stop.is_set():
+        try:
+            was_down = _escape_watch_step(was_down)
+        except Exception as exc:  # noqa: BLE001
+            _log("Esc 释放监听失败：" + type(exc).__name__ + ": " + str(exc))
+            was_down = False
+            _escape_watch_stop.wait(0.5)
+        else:
+            _escape_watch_stop.wait(0.02)
 
 
 def _stop_all_movers():
@@ -1469,14 +1582,18 @@ def _match_fail_screen_frame(img):
         return None
 
 
-# 把鼠标移过去点一下左键（结束对话框在屏幕上，直接点即可）。
-def _click_confirm(x, y):
-    if sendinput.move_mouse_abs(int(x), int(y)) < 1:
-        ctypes.windll.user32.SetCursorPos(int(x), int(y))
+# 把鼠标移过去点一下左键，严格复用界面选中的全局出口。
+def _click_confirm(x, y, frame_point=None, frame_size=None):
+    sender = _input_sender()
+    if sender is None or not hasattr(sender, "mouse_button"):
+        raise RuntimeError("全局键鼠出口尚未初始化")
+    width, height = _primary_screen_size()
+    sender.mouse_move_abs(int(x), int(y), width, height,
+                          frame_point=frame_point, frame_size=frame_size)
     time.sleep(0.05)
-    sendinput.send_mouse_button(True)
+    sender.mouse_button(True, frame_point=frame_point, frame_size=frame_size)
     time.sleep(0.06)
-    sendinput.send_mouse_button(False)
+    sender.mouse_button(False, frame_point=frame_point, frame_size=frame_size)
 
 def _track_loop(abs_box, force=False, skip_start_wait=False,
                 wait_for_shape=False):
@@ -1589,7 +1706,10 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
         roi = _screen_roi_from_frame(frame_roi, source_shape, current_region)
         sx = roi["width"] / TRACK_W
         sy = roi["height"] / TRACK_H
-        mover = _SmoothMouse(roi["left"], roi["top"], sx, sy)
+        mover = _SmoothMouse(
+            roi["left"], roi["top"], sx, sy,
+            frame_region=current_region,
+            frame_size=(game_frame.shape[1], game_frame.shape[0]))
         preview_fps = screen.grabber.capture_fps
         if preview_fps <= 0:
             preview_fps = 1.0 / max(screen.grabber.interval, 1e-3)
@@ -1603,7 +1723,7 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
             _state["roi"] = [roi["left"], roi["top"], roi["width"], roi["height"]]
         _log("测谎小游戏区域就绪，鼠标跟随开始 roi=" + str(roi["left"]) + ","
              + str(roi["top"]) + " " + str(roi["width"]) + "x" + str(roi["height"])
-             + "（Esc 暂停/恢复鼠标，F12 或面板停止）")
+             + "（Esc 或面板“释放鼠标”让出控制，F12 或面板停止）")
         last_frame_ts = screen.grabber.stamp()
         prev = time.perf_counter()
         t_stat, n_frame, n_det = time.time(), 0, 0
@@ -1628,6 +1748,8 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
             mover.set_mapping(roi["left"], roi["top"],
                               roi["width"] / TRACK_W,
                               roi["height"] / TRACK_H)
+            mover.set_frame_context(
+                current_region, (game_frame.shape[1], game_frame.shape[0]))
             if time.time() - t_end_check >= 0.5:
                 t_end_check = time.time()
                 if force:
@@ -1654,7 +1776,11 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
                         _debug_event(f"结束对话框确认 score={score:.2f}")
                         _log(f"检测到结束对话框（score={score:.2f}），点击确认后结束测谎")
                         finish = {"result": "success", "reason": "检测到结束对话框"}
-                        _click_confirm(ax, ay)
+                        fx = frame_roi[0] + cx * frame_roi[2] / TRACK_W
+                        fy = frame_roi[1] + cy * frame_roi[3] / TRACK_H
+                        _click_confirm(
+                            ax, ay, (fx, fy),
+                            (game_frame.shape[1], game_frame.shape[0]))
                         break
                 else:
                     end_hits = 0
@@ -1806,11 +1932,13 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
 
 def start_tracker(reason="手动启动", abs_box=None, force=False,
                   skip_start_wait=False, wait_for_shape=False, alarm=False):
-    global _track_thread
+    global _track_thread, _mouse_release_requested
     with _start_lock:
         if os.environ.get("MAPLE_HEADLESS") == "1":
             return {"ok": False, "msg": "无头自测不接管鼠标"}
         _stop_all_movers()          # 新测谎启动前先清干净旧的鼠标线程
+        with _mouse_release_lock:
+            _mouse_release_requested = False
         with _state_lock:
             if _state["running"]:
                 return {"ok": False, "msg": "测谎已经在运行"}
@@ -1825,14 +1953,26 @@ def start_tracker(reason="手动启动", abs_box=None, force=False,
         _suspend_bot_and_detector()
         with _state_lock:
             _state["forced"] = bool(force)
+        # 报警必须在跟踪线程启动前打开。_track_loop 的 finally 会 stop_alarm()；
+        # 如果先启动线程再开报警，线程提前结束时会出现报警后启动却无人停止，
+        # 同时鼠标已经不再接管的竞态。
+        if alarm:
+            play_alarm()
         th = threading.Thread(target=_track_loop,
                               args=(abs_box, force, skip_start_wait,
                                     wait_for_shape),
                               daemon=True, name="lie-track")
         _track_thread = th
-        th.start()
-        if alarm:
-            play_alarm()
+        try:
+            th.start()
+        except Exception:
+            stop_alarm()
+            _track_thread = None
+            with _state_lock:
+                _state["running"] = False
+                _state["stage"] = "idle"
+            _restore_bot_and_detector()
+            raise
         return {"ok": True, "running": True}
 
 
@@ -1924,9 +2064,14 @@ def _watch_loop():
 
 
 def start():
-    global _watch_thread
+    global _watch_thread, _escape_watch_thread
     if os.environ.get("MAPLE_HEADLESS") == "1":
         return
+    if not (_escape_watch_thread and _escape_watch_thread.is_alive()):
+        _escape_watch_stop.clear()
+        _escape_watch_thread = threading.Thread(
+            target=_escape_watch_loop, daemon=True, name="lie-escape-watch")
+        _escape_watch_thread.start()
     if _watch_thread and _watch_thread.is_alive():
         return
     _watch_thread = threading.Thread(target=_watch_loop, daemon=True, name="lie-watch")

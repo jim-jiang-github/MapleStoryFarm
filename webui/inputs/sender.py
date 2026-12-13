@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""按键出口选择：硬件 CH9329（hid）优先，掉线 / 没有就回落到软件注入（soft）。"""
+"""全局键鼠出口：挂机、测谎、组队、升级共用同一份选择。"""
 from __future__ import annotations
 
 import threading
@@ -8,28 +8,27 @@ import time
 from inputs import sendinput
 
 
-# ---------------- 按键出口 ----------------
 class Sender:
-    """把按键发出去，优先走硬件。
+    """把键盘和鼠标事件发出去。
 
-    hid  = CH9329F（串口转 USB HID）：对目标机就是一个普通 USB 键盘，
-           没有注入标记，DirectInput / 反外挂都当真人操作。
-    soft = SendInput：不用额外硬件，但按键带 LLKHF_INJECTED，可能被游戏无视或识别。
-    auto = 有硬件用硬件；找不到硬件、或者运行中掉线，就回落到软件注入并记下原因。
+    hid  = CH9329F（串口转 USB HID），严格使用硬件，不会偷偷降级。
+    soft = 软件输入，要求服务以管理员权限运行才能稳定写入提权游戏。
+    vm   = 发给虚拟机里的输入代理（兼容原有入口）。
+    auto = 有 CH9329 时用硬件，没有或运行中掉线时回落到软件。
 
-    掉线回落是刻意的：宁可降级继续跑，也不要整个脚本哑掉。面板会显示当前实际在用哪个。
+    界面选中的出口会统一控制挂机、测谎、组队、升级等自动化操作。
     """
 
-    RETRY_SEC = 5.0      # 硬件掉线后多久再试着连一次
-    RETRY_MAX_SEC = 60.0  # 一直连不上就退避到这个间隔，别每 5 秒扫一遍串口
+    RETRY_SEC = 5.0
+    RETRY_MAX_SEC = 60.0
 
     def __init__(self, mode="auto", port="", vm_host=""):
         self._lock = threading.Lock()
         self.mode = mode
-        self.req_port = port or ""      # 配置里要求的串口（可能为空＝自动找）
-        self.vm_host = vm_host or ""    # VM 输入代理地址（空＝从 UDP 抓屏自动发现）
-        self.hid = None                 # 真的连上了才有，端口号从 self.hid.port 读
-        self.vm = None                  # mode="vm" 时才有
+        self.req_port = port or ""
+        self.vm_host = vm_host or ""
+        self.hid = None
+        self.vm = None
         self.err = ""
         self._next_try = 0.0
         self._wait = self.RETRY_SEC
@@ -37,15 +36,14 @@ class Sender:
         self._apply(mode, self.req_port, self.vm_host)
         self._start_retry()
 
-    # ---- 硬件 ----
     def _open_hid(self):
-        from inputs import hid as hidinput   # 延迟导入：没有 pyserial 也能跑软件注入
+        from inputs import hid as hidinput
         p = self.req_port or hidinput.find_port()
         if not p:
             raise hidinput.HidUnavailable("没有串口应答 CH9329（小板没插？驱动没装？）")
         k = hidinput.HidKeyboard(p)
         try:
-            k.info()                         # 确认对面真的是 CH9329，而不是碰巧占用的串口
+            k.info()
         except Exception:
             k.close()
             raise
@@ -55,7 +53,7 @@ class Sender:
         with self._lock:
             if self.hid is not None:
                 try:
-                    self.hid.close()         # 关之前会补一帧全零，别把键留在按下状态
+                    self.hid.close()
                 except Exception:  # noqa: BLE001
                     pass
                 self.hid = None
@@ -64,6 +62,7 @@ class Sender:
             self.vm_host = vm_host if vm_host is not None else self.vm_host
             self.err = ""
             self._wait = self.RETRY_SEC
+            self._next_try = time.time() + self.RETRY_SEC
             if mode == "soft":
                 return
             if mode == "vm":
@@ -72,14 +71,13 @@ class Sender:
                     self.vm = vmagent.VmAgent(self.vm_host)
                     self.err = self.vm.err
                 except Exception as e:  # noqa: BLE001
-                    # 起不来也别让 Sender 构造炸掉：按键路径会回落软件注入
                     self.err = str(e)
                 return
             try:
                 self.hid = self._open_hid()
+                self.err = ""
             except Exception as e:  # noqa: BLE001
                 self.err = str(e)
-                self._next_try = time.time() + self.RETRY_SEC
 
     def _start_retry(self):
         if self._retry_thread is not None and self._retry_thread.is_alive():
@@ -93,16 +91,16 @@ class Sender:
         self._wait = min(self.RETRY_MAX_SEC, self._wait * 1.7)
 
     def _retry_loop(self):
-        """在后台补连硬件，绝不放进按键路径。
-
-        没有小板时 `find_port()` 要挨个串口 probe（每个 0.25s 超时），以前是在
-        `__call__` 里同步做的——按键一次卡几百毫秒，走位就变成一顿一顿，
-        看着就像「软件注入没生效」。现在按键直接走软件，连不连得上以后台为准。
-        """
+        """在后台补连硬件，不阻塞按键和鼠标路径。"""
         while True:
             time.sleep(0.5)
-            if self.hid is not None or self.mode == "soft":
+            if self.mode not in ("auto", "hid"):
                 continue
+            if self.hid is not None:
+                if not self._hid_alive(self.hid):
+                    self._drop_hid(self.err or "CH9329 已断开")
+                else:
+                    continue
             if time.time() < self._next_try:
                 continue
             try:
@@ -112,17 +110,22 @@ class Sender:
                 self._backoff()
                 continue
             with self._lock:
-                if self.hid is None:          # 这期间没被别人抢先连上才装进去
+                if self.mode not in ("auto", "hid"):
+                    keep = False
+                elif self.hid is None:
                     self.hid, self.err = k, ""
                     self._wait = self.RETRY_SEC
+                    keep = True
                 else:
+                    keep = False
+                if not keep:
                     try:
                         k.close()
                     except Exception:  # noqa: BLE001
                         pass
 
     def configure(self, mode, port, vm_host=None):
-        """切换出口。配置没变就什么都不做——不能因为改了个血线就重连串口。"""
+        """切换出口；配置没变时不重连串口。"""
         port = port or ""
         if (mode == self.mode and port == self.req_port
                 and (vm_host is None or vm_host == self.vm_host)):
@@ -130,43 +133,166 @@ class Sender:
         self._apply(mode, port, vm_host)
         return True
 
-    # ---- 对外 ----
+    @staticmethod
+    def _hid_alive(k):
+        value = getattr(k, "alive", True)
+        try:
+            return bool(value() if callable(value) else value)
+        except Exception:  # noqa: BLE001
+            return False
+
+    def active_route(self):
+        """当前实际出口。严格模式不会因硬件在线状态改变用户选择。"""
+        if self.mode == "vm":
+            return "vm"
+        if self.mode == "soft":
+            return "soft"
+        if self.hid is not None and self._hid_alive(self.hid):
+            return "hid"
+        if self.mode == "hid":
+            return "hid"
+        return "soft"
+
+    def _drop_hid(self, error):
+        k = self.hid
+        with self._lock:
+            self.hid = None
+            self.err = str(error)
+            self._wait = self.RETRY_SEC
+            self._next_try = time.time() + self.RETRY_SEC
+        if k is not None:
+            try:
+                k.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _hid_key(self, name, down):
+        k = self.hid
+        if k is None or not self._hid_alive(k):
+            message = self.err or "CH9329 不可用，请检查串口和硬件连接"
+            if k is not None:
+                self._drop_hid(message)
+            self.err = message
+            return False, "hid"
+        try:
+            k(name, down)
+            self.err = ""
+            return True, "hid"
+        except Exception as e:  # noqa: BLE001
+            self._drop_hid(f"CH9329 输入失败: {e}")
+            if self.mode == "auto":
+                good, via = self._soft_key(name, down)
+                if good:
+                    self.err = f"CH9329 已断开，已回落软件输入: {e}"
+                else:
+                    self.err = f"CH9329 已断开，软件回落也失败: {e}; {self.err}"
+                return good, via
+            return False, "hid"
+
+    def _soft_key(self, name, down):
+        n = sendinput.send_key(name, down)
+        if n < 1:
+            self.err = "软件输入被系统拦下：请用管理员权限启动服务"
+            return False, "soft"
+        self.err = ""
+        return True, "soft"
+
     def __call__(self, name, down):
-        if self.vm is not None:
+        route = self.active_route()
+        if route == "vm":
+            if self.vm is None:
+                self.err = "VM 输入代理不可用"
+                return False, "vm"
             try:
                 if self.vm(name, down):
                     return True, "vm"
             except Exception as e:  # noqa: BLE001
-                # 代理没了（进程退出/VM 地址未知）。不能像硬件那样回落软件注入——
-                # 那会把按键打进宿主机而不是虚拟机。记下原因，下一帧自动重试。
                 self.err = f"VM 代理不可用: {e}"
                 return False, "vm"
-        k = self.hid
-        if k is not None:
-            try:
-                k(name, down)
-                self.err = ""       # 硬件恢复正常，清掉之前软件注入被拦的旧报错
-                return True, "hid"
-            except Exception as e:  # noqa: BLE001
-                # 硬件没了（拔线/串口被抢）。回落软件注入，并记下来让面板看得见。
-                with self._lock:
-                    self.err = f"硬件断开，已回落软件注入: {e}"
-                    try:
-                        k.close()
-                    except Exception:  # noqa: BLE001
-                        pass
-                    self.hid = None
-                    self._wait = self.RETRY_SEC
-                    self._next_try = time.time() + self.RETRY_SEC
-        n = sendinput.send_key(name, down)
-        if n < 1:
-            # SendInput 被系统拒了。最常见的原因是游戏跑在管理员权限下，
-            # UIPI 不允许低权限进程往它的窗口注入输入——这时候按键一点效果都没有，
-            # 必须报出来，不然面板还显示「软件注入」像在正常工作。
-            self.err = "软件注入被系统拦下：游戏以管理员身份运行，请用管理员身份启动服务"
-            return False, "soft"
+            self.err = "VM 输入代理没有接受按键"
+            return False, "vm"
+        if route == "hid":
+            return self._hid_key(name, down)
+        return self._soft_key(name, down)
+
+    @staticmethod
+    def _frame_args(frame_point, frame_size):
+        if frame_point is None or frame_size is None:
+            return None
+        return (int(round(frame_point[0])), int(round(frame_point[1])),
+                max(1, int(round(frame_size[0]))),
+                max(1, int(round(frame_size[1]))))
+
+    def _vm_mouse(self, frame_point, frame_size, down=None):
+        if self.vm is None:
+            raise RuntimeError("VM 输入代理不可用")
+        args = self._frame_args(frame_point, frame_size)
+        if args is None:
+            raise RuntimeError("VM 鼠标操作缺少游戏画面坐标")
+        if down is None:
+            self.vm.mouse(*args)
+        else:
+            self.vm.mouse(*args, btn="left", down=bool(down))
+
+    def mouse_move_abs(self, x, y, width, height,
+                       frame_point=None, frame_size=None):
+        """移动鼠标；frame_point/frame_size 供 VM 代理换算画面坐标。"""
+        route = self.active_route()
+        if route == "vm":
+            self._vm_mouse(frame_point, frame_size)
+            return "vm"
+        if route == "hid":
+            k = self.hid
+            if k is None or not self._hid_alive(k):
+                message = self.err or "CH9329 鼠标不可用，请检查串口和硬件连接"
+                if k is not None:
+                    self._drop_hid(message)
+                if self.mode == "hid":
+                    raise RuntimeError(message)
+            else:
+                try:
+                    k.move_mouse_abs(int(x), int(y), int(width), int(height))
+                    self.err = ""
+                    return "hid"
+                except Exception as e:  # noqa: BLE001
+                    self._drop_hid(f"CH9329 鼠标移动失败: {e}")
+                    if self.mode == "hid":
+                        raise RuntimeError(self.err) from e
+        if sendinput.move_mouse_abs(int(x), int(y)) < 1:
+            self.err = "软件鼠标移动被系统拦下：请用管理员权限启动服务"
+            raise RuntimeError(self.err)
         self.err = ""
-        return True, "soft"
+        return "soft"
+
+    def mouse_button(self, down, frame_point=None, frame_size=None):
+        """按下或抬起鼠标左键。"""
+        route = self.active_route()
+        if route == "vm":
+            self._vm_mouse(frame_point, frame_size, down=down)
+            return "vm"
+        if route == "hid":
+            k = self.hid
+            if k is None or not self._hid_alive(k):
+                message = self.err or "CH9329 鼠标不可用，请检查串口和硬件连接"
+                if k is not None:
+                    self._drop_hid(message)
+                if self.mode == "hid":
+                    raise RuntimeError(message)
+            else:
+                try:
+                    k.send_mouse_button(bool(down))
+                    self.err = ""
+                    return "hid"
+                except Exception as e:  # noqa: BLE001
+                    self._drop_hid(f"CH9329 鼠标按键失败: {e}")
+                    if self.mode == "hid":
+                        raise RuntimeError(self.err) from e
+        if sendinput.send_mouse_button(bool(down)) < 1:
+            action = "按下" if down else "抬起"
+            self.err = f"软件鼠标左键{action}失败：请用管理员权限启动服务"
+            raise RuntimeError(self.err)
+        self.err = ""
+        return "soft"
 
     def release_all(self):
         if self.vm is not None:
@@ -182,11 +308,15 @@ class Sender:
                 pass
 
     def describe(self):
-        """面板上显示「现在到底在用哪个出口」。"""
-        if self.vm is not None:
+        route = self.active_route()
+        if route == "vm" and self.vm is not None:
             return self.vm.describe()
-        if self.hid is not None:
+        if route == "vm":
+            return "VM 代理（不可用）"
+        if route == "hid" and self.hid is not None:
             return f"CH9329F {self.hid.port}"
+        if route == "hid":
+            return "CH9329F（不可用）"
         if self.mode == "soft":
             return "软件注入"
         return "软件注入（未检测到 CH9329）"

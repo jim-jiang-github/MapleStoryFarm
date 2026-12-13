@@ -24,11 +24,12 @@
   **只有游戏窗口在前台时才发按键。** 否则等于往当前获得焦点的窗口里打字/点鼠标。
   一旦失焦立刻松开所有按住的键，避免方向键卡在按下状态导致角色一直跑。
 
-按键出口有两个（见 inputs/sender.py 的 Sender）：
-  hid  = CH9329F 硬件（串口转 USB HID），目标机收到的是真实 USB 键盘报文；
-  soft = SendInput + 扫描码（KEYEVENTF_SCANCODE），系统里带 LLKHF_INJECTED 标记。
-游戏多半走 DirectInput/Raw Input，读的是扫描码 —— PostMessage 那种窗口消息它不看；
-而带反外挂的游戏还会把带注入标记的按键认出来。所以优先硬件。
+键鼠出口由界面统一选择（见 inputs/sender.py 的 Sender）：
+  hid  = CH9329F 硬件（串口转 USB HID），目标机收到真实 USB 键鼠报文；
+  soft = SendInput + 扫描码，需要管理员权限才能稳定写入提权游戏；
+  vm   = 虚拟机输入代理；
+  auto = 有 CH9329 时用硬件，否则用软件。
+挂机、测谎、组队和升级共用这份选择，各功能不再自行选路。
 
 包内分工：
   config.py    默认值、取值范围清洗、读写 botconf.json

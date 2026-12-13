@@ -25,6 +25,12 @@ async def _focus_game_for_bot_start():
         return False, f"前置失败：{e}"
 
 
+def _auto_enable_detector_on_bot_start(prev_on, desired_on):
+    """默认在开始挂机时顺带拉起 YOLO，避免重启后看不到怪。"""
+    if desired_on and not prev_on:
+        detector.ensure_enabled()
+
+
 # ---------------- 挂机（自动打怪）接口 ----------------
 @router.get("/api/bot")
 async def bot_get():
@@ -70,10 +76,19 @@ async def bot_set(payload: dict = Body(...)):
     if on is not None:
         if on and not prev_cfg.get("on"):
             focus_ok, focus_msg = await _focus_game_for_bot_start()
+            _auto_enable_detector_on_bot_start(prev_cfg.get("on"), on)
         cfg["on"] = botrun.game_bot.set_on(on)
     if auto_supplies is not None:
         cfg["auto_supplies"] = botrun.game_bot.set_auto_supplies(auto_supplies)
     return JSONResponse({"cfg": cfg, "focus_ok": focus_ok, "focus_msg": focus_msg})
+
+
+@router.post("/api/bot/reset-pots")
+async def bot_reset_pots():
+    """清零血药/魔法药每格计数；不改配置，也不重置冷却。"""
+    botrun.game_bot.reset_pot_counts()
+    cfg, st = botrun.game_bot.snapshot()
+    return JSONResponse({"ok": True, "cfg": cfg, "status": st})
 
 
 @router.post("/api/bot/toggle")
@@ -87,6 +102,7 @@ async def bot_toggle(payload: dict = Body(default=None)):
     focus_ok, focus_msg = True, ""
     if desired and not cfg["on"]:
         focus_ok, focus_msg = await _focus_game_for_bot_start()
+        _auto_enable_detector_on_bot_start(cfg["on"], desired)
     on = botrun.game_bot.set_on(desired)
     if not on:
         botrun.game_bot.release_all()      # 关掉时把按住的键全部松开，别让角色一直跑

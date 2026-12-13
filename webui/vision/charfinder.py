@@ -403,6 +403,19 @@ def _install_char_tpl(gray, preserve_existing=False):
     return sc2, scale
 
 
+def probe_char_template(gray, frame=None):
+    """只算候选模板在当前画面里的最佳匹配分和尺度，不改状态、不落盘。
+
+    上传前的硬门限要用它：旧流程先把图写进 chartpl.png，再在分数很低时
+    只弹个提示，结果「HERO」这种截错的图也会被保存成人物模板，之后
+    find_char 永远认不到人，挂机看起来就像 YOLO 有怪但人物不打。
+    """
+    if frame is None:
+        frame = screen.grabber.snapshot()
+    fg = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else frame
+    return _char_scale_sweep(gray, fg)
+
+
 def load_char_tpl():
     if not CHAR_TPL_FILE.exists():
         return

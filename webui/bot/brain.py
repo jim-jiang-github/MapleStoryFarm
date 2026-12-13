@@ -33,7 +33,7 @@ class Bot:
         self.get_state = get_state
         self.cfg = config.load_cfg()
         # sender 传进来时是测试用的假出口（只记录事件，不发真按键）；
-        # 不传就按配置开真出口：优先 CH9329 硬件，连不上才软件注入。
+        # 不传就按界面配置打开全局键鼠出口。
         self.sender = sender or Sender(self.cfg["input"], self.cfg["hid_port"],
                                        self.cfg.get("vm_host", ""))
         self._lock = threading.Lock()
@@ -50,9 +50,11 @@ class Bot:
         self._t_turn = 0.0        # 上一次转身的时刻：转完要等一帧再打，否则打的是旧朝向
         self._was_fg = False      # 上一轮游戏是否在前台（重新拿回焦点时朝向不可信）
         self._t_pots = [0.0] * config.POT_SLOTS  # 每格红药上次按下的时刻，各格独立冷却
+        self._pot_counts = [0] * config.POT_SLOTS  # 每格红药本轮按下次数
         self._pot_key = None      # 当前在用的红药键
         self._pot_slot = -1       # 最近一次选中的红药格，用于状态说明
         self._t_mpots = [0.0] * config.POT_SLOTS  # 每格蓝药上次按下的时刻，各格独立冷却
+        self._mpot_counts = [0] * config.POT_SLOTS  # 每格蓝药本轮按下次数
         self._mp_key = None       # 当前在用的蓝药键
         self._mp_slot = -1        # 最近一次选中的蓝药格，用于状态说明
         self._last_mp = None      # 最近一次有效 MP，供短暂识别失败期间判断技能可用性
@@ -70,15 +72,36 @@ class Bot:
         # 只读诊断：导出调试包时把「YOLO 看到什么、挂机按什么规则筛掉」一起带出去。
         # 更新它不改任何按键或走位，只记录当前一轮决策的现场。
         self._diag = {}
+        self._export_capture = False
 
     # ---- 对外 ----
     def snapshot(self):
         with self._lock:
-            return dict(self.cfg), dict(self._status)
+            st = dict(self._status)
+            st["pot_counts"] = list(self._pot_counts)
+            st["mpot_counts"] = list(self._mpot_counts)
+            return dict(self.cfg), st
+
+    def reset_pot_counts(self):
+        """只清界面上的每格喝药计数，不碰按键配置和各格冷却。"""
+        with self._lock:
+            self._pot_counts = [0] * config.POT_SLOTS
+            self._mpot_counts = [0] * config.POT_SLOTS
 
     def diag_snapshot(self):
         with self._lock:
-            return dict(self._diag)
+            out = dict(self._diag)
+            out["export_capture"] = self._export_capture
+            return out
+
+    def set_export_capture(self, active):
+        """调试包采样期间保留挂机决策。
+
+        只有 CH9329F / VM 代理这类不依赖本机前台窗口的出口才会打开；
+        软件注入时点击 WebUI 会把焦点从游戏抢走，继续发键会打进浏览器。
+        """
+        with self._lock:
+            self._export_capture = bool(active)
 
     @staticmethod
     def _diag_mobs(monsters, limit=16):
@@ -91,7 +114,10 @@ class Bot:
                 box = None
             rows.append({"name": m.get("name") if isinstance(m, dict) else None,
                          "box": box,
-                         "conf": m.get("conf") if isinstance(m, dict) else None})
+                         "conf": m.get("conf") if isinstance(m, dict) else None,
+                         "hp_pct": m.get("hp_pct") if isinstance(m, dict) else None,
+                         "hp_state": m.get("hp_state") if isinstance(m, dict) else None,
+                         "hp_ghost": m.get("hp_ghost") if isinstance(m, dict) else None})
         return rows
 
     def _set_diag(self, **kw):
@@ -132,7 +158,9 @@ class Bot:
         s = self.sender
         if not hasattr(s, "describe"):
             return {"now": "测试替身", "err": "", "mode": "test", "port": ""}
+        route = s.active_route() if hasattr(s, "active_route") else s.mode
         return {"now": s.describe(), "err": s.err, "mode": s.mode,
+                "route": route,
                 "port": s.hid.port if s.hid is not None else s.req_port}
 
     def set_on(self, on, save=True):
@@ -145,6 +173,7 @@ class Bot:
         self.update_cfg(patch, save=save)
         if on:
             self.release_all()        # 启动时清掉所有残留按键状态，重发第一帧
+            self._jump_off_rope()     # 绳子上必须按住左/右再跳一下才能下来
             self._reset_face()        # 刚开：不知道角色现在朝哪，第一下必须转身
             self._t_turn = 0.0
             self._patrol_last_u = None
@@ -208,6 +237,18 @@ class Bot:
         elif want == 1:
             self._press("right")
         self._held = want
+
+    def _jump_off_rope(self):
+        """开始挂机前先下绳：按住一侧方向键，再点一下跳跃。
+
+        方向沿用上次朝向，未知时默认向右。动作一律走 self.sender，
+        因此 CH9329 / 软件注入的选择跟挂机其它按键保持一致。
+        """
+        side = -1 if self._face < 0 else 1
+        self._set_dir(side)
+        time.sleep(0.04)
+        self._tap(self.cfg.get("jump_key") or "AltLeft")
+        self._set_dir(0)
 
     def release_all(self):
         for name in list(self._down):
@@ -421,6 +462,8 @@ class Bot:
 
         self._tap(key)
         self._t_pots[slot] = now
+        with self._lock:
+            self._pot_counts[slot] += 1
         self._count("pot")
         self._set_status(act=f"喝药 {keymap._key_label(key)}（血量≤{thr:g}%）", err="")
 
@@ -448,12 +491,16 @@ class Bot:
 
         self._tap(key)
         self._t_mpots[slot] = now
+        with self._lock:
+            self._mpot_counts[slot] += 1
         self._count("mpot")
         self._set_status(act=f"喝蓝 {keymap._key_label(key)}（蓝量≤{thr:g}%）", err="")
 
     def _step(self, cfg, now=None):
         """跑一轮决策。now 只有测试会传（假时钟），线上留空取真实时间。"""
         st = self.get_state() or {}
+        with self._lock:
+            export_capture = self._export_capture
         hp = st.get("hp")
         mp = st.get("mp")
         now = time.time() if now is None else float(now)
@@ -462,6 +509,7 @@ class Bot:
             on=bool(cfg.get("on")),
             mode=cfg.get("bot_mode"),
             fg=bool(st.get("fg")),
+            export_capture=export_capture,
             hp=hp, mp=mp,
             char=list(st.get("char")) if st.get("char") else None,
             size=list(st.get("size")) if st.get("size") else None,
@@ -478,8 +526,9 @@ class Bot:
             # 死了：复活点出生时朝向右，之前的朝向记忆不可信
             self._reset_face()
 
-        # 失焦：绝对不能发按键（会打进别的窗口），同时把按住的键松开
-        if not st.get("fg"):
+        # 失焦：绝对不能发按键（会打进别的窗口），同时把按住的键松开。
+        # 调试包采样时硬件出口不靠本机焦点，允许继续跑完这 10 秒复现问题。
+        if not st.get("fg") and not export_capture:
             self.release_all()
             self._was_fg = False
             self._set_status(act="游戏不在前台", target="", err="")
@@ -617,23 +666,26 @@ class Bot:
         self._lost_since = None
         self._last_cx = geometry._cx(char)
         self._watch_face(char)    # 朝向跟实际位移走：手动走两步也能翻框
-        # 已经越界时先回范围，哪怕当前站位刚好能打到怪，也不能借攻击把
-        # 人物继续留在圈外。回到两条范围线之间后才恢复正常追怪/攻击。
-        if (bot_mode == "area" and area_zone and dot is not None
-                and geometry._mm_return_dir(area_zone, dot) is not None):
-            self._area_walk(area_zone, dot, now)
-            return
+        # 范围模式越界时不再跳过攻击流程：先照常判断技能和沿路目标，
+        # 没得打才朝范围内走。回程方向只限制走路，不屏蔽当前能打到的怪。
+        return_dir = None
+        if bot_mode == "area" and area_zone and dot is not None:
+            return_dir = geometry._mm_return_dir(area_zone, dot)
         # 3) 技能选择：逐个技能算判定框（skill_rects），数框里的怪。
         #    列表顺序 = 技能使用顺序；从第一个罩到怪且 CD 已转好的技能开始，
         #    前面的技能在 CD 里就顺延到下一个。地面框罩到 = 直接放；只在跳放框里 =
         #    跳 → 100ms → 技能键。全部技能都罩不到 → 走路 / 巡逻。
         monsters = st.get("monsters") or []
+        # 血条只提供辅助状态，不否决 YOLO 已经给出的目标。否则血条误判成
+        # dead 后，画面上还有怪但挂机却直接跳过，极难判断是哪一层丢了。
         if bot_mode == "area" and area_zone:
             # 范围外的怪当没看见：先于技能候选和追怪候选过滤，防止在边界来回抽。
-            monsters = geometry._area_mobs(monsters, area_zone, view, size,
-                                           hud=hud)
+            monsters = geometry._area_mobs(
+                monsters, area_zone, view, size, hud=hud,
+                dot=dot if return_dir is not None else None)
         self._set_diag(filtered_monster_count=len(monsters),
-                       filtered_monsters=self._diag_mobs(monsters))
+                       filtered_monsters=self._diag_mobs(monsters),
+                       return_dir=return_dir)
         k = geometry.skill_scale(cfg, size)   # 换分辨率/换 DPI 后技能范围等比换算
         skill_mp = self._skill_mp_value(mp, now)
         cands = []          # 当前真正可释放、且罩到怪的技能
@@ -744,6 +796,10 @@ class Bot:
                 tb = cand["box"]
                 dx = geometry._cx(tb) - geometry._cx(char)
                 side = 1 if dx >= 0 else -1
+                if return_dir is not None and side != return_dir:
+                    why = "越界回程：只打沿路目标"
+                    remaining.remove(cand)
+                    continue
                 if band[0] < tb[2] and tb[0] < band[2]:
                     # 水平已经挨着技能带，只差纵向：
                     # - 怪在下方（下一层）：走过去可能掉下去够到，保留为可接近目标

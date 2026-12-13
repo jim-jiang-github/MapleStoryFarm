@@ -59,6 +59,15 @@ async def char_set_template(payload: dict = Body(...)):
                              "msg": f"框太小（{cw}×{ch}），至少要 {charfinder.CHAR_MIN_W}×{charfinder.CHAR_MIN_H}"},
                             status_code=400)
     gray = cv2.cvtColor(frame[py1:py2, px1:px2], cv2.COLOR_BGR2GRAY)
+    probe_score, _ = charfinder.probe_char_template(gray, frame)
+    thresh = float(charfinder.char_state["thresh"])
+    if probe_score < thresh and payload.get("force") is not True:
+        return JSONResponse({
+            "ok": False, "need_force": True,
+            "score": round(probe_score, 3), "thresh": thresh,
+            "msg": (f"这张图在当前画面只匹配到 {probe_score:.2f}，低于门限 {thresh:.2f}。"
+                    "多半是截错图或当前画面里没有这个角色；确认要用请再点一次仍然使用。"),
+        }, status_code=400)
     ok, buf = cv2.imencode(".png", gray)
     if not ok:
         return JSONResponse({"ok": False, "msg": "模板编码失败"}, status_code=500)
@@ -99,6 +108,15 @@ async def char_upload(payload: dict = Body(...)):
                              "msg": "这张图里的白字铺满了整幅画面，看起来是整张截图。"
                                     "请只截「人物名字」那一小块（长条形，几厘米宽就够）"},
                             status_code=400)
+    probe_score, _ = await asyncio.to_thread(charfinder.probe_char_template, gray)
+    thresh = float(charfinder.char_state["thresh"])
+    if probe_score < thresh and payload.get("force") is not True:
+        return JSONResponse({
+            "ok": False, "need_force": True,
+            "score": round(probe_score, 3), "thresh": thresh,
+            "msg": (f"这张图在当前画面只匹配到 {probe_score:.2f}，低于门限 {thresh:.2f}。"
+                    "多半是截错图或当前画面里没有这个角色；确认要用请再点一次仍然使用。"),
+        }, status_code=400)
     ok, buf = cv2.imencode(".png", gray)
     if not ok:
         return JSONResponse({"ok": False, "msg": "模板编码失败"}, status_code=500)

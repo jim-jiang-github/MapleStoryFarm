@@ -30,6 +30,12 @@ async def lie_stop():
     return JSONResponse(lie.stop_tracker())
 
 
+@router.post("/api/lie/release_mouse")
+async def lie_release_mouse():
+    """Yield mouse control while tracking and evidence capture continue."""
+    return JSONResponse(lie.release_mouse())
+
+
 @router.get("/api/lie/log")
 async def lie_log(clear: int = 0):
     lines = lie.recent_log()

@@ -341,6 +341,23 @@
   .bar[data-k="mp"] .btrack .pot-thr::before { border-color: #bfdbfe; color: #1d4ed8; }
   /* 键位格子：药水链贴在 HP/MP 条下面，动作键（攻击/跳/拾取/喝药主键）在面板里 */
   .potrow { display: flex; gap: 4px; }
+  /* 每格药水的使用次数：贴着药水键下面一行，清零按钮只清计数 */
+  .potcounts { display: flex; gap: 4px; margin-top: 2px; align-items: center; }
+  .potcounts .potcount {
+    flex: 1 1 0; min-width: 0; text-align: center;
+    font-size: 10px; line-height: 13px; color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .potcounts .potcount.zero { color: var(--hint); }
+  #potCount .potcount:not(.zero) { color: #dc2626; font-weight: 700; }
+  #mpCount .potcount:not(.zero) { color: #2563eb; font-weight: 700; }
+  .potcounts .potclear {
+    flex: 0 0 34px; height: 15px; padding: 0;
+    border: 1px solid var(--border); border-radius: 4px;
+    background: #fff; color: var(--muted);
+    font-size: 10px; line-height: 13px; cursor: pointer; font-family: inherit;
+  }
+  .potcounts .potclear:hover { color: var(--text); border-color: var(--text); }
   .slot {
     flex: 1 1 0; min-width: 0; height: 17px;
     border: 1px solid var(--border); border-radius: 4px;
@@ -1604,9 +1621,15 @@
             <div class="potrow" id="potChain" title="红药键：按住 HP 条上同编号的 1~3 号圆点设置这一格的触发血量。按从左到右判断，血量≤该格阈值就按这一格并停手；第一格放最低血量才吃的药。拖到最左边=关闭该格。Del 清空，Esc 取消">
               <button class="slot" data-i="0" type="button"></button><button class="slot" data-i="1" type="button"></button><button class="slot" data-i="2" type="button"></button>
             </div>
+            <div class="potcounts" id="potCount" title="本轮每格血药按下次数，服务重启后归零">
+              <span class="potcount zero" data-i="0">×0</span><span class="potcount zero" data-i="1">×0</span><span class="potcount zero" data-i="2">×0</span><button type="button" class="potclear" title="清零血药和蓝药计数">清零</button>
+            </div>
             <div class="bar" data-k="mp"><span class="bk">MP</span><span class="bv">—</span><span class="btrack"><i></i><u class="pot-thr" data-i="0">1</u><u class="pot-thr" data-i="1">2</u><u class="pot-thr" data-i="2">3</u></span></div>
             <div class="potrow" id="mpChain" title="蓝药键：按住 MP 条上同编号的 1~3 号圆点设置这一格的触发蓝量。按从左到右判断，蓝量≤该格阈值就按这一格并停手；第一格放最低蓝量才吃的药。拖到最左边=关闭该格。Del 清空，Esc 取消">
               <button class="slot" data-i="0" type="button"></button><button class="slot" data-i="1" type="button"></button><button class="slot" data-i="2" type="button"></button>
+            </div>
+            <div class="potcounts" id="mpCount" title="本轮每格蓝药按下次数，服务重启后归零">
+              <span class="potcount zero" data-i="0">×0</span><span class="potcount zero" data-i="1">×0</span><span class="potcount zero" data-i="2">×0</span><button type="button" class="potclear" title="清零血药和蓝药计数">清零</button>
             </div>
             <div class="bar" data-k="exp"><span class="bk">EXP</span><span class="bv">—</span><span class="btrack"><i></i></span></div>
             <div class="trend">
@@ -1623,7 +1646,7 @@
               <div class="gbody">
             <div class="row conf">
               <span class="k">按键出口</span>
-              <span class="v"><select id="inputSel" title="CH9329F = 串口转 USB HID 小板：目标机收到的是真实 USB 键盘报文，反外挂和 DirectInput 都当真人；软件 = 本机 SendInput 注入，按键带注入标记，部分游戏会无视；VM 代理 = 注入发生在虚拟机里（需在 VM 内跑 tools/vm_input_agent.py 并开着 UDP 抓屏）"><option value="auto">自动</option><option value="hid">CH9329F</option><option value="soft">软件</option><option value="vm">VM代理</option></select><b class="sub" id="inputNow">—</b></span>
+              <span class="v"><select id="inputSel" title="这是全局键鼠出口：挂机、测谎、组队、升级等所有自动化操作都会跟随这里的选择。CH9329F = 串口转 USB HID 硬件，不需要管理员；软件 = 本机软件输入，需要管理员方式启动服务；自动 = 有 CH9329 时用硬件，没有时用软件；VM 代理 = 注入发生在虚拟机里"><option value="auto">自动</option><option value="hid">CH9329F（硬件）</option><option value="soft">软件（需管理员）</option><option value="vm">VM代理</option></select><b class="sub" id="inputNow">—</b></span>
             </div>
             <!-- 血线/蓝线滑块不再显示：改用 HP/MP 条上的三角箭头直接拖动调（值照常落盘）。
                  input 必须留在 DOM 里（隐藏），条上拖动和 JS 回显都读写它。 -->
@@ -1683,7 +1706,7 @@
           </div>
           <button id="lieLogBtn" title="查看/收起测谎日志">测谎日志</button>
           <button id="bgBtn" title="预览里要不要显示游戏画面。关 = 黑底上只留标注（识别框、人物标记、状态条框、地形线）；框选小地图 / 范围时会临时显示画面。只影响这个页面的预览，识别和挂机照常">画面: 关</button>
-          <button id="exportBtn" title="导出时记录约 10 秒坐标和识别状态，并采集截图、配置、日志及当前地图的标注、全景图、小地图和掩码。截图可能包含角色名和聊天内容，请检查后再分享">导出调试包</button>
+          <button id="exportBtn" title="导出时记录约 10 秒坐标、YOLO 原始框、挂机决策状态和截图。使用 CH9329F / VM 代理且挂机开启时，导出期间挂机会继续运行；软件注入时保持原样以免按键打进浏览器。截图可能包含角色名和聊天内容，请检查后再分享">导出调试包</button>
           <input type="file" id="charFile" accept="image/*" hidden>
           <!-- 标定/自动定位平时用不上：auto 定位在后台自己跑，坐标存在 webui/bars.json。
                真要手动框的时候在地址后面加 ?cal=1 把这两个按钮放出来。 -->
@@ -1697,11 +1720,12 @@
         </div>
         <div class="lierow">
           <label class="check" title="自动监听测谎开始画面"><input id="lieEnable" type="checkbox">启用测谎</label>
-          <label class="switch" title="手动启动/停止测谎；Esc 暂停/恢复鼠标跟随，F12 或 Ctrl+Alt+S 停止测谎">
+          <label class="switch" title="手动启动/停止测谎；Esc 或“释放鼠标”按钮让出鼠标控制，F12 或 Ctrl+Alt+S 停止测谎">
             <input id="lieManual" type="checkbox">
             <span class="knob"></span>
           </label>
           <span>手动开启</span>
+          <b class="sub" title="测谎接管鼠标时按 ESC 释放；下一次取证会重新接管。F12 会停止整个脚本">按 ESC 释放鼠标</b>
           <label class="check" id="lieSaveFramesLabel" title="测谎过程中保存逐帧截图和帧时间；调试回放模式会强制关闭"><input id="lieSaveFrames" type="checkbox" checked>测谎过程截图保存</label>
           <label class="check" title="启用后，测谎失败时自动停止自动打怪和自动寻路，并释放所有按键"><input id="lieStopBotOnFail" type="checkbox" checked>测谎失败停挂机</label>
           <label class="check" title="自动检测到测谎开始画面时播放提示音"><input id="lieAlarm" type="checkbox" checked>报警音</label>
@@ -1713,7 +1737,7 @@
           <pre id="lieLog"></pre>
         </details>
         <div class="lierow" id="partyRow">
-          <label class="check" title="自动识别组队邀请并点击加入；开启后手动按钮会置灰"><input id="partyAuto" type="checkbox">自动加入组队</label>
+          <label class="check" title="自动识别组队邀请并点击加入；开启后手动按钮会置灰"><input id="partyAuto" type="checkbox" checked>自动加入组队</label>
           <button id="partyJoinBtn" class="mini" title="识别当前画面中的组队邀请并点击一次加入按钮">加入组队</button>
           <span id="partyStat">待机</span>
         </div>
@@ -2328,7 +2352,9 @@
     // 有些状态接口会在正常响应里带历史 error 字段（比如测谎的上次失败原因），
     // 那不是本次请求失败。明确 ok:true 的响应用 ok 字段判定。
     if (!res.ok || data.ok === false || (data.error && data.ok !== true)) {
-      throw new Error(data.msg || data.error || ("HTTP " + res.status));
+      const err = new Error(data.msg || data.error || ("HTTP " + res.status));
+      err.data = data;
+      throw err;
     }
     return data;
   }
@@ -2395,6 +2421,7 @@
   }
   $("profileSelect").addEventListener("change", async e => {
     const target = e.target.value;
+    showCharTpl(false);
     setProfileBusy(true, "正在切换角色…");
     try {
       const result = await postJSON("/api/profiles/select", { id: target });
@@ -2651,6 +2678,9 @@
     });
   }
   async function refreshCharAfterProfile() {
+    // 先收起上一角色的名牌缩略图，免得切换期间误以为新角色已经有模板，
+    // 甚至把这张旧图当成新角色名牌重新粘进去。
+    showCharTpl(false);
     try {
       // 角色切换后导航框、小地图 HUD 和视窗缓存全部换一套，先收起旧角色的框，
       // 再用新角色的导航状态重画，避免短暂显示上一张地图的识别区。
@@ -2752,7 +2782,21 @@
     need.classList.add("busy");
     try {
       const dataUrl = await fileToDataURL(f, 600);
-      const res = await postJSON("/api/char/upload", { image: dataUrl });
+      let res;
+      try {
+        res = await postJSON("/api/char/upload", { image: dataUrl });
+      } catch (err) {
+        const d = err.data;
+        if (!d || !d.need_force) throw err;
+        const ok = confirm(
+          `这张图在当前画面只匹配到 ${Number(d.score || 0).toFixed(2)}，低于门限 `
+          + `${Number(d.thresh || 0).toFixed(2)}。
+`
+          + "通常说明截错图，或当前画面里没有这个角色。仍然要用它当人物模板吗？"
+        );
+        if (!ok) throw new Error("已取消，没有保存这张模板");
+        res = await postJSON("/api/char/upload", { image: dataUrl, force: true });
+      }
       if (!res.ok) throw new Error(res.msg || "上传失败");
       showCharTpl(true);
       closePaste();
@@ -3840,8 +3884,8 @@
         + "，目标 " + JSON.stringify(s.mouse_target || null)
         + "，成功移动 " + Number(s.mouse_set_ok || 0) + " 次";
     } else if (s.running && s.mouse_control === "paused") {
-      statusText += " · 鼠标已暂停（Esc 恢复）";
-      mouseTitle = "按 Esc 恢复跟随权重目标的鼠标控制";
+      statusText += " · 鼠标已释放（可手动操作）";
+      mouseTitle = "自动鼠标移动已停止；测谎跟踪和取证继续，F12 停止整局";
     } else if (s.running && s.mouse_control === "set_failed") {
       statusText += " · 鼠标移动失败";
       mouseTitle = s.mouse_error || "SetCursorPos 失败";
@@ -4161,6 +4205,29 @@
         .then((cfg) => paintChains(cfg))
         .catch(botFail),
     ));
+  });
+
+  // 每格喝药次数：运行状态在 /api/bot 的 status 里，清零只清计数
+  const POT_COUNT_ROWS = [
+    { root: $("potCount"), key: "pot_counts" },
+    { root: $("mpCount"), key: "mpot_counts" },
+  ].filter((r) => r.root);
+  function paintPotCounts(st) {
+    POT_COUNT_ROWS.forEach((row) => {
+      const vals = (st && st[row.key]) || [];
+      row.root.querySelectorAll(".potcount").forEach((el, i) => {
+        const n = Math.max(0, Math.round(Number(vals[i]) || 0));
+        el.textContent = "×" + n;
+        el.classList.toggle("zero", n === 0);
+      });
+    });
+  }
+  document.querySelectorAll(".potcounts .potclear").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      botFetch("/api/bot/reset-pots", { method: "POST" })
+        .then((r) => paintPotCounts(r.status))
+        .catch(botFail);
+    });
   });
   function paintChain(chain, keys) {
     chain.slots.forEach((s, i) => {
@@ -5120,19 +5187,25 @@
       if (!r.cfg) return;
       paintBotCfg(r.cfg);
       const st = r.status || {};
+      paintPotCounts(st);
       // 状态行已删，异常状态（出错/失焦/识别没开）挂到挂机按钮的悬浮提示上，不占面板
       const warn = st.err
         || (r.detect_on ? "" : "识别没开，脚本看不到怪（只会范围往返）")
         || (r.cfg.on && !r.foreground ? "只有游戏窗口在前台时才能发按键：切回游戏就会自己继续" : "");
       $("botWrap").title = (st.act ? `当前：${st.act}${st.target ? ` · ${st.target}` : ""}\n` : "") + warn;
 
-      // 按键出口：真用上 CH9329F 才显示端口号，退到软件注入就明说（降级要看得见）
+      // 全局键鼠出口：显示实际正在使用的通道，严格 CH9329 不可用时不能伪装成软件。
       const inp = r.input || {};
       const nm = inp.now || "—";
-      $("inputNow").textContent = nm.startsWith("CH9329F ") ? nm.slice(8)
-        : (inp.err ? "软件·降级" : "软件");
+      const route = inp.route || inp.mode || "";
+      let short = "软件";
+      if (nm.startsWith("CH9329F ")) short = nm.slice(8);
+      else if (route === "hid") short = "CH9329不可用";
+      else if (route === "vm") short = "VM代理";
+      else if (inp.err && inp.mode === "auto") short = "软件·回退";
+      $("inputNow").textContent = short;
       $("inputNow").className = "sub" + (inp.err ? " warn" : "");
-      $("inputNow").title = inp.err || nm;
+      $("inputNow").title = `所选 ${inp.mode || "?"} · 当前 ${route || "?"}\n${inp.err || nm}`;
     } catch (e) {
       /* 页面断开时保持上一次显示 */
     }

@@ -13,6 +13,7 @@ from infra import jsonstore
 from infra import paths as apppaths
 from vision import charfinder
 from vision import masks
+from vision import mobhp
 from vision.tracking import Tracker
 import bot as botmod
 
@@ -120,6 +121,7 @@ det_state = {
     "show_hits": SHOW_HITS_DEFAULT,   # 稳定帧数：累计命中这么多帧才允许第一次出现
     "shown": {},         # tid -> {"first": 首次出现时间, "last": 最近显示时间}，用于最短显示时长
     "vis": [],           # 这一帧真正画出来的轨迹（给挂机脚本挑目标用）
+    "raw": [],           # 本帧 YOLO 原始框（导出调试包时用来区分「没检测到」和「被过滤」）
     "error": "",
     # 冷启动阶段：点开「识别」不等于马上有框——导入推理库、加载/编译模型、跑通
     # 第一帧，这几步合起来要几秒到十几秒，期间面板上什么都看不到，很容易以为
@@ -241,9 +243,10 @@ def _save_det_conf() -> None:
 det_state.update(_load_det_conf())
 # Tracker（见 vision/tracking.py）实例化延后到导入之后
 
-BOX_COLOR = (96, 220, 64)      # BGR 亮绿
+STABLE_COLOR = (96, 220, 64)   # BGR 亮绿: 连续帧确认后的稳定目标
+RAW_YOLO_COLOR = (150, 150, 150)  # BGR 灰: 当前帧 YOLO 原始检出
 TXT_BG = (40, 40, 40)
-LOCK_COLOR = (36, 96, 255)     # BGR 橙红: 锁定目标
+LOCK_COLOR = STABLE_COLOR      # 锁定目标仍保持绿色，用 LOCK 标签和粗框区分
 
 PALETTE = [(96, 220, 64), (64, 160, 255), (255, 160, 64), (255, 96, 224),
            (64, 224, 224), (160, 96, 255), (64, 255, 160), (224, 224, 64)]
@@ -299,21 +302,72 @@ def dedupe_dets(dets, thr=0.6, dup_thr=0.85):
     return out
 
 
-def draw_tracks(frame, tracks, locked_tid=None):
+def draw_yolo_detections(frame, dets, stable_tracks=None):
+    """画当前帧所有 YOLO 原始检出。
+
+    已经命中的稳定轨迹会在随后用绿色覆盖，因此这里只画没有稳定轨迹承接的
+    灰框，避免同一只怪叠两层框。灰框的意义是：这一帧 YOLO 确实看到了它，
+    但还没有通过连续帧确认。
+    """
+    img = frame.copy()
+    stable_tracks = list(stable_tracks or [])
+    for box, name, conf in dets:
+        if any(overlap_min(box, tr.get("box") or [0, 0, 0, 0]) >= 0.55
+               for tr in stable_tracks):
+            continue
+        x1, y1, x2, y2 = map(int, box)
+        cv2.rectangle(img, (x1, y1), (x2, y2), RAW_YOLO_COLOR, 1)
+        tag = f"YOLO {name} {float(conf):.2f}"
+        (tw, th), _ = cv2.getTextSize(tag, cv2.FONT_HERSHEY_SIMPLEX, 0.42, 1)
+        ty = y1 - 4 if y1 - 4 > th else y2 + th + 4
+        cv2.rectangle(img, (x1, ty - th - 3), (x1 + tw + 4, ty + 2), TXT_BG, -1)
+        cv2.putText(img, tag, (x1 + 2, ty - 1), cv2.FONT_HERSHEY_SIMPLEX,
+                    0.42, RAW_YOLO_COLOR, 1, cv2.LINE_AA)
+    return img
+
+
+def draw_tracks(frame, tracks, locked_tid=None, hp_by_tid=None):
     img = frame.copy()
     for tr in tracks:
         x1, y1, x2, y2 = map(int, tr["box"])
         locked = locked_tid is not None and tr["tid"] == locked_tid
-        # 颜色按怪种固定：同一只怪的框永远不会因为 ID 变化而换色
-        color = LOCK_COLOR if locked else class_color(tr["name"])
+        color = STABLE_COLOR
         th = 3 if locked else 2
         cv2.rectangle(img, (x1, y1), (x2, y2), color, th)
-        tag = ("LOCK " if locked else "") + f"#{tr['tid']} {tr['name']} {tr['conf']:.2f}"
+        info = (hp_by_tid or {}).get(tr["tid"])
+        hp_state = (info or {}).get("hp_state") or "unknown"
+        hp_pct = (info or {}).get("hp_pct")
+        if info and info.get("hp_bar") and len(info["hp_bar"]) == 4:
+            bx1, by1, bx2, by2 = [int(round(float(v))) for v in info["hp_bar"]]
+            hp_color = ((0, 0, 255) if hp_state == "dead"
+                        else (0, 215, 255) if hp_state == "low"
+                        else (0, 220, 0))
+            cv2.rectangle(img, (bx1, by1), (max(bx1 + 1, bx2 - 1), max(by1, by2 - 1)),
+                          hp_color, 1)
+        tag = (("LOCK " if locked else "") +
+               ("GHOST " if tr.get("hp_ghost") else "") +
+               f"#{tr['tid']} {tr['name']} {tr['conf']:.2f}")
         (tw, th2), _ = cv2.getTextSize(tag, cv2.FONT_HERSHEY_SIMPLEX, 0.45, 1)
         ty = y1 - 5 if y1 - 5 > th2 else y2 + th2 + 5
         cv2.rectangle(img, (x1, ty - th2 - 4), (x1 + tw + 4, ty + 2), TXT_BG, -1)
         cv2.putText(img, tag, (x1 + 2, ty - 1), cv2.FONT_HERSHEY_SIMPLEX,
                     0.45, color, 1, cv2.LINE_AA)
+        if info:
+            hp_text = "HP ?" if hp_pct is None else f"HP {float(hp_pct):.0f}%"
+            if hp_state != "alive":
+                hp_text += f" {hp_state.upper()}"
+            hp_color = ((0, 0, 255) if hp_state == "dead"
+                        else (0, 215, 255) if hp_state == "low"
+                        else (0, 220, 0))
+            (hpw, hph), _ = cv2.getTextSize(hp_text, cv2.FONT_HERSHEY_SIMPLEX,
+                                             0.35, 1)
+            hp_ty = ty - th2 - 7
+            if hp_ty - hph < 0:
+                hp_ty = min(img.shape[0] - 2, y2 + th2 + hph + 9)
+            cv2.rectangle(img, (x1, hp_ty - hph - 2),
+                          (x1 + hpw + 4, hp_ty + 2), TXT_BG, -1)
+            cv2.putText(img, hp_text, (x1 + 2, hp_ty - 1),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.35, hp_color, 1, cv2.LINE_AA)
     return img
 
 
@@ -385,6 +439,8 @@ def pick_lock(tracks, prev_tid, prev_box=None):
 
 
 tracker = Tracker()
+# 怪物头顶血条：短时遮挡时辅助判断怪物是否还活着/已经死亡。
+mobhp_tracker = mobhp.MobHpTracker()
 
 
 def reload_profile():
@@ -415,6 +471,7 @@ def reload_profile():
             stage="load" if enabled else "idle",
             det_t0=time.perf_counter() if enabled else 0.0,
         )
+        mobhp_tracker.reset()
         _profile_generation += 1
 
 
@@ -640,6 +697,7 @@ def detect_loop():
             raw.append((box, name, float(conf)))
         # 模型的类 ID 别名会让同一只怪被检出多个框，先按类名去重
         dets = dedupe_dets(raw)
+        raw_dets = list(dets)
 
         tracks = tracker.update(dets, shift=est_camera_shift(frame, prev_small,
                                                              SMALL_W, SMALL_H))
@@ -658,6 +716,9 @@ def detect_loop():
             prev_box = None
 
         vis = pick_visible(tracks, shown, now, show_conf, show_hits, prev)
+        # 稳定轨迹的显示快照：人物遮挡或血条状态不能把已通过防抖的 YOLO 框
+        # 从标注里删掉，显示和挂机目标池在这里明确分层。
+        display_vis = list(vis)
         # 攻击目标和显示目标分开：掉落/玩家可以照常显示，但永远不进挂机目标池。
         # 以前它们一旦被画出来就可能被锁定/追击，走路时会被掉落物“吸引”过去。
         # 和人物完全重叠的怪不当目标：人挡怪/怪挡人时 YOLO 的框会乱抖，锁定和
@@ -672,12 +733,39 @@ def detect_loop():
             vis = [tr for tr in vis
                    if overlap_min(tr["box"], cbody) < charfinder.CHAR_OVERLAP_HIDE]
 
+        # 血条只做辅助读数和临时补框。YOLO 已经确认的框永远保留，dead/unknown
+        # 都不能反过来删除 YOLO 的标注或挂机候选。
+        hp_by_tid, hp_ghosts = mobhp_tracker.observe(
+            frame, [tr for tr in display_vis if tr["name"] in MOB_CLASS_NAMES], now)
         attack_vis = [tr for tr in vis if tr["name"] in MOB_CLASS_NAMES]
+        # 身体丢了但血条还在：短暂保留一个和显示层一致的目标，避免走到一半
+        # 因为特效遮挡就转身去巡逻。
+        existing_ids = {tr["tid"] for tr in vis}
+        display_ids = {tr["tid"] for tr in display_vis}
+        for ghost in hp_ghosts:
+            if ghost["tid"] in existing_ids:
+                continue
+            vis.append(ghost)
+            attack_vis.append(ghost)
+            existing_ids.add(ghost["tid"])
+            if ghost["tid"] not in display_ids:
+                display_vis.append(ghost)
+                display_ids.add(ghost["tid"])
+        for tr in attack_vis:
+            info = hp_by_tid.get(tr["tid"]) or {}
+            tr["hp_pct"] = (round(float(info["hp_pct"]), 1)
+                            if info.get("hp_pct") is not None else None)
+            tr["hp_bar"] = ([round(float(v), 1) for v in info["hp_bar"]]
+                            if info.get("hp_bar") else None)
+            tr["hp_conf"] = info.get("hp_conf")
+            tr["hp_state"] = info.get("hp_state") or "unknown"
+            tr["hp_source"] = info.get("hp_source")
+            tr["hp_ghost"] = bool(info.get("hp_ghost") or tr.get("hp_ghost"))
 
         locked_tid = pick_lock(attack_vis, prev, prev_box)
 
         counts = {}
-        for tr in attack_vis:
+        for tr in display_vis:
             counts[tr["name"]] = counts.get(tr["name"], 0) + 1
         lock_info, lock_box = None, None
         for tr in attack_vis:
@@ -686,7 +774,8 @@ def detect_loop():
                              "conf": round(tr["conf"], 2)}
                 lock_box = list(tr["box"])
 
-        annotated = draw_tracks(frame, vis, locked_tid)
+        annotated = draw_yolo_detections(frame, raw_dets, display_vis)
+        annotated = draw_tracks(annotated, display_vis, locked_tid, hp_by_tid)
 
         if apppaths.PROFILE_SWITCHING or frame_generation != _profile_generation:
             continue
@@ -700,7 +789,19 @@ def detect_loop():
             # 轨迹 dict 塞进来（里面有卡尔曼状态，每帧拷贝没必要）
             det_state["vis"] = [{"tid": tr["tid"], "name": tr["name"],
                                  "box": [round(float(v), 1) for v in tr["box"]],
-                                 "conf": round(float(tr["conf"]), 3)} for tr in attack_vis]
+                                 "conf": round(float(tr["conf"]), 3),
+                                 "hp_pct": tr.get("hp_pct"),
+                                 "hp_bar": tr.get("hp_bar"),
+                                 "hp_conf": tr.get("hp_conf"),
+                                 "hp_state": tr.get("hp_state") or "unknown",
+                                 "hp_source": tr.get("hp_source"),
+                                 "hp_ghost": bool(tr.get("hp_ghost"))}
+                                for tr in attack_vis]
+            det_state["raw"] = [
+                {"name": name, "box": [round(float(v), 1) for v in box],
+                 "conf": round(float(conf), 3)}
+                for box, name, conf in raw_dets[:32]
+            ]
             det_state["lock"] = lock_info
             if lock_box is not None:   # 锁上了才更新；丢了保留最后位置，便于下次接回同一只
                 det_state["lock_box"] = lock_box
@@ -717,6 +818,21 @@ def detect_loop():
 # 就在等窗口/等页面打开。失败没关系，点开时检测线程会再试一次并显示报错。
 # MAPLE_HEADLESS=1（无头自测）时跳过：测试会注入假 YOLO，不碰真模型。
 # MAPLE_NO_ADMIN=1（仅识别调试）同样跳过：不起 YOLO，也就不需要管理员。
+def ensure_enabled() -> dict:
+    """确保 YOLO 检测已开启。挂机启动时调用，避免服务重启后开关默认值导致看不到怪。"""
+    det_state["enabled"] = True
+    th = det_thread[0]
+    if th is None or not th.is_alive():
+        det_state["error"] = ""
+        det_state["det_t0"] = time.perf_counter()
+        det_state["loading"] = not det_state["ready"]
+        det_state["stage"] = "ready" if det_state["ready"] else "import"
+        th = threading.Thread(target=detect_loop, daemon=True, name="detect")
+        det_thread[0] = th
+        th.start()
+    return det_progress()
+
+
 def start():
     if (os.environ.get("MAPLE_HEADLESS") != "1"
             and os.environ.get("MAPLE_NO_ADMIN") != "1"):

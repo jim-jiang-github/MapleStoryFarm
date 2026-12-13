@@ -6,6 +6,7 @@
 """
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 _ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_ROOT / "webui"))
@@ -31,6 +32,10 @@ def check(name, cond, got=None):
 
 image_path = Path(__file__).resolve().parent / "test_assets" / "party_invite.png"
 frame = cv2.imread(str(image_path), cv2.IMREAD_COLOR)
+
+print("[0] default state")
+check("auto party invite enabled by default", partyinvite.status()["enabled"] is True,
+      partyinvite.status()["enabled"])
 
 print("[1] 组队邀请截图识别")
 check("测试图片存在", frame is not None, image_path)
@@ -88,13 +93,15 @@ left_up = hid.relative_mouse_frame(buttons=0)
 check("左键按下帧", left_down[6] == hid.MOUSE_BTN_LEFT, left_down.hex(" "))
 check("左键抬起帧", left_up[6] == 0, left_up.hex(" "))
 
-print("[4] 有 CH9329 时不走 UIPI 拦截")
-original_hardware = partyinvite._hardware_mouse
-partyinvite._hardware_mouse = lambda: object()
+print("[4] UIPI 检查服从界面选择的全局出口")
+original_sender = partyinvite._input_sender
 try:
-    check("硬件鼠标优先", partyinvite._uipi_would_block_click() is False)
+    partyinvite._input_sender = lambda: SimpleNamespace(
+        active_route=lambda: "hid", hid=object())
+    check("选择 CH9329 时不受 UIPI 限制",
+          partyinvite._uipi_would_block_click() is False)
 finally:
-    partyinvite._hardware_mouse = original_hardware
+    partyinvite._input_sender = original_sender
 
 print(f"\n{ok} passed, {fail} failed")
 if fail:

@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""按键出口回退测试。
+"""全局键鼠出口测试。
 
-用户的要求：**检测不到 CH9329 就直接用软件注入（SendInput）**，不能因为没小板
-就不按键、也不能卡住。这里用假 hidinput 模块把三种情形都跑一遍：
+auto 模式在检测不到 CH9329 时使用软件输入。hid/soft 是严格选择：
+hid 不静默降级，soft 不会因硬件在线而改走硬件。这里用假 hidinput 模块覆盖：
 
   1. 扫不到 CH9329        → 走软件注入，面板文案说明原因
   2. 按键路径不阻塞        → find_port 慢 0.3s，但每次 __call__ 必须是毫秒级
@@ -118,7 +118,7 @@ class _FlakyHid:
 install_fake(lambda timeout=0.25: "COM5", _FlakyHid)
 s2 = botmod.Sender("auto", "")
 check(s2.hid is not None, "先连上硬件")
-check(s2.describe().startswith("硬件 "), f"面板显示硬件：{s2.describe()!r}")
+check(s2.describe().startswith("CH9329F "), f"面板显示硬件：{s2.describe()!r}")
 sent.clear()
 good, via = s2("attack", True)
 check(good and via == "soft", "掉线这一下就改用软件注入（按键不丢）")
@@ -132,6 +132,59 @@ good, via = s3("right", True)
 check(not good and via == "soft", "返回失败，不假装成功")
 check("管理员" in s3.err, f"err 指向真正原因：{s3.err!r}")
 check(s3.describe() == "软件注入", f"soft 模式文案：{s3.describe()!r}")
+
+print("[5] 界面选软件时，即使 CH9329 在线也绝不走硬件")
+sendinput.send_key = lambda name, down: sent.append((name, down)) or 1
+install_fake(lambda timeout=0.25: None, _NeverOpen)
+s4 = botmod.Sender("soft", "")
+hardware_calls = []
+
+
+class _InstalledHardware:
+    port = "COM5"
+    alive = True
+
+    def __call__(self, name, down):
+        hardware_calls.append((name, down))
+
+    def move_mouse_abs(self, *args):
+        hardware_calls.append(("move", args))
+
+    def send_mouse_button(self, down):
+        hardware_calls.append(("button", down))
+
+
+s4.hid = _InstalledHardware()
+sent.clear()
+good, via = s4("right", True)
+check(s4.active_route() == "soft", f"全局出口仍是 soft：{s4.active_route()!r}")
+check(good and via == "soft", f"按键走软件：{(good, via)!r}")
+check(not hardware_calls, f"硬件未被调用：{hardware_calls!r}")
+
+sendinput.move_mouse_abs = lambda x, y: sent.append(("move", x, y)) or 1
+sendinput.send_mouse_button = lambda down: sent.append(("button", down)) or 1
+check(s4.mouse_move_abs(100, 200, 1920, 1080) == "soft", "鼠标移动走软件")
+check(s4.mouse_button(True) == "soft", "鼠标按键走软件")
+check(not hardware_calls, f"鼠标硬件仍未被调用：{hardware_calls!r}")
+
+print("[6] 界面严格选 CH9329 时，硬件不可用也不偷偷降级")
+install_fake(_SlowNoPort.find, _NeverOpen)
+s5 = botmod.Sender("hid", "")
+sent.clear()
+good, via = s5("right", True)
+check(not good and via == "hid", f"返回严格硬件失败：{(good, via)!r}")
+check(not sent, f"没有偷偷调用软件输入：{sent!r}")
+check("CH9329" in s5.err, f"给出硬件不可用原因：{s5.err!r}")
+
+sent.clear()
+try:
+    s5.mouse_move_abs(100, 200, 1920, 1080)
+except RuntimeError:
+    mouse_failed = True
+else:
+    mouse_failed = False
+check(mouse_failed, "严格硬件模式鼠标移动失败会明确报错")
+check(not sent, f"鼠标移动也没有偷偷调用软件：{sent!r}")
 
 print(f"\n通过 {_ok} / {_ok + _fail}")
 sys.exit(1 if _fail else 0)

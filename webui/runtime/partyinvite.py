@@ -15,7 +15,6 @@ import numpy as np
 
 from capture import screen, window
 from infra import paths as apppaths
-from inputs import sendinput
 
 
 ROOT = apppaths.RES_DIR.parent
@@ -29,7 +28,7 @@ ACCEPT_REL = (190.5, 11.0)
 
 _lock = threading.RLock()
 _state = {
-    "enabled": False,
+    "enabled": True,
     "last_score": 0.0,
     "last_box": None,
     "clicks": 0,
@@ -150,18 +149,34 @@ def _screen_point(frame, x, y):
             int(round(region["top"] + y * sy)))
 
 
-def _hardware_mouse():
-    """复用挂机出口已经打开的 CH9329 串口，不另开 COM 口。"""
+def _input_sender():
+    """使用界面选中的全局键鼠出口。"""
     try:
         from runtime import botrun
+        return botrun.game_bot.sender
     except Exception:  # noqa: BLE001
         return None
-    hid = getattr(botrun.game_bot.sender, "hid", None)
-    return hid if hid is not None and getattr(hid, "alive", False) else None
+
+
+def _hardware_mouse():
+    """只为兼容旧调用；鼠标是否走硬件由全局 active_route() 决定。"""
+    sender = _input_sender()
+    if sender is None or getattr(sender, "active_route", lambda: "")() != "hid":
+        return None
+    hid = getattr(sender, "hid", None)
+    alive = getattr(hid, "alive", False) if hid is not None else False
+    try:
+        alive = bool(alive() if callable(alive) else alive)
+    except Exception:  # noqa: BLE001
+        alive = False
+    return hid if alive else None
 
 
 def input_route():
-    """当前鼠标出口：有可用 CH9329 就走硬件，否则走软件注入。"""
+    """返回界面配置下实际生效的全局鼠标出口。"""
+    sender = _input_sender()
+    if sender is not None and hasattr(sender, "active_route"):
+        return sender.active_route()
     return "hid" if _hardware_mouse() is not None else "soft"
 
 
@@ -177,30 +192,50 @@ def _park_point():
     return (max(0, width - 2), 1)
 
 
-def _move_cursor(point):
-    x, y = point
-    hid = _hardware_mouse()
-    if hid is not None:
-        width, height = _primary_screen_size()
-        hid.move_mouse_abs(x, y, width, height)
-        return
+def _frame_context(frame_point=None, frame=None):
+    if frame_point is None or frame is None:
+        return {}
+    try:
+        size = (int(frame.shape[1]), int(frame.shape[0]))
+    except Exception:  # noqa: BLE001
+        return {}
+    return {"frame_point": frame_point, "frame_size": size}
 
-    user32 = ctypes.WinDLL("user32", use_last_error=True)
-    if not user32.SetCursorPos(x, y):
-        set_error = ctypes.get_last_error()
-        if sendinput.move_mouse_abs(x, y) < 1:
-            send_error = ctypes.get_last_error()
-            set_detail = (str(ctypes.WinError(set_error)) if set_error
-                          else "SetCursorPos 返回 0")
-            send_detail = (str(ctypes.WinError(send_error)) if send_error
-                           else "SendInput 返回 0")
-            raise RuntimeError(f"鼠标移动失败：{set_detail}；{send_detail}")
 
+def _move_cursor(point, frame_point=None, frame=None):
+    sender = _input_sender()
+    if sender is None or not hasattr(sender, "mouse_move_abs"):
+        raise RuntimeError("全局键鼠出口尚未初始化")
+    width, height = _primary_screen_size()
+    frame_kw = _frame_context(frame_point, frame)
+    route = sender.mouse_move_abs(point[0], point[1], width, height, **frame_kw)
+    if route == "vm":
+        return route
     actual = ctypes.wintypes.POINT()
-    if user32.GetCursorPos(ctypes.byref(actual)):
-        if abs(actual.x - x) > 3 or abs(actual.y - y) > 3:
-            raise RuntimeError(
-                f"鼠标没有移到目标位置：目标 {point}，实际 ({actual.x}, {actual.y})")
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    # CH9329 写完串口后，目标机还需要几毫秒处理 USB HID 报文。
+    # 不能刚发完就立即判失败，否则硬件点击会偶发地报“没移到”。
+    last = None
+    deadline = time.monotonic() + 0.10
+    while True:
+        if not user32.GetCursorPos(ctypes.byref(actual)):
+            return route
+        last = (actual.x, actual.y)
+        if abs(last[0] - point[0]) <= 3 and abs(last[1] - point[1]) <= 3:
+            return route
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(0.01)
+    raise RuntimeError(
+        f"鼠标没有移到目标位置：目标 {point}，实际 {last}")
+
+
+def _mouse_button(down, frame_point=None, frame=None):
+    sender = _input_sender()
+    if sender is None or not hasattr(sender, "mouse_button"):
+        raise RuntimeError("全局键鼠出口尚未初始化")
+    frame_kw = _frame_context(frame_point, frame)
+    return sender.mouse_button(down, **frame_kw)
 
 
 def _pid_of_window(hwnd):
@@ -283,38 +318,20 @@ def click_point(point, kind, frame_point=None, frame=None):
     """用挂机当前鼠标出口点击一次；point 是屏幕坐标。"""
     if point is None:
         raise RuntimeError("无法把按钮映射到屏幕坐标")
-    route = input_route()
     x, y = frame_point if frame_point is not None else point
     width = frame.shape[1] if frame is not None else None
     height = frame.shape[0] if frame is not None else None
 
     _focus_game()
-    hid = None
-    if route == "hid":
-        hid = _hardware_mouse()
-        if hid is None:
-            raise RuntimeError("CH9329 鼠标不可用")
-        screen_w, screen_h = _primary_screen_size()
-        hid.move_mouse_abs(point[0], point[1], screen_w, screen_h)
-        time.sleep(0.04)
-        hid.send_mouse_button(True)
-        time.sleep(0.05)
-        hid.send_mouse_button(False)
-    else:
-        _move_cursor(point)
-        time.sleep(0.04)
-        if sendinput.send_mouse_button(True) < 1:
-            raise RuntimeError("鼠标左键按下失败")
-        time.sleep(0.05)
-        if sendinput.send_mouse_button(False) < 1:
-            raise RuntimeError("鼠标左键抬起失败")
+    route = _move_cursor(point, frame_point, frame)
+    time.sleep(0.04)
+    _mouse_button(True, frame_point, frame)
+    time.sleep(0.05)
+    _mouse_button(False, frame_point, frame)
 
     time.sleep(0.02)
-    park = _park_point()
-    if hid is not None:
-        hid.move_mouse_abs(park[0], park[1], screen_w, screen_h)
-    else:
-        _move_cursor(park)
+    if route != "vm":
+        _move_cursor(_park_point())
 
     _record_click(kind, x, y, width, height, route)
     return route
