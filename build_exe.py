@@ -116,6 +116,7 @@ def stage_assets():
                 shutil.copy2(src, STAGE / "webui" / src.name)
                 copied += 1
     shutil.copytree(WEBUI / "defaults", STAGE / "webui" / "defaults")
+    shutil.copytree(WEBUI / "static", STAGE / "webui" / "static")
     if not (STAGE / "webui" / "index.html").exists():
         sys.exit("webui/index.html 没找到，路径不对？")
     log(f"静态资源 {copied} 个 -> build/stage/webui")

@@ -129,6 +129,11 @@ class ConfigDefaultsTest(unittest.TestCase):
             stage = Path(tmp) / "stage"
             with patch.object(build_exe, "STAGE", stage):
                 build_exe.stage_assets()
+            for name in ("profiles.css", "profiles.js"):
+                self.assertEqual(
+                    (stage / "webui" / "static" / name).read_bytes(),
+                    (build_exe.WEBUI / "static" / name).read_bytes(),
+                )
             for name in paths.DEFAULT_CONFIGS:
                 self.assertFalse((stage / "webui" / name).exists())
                 self.assertTrue((stage / "webui" / "defaults" / name).is_file())

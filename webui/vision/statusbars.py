@@ -741,7 +741,9 @@ bar_state = {
         "threshold_bright_ratio": BAR_BLACK_BRIGHT_RATIO,
     },
 }
-_bar_thread_started = [False]
+from infra.worker import Worker
+
+_worker = Worker("bars")
 
 
 BAR_CHECK_EVERY = 20        # 每 20 帧（约 2s）做一次自检
@@ -815,7 +817,7 @@ def bars_loop():
     profile_generation = _profile_generation
     n, t0 = 0, time.perf_counter()
     tick = 0
-    while True:
+    while not _worker.stopping.is_set():
         if apppaths.PROFILE_SWITCHING:
             time.sleep(0.05)
             continue
@@ -906,10 +908,10 @@ def bars_loop():
 
 
 def ensure_bars_thread():
-    if _bar_thread_started[0]:
-        return
-    _bar_thread_started[0] = True
-    threading.Thread(target=bars_loop, daemon=True, name="bars").start()
+    _worker.start(bars_loop)
+
+
+stop = _worker.stop
 
 
 def start():

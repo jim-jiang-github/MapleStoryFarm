@@ -7,18 +7,10 @@ setlocal enabledelayedexpansion
 cd /d "%~dp0.."
 title Build MapleStoryFarm exe
 
-rem ---- pick a Python that has PyInstaller: system python first, then the fixed local install ----
-set "PICKED="
-set "USER_VENV=%LOCALAPPDATA%\Programs\MapleStoryFarm\venv\Scripts\python.exe"
-for %%C in ("%USER_VENV%" ".venv\Scripts\python.exe" "python" "C:\Users\JimJiang\.workbuddy\binaries\python\versions\3.13.12\python.exe") do (
-    if not defined PICKED (
-        %%~C -c "import PyInstaller" >nul 2>nul
-        if not errorlevel 1 set "PICKED=%%~C"
-    )
-)
-
-if not defined PICKED (
-    echo [ERROR] No Python with PyInstaller found. Run: pip install pyinstaller ultralytics openvino
+set "PICKED=.venv\Scripts\python.exe"
+powershell -NoProfile -ExecutionPolicy Bypass -File "scripts\install_python.ps1" -Build
+if errorlevel 1 (
+    echo [ERROR] Environment setup failed. Build was not started.
     echo.
     pause
     exit /b 1
@@ -39,3 +31,4 @@ if "%RC%"=="0" (
 )
 echo.
 pause
+exit /b %RC%

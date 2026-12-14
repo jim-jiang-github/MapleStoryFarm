@@ -15,6 +15,7 @@ import numpy as np
 
 from capture import screen, window
 from infra import paths as apppaths
+from infra.worker import Worker
 
 
 ROOT = apppaths.RES_DIR.parent
@@ -35,7 +36,7 @@ _state = {
     "last_click": None,
     "error": "",
 }
-_thread = None
+_worker = Worker("party-invite")
 _template = None
 _mask = None
 
@@ -363,7 +364,7 @@ def _loop():
     hits = 0
     missing = 0
     waiting_gone = False
-    while True:
+    while not _worker.stopping.is_set():
         if apppaths.PROFILE_SWITCHING:
             time.sleep(0.05)
             continue
@@ -411,10 +412,10 @@ def _loop():
 
 
 def start():
-    global _thread
     if os.environ.get("MAPLE_HEADLESS") == "1":
         return
-    if _thread and _thread.is_alive():
-        return
-    _thread = threading.Thread(target=_loop, daemon=True, name="party-invite")
-    _thread.start()
+    _worker.start(_loop)
+
+
+def stop():
+    _worker.stop()

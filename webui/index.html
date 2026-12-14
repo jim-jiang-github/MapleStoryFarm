@@ -20,8 +20,6 @@
     --card-pad: 16px;
   }
   * { box-sizing: border-box; }
-  /* hidden 属性会被自己写的 display 覆盖（.cneed/.ctpl 都是 inline-flex），
-     这里统一兜一层，免得「藏起来了还显示」。 */
   [hidden] { display: none !important; }
   body {
     margin: 0;
@@ -82,6 +80,7 @@
   .fpsbadge {
     position: absolute; right: 8px; top: 8px; display: none;
     padding: 3px 7px; border-radius: 0;
+    border: 0; text-align: left; font-family: inherit;
     background: rgba(12,10,9,.62);
     font-size: 11px; color: #f5f5f4;
     font-variant-numeric: tabular-nums;
@@ -91,6 +90,24 @@
   .fpsbadge .r { display: flex; justify-content: space-between; gap: 12px; line-height: 1.55; }
   .fpsbadge .k { color: rgba(255,255,255,.72); font-size: 10px; }
   .fpsbadge .v { color: #fff; font-size: 11px; }
+  .fpsbadge:hover, .fpsbadge:active { background: rgba(12,10,9,.82); }
+  .fpsbadge .fps-icon { display: none; }
+  @media (max-width: 720px) {
+    #tile #detDock, #tile #profileDock, #tile #skillDock, #tile #navGuide,
+    #tile #maskGuide, #tile #navHudMask, #tile #mmLayer, #tile .hudstats,
+    #tileWrap #maskLayer { display: none; }
+    #fpsBadge { z-index: 60; pointer-events: auto; cursor: pointer; border-radius: 6px; }
+    #fpsBadge.collapsed .fps-stats { display: none; }
+    #fpsBadge.collapsed .fps-icon { display: block; font-size: 16px; }
+  }
+  body.phone-preview #tile #detDock, body.phone-preview #tile #profileDock,
+  body.phone-preview #tile #skillDock, body.phone-preview #tile #navGuide,
+  body.phone-preview #tile #maskGuide, body.phone-preview #tile #navHudMask,
+  body.phone-preview #tile #mmLayer, body.phone-preview #tile .hudstats,
+  body.phone-preview #tileWrap #maskLayer { display: none; }
+  body.phone-preview #fpsBadge { z-index: 60; pointer-events: auto; cursor: pointer; border-radius: 6px; }
+  body.phone-preview #fpsBadge.collapsed .fps-stats { display: none; }
+  body.phone-preview #fpsBadge.collapsed .fps-icon { display: block; font-size: 16px; }
   .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--hint); }
   .dot.on { background: #22c55e; box-shadow: 0 0 0 3px rgba(34,197,94,.22); }
   .dot.off { background: #ef4444; }
@@ -191,72 +208,6 @@
   /* 血条和右边的指标区等高，三条在竖直方向居中，右侧竖线贯穿整块 */
   .bars { flex: 0 0 158px; display: flex; flex-direction: column; justify-content: center; gap: 5px; }
   /* 预览左下角角色面板里的紧凑行 */
-  #profileDock .row.conf { gap: 6px; margin: 0; }
-  #profileDock .row.conf .k { font-size: 10.5px; flex: 0 0 auto; color: var(--muted); }
-  #profileDock .row.conf .v { flex: 1 1 auto; display: flex; align-items: center; gap: 4px; min-width: 0; }
-  #profileDock .row.conf .v b { font-size: 10.5px; flex: 0 0 auto; }
-  .profile-controls { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-  .profile-controls select { width: 100%; min-width: 0; }
-  .profile-actions { display: flex; gap: 4px; }
-  .profile-actions button { flex: 1 1 0; white-space: nowrap; }
-  /* 角色配置放进预览左下角：和右下角技能入口同一类叠加面板。面板需要接收点击，
-     所以 z-index 放在标注层之上、识别设置和技能入口之下。 */
-  #profileDock {
-    position: absolute; left: 6.5%; bottom: 0; z-index: 44;
-    width: min(365px, 27%); height: 74px;
-    display: grid;
-    grid-template-columns: 132px minmax(0, 1fr);
-    grid-template-rows: 30px 30px;
-    column-gap: 5px; row-gap: 4px;
-    align-items: center;
-    padding: 5px 6px;
-    background: rgba(255,255,255,.88);
-    border-radius: 12px 12px 0 0;
-    box-shadow: 0 -4px 18px rgba(0,0,0,.14);
-    backdrop-filter: blur(6px);
-  }
-  #profileDock .profile-controls {
-    grid-column: 1; grid-row: 1 / 3;
-    display: grid; grid-template-columns: 1fr auto;
-    grid-template-rows: 30px 30px;
-    gap: 4px 3px; min-width: 0;
-  }
-  #profileDock .profile-controls > label { display: none; }
-  #profileDock .profile-controls select {
-    grid-column: 1 / 3; grid-row: 1;
-    height: 30px; padding: 2px 4px; font-size: 10.5px;
-  }
-  #profileDock .profile-actions { grid-column: 1 / 3; grid-row: 2; min-width: 0; }
-  #profileDock .profile-actions .mini { margin-left: 0; height: 30px; padding: 3px 0; font-size: 10px; }
-  #profileDock #profileStatus {
-    display: none;
-  }
-  #profileDock .charpot {
-    grid-column: 2; grid-row: 1; min-width: 0;
-    margin: 0; gap: 6px; flex-wrap: nowrap; overflow: visible;
-    justify-content: flex-start;
-  }
-  #profileDock .ctpl img { height: auto; max-width: none; }
-  #profileDock .cneed {
-    flex: 1 1 auto; min-width: 0; max-width: none;
-    padding: 1px 4px; font-size: 8px; line-height: 1.35;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  }
-  #profileDock .cbtns { flex: 0 0 auto; }
-  #profileDock .cbtns .mini { height: 24px; padding: 2px 4px; font-size: 9px; }
-  #profileDock .row.conf { grid-column: 2; grid-row: 2; }
-  #profileDock .row.conf .k { display: none; }
-  #profileDock .row.conf .v { width: 100%; }
-  #profileDock .row.conf .rng { flex: 1 1 auto; min-width: 60px; }
-  #profileDock .row.conf .v b { font-size: 9px; }
-  #profileDock #charStat {
-    display: none;
-  }
-  @media (max-width: 560px) {
-    #profileDock { left: 4%; width: min(340px, 68%); padding: 4px 5px; }
-  }
-  /* 人物识别状态一句话：正常显示匹配分，丢了显示多少秒没认到、出错显示错误。
-     以前框没了页面上没有任何解释，「没认到」和「线程在报错」看着一模一样。 */
   .chstat { font-size: 10px; line-height: 1.3; color: var(--hint);
             margin: -1px 0 2px; word-break: break-all; }
   .chstat.warn { color: #b45309; }
@@ -689,28 +640,6 @@
     background: rgba(28,25,23,.35);
   }
   .cbox.open { display: flex; }
-  #profileBusy {
-    position: fixed; inset: 0; z-index: 200; display: none;
-    align-items: center; justify-content: center;
-    background: rgba(12,10,9,.42);
-    backdrop-filter: blur(2px);
-    cursor: wait;
-  }
-  #profileBusy.show { display: flex; }
-  .profile-busy-card {
-    display: flex; align-items: center; gap: 12px;
-    padding: 14px 20px; border-radius: 10px;
-    background: rgba(20,18,16,.92); color: #f5f5f4;
-    font-size: 14px; box-shadow: 0 10px 32px rgba(0,0,0,.3);
-  }
-  .profile-busy-spin {
-    width: 18px; height: 18px; border-radius: 50%;
-    border: 2px solid rgba(255,255,255,.25);
-    border-top-color: #fff;
-    animation: profile-busy-spin .8s linear infinite;
-  }
-  @keyframes profile-busy-spin { to { transform: rotate(360deg); } }
-  body.profile-busy, body.profile-busy * { cursor: wait !important; }
   .cbox-card {
     width: 300px; padding: 18px; border-radius: 12px;
     background: #fff; box-shadow: 0 18px 44px rgba(0,0,0,.2);
@@ -772,7 +701,7 @@
   }
   .paste-zone .l2 { margin-top: 5px; font-size: 12px; color: var(--muted); }
   .paste-hint { margin-top: 9px; font-size: 11px; color: var(--hint); line-height: 1.6; }
-  .paste-btns { margin-top: 12px; display: flex; justify-content: flex-end; }
+  .paste-btns { margin-top: 12px; display: flex; justify-content: flex-end; gap: 8px; }
   .paste-btns button { flex: none; padding: 6px 14px; }
   /* 小地图限位：范围模式只拖左右两条竖线；小地图框/导航框仍是矩形。
      编辑期间 drawMasks 见 mmCal 早退 → 屏蔽区/标定条全隐藏，画面保持干净 */
@@ -883,7 +812,6 @@
     /* 手机屏：血条一行、指标一行，上下排列 */
     .gauge { flex-direction: column; gap: 8px; }
     .bars { flex: 0 0 auto; width: 100%; }
-    .charpot { position: static; margin-bottom: 6px; }
     .rows { padding-left: 0; border-left: 0; padding-top: 8px; border-top: 1px solid var(--border); }
   }
 
@@ -1148,6 +1076,7 @@
     .startup-title { margin-top:24px; font-size:20px; }
   }
 </style>
+<link rel="stylesheet" href="/static/profiles.css">
 </head>
 <body class="app-loading">
 <div id="startupLoading" role="status" aria-live="polite" aria-busy="true">
@@ -1433,31 +1362,24 @@
       <div class="tile" id="tile">
         <img id="view" alt="游戏画面预览" />
         <div class="badge"><span class="dot" id="dot"></span><span id="badge">等待画面</span></div>
-        <div class="fpsbadge" id="fpsBadge" title="YOLO实际帧率、截图帧率、推送帧率、帧延迟">
-          <div class="r"><span class="k">YOLO实际</span><span class="v" id="detLiveFps">—</span></div>
-          <div class="r"><span class="k">截图帧率</span><span class="v" id="capFps">—</span></div>
-          <div class="r"><span class="k">推送帧率</span><span class="v" id="pushFps">—</span></div>
-          <div class="r"><span class="k">帧延迟</span><span class="v" id="fpsAge">—</span></div>
-        </div>
+        <button type="button" class="fpsbadge" id="fpsBadge" title="YOLO实际帧率、截图帧率、推送帧率、帧延迟" aria-label="收起帧率信息" aria-expanded="true">
+          <span class="fps-icon" aria-hidden="true">◉</span>
+          <span class="fps-stats">
+            <span class="r"><span class="k">YOLO实际</span><span class="v" id="detLiveFps">—</span></span>
+            <span class="r"><span class="k">截图帧率</span><span class="v" id="capFps">—</span></span>
+            <span class="r"><span class="k">推送帧率</span><span class="v" id="pushFps">—</span></span>
+            <span class="r"><span class="k">帧延迟</span><span class="v" id="fpsAge">—</span></span>
+          </span>
+        </button>
         <div id="profileDock">
           <div class="profile-controls">
-            <label for="profileSelect">角色</label>
-            <select id="profileSelect" aria-label="角色配置"></select>
-            <div class="profile-actions"><button id="profileAdd" class="mini" type="button">新建</button><button id="profileDel" class="mini" type="button">删除</button></div>
+            <button id="profileSelect" class="profile-select" type="button" aria-label="角色配置" aria-expanded="false" aria-controls="profileMenu"><span class="profile-avatar" id="profileAvatar">角</span><span id="profileSelectedName">选择角色</span><span class="profile-caret" aria-hidden="true"></span></button>
+            <div id="profileMenu" class="profile-menu" hidden>
+              <div id="profileList" class="profile-list"></div>
+              <button id="profileAdd" class="profile-add" type="button">＋ 新建角色</button>
+            </div>
           </div>
           <div id="profileStatus" class="chstat" role="status"></div>
-          <!-- 人物模板的入口就放在角色面板里：没模板是提示块，有模板是缩略图。 -->
-          <div class="charpot">
-            <span class="ctpl" id="charTpl" hidden title="当前人物模板：点图换一张">
-              <img id="charImg" alt="人物模板" />
-              <b class="cdel" id="charDel" title="删掉当前模板">×</b>
-            </span>
-            <b class="cneed" id="charNeed" title="点这里截图上传；也支持 Ctrl+V 粘贴 / 把图拖进来">⚠ 上传名字牌截图 · 点这里或 Ctrl+V</b>
-          </div>
-          <div class="row conf">
-            <span class="k">人物匹配精度</span>
-            <span class="v"><input id="charRange" class="rng" type="range" min="0.40" max="0.98" step="0.01" value="0.80" title="名字牌模板的匹配分门限。名字牌这种固定字体稳定在 0.95 以上，低于 0.85 基本是认错地方；标记忽有忽无就往下调一点"><b id="charVal">0.80</b></span>
-          </div>
           <div class="chstat" id="charStat" hidden></div>
         </div>
         <div id="detDock">
@@ -1745,7 +1667,7 @@
     </div>
   </div>
 
-  <p class="note">底栏固定高度的屏蔽区始终生效，不需要配置。其它自定义排除区：双击进入编辑（拖动移动 · 拉角缩放 · 右上角 ✕ 删除）· 右键画面可添加 · 改动即时保存到 webui/masks.json · 三条状态条由后台自动定位，换客户端/换分辨率会自己重定位；画面上始终画出定位框（白框=判定区，洋红框=整条槽，黄线=填充终点）。技能入口在画面右下角，最多配置 3 个技能，点击只编辑当前技能，拖动按钮调整技能使用顺序；画面上那条橙框只用来对照，不能拖。坐标真要手动框时，在地址后面加 <code>?cal=1</code> 放出「标定条」按钮</p>
+  <p class="note">底栏灰色固定屏蔽区始终生效，不需要配置。红色自定义排除区：双击进入编辑（拖动移动 · 拉角缩放 · 右上角 ✕ 删除）· 右键画面可添加 · 改动即时保存到当前角色的 masks.json；新角色默认没有自定义排除区。三条状态条由后台自动定位，换客户端/换分辨率会自己重定位；画面上始终画出定位框（白框=判定区，洋红框=整条槽，黄线=填充终点）。技能入口在画面右下角，最多配置 3 个技能，点击只编辑当前技能，拖动按钮调整优先触发顺序；画面上那条橙框只用来对照，不能拖。坐标真要手动框时，在地址后面加 <code>?cal=1</code> 放出「标定条」按钮</p>
 </div>
 
 <div class="wrap" id="navPanel" hidden>
@@ -1814,7 +1736,7 @@
 
 <div class="cbox" id="profileConfirmBox">
   <div class="cbox-card">
-    <div class="cbox-t">删除当前角色？</div>
+    <div class="cbox-t">删除角色？</div>
     <div class="cbox-d" id="profileDeleteDesc"></div>
     <div class="cbox-btns">
       <button id="profileDelCancel">取消</button>
@@ -1832,23 +1754,29 @@
 
 <div class="pastebox" id="pasteBox">
   <div class="paste-card">
-    <div class="paste-t">截图找人物：用名字牌的小图当模板</div>
+    <div class="paste-t" id="pasteTitle">截图找人物：用名字牌的小图当模板</div>
     <div class="paste-zone" id="pasteZone" tabindex="0" role="button">
       <div class="l1">点这里然后 <b>Ctrl+V</b> 粘贴截图</div>
       <div class="l2">或把图片拖进来 / 点击选择文件</div>
     </div>
     <div class="paste-hint">只截「人物名字」那一小块最准（长条形，几厘米宽就够）；整张游戏截图会被拒。图也可以直接拖到页面任意位置。</div>
-    <div class="paste-btns"><button id="pasteCancel">取消</button></div>
+    <div class="paste-btns"><button id="pasteDelete" hidden>删除名字牌</button><button id="pasteCancel">取消</button></div>
   </div>
 </div>
 
 <div class="dropz" id="dropz"><div class="dropz-card"><b>松手就用这张图当人物模板</b>只截名字牌那一小块最准；整张截图会被拒</div></div>
 <div class="toast" id="toast"></div>
 
+<script src="/static/profiles.js"></script>
 <script>
   const $ = (id) => document.getElementById(id);
   const view = $("view");
-  const overlayOn = true;         // 状态条识别竖线常开，方便核对当前读数位置
+  const narrowPreview = window.matchMedia("(max-width: 720px)");
+  const isPhone = !!(navigator.userAgentData && navigator.userAgentData.mobile)
+    || /Android.*Mobile|iPhone|iPod/i.test(navigator.userAgent);
+  const mobilePreview = { get matches() { return isPhone || narrowPreview.matches; } };
+  document.body.classList.toggle("phone-preview", isPhone);
+  const overlayOn = false;        // 调试线默认关闭：要核对识别框时再手动打开
 
   /* 画面只有一条路：MJPEG（/stream）。本地和局域网带宽充足，这条最省事、延迟最低，
      编辑屏蔽区 / 标定姿态条也靠它。
@@ -1860,7 +1788,7 @@
      帧率反而能顶到 30。窗口拉大时会自动重新按新尺寸连一次。 */
   function wantStreamW() {
     // 隐藏游戏画面时只推标注，800 宽足够看框；框选小地图时仍要全分辨率。
-    return (showGame || window.mmCalOn) ? 1366 : 800;
+    return (mobilePreview.matches || showGame || window.mmCalOn) ? 1366 : 800;
   }
   let curStreamW = 0;
   window.navEnabled = true;
@@ -1869,15 +1797,16 @@
 
   function streamURL() {
     curStreamW = wantStreamW();
-    const hidden = !showGame && !window.mmCalOn;
+    const hidden = !mobilePreview.matches && !showGame && !window.mmCalOn;
     const quality = hidden ? 70 : 90;
     // 用 window.navAnnotReady 而不是 lastNavStreamReady：初始 refresh() 比导航
     // 区块的 let 声明先执行，直接引用局部变量会抛 TDZ 错误，整个流就没图了。
-    const navQ = (window.navEnabled !== false
+    const navQ = (!mobilePreview.matches && window.navEnabled !== false
       && (window.navAnnotReady || window.navHudBoxNorm)
       && !(typeof mmCal !== "undefined" && Boolean(mmCal)) ? "&nav=1" : "");
     return "/stream?w=" + curStreamW + "&q=" + quality
       + "&bg=" + (hidden ? 0 : 1)
+      + (mobilePreview.matches ? "&raw=1" : "")
       + "&t=" + Date.now() + (overlayOn ? "&bars=1" : "") + navQ;
   }
 
@@ -1946,6 +1875,14 @@
       if (token === refreshToken) view.src = url;
     });
   }
+  narrowPreview.addEventListener("change", () => refresh(true));
+  $("fpsBadge").addEventListener("click", (event) => {
+    if (!mobilePreview.matches) return;
+    const badge = event.currentTarget;
+    const collapsed = badge.classList.toggle("collapsed");
+    badge.setAttribute("aria-expanded", String(!collapsed));
+    badge.setAttribute("aria-label", collapsed ? "展开帧率信息" : "收起帧率信息");
+  });
 
   /* ========== 排除区域：半透明遮罩 · 双击编辑 · 右键菜单 · 角上删除 ========== */
   const tile = $("tile");
@@ -1961,9 +1898,9 @@
 
   let masks = [];                 // [{id,x1,y1,x2,y2}] 归一化
   let fixedMasks = [];            // 后端内置固定屏蔽区，只用于显示
-  let maskHatchPattern = null;    // 所有屏蔽区共用的红色斜线纹理（避免每帧重建）
   let botCfgNow = {};             // 最近一次轮询回来的挂机配置（动作键读值用）
   let mmCfgNow = null;            // 最近一次 /api/stats 的 mm 段
+  const maskHatchPatterns = {};   // 按颜色缓存斜线纹理
   let maskOn = true;              // 与后端 det_state["mask"] 同步
   let maskGuideDismissed = false;
   let editMode = false;           // 编辑模式：可拖动 / 缩放 / 删除选区
@@ -1987,8 +1924,6 @@
   let barsCfg = {};               // kind -> {x1,y1,x2,y2,hue}
   let barCal = null;              // 正在标定的条 kind，null 表示不在标定
   let barQueue = [];              // 待标定的剩余条（按 hp -> mp -> exp 顺序）
-  let charHasTpl = false;         // 后端已经有模板
-  let charLockUntil = 0;          // 拖人物阈值滑块期间，别让轮询把值拽回去
   let grabberReady = false;       // 抓到画面后才知道画面比例，标定前先确认
   const L = { w: 0, h: 0, ox: 0, oy: 0 }; // 内容区尺寸 + 内容区在 canvas 内的偏移
   // 遮罩 canvas 盖住 tile 并四周外扩 PAD(px)：贴边选区(x2=1.0 等)的把手
@@ -2065,21 +2000,21 @@
     });
   }
 
-  function getMaskHatchPattern() {
-    if (maskHatchPattern) return maskHatchPattern;
+  function getMaskHatchPattern(color = "red") {
+    if (maskHatchPatterns[color]) return maskHatchPatterns[color];
     const tileSize = 12;
     const tileCanvas = document.createElement("canvas");
     tileCanvas.width = tileSize;
     tileCanvas.height = tileSize;
     const tctx = tileCanvas.getContext("2d");
-    tctx.strokeStyle = "rgba(239,68,68,.42)";
+    tctx.strokeStyle = color === "gray" ? "rgba(156,163,175,.42)" : "rgba(239,68,68,.42)";
     tctx.lineWidth = 1.2;
     tctx.beginPath();
     tctx.moveTo(-1, tileSize + 1);
     tctx.lineTo(tileSize + 1, -1);
     tctx.stroke();
-    maskHatchPattern = mctx.createPattern(tileCanvas, "repeat");
-    return maskHatchPattern;
+    maskHatchPatterns[color] = mctx.createPattern(tileCanvas, "repeat");
+    return maskHatchPatterns[color];
   }
 
   function mmRangeBars() {
@@ -2186,21 +2121,21 @@
       const x = X(m.x1), y = Y(m.y1);
       const w = (m.x2 - m.x1) * L.w, h = (m.y2 - m.y1) * L.h;
       mctx.save();
-      mctx.fillStyle = "rgba(239,68,68,.10)";
+      mctx.fillStyle = "rgba(156,163,175,.10)";
       mctx.fillRect(x, y, w, h);
-      const hatch = getMaskHatchPattern();
+      const hatch = getMaskHatchPattern("gray");
       if (hatch) {
         mctx.fillStyle = hatch;
         mctx.fillRect(x, y, w, h);
       }
       mctx.lineWidth = 1.5;
       mctx.setLineDash([8, 5]);
-      mctx.strokeStyle = "rgba(239,68,68,.92)";
+      mctx.strokeStyle = "rgba(156,163,175,.92)";
       mctx.strokeRect(x + 0.5, y + 0.5, Math.max(0, w - 1), Math.max(0, h - 1));
       mctx.setLineDash([]);
       if (w > 60 && h > 16) {
         mctx.font = "600 11px ui-monospace, Menlo, Consolas, monospace";
-        mctx.fillStyle = "#dc2626";
+        mctx.fillStyle = "#9ca3af";
         mctx.fillText("固定屏蔽", x + 6, y + 14);
       }
       mctx.restore();
@@ -2369,135 +2304,9 @@
     toastTimer = setTimeout(() => el.classList.remove("show"), 1800);
   }
 
-  let profileData = null;
-  const profileBusy = $("profileBusy"), profileBusyText = $("profileBusyText");
-  let profileBusyOn = false;
-  function setProfileBusy(on, text) {
-    profileBusyOn = !!on;
-    if (profileBusyOn) {
-      profileBusyText.textContent = text || "正在处理角色…";
-      profileBusy.classList.add("show");
-      document.body.classList.add("profile-busy");
-    } else {
-      profileBusy.classList.remove("show");
-      document.body.classList.remove("profile-busy");
-    }
-  }
-  function blockProfileInput(e) {
-    if (!profileBusyOn) return;
-    e.preventDefault();
-    e.stopPropagation();
-  }
-  window.addEventListener("keydown", blockProfileInput, true);
-  window.addEventListener("keyup", blockProfileInput, true);
-  window.addEventListener("pointerdown", blockProfileInput, true);
-  window.addEventListener("wheel", blockProfileInput, { capture: true, passive: false });
-
-  function paintProfiles(data) {
-    profileData = data;
-    const select = $("profileSelect");
-    select.replaceChildren(...data.profiles.map(p => {
-      const option = document.createElement("option");
-      option.value = p.id;
-      option.textContent = p.name;
-      return option;
-    }));
-    select.value = data.selected;
-    const active = data.profiles.find(p => p.id === data.active);
-    const selected = data.profiles.find(p => p.id === data.selected);
-    const delBtn = $("profileDel");
-    delBtn.disabled = data.selected === "default";
-    delBtn.title = data.selected === "default"
-      ? "默认角色不能删除"
-      : "删除角色「" + (selected ? selected.name : data.selected) + "」";
-    $("profileStatus").textContent = data.active === data.selected
-      ? `当前角色：${active.name}`
-      : `当前仍是 ${active.name}；正在切换为 ${selected.name}。`;
-  }
-  async function refreshProfiles() {
-    const response = await fetch("/api/profiles", { cache: "no-store" });
-    if (!response.ok) throw new Error("读取角色失败");
-    paintProfiles(await response.json());
-  }
-  $("profileSelect").addEventListener("change", async e => {
-    const target = e.target.value;
-    showCharTpl(false);
-    setProfileBusy(true, "正在切换角色…");
-    try {
-      const result = await postJSON("/api/profiles/select", { id: target });
-      paintProfiles(result);
-      await refreshCharAfterProfile();
-      toast(result.stopped && result.stopped.length
-        ? "已自动停止" + result.stopped.join("、") + "并切换角色"
-        : "角色已切换");
-    } catch (err) {
-      toast(err.message, true);
-      if (profileData) e.target.value = profileData.selected;
-    } finally {
-      setProfileBusy(false);
-    }
+  const profilePanel = createProfilePanel({
+    api: createProfileApi(fetch), toast, refreshCharAfterProfile, openProfileTemplate
   });
-  $("profileAdd").addEventListener("click", async () => {
-    const name = prompt("请输入新角色名称");
-    if (name === null) return;
-    setProfileBusy(true, "正在创建并切换角色…");
-    try {
-      const result = await postJSON("/api/profiles", { name });
-      paintProfiles(result);
-      await refreshCharAfterProfile();
-      toast("角色已创建并切换");
-    } catch (err) {
-      try {
-        await refreshProfiles();
-      } catch (refreshErr) {
-        toast(`${err.message}；刷新角色列表失败：${refreshErr.message}`, true);
-        return;
-      }
-      toast(err.message, true);
-    } finally {
-      setProfileBusy(false);
-    }
-  });
-  let pendingProfileDelete = null;
-  function closeProfileConfirm() {
-    pendingProfileDelete = null;
-    $("profileConfirmBox").classList.remove("open");
-  }
-  $("profileDel").addEventListener("click", () => {
-    const id = profileData && profileData.selected;
-    if (!id || id === "default") {
-      toast("默认角色不能删除", true);
-      return;
-    }
-    const selected = profileData.profiles.find(p => p.id === id);
-    $("profileDeleteDesc").textContent =
-      "将删除角色「" + (selected ? selected.name : id) + "」及其全部独立配置，并自动切回默认角色。";
-    pendingProfileDelete = id;
-    $("profileConfirmBox").classList.add("open");
-  });
-  $("profileDelCancel").addEventListener("click", closeProfileConfirm);
-  $("profileConfirmBox").addEventListener("click", (e) => {
-    if (e.target === $("profileConfirmBox")) closeProfileConfirm();
-  });
-  $("profileDelOk").addEventListener("click", async () => {
-    const id = pendingProfileDelete;
-    closeProfileConfirm();
-    if (!id) return;
-    setProfileBusy(true, "正在删除角色…");
-    try {
-      const result = await postJSON("/api/profiles/delete", { id });
-      paintProfiles(result);
-      await refreshCharAfterProfile();
-      toast(result.stopped && result.stopped.length
-        ? "已自动停止" + result.stopped.join("、") + "并删除角色"
-        : "角色已删除");
-    } catch (err) {
-      toast(err.message, true);
-    } finally {
-      setProfileBusy(false);
-    }
-  });
-  refreshProfiles().catch(err => toast(err.message, true));
 
   function updateMaskUI() {
     tileWrap.classList.toggle("editing", maskOn && editMode);
@@ -2657,69 +2466,20 @@
     } catch (e) { /* 服务未就绪 */ }
   }
 
-  let charTplVer = 0;             // 缩略图 URL 的版本号，换模板后强刷缓存
-  function waitImageLoad(img, timeoutMs = 3000) {
-    if (!img || !img.src || (img.complete && img.naturalWidth > 0)) {
-      return Promise.resolve();
-    }
-    return new Promise((resolve) => {
-      let done = false;
-      const finish = () => {
-        if (done) return;
-        done = true;
-        img.removeEventListener("load", finish);
-        img.removeEventListener("error", finish);
-        clearTimeout(timer);
-        resolve();
-      };
-      img.addEventListener("load", finish);
-      img.addEventListener("error", finish);
-      const timer = setTimeout(finish, timeoutMs);
-    });
-  }
   async function refreshCharAfterProfile() {
-    // 先收起上一角色的名牌缩略图，免得切换期间误以为新角色已经有模板，
-    // 甚至把这张旧图当成新角色名牌重新粘进去。
-    showCharTpl(false);
-    try {
-      // 角色切换后导航框、小地图 HUD 和视窗缓存全部换一套，先收起旧角色的框，
-      // 再用新角色的导航状态重画，避免短暂显示上一张地图的识别区。
-      if (typeof hudView !== "undefined") hudView.style.display = "none";
-      lastMiniView = null;
-      viewA = null;
-      viewB = null;
-      if (viewRaf) { cancelAnimationFrame(viewRaf); viewRaf = null; }
-      if (typeof refreshSetup === "function") await refreshSetup();
-      const c = await (await fetch("/api/char", { cache: "no-store" })).json();
-      const loaded = c.has_tpl ? waitImageLoad($("charImg")) : Promise.resolve();
-      paintChar(c, true);          // 即使两个角色都有模板，也要换成新角色的图片
-      await loaded;
-    } catch (e) { /* 角色已经切换成功，图片刷新失败不挡住用户 */ }
-  }
-  function showCharTpl(has, force = true) {
-    charHasTpl = has;
-    $("charTpl").hidden = !has;
-    $("charNeed").hidden = has;
-    if (has) {
-      charTplVer++;
-      $("charImg").src = "/api/char/template.png?v=" + charTplVer;
-    } else {
-      $("charImg").removeAttribute("src");
-    }
+    await loadMasks();
+    if (typeof hudView !== "undefined") hudView.style.display = "none";
+    lastMiniView = null;
+    viewA = null;
+    viewB = null;
+    if (viewRaf) { cancelAnimationFrame(viewRaf); viewRaf = null; }
+    if (typeof refreshSetup === "function") await refreshSetup();
+    await refreshChar();
   }
 
-  function paintChar(c, forceTpl = false) {
+  function paintChar(c) {
     if (!c) return;
-    if (!!c.has_tpl !== charHasTpl || forceTpl) showCharTpl(!!c.has_tpl);
     paintCharStat(c);
-    if (!charHasTpl) return;
-    if (Date.now() > charLockUntil) {
-      const inp = $("charRange");
-      if (typeof c.thresh === "number" && Math.abs(parseFloat(inp.value) - c.thresh) > 0.001) {
-        inp.value = c.thresh;
-        $("charVal").textContent = Number(c.thresh).toFixed(2);
-      }
-    }
   }
 
   /* 一句话说清「现在认人认到哪一步了」：
@@ -2772,64 +2532,83 @@
   /* 一张图 → 人物模板。三个入口共用这一段：点按钮选文件 / Ctrl+V 粘贴 / 把图拖进页面。
      截完名字牌直接 Ctrl+V 最顺手：不用存盘、不用翻路径。 */
   let charBusy = false;
+  let profileTemplateTarget = null;
   async function useCharImage(f) {
     if (!f || charBusy) return;
     if (f.type && !/^image\//.test(f.type)) { toast("只支持图片文件", true); return; }
     charBusy = true;
-    const need = $("charNeed");
-    const needTxt = need.textContent;
-    need.textContent = "上传中…";
-    need.classList.add("busy");
+    const target = profileTemplateTarget;
     try {
       const dataUrl = await fileToDataURL(f, 600);
+      const url = target ? "/api/profiles/" + encodeURIComponent(target.id) + "/template" : "/api/char/upload";
       let res;
       try {
-        res = await postJSON("/api/char/upload", { image: dataUrl });
+        res = await postJSON(url, { image: dataUrl });
       } catch (err) {
         const d = err.data;
         if (!d || !d.need_force) throw err;
-        const ok = confirm(
-          `这张图在当前画面只匹配到 ${Number(d.score || 0).toFixed(2)}，低于门限 `
-          + `${Number(d.thresh || 0).toFixed(2)}。
-`
-          + "通常说明截错图，或当前画面里没有这个角色。仍然要用它当人物模板吗？"
-        );
-        if (!ok) throw new Error("已取消，没有保存这张模板");
-        res = await postJSON("/api/char/upload", { image: dataUrl, force: true });
+        if (!confirm(`这张图在当前画面只匹配到 ${Number(d.score).toFixed(2)}，低于门限 ${Number(d.thresh).toFixed(2)}。仍然使用吗？`)) {
+          throw new Error("已取消，没有保存这张模板");
+        }
+        res = await postJSON(url, { image: dataUrl, force: true });
       }
       if (!res.ok) throw new Error(res.msg || "上传失败");
-      showCharTpl(true);
-      closePaste();
-      const ok = res.score >= res.thresh;
-      toast(`已用这张图 ${res.size[0]}×${res.size[1]} 当模板，匹配分 ${res.score.toFixed(2)}`
-            + (Math.abs(res.scale - 1) > 0.01 ? `（缩放 ${res.scale.toFixed(2)}×）` : "")
-            + (ok ? "" : `，低于门限 ${res.thresh.toFixed(2)}：换个更清楚的名字牌截图，或把「人物匹配」调低`),
-            !ok);
-      refreshChar();
+      if (profileTemplateTarget === target) closePaste();
+      if (typeof res.score === "number") {
+        const ok = res.score >= res.thresh;
+        toast(`已用这张图 ${res.size[0]}×${res.size[1]} 当模板，匹配分 ${res.score.toFixed(2)}`
+              + (Math.abs(res.scale - 1) > 0.01 ? `（缩放 ${res.scale.toFixed(2)}×）` : "")
+              + (ok ? "" : `，低于门限 ${res.thresh.toFixed(2)}：换个更清楚的名字牌截图，或把「人物匹配」调低`),
+              !ok);
+      } else {
+        toast("已保存角色「" + target.name + "」的名字牌；切换后若识别不准，请重新上传标定");
+      }
+      await refreshChar();
+      try { await profilePanel.refresh(); }
+      catch (err) { toast("图片已保存，但刷新角色列表失败：" + err.message, true); }
     } catch (err) {
       toast(err.message || "上传失败", true);
     } finally {
       charBusy = false;
-      need.textContent = needTxt;
-      need.classList.remove("busy");
     }
   }
 
   /* 点「上传人物图」先弹一个落点面板：一个虚线框同时支持 粘贴 / 拖入 / 点选文件。
      直接把文件对话框弹出来太硬——大部分人手里已经是剪贴板里的一张截图了。 */
   const pasteBox = $("pasteBox"), pasteZone = $("pasteZone");
-  function openPaste() {
+  function openProfileTemplate(id, name) {
+    profileTemplateTarget = { id, name };
+    $("pasteTitle").textContent = "管理角色「" + name + "」的名字牌";
+    $("pasteDelete").hidden = false;
     pasteBox.classList.add("open");
     pasteZone.focus();                 // 焦点落在框上，Ctrl+V 一定粘到这里
   }
   function closePaste() {
+    profileTemplateTarget = null;
     pasteBox.classList.remove("open");
     pasteZone.classList.remove("over");
   }
-  /* 入口在「人物」那一行：没图时是虚线提示块，有图时点缩略图换一张。 */
-  $("charNeed").addEventListener("click", openPaste);
-  $("charTpl").addEventListener("click", openPaste);
   $("pasteCancel").addEventListener("click", closePaste);
+  $("pasteDelete").addEventListener("click", async () => {
+    const target = profileTemplateTarget;
+    if (!target || charBusy || !confirm("删除角色「" + target.name + "」的名字牌图片？")) return;
+    charBusy = true;
+    try {
+      const response = await fetch("/api/profiles/" + encodeURIComponent(target.id) + "/template",
+                                   { method: "DELETE", cache: "no-store" });
+      const data = await response.json();
+      if (!response.ok || !data.ok) throw new Error(data.msg || "HTTP " + response.status);
+      if (profileTemplateTarget === target) closePaste();
+      toast("已删除角色「" + target.name + "」的名字牌");
+      await refreshChar();
+      try { await profilePanel.refresh(); }
+      catch (err) { toast("图片已删除，但刷新角色列表失败：" + err.message, true); }
+    } catch (err) {
+      toast("删除失败：" + err.message, true);
+    } finally {
+      charBusy = false;
+    }
+  });
   pasteBox.addEventListener("mousedown", (e) => { if (e.target === pasteBox) closePaste(); });
   pasteZone.addEventListener("click", () => $("charFile").click());
   pasteZone.addEventListener("keydown", (e) => {
@@ -2897,57 +2676,6 @@
     e.preventDefault();
     useCharImage(f);
   });
-
-  /* 缩略图右上角那个红叉：删掉模板。标记、分数、框全部归零，找人线程留在原地
-     空转；清完再粘/拖一张就接着找，不用重启服务。 */
-  $("charDel").addEventListener("click", async (e) => {
-    e.stopPropagation();            // 别让缩略图的「点图换一张」跟着触发
-    if (!confirm("删掉当前人物模板？")) return;
-    try {
-      const r = await (await fetch("/api/char/template",
-                                   { method: "DELETE", cache: "no-store" })).json();
-      showCharTpl(false);
-      toast(r && r.thread === false
-            ? "已删掉模板；找人线程刚才不在，已重新拉起"
-            : "已删掉人物模板：再截一张名字牌粘进来就重新开始");
-    } catch (err) {
-      toast("删除失败", true);
-    }
-  });
-
-  (function bindCharRange() {
-    const inp = $("charRange"), val = $("charVal");
-    let pointerEditing = false;
-    const send = () => {
-      charLockUntil = Date.now() + 800;
-      fetch("/api/char/conf?v=" + inp.value, { cache: "no-store" })
-        .then((r) => r.json())
-        .then((r) => {
-          if (typeof r.thresh !== "number") return;
-          inp.value = r.thresh;
-          val.textContent = Number(r.thresh).toFixed(2);
-          refreshChar();
-        })
-        .catch(() => {});
-    };
-    const finishPointerEdit = () => {
-      if (!pointerEditing) return;
-      pointerEditing = false;
-      charLockUntil = Date.now() + 900;
-    };
-    inp.addEventListener("pointerdown", () => {
-      pointerEditing = true;
-      charLockUntil = Number.MAX_SAFE_INTEGER;
-    });
-    inp.addEventListener("pointerup", finishPointerEdit);
-    inp.addEventListener("pointercancel", finishPointerEdit);
-    inp.addEventListener("blur", finishPointerEdit);
-    inp.addEventListener("input", () => {
-      val.textContent = Number(inp.value).toFixed(2);
-      if (!pointerEditing) charLockUntil = Date.now() + 900;
-    });
-    inp.addEventListener("change", send);       // 松开后只保存一次
-  })();
 
   function renderBars(vals) {
     document.querySelectorAll(".bar").forEach((el) => {
@@ -3469,7 +3197,7 @@
       return;
     }
     if ($("profileConfirmBox").classList.contains("open")) {
-      if (e.key === "Escape") closeProfileConfirm();
+      if (e.key === "Escape") profilePanel.closeConfirm();
       return;
     }
     if (e.key === "Escape") {
@@ -3488,15 +3216,26 @@
     }
   });
 
+  let maskLoadVersion = 0;
   async function loadMasks() {
+    const version = ++maskLoadVersion;
+    masks = [];
+    fixedMasks = [];
+    selId = null;
+    editMode = false;
+    updateMaskUI();
     try {
-      const r = await (await fetch("/api/masks", { cache: "no-store" })).json();
+      const response = await fetch("/api/masks", { cache: "no-store" });
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      const r = await response.json();
+      if (version !== maskLoadVersion) return;
       masks = r.masks || [];
       fixedMasks = Array.isArray(r.fixed) ? r.fixed : [];
       maskOn = r.on !== false;
-    } catch (e) { /* 服务未就绪时保持空 */ }
-    selId = null;
-    editMode = false;
+    } catch (e) {
+      if (version !== maskLoadVersion) return;
+      toast("排除区域加载失败，请刷新页面：" + e.message, true);
+    }
     updateMaskUI(); layoutLayer();
   }
 

@@ -32,16 +32,17 @@ exit /b 0
 set "EXTRA=%*"
 if "%EXTRA%"=="--default" set "EXTRA="
 
-set "PICKED="
-set "USER_VENV=%LOCALAPPDATA%\Programs\MapleStoryFarm\venv\Scripts\python.exe"
-for %%C in ("%USER_VENV%" ".venv\Scripts\python.exe" "C:\Python312\python.exe" "python") do (
-    if not defined PICKED (
-        %%~C -c "import numpy,cv2,win32gui" >nul 2>nul
-        if not errorlevel 1 set "PICKED=%%~C"
-    )
+set "PICKED=.venv\Scripts\python.exe"
+if not exist "%PICKED%" (
+    echo [ERROR] Project Python environment not found.
+    echo         Run the launcher and choose option 1 to set up the environment.
+    pause
+    exit /b 1
 )
-if not defined PICKED (
-    echo [ERROR] No Python with numpy / opencv-python / pywin32 found.
+"%PICKED%" -c "import numpy,cv2,win32gui" >nul 2>nul
+if errorlevel 1 (
+    echo [ERROR] Project Python environment is missing required packages.
+    echo         Run the launcher and choose option 1 to install dependencies.
     pause
     exit /b 1
 )

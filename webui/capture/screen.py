@@ -124,11 +124,12 @@ def grab_window(hwnd, region=None):
         u32.ReleaseDC(hwnd, hdc)
 
 
-class Grabber(threading.Thread):
+class Grabber:
     """持续抓取游戏客户区，保留最新一帧供 Web 层取用。"""
 
     def __init__(self, target_fps=50):
-        super().__init__(daemon=True)
+        self._thread = None
+        self._thread_lock = threading.Lock()
         self.interval = 1.0 / target_fps
         self.lock = threading.Lock()
         self.frame = placeholder()
@@ -417,6 +418,30 @@ class Grabber(threading.Thread):
             else:
                 self._run_screen()
 
+    def start(self):
+        with self._thread_lock:
+            if self._thread is not None and self._thread.is_alive():
+                if not self.running:
+                    raise RuntimeError("capture is still stopping")
+                return
+            self.running = True
+            thread = threading.Thread(target=self.run, name="capture", daemon=True)
+            thread.start()
+            self._thread = thread
+
+    def join(self, timeout=None):
+        if self._thread is not None:
+            self._thread.join(timeout)
+
+    def is_alive(self):
+        return self._thread is not None and self._thread.is_alive()
+
+    def stop(self):
+        self.running = False
+        self.join(timeout=10)
+        if self.is_alive():
+            raise RuntimeError("capture did not stop within 10 seconds")
+
     def _run_debug_frames(self):
         while self.running:
             frame, mode, name, index, count = self._next_debug_frame()
@@ -590,3 +615,7 @@ def start():
     """启动抓屏线程（由 server.py 在装配阶段调用）。"""
     _load_capture_conf()
     grabber.start()
+
+
+def stop():
+    grabber.stop()

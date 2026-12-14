@@ -29,17 +29,19 @@ class Bot:
     LOST_FLIP_SEC = 2.0  # 丢定位后往一边走这么久还没认回来 → 掉头往另一边找
     MP_READ_HOLD_SEC = 0.6  # 蓝条闪动读不到时，短暂沿用最近一次有效 MP
 
-    def __init__(self, get_state, sender=None):
+    def __init__(self, get_state, sender=None, defer_sender=False):
         self.get_state = get_state
         self.cfg = config.load_cfg()
         # sender 传进来时是测试用的假出口（只记录事件，不发真按键）；
         # 不传就按界面配置打开全局键鼠出口。
         self.sender = sender or Sender(self.cfg["input"], self.cfg["hid_port"],
-                                       self.cfg.get("vm_host", ""))
+                                       self.cfg.get("vm_host", ""),
+                                       defer_start=defer_sender)
         self._lock = threading.Lock()
         self._status = {"act": "空闲", "target": "", "hp": None, "face": 0,
                         "atk": 0, "pot": 0, "mpot": 0, "pick": 0, "jmp": 0, "err": ""}
         self._thread = None
+        self._stop_event = threading.Event()
         self._held = 0            # 当前按住的左右方向：-1 / 0 / 1
         self._down = set()        # 当前真的按住没松的键（别对没按的键发抬起）
         self._face = 0            # 上一次转向的方向（攻击朝这一侧）
@@ -203,8 +205,22 @@ class Bot:
     def _ensure_thread(self):
         if self._thread and self._thread.is_alive():
             return
+        self._stop_event.clear()
         self._thread = threading.Thread(target=self._loop, name="bot", daemon=True)
         self._thread.start()
+
+    def stop(self):
+        with self._lock:
+            self.cfg["on"] = False
+        self._stop_event.set()
+        if self._thread is not None:
+            self._thread.join(timeout=10)
+            if self._thread.is_alive():
+                raise RuntimeError("bot did not stop within 10 seconds")
+            self._thread = None
+        self.release_all()
+        if hasattr(self.sender, "close"):
+            self.sender.close()
 
     # ---- 按键封装 ----
     def _press(self, name):
@@ -323,7 +339,7 @@ class Bot:
 
     # ---- 主循环 ----
     def _loop(self):
-        while True:
+        while not self._stop_event.is_set():
             with self._lock:
                 cfg = dict(self.cfg)
             active = bool(cfg.get("on")) or bool(cfg.get("auto_supplies"))
@@ -334,7 +350,7 @@ class Bot:
                 if st.get("char"):
                     self._watch_face(st["char"])
                 self._set_status(act="已停止")
-                time.sleep(0.1)
+                self._stop_event.wait(0.1)
                 continue
             try:
                 self._step(cfg)
@@ -342,7 +358,7 @@ class Bot:
                 # 单帧出错不能让整个线程死掉：松键、记下来、下一轮继续
                 self.release_all()
                 self._set_status(act="出错", err=f"{type(e).__name__}: {e}")
-            time.sleep(self.TICK)
+            self._stop_event.wait(self.TICK)
 
     POT_COOLDOWN_MS = 1000   # 每格药水按下后，这一格 1 秒内不再按
 

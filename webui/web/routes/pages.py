@@ -11,12 +11,30 @@ router = APIRouter()
 INDEX = apppaths.res_file("index.html")
 NAV_ARROW = apppaths.res_file("nav-arrow.svg")
 NAV_ARROW_PNG = apppaths.res_file("nav-arrow.png")
+PROFILE_CSS = apppaths.res_file("static/profiles.css")
+PROFILE_JS = apppaths.res_file("static/profiles.js")
 
 
 @router.get("/", response_class=HTMLResponse)
 async def index():
     return HTMLResponse(
         INDEX.read_text(encoding="utf-8"),
+        headers={"Cache-Control": "no-store, max-age=0"},
+    )
+
+
+@router.get("/static/profiles.css")
+async def profile_css():
+    return Response(
+        PROFILE_CSS.read_bytes(), media_type="text/css",
+        headers={"Cache-Control": "no-store, max-age=0"},
+    )
+
+
+@router.get("/static/profiles.js")
+async def profile_js():
+    return Response(
+        PROFILE_JS.read_bytes(), media_type="application/javascript",
         headers={"Cache-Control": "no-store, max-age=0"},
     )
 
@@ -52,9 +70,9 @@ async def html_ver():
     """主页和引导图片的版本号；任一文件变化都让前端自动刷新。"""
     try:
         parts = []
-        for path in (INDEX, NAV_ARROW_PNG, NAV_ARROW):
+        for path in (INDEX, NAV_ARROW_PNG, NAV_ARROW, PROFILE_CSS, PROFILE_JS):
             st = path.stat()
-            parts.append(f"{int(st.st_mtime)}-{st.st_size}")
+            parts.append(f"{st.st_mtime_ns}-{st.st_size}")
         return JSONResponse({"ver": "|".join(parts)})
     except OSError as e:
         return JSONResponse({"ver": "", "error": str(e)})

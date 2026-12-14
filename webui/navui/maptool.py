@@ -35,6 +35,11 @@ app = FastAPI(title="MapleStory Farm Map Tool", docs_url=None, redoc_url=None)
 _mapid = None
 
 
+def reload_profile(cfg_file):
+    global CFG_FILE
+    CFG_FILE = cfg_file
+
+
 def get_mapid():
     global _mapid
     if _mapid is None:

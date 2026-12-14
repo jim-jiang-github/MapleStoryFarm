@@ -62,9 +62,15 @@ def _nav_mini():
         return {"dot": None, "hud": None, "px": None, "view": None}
 
 
+from infra.worker import Worker
+
+_worker = Worker("mm")
+stop = _worker.stop
+
+
 def mm_loop():
     """10Hz 把导航黄点转给 bot；读不到时保留旧值，由 staleness 兜底。"""
-    while True:
+    while not _worker.stopping.is_set():
         try:
             zone = _bot_cfg().get("mm_zone") or []
             if not zone:
@@ -90,7 +96,8 @@ def mm_loop():
 
 
 def start():
-    threading.Thread(target=mm_loop, daemon=True, name="mm").start()
+    """启动小地图黄点跟踪线程。"""
+    _worker.start(mm_loop)
 
 
 def mm_info():

@@ -1,6 +1,7 @@
 """角色配置隔离与运行时切换。"""
 
 import asyncio
+import base64
 import json
 import os
 import subprocess
@@ -10,7 +11,10 @@ import threading
 import types
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+
+import cv2
+import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 TEST_DATA = tempfile.TemporaryDirectory()
@@ -19,11 +23,408 @@ sys.path.insert(0, str(ROOT / "webui"))
 
 from fastapi import FastAPI
 from infra import paths, profile_runtime, profiles
+from infra.profile_service import ProfileService, ProfileSwitchBusy
+from infra.profile_wiring import build_profile_service
 from starlette.testclient import TestClient
 from web.routes import profiles as routes
+from web.routes import pages
+from web.routes import char as char_routes
 
 
 class ProfilesTest(unittest.TestCase):
+    def test_profile_thresholds_are_independent_and_preserve_config(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            default_dir = profiles.ensure_default_directory(root)
+            profile_id = profiles.create(root, "Other")
+            other_dir = profiles.directory(root, profile_id)
+            other_conf = other_dir / "charconf.json"
+            original = {"enabled": False, "thresh": 0.72, "scale": 1.2, "calib_w": 900, "extra": "keep"}
+            other_conf.write_text(json.dumps(original), encoding="utf-8")
+            app = FastAPI()
+            app.include_router(char_routes.router)
+            state = {"thresh": 0.83, "enabled": True, "scale": 1.1, "calib_w": 800, "misses": 2}
+            with (
+                patch.object(paths, "DATA_ROOT", root),
+                patch.object(char_routes.charfinder, "char_state", state),
+            ):
+                service = build_profile_service()
+                app.state.profile_service = service
+                client = TestClient(app)
+                other_url = f"/api/profiles/{profile_id}/char-threshold"
+                default_url = "/api/profiles/default/char-threshold"
+                with patch.object(service.context.__class__, "active", new_callable=unittest.mock.PropertyMock, return_value="default"):
+                    self.assertEqual(client.get(default_url).json()["thresh"], 0.83)
+                    self.assertEqual(client.get(other_url).json()["thresh"], 0.72)
+                    self.assertEqual(client.post(other_url, json={"thresh": 0.65}).status_code, 200)
+                    self.assertEqual(json.loads(other_conf.read_text(encoding="utf-8")), {**original, "thresh": 0.65})
+                    self.assertEqual(state["thresh"], 0.83)
+                    self.assertEqual(client.post(default_url, json={"thresh": 0.91}).status_code, 200)
+                    self.assertEqual(state["thresh"], 0.91)
+                    self.assertEqual(state["misses"], 0)
+                    saved = json.loads((default_dir / "charconf.json").read_text(encoding="utf-8"))
+                    self.assertEqual(saved, {"thresh": 0.91, "enabled": True, "scale": 1.1, "calib_w": 800})
+                    for bad in (True, "0.8", 0.2, 0.98, None):
+                        self.assertEqual(client.post(other_url, json={"thresh": bad}).status_code, 400)
+                    self.assertEqual(client.get("/api/profiles/missing/char-threshold").status_code, 400)
+                    self.assertEqual(json.loads(other_conf.read_text(encoding="utf-8"))["thresh"], 0.65)
+
+    def test_threshold_write_failures_preserve_live_state_and_corrupt_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            default_dir = profiles.ensure_default_directory(root)
+            app = FastAPI()
+            app.include_router(char_routes.router)
+            state = {"thresh": 0.8, "enabled": True, "scale": 1.0, "calib_w": None, "misses": 0}
+            with (
+                patch.object(paths, "DATA_ROOT", root),
+                patch.object(char_routes.charfinder, "char_state", state),
+            ):
+                service = build_profile_service()
+                app.state.profile_service = service
+                client = TestClient(app)
+                with patch.object(service.context.__class__, "active", new_callable=unittest.mock.PropertyMock, return_value="default"):
+                    path = default_dir / "charconf.json"
+                    path.write_text("{bad", encoding="utf-8")
+                    response = client.post("/api/profiles/default/char-threshold", json={"thresh": 0.9})
+                    self.assertEqual(response.status_code, 400)
+                    self.assertEqual(path.read_text(encoding="utf-8"), "{bad")
+                    self.assertEqual(state["thresh"], 0.8)
+                    path.write_text("{}", encoding="utf-8")
+                    with patch.object(char_routes.charfinder.jsonstore, "write_json", side_effect=OSError("disk")):
+                        response = client.post("/api/profiles/default/char-threshold", json={"thresh": 0.9})
+                    self.assertEqual(response.status_code, 500)
+                    self.assertEqual(state["thresh"], 0.8)
+
+    def test_threshold_waits_for_profile_switch_before_updating_runtime(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "chartpl.png"
+            repo = types.SimpleNamespace(
+                read=lambda: {"profiles": {"other": "Other"}},
+                exists=lambda profile_id: True,
+                template_path=lambda profile_id: path,
+            )
+            context = types.SimpleNamespace(active="default")
+            service = ProfileService(repo, context, lambda: None, lambda: None)
+            state = {"thresh": 0.8, "enabled": True, "scale": 1.0, "calib_w": None, "misses": 1}
+            started = threading.Event()
+            results = []
+
+            def save():
+                started.set()
+                results.append(char_routes.set_profile_char_threshold("other", {"thresh": 0.71}, service))
+
+            with patch.object(char_routes.charfinder, "char_state", state):
+                with service.lock:
+                    worker = threading.Thread(target=save)
+                    worker.start()
+                    self.assertTrue(started.wait(2))
+                    worker.join(0.1)
+                    self.assertTrue(worker.is_alive())
+                    context.active = "other"
+                worker.join(2)
+                self.assertFalse(worker.is_alive())
+                self.assertEqual(results[0].status_code, 200)
+                self.assertEqual(state["thresh"], 0.71)
+                self.assertEqual(json.loads(path.with_name("charconf.json").read_text(encoding="utf-8"))["thresh"], 0.71)
+
+    def test_template_upload_validates_image(self):
+        image = np.zeros((20, 100, 3), dtype=np.uint8)
+        ok, png = cv2.imencode(".png", image)
+        self.assertTrue(ok)
+        data_url = "data:image/png;base64," + base64.b64encode(png.tobytes()).decode("ascii")
+        gray, encoded, width, height = char_routes._prepare_upload({"image": data_url})
+        self.assertEqual((width, height), (100, 20))
+        self.assertEqual(gray.shape, (20, 100))
+        self.assertTrue(encoded.startswith(b"\x89PNG"))
+        with self.assertRaises(ValueError):
+            char_routes._prepare_upload({"image": "not an image"})
+
+    def test_template_upload_waits_for_profile_switch_lock(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "chartpl.png"
+            repo = types.SimpleNamespace(
+                read=lambda: {"profiles": {"other": "Other"}},
+                exists=lambda profile_id: True,
+                template_path=lambda profile_id: path,
+            )
+            context = types.SimpleNamespace(active="default")
+            service = ProfileService(repo, context, lambda: None, lambda: None)
+            started = threading.Event()
+            results = []
+
+            def upload():
+                started.set()
+                results.append(char_routes.profile_upload_template("other", {}, service))
+
+            with (
+                patch.object(char_routes, "_prepare_upload", return_value=(None, b"png", 30, 10)),
+                patch.object(char_routes.charfinder, "probe_char_template", return_value=(0.9, 1.0)),
+                patch.object(char_routes.charfinder, "_install_char_tpl", return_value=(0.8, 1.0)) as install,
+            ):
+                with service.lock:
+                    worker = threading.Thread(target=upload)
+                    worker.start()
+                    self.assertTrue(started.wait(2))
+                    worker.join(0.1)
+                    self.assertTrue(worker.is_alive())
+                    self.assertFalse(path.exists())
+                    context.active = "other"
+                worker.join(2)
+                self.assertFalse(worker.is_alive())
+                self.assertEqual(results[0].status_code, 200)
+                install.assert_called_once()
+
+    def test_profile_templates_are_isolated_and_do_not_switch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            default_dir = profiles.ensure_default_directory(root)
+            profile_id = profiles.create(root, "Other")
+            other_dir = profiles.directory(root, profile_id)
+            app = FastAPI()
+            app.include_router(char_routes.router)
+            with patch.object(paths, "DATA_ROOT", root):
+                service = build_profile_service()
+                app.state.profile_service = service
+                client = TestClient(app)
+                gray = object()
+                with (
+                    patch.object(char_routes, "_prepare_upload", return_value=(gray, b"png", 30, 10)),
+                    patch.object(char_routes.charfinder, "probe_char_template", return_value=(0.9, 1.0)) as probe,
+                    patch.object(char_routes.charfinder, "_install_char_tpl", return_value=(0.8, 1.0)) as install,
+                    patch.object(char_routes.charfinder, "ensure_char_thread") as ensure_thread,
+                    patch.object(service.context.__class__, "active", new_callable=unittest.mock.PropertyMock, return_value="default"),
+                ):
+                    url = f"/api/profiles/{profile_id}/template"
+                    response = client.post(url, json={"image": "test"})
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual((other_dir / "chartpl.png").read_bytes(), b"png")
+                    self.assertFalse((default_dir / "chartpl.png").exists())
+                    self.assertEqual(client.get(url + ".png").content, b"png")
+                    install.assert_not_called()
+                    probe.assert_not_called()
+                    self.assertEqual(client.delete(url).status_code, 200)
+                    ensure_thread.assert_not_called()
+                    self.assertFalse((other_dir / "chartpl.png").exists())
+                    self.assertEqual(client.get(url + ".png").status_code, 404)
+                    self.assertEqual(client.post("/api/profiles/missing/template", json={"image": "test"}).status_code, 400)
+                    self.assertEqual(client.get("/api/profiles/missing/template.png").status_code, 404)
+                    self.assertEqual(client.delete("/api/profiles/missing/template").status_code, 404)
+                    self.assertEqual(client.post("/api/profiles/default/template", json={"image": "test"}).status_code, 200)
+                    install.assert_called_once_with(gray, preserve_existing=True)
+                    probe.assert_called_once()
+                    with patch.object(char_routes.charfinder, "char_state", {"tpl": gray}):
+                        self.assertEqual(client.delete("/api/profiles/default/template").status_code, 200)
+                        self.assertIsNone(char_routes.charfinder.char_state["tpl"])
+                        ensure_thread.assert_called_once()
+
+    def test_new_profile_masks_start_empty_and_existing_masks_are_preserved(self):
+        from vision import masks
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            default_dir = profiles.ensure_default_directory(root)
+            saved = [{"id": "m1", "x1": 0.1, "y1": 0.1, "x2": 0.4, "y2": 0.4}]
+            (default_dir / "masks.json").write_text(
+                json.dumps({"masks": saved}), encoding="utf-8"
+            )
+            profile_id = profiles.create(root, "新角色")
+            old_file, old_masks = masks.MASK_FILE, masks.mask_snapshot()
+            try:
+                with (
+                    patch.object(paths, "DATA_ROOT", root),
+                    patch.object(paths, "DATA_DIR", default_dir),
+                    patch.object(paths, "ACTIVE_PROFILE", "default"),
+                ):
+                    masks.reload_profile()
+                    self.assertEqual(masks.mask_snapshot(), saved)
+                    paths.activate_profile(profile_id)
+                    masks.reload_profile()
+                    self.assertEqual(masks.mask_snapshot(), [])
+                    self.assertTrue(masks.fixed_mask_rects())
+                    paths.activate_profile("default")
+                    masks.reload_profile()
+                    self.assertEqual(masks.mask_snapshot(), saved)
+            finally:
+                masks.MASK_FILE = old_file
+                with masks.mask_lock:
+                    masks.UI_MASKS[:] = old_masks
+
+    def test_api_accepts_injected_profile_service(self):
+        app = FastAPI()
+        app.include_router(routes.router)
+        fake = types.SimpleNamespace(
+            select_calls=[],
+            status=lambda instance: {
+                "active": "new", "selected": "new", "instance": instance,
+                "profiles": [{"id": "new", "name": "New"}],
+            },
+        )
+        fake.switch = lambda profile_id: fake.select_calls.append(profile_id) or ["挂机"]
+        app.dependency_overrides[routes.get_profile_service] = lambda: fake
+        response = TestClient(app).post("/api/profiles/select", json={"id": "new"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(fake.select_calls, ["new"])
+        self.assertEqual(response.json()["stopped"], ["挂机"])
+
+    def test_profile_assets_and_version_include_extracted_files(self):
+        app = FastAPI()
+        app.include_router(pages.router)
+        client = TestClient(app)
+        for path, content_type, file in (
+            ("/static/profiles.js", "application/javascript", pages.PROFILE_JS),
+            ("/static/profiles.css", "text/css", pages.PROFILE_CSS),
+        ):
+            response = client.get(path)
+            self.assertEqual(response.status_code, 200)
+            self.assertTrue(response.headers["content-type"].startswith(content_type))
+            self.assertEqual(response.content, file.read_bytes())
+            self.assertIn("no-store", response.headers["cache-control"])
+        version = client.get("/api/ver").json()["ver"]
+        for file in (pages.PROFILE_JS, pages.PROFILE_CSS):
+            stat = file.stat()
+            self.assertIn(f"{stat.st_mtime_ns}-{stat.st_size}", version)
+
+    def test_injected_service_rolls_back_without_runtime_dependencies(self):
+        events = []
+        repository = types.SimpleNamespace(
+            read=lambda: {"selected": "default", "profiles": {"default": "Default", "new": "New"}},
+            exists=lambda profile_id: True,
+            select=lambda profile_id: events.append(("select", profile_id)),
+        )
+        context = types.SimpleNamespace(active="default", set_switching=lambda value: None)
+        context.activate = lambda profile_id: (
+            events.append(("activate", profile_id)),
+            setattr(context, "active", profile_id),
+        )
+        context.set_switching = lambda value: events.append(("switching", value))
+
+        def reload_state():
+            events.append(("reload", context.active))
+            if context.active == "new":
+                raise RuntimeError("reload failed")
+
+        service = ProfileService(
+            repository, context, lambda: events.append(("stop",)), reload_state
+        )
+        with self.assertRaisesRegex(RuntimeError, "已恢复原角色"):
+            service.switch("new")
+        self.assertEqual(
+            events,
+            [
+                ("switching", True), ("stop",), ("activate", "new"),
+                ("reload", "new"), ("activate", "default"),
+                ("reload", "default"), ("switching", False),
+            ],
+        )
+
+    def test_injected_service_reselect_stops_without_reload(self):
+        events = []
+        repository = types.SimpleNamespace(
+            read=lambda: {"profiles": {"default": "Default"}},
+            exists=lambda profile_id: True,
+            select=lambda profile_id: events.append(("select", profile_id)),
+        )
+        context = types.SimpleNamespace(active="default", set_switching=lambda value: None)
+        service = ProfileService(
+            repository,
+            context,
+            lambda: events.append(("stop",)) or ["挂机"],
+            lambda: events.append(("reload",)),
+        )
+        self.assertEqual(service.switch("default"), ["挂机"])
+        self.assertEqual(events, [("stop",), ("select", "default")])
+
+    def test_stop_failure_stops_other_participants_and_does_not_reload(self):
+        events = []
+
+        def stuck():
+            events.append("lie")
+            raise ProfileSwitchBusy("线程仍在运行")
+
+        runtime = profile_runtime.ProfileRuntime(
+            (("lie", stuck), ("nav", lambda: events.append("nav")),
+             ("bot", lambda: events.append("bot"))),
+            (lambda: events.append("reload"),),
+        )
+        repository = types.SimpleNamespace(
+            read=lambda: {"profiles": {"default": "Default", "new": "New"}},
+            exists=lambda profile_id: True,
+            select=lambda profile_id: events.append("select"),
+        )
+        context = types.SimpleNamespace(
+            active="default",
+            set_switching=lambda value: events.append(("switching", value)),
+            activate=lambda profile_id: events.append(("activate", profile_id)),
+        )
+        service = ProfileService(repository, context, runtime.stop, runtime.reload)
+        with self.assertRaisesRegex(ProfileSwitchBusy, "线程仍在运行"):
+            service.switch("new")
+        self.assertEqual(
+            events, [("switching", True), "lie", "nav", "bot", ("switching", False)]
+        )
+
+    def test_stop_timeout_returns_conflict_from_profile_api(self):
+        app = FastAPI()
+        app.include_router(routes.router)
+        repository = types.SimpleNamespace(
+            read=lambda: {"profiles": {"default": "Default", "new": "New"}},
+            exists=lambda profile_id: True,
+        )
+        context = types.SimpleNamespace(
+            active="default", set_switching=lambda value: None
+        )
+
+        def stop():
+            raise ProfileSwitchBusy("标定尚未完全停止")
+
+        app.state.profile_service = ProfileService(repository, context, stop, lambda: None)
+        response = TestClient(app).post("/api/profiles/select", json={"id": "new"})
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("尚未完全停止", response.json()["error"])
+
+    def test_timed_out_switch_can_be_retried_after_stop(self):
+        events = []
+        repository = types.SimpleNamespace(
+            read=lambda: {"profiles": {"default": "Default", "new": "New"}},
+            exists=lambda profile_id: True,
+            select=lambda profile_id: events.append(("select", profile_id)),
+        )
+        context = types.SimpleNamespace(active="default")
+        context.activate = lambda profile_id: setattr(context, "active", profile_id)
+        context.set_switching = lambda value: events.append(("switching", value))
+        stop = Mock(side_effect=[ProfileSwitchBusy("stopping"), ["挂机"]])
+        service = ProfileService(
+            repository, context, stop, lambda: events.append("reload")
+        )
+        with self.assertRaises(ProfileSwitchBusy):
+            service.switch("new")
+        self.assertEqual(context.active, "default")
+        self.assertEqual(service.switch("new"), ["挂机"])
+        self.assertEqual(context.active, "new")
+        self.assertEqual(
+            events,
+            [("switching", True), ("switching", False), ("switching", True),
+             "reload", ("select", "new"), ("switching", False)],
+        )
+
+    def test_navigation_stop_rejects_live_calibration_thread(self):
+        from navui.debugger import NavDebugger
+
+        thread = Mock()
+        thread.is_alive.return_value = True
+        debugger = types.SimpleNamespace(
+            lock=threading.RLock(),
+            _halt=Mock(),
+            calib_stop_evt=threading.Event(),
+            calib={"running": True},
+            calib_thread=thread,
+        )
+        with self.assertRaisesRegex(ProfileSwitchBusy, "标定尚未完全停止"):
+            NavDebugger.force_stop_for_profile_switch(debugger)
+        thread.join.assert_called_once_with(timeout=2.0)
+        self.assertTrue(debugger.calib_stop_evt.is_set())
+
     def test_legacy_config_conflict_is_preserved_without_overwrite(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -156,14 +557,15 @@ class ProfilesTest(unittest.TestCase):
 
     def test_api_create_and_select_hot_switch(self):
         app = FastAPI()
+        app.state.profile_service = build_profile_service()
+        app.state.profile_service.stop = lambda: []
+        app.state.profile_service.reload_state = lambda: None
         app.include_router(routes.router)
         with (
             tempfile.TemporaryDirectory() as tmp,
             patch.object(paths, "DATA_ROOT", Path(tmp)),
             patch.object(paths, "ACTIVE_PROFILE", "default"),
             patch.object(paths, "DATA_DIR", Path(tmp) / "profiles" / "default"),
-            patch.object(profile_runtime, "prepare_profile_switch", return_value=[]),
-            patch.object(profile_runtime, "_reload_profile_state"),
         ):
             profiles.ensure_default_directory(tmp)
             client = TestClient(app)
@@ -194,10 +596,10 @@ class ProfilesTest(unittest.TestCase):
                 patch.object(paths, "DATA_ROOT", root),
                 patch.object(paths, "ACTIVE_PROFILE", "default"),
                 patch.object(paths, "DATA_DIR", profiles.directory(root, "default")),
-                patch.object(profile_runtime, "prepare_profile_switch", return_value=[]),
+                patch.object(profile_runtime.ProfileRuntime, "stop", return_value=[]),
                 patch.object(
-                    profile_runtime,
-                    "_reload_profile_state",
+                    profile_runtime.ProfileRuntime,
+                    "reload",
                     side_effect=[RuntimeError("reload failed"), None],
                 ),
             ):
@@ -217,8 +619,8 @@ class ProfilesTest(unittest.TestCase):
                 patch.object(paths, "DATA_ROOT", root),
                 patch.object(paths, "ACTIVE_PROFILE", profile_id),
                 patch.object(paths, "DATA_DIR", profiles.directory(root, profile_id)),
-                patch.object(profile_runtime, "prepare_profile_switch", return_value=["挂机"]),
-                patch.object(profile_runtime, "_reload_profile_state"),
+                patch.object(profile_runtime.ProfileRuntime, "stop", return_value=["挂机"]),
+                patch.object(profile_runtime.ProfileRuntime, "reload"),
             ):
                 stopped = profile_runtime.delete_profile(profile_id)
                 active = paths.ACTIVE_PROFILE
@@ -232,30 +634,21 @@ class ProfilesTest(unittest.TestCase):
     def test_prepare_profile_switch_stops_all_automation(self):
         calls = []
         lie = types.SimpleNamespace(
-            _track_thread=None,
-            stop_tracker=lambda reason: calls.append("lie"),
-            _stop_all_movers=lambda: calls.append("movers"),
-        )
-        bot = types.SimpleNamespace(
-            set_on=lambda on, save: calls.append(("bot", on, save)),
-            set_auto_supplies=lambda on, save: calls.append(("supplies", on, save)),
-            release_all=lambda: calls.append("release"),
-        )
-        navdbg = types.SimpleNamespace(
-            dbg=types.SimpleNamespace(
-                force_stop_for_profile_switch=lambda: calls.append("nav"),
-            ),
+            stop_for_profile_switch=lambda: calls.extend(["lie", "movers"]),
         )
         runtime = types.ModuleType("runtime")
         runtime.lie = lie
-        runtime.botrun = types.SimpleNamespace(game_bot=bot)
+        runtime.botrun = types.SimpleNamespace(
+            stop_for_profile_switch=lambda: calls.append("bot")
+        )
         navui = types.ModuleType("navui")
-        navui.feature = types.SimpleNamespace(available=True, navdbg=navdbg)
+        navui.feature = types.SimpleNamespace(
+            available=True, stop_for_profile_switch=lambda: calls.append("nav")
+        )
         with patch.dict(sys.modules, {"runtime": runtime, "navui": navui}):
             stopped = profile_runtime.prepare_profile_switch()
         self.assertEqual(calls, [
-            "lie", "movers", "nav", ("bot", False, False),
-            ("supplies", False, False), "release",
+            "lie", "movers", "nav", "bot",
         ])
         self.assertEqual(stopped, ["测谎接管", "寻路和标定", "自动补给", "挂机"])
 
@@ -311,18 +704,15 @@ print(json.dumps({
 
     def test_api_creation_auto_stops_automation(self):
         app = FastAPI()
+        app.state.profile_service = build_profile_service()
+        app.state.profile_service.stop = lambda: ["挂机"]
+        app.state.profile_service.reload_state = lambda: None
         app.include_router(routes.router)
         with (
             tempfile.TemporaryDirectory() as tmp,
             patch.object(paths, "DATA_ROOT", Path(tmp)),
             patch.object(paths, "ACTIVE_PROFILE", "default"),
             patch.object(paths, "DATA_DIR", Path(tmp) / "profiles" / "default"),
-            patch.object(
-                profile_runtime,
-                "prepare_profile_switch",
-                return_value=["挂机"],
-            ),
-            patch.object(profile_runtime, "_reload_profile_state"),
         ):
             profiles.ensure_default_directory(tmp)
             response = TestClient(app).post("/api/profiles", json={"name": "测试"})

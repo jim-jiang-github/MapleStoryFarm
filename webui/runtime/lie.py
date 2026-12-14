@@ -168,6 +168,7 @@ def stop_alarm():
 
 
 _state_lock = threading.Lock()
+_restore_lock = threading.Lock()
 _state = {
     "auto": False,
     "save_frames": True,
@@ -202,7 +203,9 @@ _state.update(_load_cfg())
 
 _log_lock = threading.Lock()
 _log_lines = deque(maxlen=80)
-_watch_thread = None
+from infra.worker import Worker
+
+_watch_thread = Worker("lie-watch")
 _track_thread = None
 _stop_track = threading.Event()
 _movers = set()                 # 所有还活着的鼠标跟随线程；停止时必须全部收掉
@@ -1006,8 +1009,9 @@ class _SmoothMouse:
         deadline = time.monotonic() + 2.0
         while self._thread.is_alive() and time.monotonic() < deadline:
             self._thread.join(0.05)
-        with _movers_lock:
-            _movers.discard(self)
+        if not self._thread.is_alive():
+            with _movers_lock:
+                _movers.discard(self)
 
 
 def _mouse_release_was_requested():
@@ -1085,6 +1089,25 @@ def _prepare_record_crop(crop):
                      else cv2.INTER_LINEAR)
     return cv2.resize(crop, (RECORD_W, RECORD_H),
                       interpolation=interpolation)
+def stop_for_profile_switch():
+    from infra.profile_service import ProfileSwitchBusy
+
+    with _start_lock:
+        with _restore_lock:
+            with _state_lock:
+                _state["bot_was_on"] = False
+                _state["auto_supply_was_on"] = False
+        stop_tracker("切换角色：自动停止测谎")
+        track_thread = _track_thread
+        if track_thread is not None and track_thread.is_alive():
+            track_thread.join(timeout=2.0)
+        with _movers_lock:
+            movers = list(_movers)
+        for mover in movers:
+            mover.stop()
+        movers_alive = any(mover._thread.is_alive() for mover in movers)
+        if (track_thread is not None and track_thread.is_alive()) or movers_alive:
+            raise ProfileSwitchBusy("测谎接管尚未完全停止，请稍后再切换")
 
 
 class _FrameRecorder(threading.Thread):
@@ -1402,6 +1425,11 @@ def _suspend_bot_and_detector():
 
 
 def _restore_bot_and_detector(restore_bot=True):
+    with _restore_lock:
+        _restore_bot_and_detector_locked(restore_bot)
+
+
+def _restore_bot_and_detector_locked(restore_bot):
     with _state_lock:
         was_det = _state["detector_was_on"]
         was_bot = _state["bot_was_on"]
@@ -1934,6 +1962,8 @@ def start_tracker(reason="手动启动", abs_box=None, force=False,
                   skip_start_wait=False, wait_for_shape=False, alarm=False):
     global _track_thread, _mouse_release_requested
     with _start_lock:
+        if apppaths.PROFILE_SWITCHING:
+            return {"ok": False, "msg": "正在切换角色，请稍后再试"}
         if os.environ.get("MAPLE_HEADLESS") == "1":
             return {"ok": False, "msg": "无头自测不接管鼠标"}
         _stop_all_movers()          # 新测谎启动前先清干净旧的鼠标线程
@@ -1996,7 +2026,7 @@ def _watch_loop():
     hits = 0
     last_err = ""
     last_cfg_sync = 0.0
-    while True:
+    while not _watch_thread.stopping.is_set():
         if apppaths.PROFILE_SWITCHING:
             time.sleep(0.05)
             continue
@@ -2064,7 +2094,7 @@ def _watch_loop():
 
 
 def start():
-    global _watch_thread, _escape_watch_thread
+    global _escape_watch_thread
     if os.environ.get("MAPLE_HEADLESS") == "1":
         return
     if not (_escape_watch_thread and _escape_watch_thread.is_alive()):
@@ -2072,7 +2102,20 @@ def start():
         _escape_watch_thread = threading.Thread(
             target=_escape_watch_loop, daemon=True, name="lie-escape-watch")
         _escape_watch_thread.start()
-    if _watch_thread and _watch_thread.is_alive():
-        return
-    _watch_thread = threading.Thread(target=_watch_loop, daemon=True, name="lie-watch")
-    _watch_thread.start()
+    _watch_thread.start(_watch_loop)
+
+
+def stop():
+    global _escape_watch_thread
+    try:
+        _watch_thread.stop()
+    finally:
+        try:
+            stop_for_profile_switch()
+        finally:
+            _escape_watch_stop.set()
+            if _escape_watch_thread is not None:
+                _escape_watch_thread.join(timeout=10)
+                if _escape_watch_thread.is_alive():
+                    raise RuntimeError("escape watch thread did not stop")
+                _escape_watch_thread = None

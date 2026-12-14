@@ -12,7 +12,7 @@ FastAPI 应用上、按顺序拉起后台线程。功能本身在各自的包里
     bot/       挂机决策
     inputs/    按键出口（软件注入 / CH9329 硬件）
     runtime/   把识别结果接到挂机 / 寻路上的运行时胶水
-    web/       FastAPI 应用、内网穿透、各功能的 HTTP 接口
+    web/       FastAPI 应用、各功能的 HTTP 接口
     navui/     寻路调试器与小地图标注工具（可选，缺地图数据时停用）
     infra/     路径、JSON 配置读写、局域网地址、启动与日志
 """
@@ -56,6 +56,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import settings  # noqa: E402
 from capture import screen, window  # noqa: E402
 from infra import bootstrap  # noqa: E402
+from infra.lifecycle import ApplicationServices  # noqa: E402
 from runtime import botrun, navbridge, partyinvite, uistate, upgrade  # noqa: E402,F401
 from runtime import lie  # noqa: E402,F401
 from vision import (charfinder, detector, explog, masks, minimap,  # noqa: E402,F401
@@ -81,58 +82,67 @@ from web.routes import stream as r_stream  # noqa: E402
 # 拿到的是空实现（见 navui/feature.py），其余功能照常。
 from navui import feature as navfeature  # noqa: E402
 
-app = webapp.app
+def build_services(debug_frames=False):
+    def start_capture():
+        if debug_frames:
+            count = screen.grabber.enable_debug_frames()
+            window.set_game_window_provider(window.find_debug_window)
+            lie.use_game_window_tracking_source()
+            lie.use_shape_start_detector()
+            lie.set_seg_mask_publisher(lie.publish_locked_contour_to_input_test)
+            print(f"debug frames -> {count} image(s), 1 second each")
+        screen.start()
+
+    def stop_capture():
+        screen.stop()
+        if debug_frames:
+            screen.grabber.debug_frames = None
+            window.set_game_window_provider(None)
+            lie.set_tracking_frame_source(None)
+            lie.set_start_detector(None)
+            lie.set_seg_mask_publisher(None)
+
+    def start_navigation():
+        navfeature.bind(
+            screen.grabber,
+            render.encode,
+            window.bring_to_front,
+            navbridge._nav_char_provider,
+            navbridge._nav_force_char_reacquire,
+        )
+
+    return ApplicationServices((
+        ("capture", start_capture, stop_capture),
+        ("bot", botrun.start, botrun.stop),
+        ("navigation", start_navigation, navfeature.shutdown),
+        ("bars", statusbars.start, statusbars.stop),
+        ("motion", motion.start, motion.stop),
+        ("minimap", minimap.start, minimap.stop),
+        ("character", charfinder.start, charfinder.stop),
+        ("detector", detector.start, detector.stop),
+        ("lie", lie.start, lie.stop),
+        ("party", partyinvite.start, partyinvite.stop),
+        ("upgrade", upgrade.start, upgrade.stop),
+    ))
+
+
+def create_app(services):
+    app = webapp.create_app(services)
+    for router in navfeature.routers():
+        app.include_router(router)
+    for module in (
+        r_pages, r_status, r_bars, r_detect, r_input_test, r_bot, r_minimap,
+        r_masks, r_char, r_stream, r_debug, r_lie, r_profiles, r_partyinvite, r_upgrade,
+    ):
+        app.include_router(module.router)
+    return app
+
+
+services = build_services(debug_frames="--debug-frames" in sys.argv)
+app = create_app(services)
 
 if __name__ == "__main__" and not bootstrap.stop_port_occupiers(settings.PORT):
     raise SystemExit(1)
-
-# ---- 后台线程：抓屏最先起，其余各自轮询最新帧 ----
-if "--debug-frames" in sys.argv:
-    count = screen.grabber.enable_debug_frames()
-    # 调试模式把「游戏窗口」这个概念换成模拟器窗口，业务模块保持同一条代码路径。
-    window.set_game_window_provider(window.find_debug_window)
-    lie.use_game_window_tracking_source()
-    lie.use_shape_start_detector()
-    lie.set_seg_mask_publisher(lie.publish_locked_contour_to_input_test)
-    print(f"debug frames -> {count} image(s), 1 second each")
-screen.start()
-statusbars.start()
-motion.start()
-minimap.start()
-charfinder.start()
-detector.start()
-lie.start()
-partyinvite.start()
-upgrade.start()
-
-# ---- 路由 ----
-app.include_router(r_partyinvite.router)
-app.include_router(r_upgrade.router)
-navfeature.bind(
-    screen.grabber,
-    render.encode,
-    window.bring_to_front,
-    navbridge._nav_char_provider,
-    navbridge._nav_force_char_reacquire,
-)
-for _nav_router in navfeature.routers():
-    app.include_router(_nav_router)
-for _mod in (
-    r_pages,
-    r_status,
-    r_bars,
-    r_detect,
-    r_input_test,
-    r_bot,
-    r_minimap,
-    r_masks,
-    r_char,
-    r_stream,
-    r_debug,
-    r_lie,
-    r_profiles,
-):
-    app.include_router(_mod.router)
 
 
 if __name__ == "__main__":
@@ -166,7 +176,7 @@ if __name__ == "__main__":
             print("手机(同 WiFi) -> 没找到可用地址（电脑没连 WiFi / 网线？）")
     if want_open:
         threading.Timer(1.2, lambda: webbrowser.open(open_url)).start()
-    if (screen.grabber.debug_frames is not None
+    if ("--debug-frames" in sys.argv
             and not getattr(sys, "frozen", False)):
         root = Path(__file__).resolve().parent.parent
         simulator_source = root / "tools" / "input_simulator.py"

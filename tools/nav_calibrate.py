@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """从真机 track.jsonl 自动反推跳跃物理参数（离线、不需要游戏在线）。
 
-用法（一律用 C:\\Python312\\python.exe）：
+用法（使用项目虚拟环境）：
+    .\\.venv\\Scripts\\python.exe tools\\nav_calibrate.py
   python tools/nav_calibrate.py                        # 扫 .image/nav/**/track.jsonl 出报告
   python tools/nav_calibrate.py path/to/track.jsonl   # 指定文件 / 目录
   python tools/nav_calibrate.py --apply               # 把够置信的建议写回 navdbg.json（自动备份）

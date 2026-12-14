@@ -1,5 +1,6 @@
 """DPI-independent frame capture for lie-detector tracking."""
 import sys
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -10,9 +11,81 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "webui"))
 
 from runtime import lie
+from infra.profile_service import ProfileSwitchBusy
 
 
 class LieCaptureTest(unittest.TestCase):
+    def test_tracking_cannot_start_during_profile_switch(self):
+        with patch.object(lie.apppaths, "PROFILE_SWITCHING", True):
+            result = lie.start_tracker()
+        self.assertFalse(result["ok"])
+        self.assertIn("切换角色", result["msg"])
+
+    def test_profile_switch_rejects_live_tracker_and_prevents_bot_restore(self):
+        tracker = Mock()
+        tracker.is_alive.return_value = True
+        with (
+            patch.object(lie, "_track_thread", tracker),
+            patch.object(lie, "_movers", set()),
+            patch.object(lie, "stop_tracker"),
+            patch.object(lie, "_stop_all_movers"),
+            patch.dict(lie._state, {"bot_was_on": True}),
+        ):
+            with self.assertRaises(ProfileSwitchBusy):
+                lie.stop_for_profile_switch()
+            self.assertFalse(lie._state["bot_was_on"])
+            tracker.join.assert_called_once_with(timeout=2.0)
+
+    def test_profile_switch_serializes_with_an_in_progress_restore(self):
+        restoring = threading.Event()
+        release = threading.Event()
+        stopped = threading.Event()
+
+        def restore_supply(value):
+            restoring.set()
+            self.assertTrue(release.wait(2))
+
+        with (
+            patch.dict(lie._state, {"bot_was_on": False, "auto_supply_was_on": True,
+                                    "detector_was_on": False, "pick_was_on": False}),
+            patch.object(lie.botrun.game_bot, "set_auto_supplies", side_effect=restore_supply) as supply,
+            patch.object(lie.botrun.game_bot, "snapshot", return_value=({"pick": False}, {})),
+            patch.object(lie, "_log"),
+            patch.object(lie, "stop_tracker", side_effect=lambda *args: stopped.set()),
+            patch.object(lie, "_track_thread", None),
+            patch.object(lie, "_movers", set()),
+        ):
+            restore = threading.Thread(target=lie._restore_bot_and_detector)
+            switch = threading.Thread(target=lie.stop_for_profile_switch)
+            restore.start()
+            try:
+                self.assertTrue(restoring.wait(2))
+                switch.start()
+                self.assertFalse(stopped.wait(0.1))
+            finally:
+                release.set()
+                restore.join(2)
+                if switch.ident is not None:
+                    switch.join(2)
+            self.assertFalse(restore.is_alive())
+            self.assertFalse(switch.is_alive())
+            self.assertTrue(stopped.is_set())
+            self.assertFalse(lie._state["auto_supply_was_on"])
+            lie._restore_bot_and_detector()
+            supply.assert_called_once_with(True)
+
+    def test_profile_switch_keeps_timed_out_mouse_mover_visible(self):
+        mover = lie._SmoothMouse.__new__(lie._SmoothMouse)
+        mover._stop = Mock()
+        mover._thread = Mock()
+        mover._thread.is_alive.return_value = True
+        with (
+            patch.object(lie, "_movers", {mover}),
+            patch.object(lie.time, "monotonic", side_effect=[0, 3]),
+        ):
+            mover.stop()
+            self.assertIn(mover, lie._movers)
+
     def test_native_preview_frame_maps_roi_to_physical_screen(self):
         source = np.zeros((768, 1366, 3), dtype=np.uint8)
         region = {"left": 100, "top": 200, "width": 2049, "height": 1152}

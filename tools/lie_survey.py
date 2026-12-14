@@ -3,18 +3,19 @@
 用法：
     python tools/lie_survey.py --n 20            # 巡检前 20 条
     python tools/lie_survey.py --n 531 --json out.json
+    python tools/lie_survey.py --root videos     # 指定录像目录
 
 输出：每条 cycle 的可见段起止帧、星形面积/中心轨迹、淡完后残余亮斑情况。
 """
 import argparse
 import json
-import os
 import sys
+from pathlib import Path
 
 import cv2
 import numpy as np
 
-ROOT = r"C:/Users/JimJiang/Downloads/《冒险岛》视频/zhaopian"
+ROOT = Path(__file__).parent.parent / "videos"
 # 倒计时数字在顶部，星形在中间区域；整块 ROI 高 500
 CROP_TOP = 60     # 跳过顶部倒计时数字
 BRIGHT = 190      # 星形是接近纯白
@@ -22,7 +23,7 @@ MIN_AREA = 800
 
 
 def track(video):
-    cap = cv2.VideoCapture(video)
+    cap = cv2.VideoCapture(str(video))
     n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
     rec = []
     for i in range(n):
@@ -84,13 +85,18 @@ def main():
     ap.add_argument("--n", type=int, default=20)
     ap.add_argument("--offset", type=int, default=0)
     ap.add_argument("--json", default="")
+    ap.add_argument("--root", type=Path, default=ROOT,
+                    help="Input videos directory (default: project videos/).")
     a = ap.parse_args()
 
-    dirs = sorted(os.listdir(ROOT))[a.offset:a.offset + a.n]
+    if not a.root.is_dir():
+        ap.error(f"Video directory does not exist: {a.root}")
+
+    dirs = sorted(path.name for path in a.root.iterdir())[a.offset:a.offset + a.n]
     out = []
     for d in dirs:
-        v = os.path.join(ROOT, d, f"{d}.avi")
-        if not os.path.exists(v):
+        v = a.root / d / f"{d}.avi"
+        if not v.exists():
             print(f"{d}: 缺视频", flush=True)
             continue
         n, rec = track(v)

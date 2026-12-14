@@ -136,7 +136,10 @@ check("lan_ipv4 里不会混进回环 / 自立地址",
 print("[S0] 替身注入（合成画面 / 假 YOLO / 录音按键）")
 
 srv.window.find_window = lambda: None          # 全程「没有游戏窗口」，绝不碰真实桌面
-srv.screen.grabber.running = False             # 停掉真实抓屏，画面改由测试喂
+srv.screen.grabber.run = lambda: None          # 生命周期启动时也不抓真实桌面
+srv.botrun.game_bot.sender.start = lambda: None  # 不探测真实输入设备
+srv.services.start()
+srv.screen.grabber.running = False             # 画面由测试喂
 srv.screen.grabber.join(timeout=2)
 check("真实抓屏线程已停", not srv.screen.grabber.is_alive())
 srv.botrun._game_foreground = lambda: True     # 挂机测试全程视为「游戏在前台」
@@ -1096,7 +1099,8 @@ s = socket.socket()
 s.bind(("127.0.0.1", 0))
 PORT = s.getsockname()[1]
 s.close()
-ucfg = uvicorn.Config(srv.app, host="127.0.0.1", port=PORT, log_level="error")
+ucfg = uvicorn.Config(srv.app, host="127.0.0.1", port=PORT, log_level="error",
+                      lifespan="off")
 uv = threading.Thread(target=lambda: uvicorn.Server(ucfg).run(), daemon=True)
 uv.start()
 base = f"http://127.0.0.1:{PORT}"
@@ -2440,6 +2444,7 @@ check("jump_shape 全链路接线：cfg 默认开 / 建图两处透传 / 重建 
                                  '"jump_shape": getattr'))
       and "--jump-shape" in (ROOT / "scripts" / "go_top.bat").read_text(encoding="utf-8"))
 
+srv.services.stop()
 print(f"\n{'=' * 46}\n无头自测：{ok} ok / {fail} fail"
       + ("" if fail == 0 else f"  ← 有 {fail} 项没过！"))
 sys.exit(1 if fail else 0)

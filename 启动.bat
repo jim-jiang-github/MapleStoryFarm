@@ -6,7 +6,7 @@ setlocal
 cd /d "%~dp0"
 title MapleStoryFarm
 
-rem With an argument, skip the menu:   <this>.bat 1     <this>.bat 5
+rem With an argument, skip the menu:   <this>.bat 1
 set "PICK=%~1"
 if defined PICK goto :run
 
@@ -17,11 +17,16 @@ set "PICK=%errorlevel%"
 if "%PICK%"=="0" exit /b 0
 
 :run
+if "%PICK%"=="0" exit /b 0
+if not "%PICK%"=="1" if not "%PICK%"=="2" if not "%PICK%"=="3" if not "%PICK%"=="4" (
+    echo [ERROR] Invalid selection: %PICK%
+    exit /b 1
+)
 echo.
 if "%PICK%"=="1" call "scripts\start.bat"
 if "%PICK%"=="2" call "scripts\navdbg_admin.bat" --open
 if "%PICK%"=="3" call "scripts\debug.bat"
 if "%PICK%"=="4" call "scripts\build.bat"
-if "%PICK%"=="5" powershell -NoProfile -ExecutionPolicy Bypass -File "scripts\install_python.ps1"
+set "RC=%errorlevel%"
 if "%~1"=="" goto :menu
-exit /b 0
+exit /b %RC%

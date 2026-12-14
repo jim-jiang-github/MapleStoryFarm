@@ -21,14 +21,20 @@ motion_state = {
 _move_lock = threading.Lock()
 
 
+from infra.worker import Worker
+
+_worker = Worker("motion")
+stop = _worker.stop
+
+
 def motion_loop():
     prev = None
     warm = 2          # 头两帧不算：启动瞬间是"占位图→真实画面"，会被误判成剧烈运动
-    while True:
+    while not _worker.stopping.is_set():
         try:
             frame = screen.grabber.snapshot()
             if frame is None or getattr(frame, "size", 0) == 0:
-                time.sleep(1.0)
+                _worker.stopping.wait(1.0)
                 continue
             small = cv2.resize(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (160, 90),
                                interpolation=cv2.INTER_AREA)
@@ -54,9 +60,9 @@ def motion_loop():
         except Exception as e:      # 抓屏失败不该拖死整个服务
             motion_state["ready"] = False
             motion_state["error"] = str(e)[:120]
-        time.sleep(1.0)
+        _worker.stopping.wait(1.0)
 
 
 def start():
     """启动画面运动分数线程。"""
-    threading.Thread(target=motion_loop, daemon=True, name="motion").start()
+    _worker.start(motion_loop)

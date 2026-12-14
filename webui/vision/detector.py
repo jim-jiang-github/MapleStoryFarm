@@ -143,7 +143,10 @@ _profile_generation = 0
 det_models = {}
 # 检测线程句柄：以前是个「只启动一次」的布尔位，线程要是崩了（比如推理库导入
 # 失败）就再也拉不起来，只能重启服务。现在存句柄，死了允许重新拉起。
-det_thread = [None]
+from infra.worker import Worker
+
+det_thread = Worker("detect")
+_preload = Worker("det-preload")
 
 # 冷启动的三步，只用来显示「现在卡在哪一步」。
 # 百分比不按阶段加权——各阶段实际耗时波动太大（磁盘缓存、CPU 负载），加权会在
@@ -589,7 +592,7 @@ def detect_loop():
     SMALL_W, SMALL_H = 342, 192
     profile_generation = _profile_generation
 
-    while True:
+    while not det_thread.stopping.is_set():
         if apppaths.PROFILE_SWITCHING:
             time.sleep(0.05)
             continue
@@ -839,7 +842,15 @@ def start():
         det_state["preload_started"] = True
         det_state["preload_done"] = False
         det_state["preload_t0"] = time.perf_counter()
-        threading.Thread(target=preload_det, daemon=True, name="det-preload").start()
+        _preload.start(preload_det)
     else:
         # 自测模式不碰真实模型，首屏加载也不该一直等一个不会启动的任务。
         det_state["preload_done"] = True
+
+
+def stop():
+    det_state["enabled"] = False
+    try:
+        det_thread.stop()
+    finally:
+        _preload.stop()

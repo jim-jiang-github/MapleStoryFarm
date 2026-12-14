@@ -37,17 +37,10 @@ exit /b 0
 set "EXTRA=%*"
 if "%EXTRA%"=="--default" set "EXTRA="
 
-set "PICKED="
-set "USER_VENV=%LOCALAPPDATA%\Programs\MapleStoryFarm\venv\Scripts\python.exe"
-for %%C in ("%USER_VENV%" ".venv\Scripts\python.exe" "C:\Python312\python.exe" "python") do (
-    if not defined PICKED (
-        %%~C -c "import sys; assert sys.version_info >= (3,10); import numpy,cv2,win32gui,fastapi,uvicorn,mss,scipy" >nul 2>nul
-        if not errorlevel 1 set "PICKED=%%~C"
-    )
-)
-if not defined PICKED (
-    echo [ERROR] No Python with numpy / opencv-python / pywin32 /
-    echo         fastapi / uvicorn / mss found. Install the deps first.
+set "PICKED=.venv\Scripts\python.exe"
+powershell -NoProfile -ExecutionPolicy Bypass -File "scripts\install_python.ps1"
+if errorlevel 1 (
+    echo [ERROR] Environment setup failed. Service was not started.
     pause
     exit /b 1
 )
@@ -64,6 +57,8 @@ echo   Tip     : Ctrl+F5 in the browser after restarting the service.
 echo   Close this window to stop the service.
 echo.
 "%PICKED%" "webui\server.py" %EXTRA%
+set "RC=%errorlevel%"
 echo.
-echo   Service stopped. (exit code %errorlevel%)
+echo   Service stopped. (exit code %RC%)
 pause
+exit /b %RC%

@@ -377,6 +377,7 @@ class NavDebugger:
         self.mode = "idle"           # idle / running / settling / error
         self.err = ""
         self.sender = None
+        self._owned_senders = []
         self.release = None
         self.sender_desc = "只读（不发真键）"
         self.pilot = None
@@ -949,6 +950,60 @@ class NavDebugger:
             calib_thread = self.calib_thread
         if calib_thread and calib_thread.is_alive():
             calib_thread.join(timeout=2.0)
+            if calib_thread.is_alive():
+                from infra.profile_service import ProfileSwitchBusy
+
+                raise ProfileSwitchBusy("寻路标定尚未完全停止，请稍后再切换")
+
+    def reload_profile(self, cfg_file):
+        with self.lock:
+            self._cfg_file = cfg_file
+            self.cfg = _merge_saved(dict(self._default_cfg), _load_saved(cfg_file))
+            self.map_id = self.cfg.get("map_id") or MAP_ID
+            self.nav = None
+            self.graph = None
+            self.ov = None
+            self.stab = None
+            self.steps = []
+            self.ids = []
+            self.step_i = 0
+            self.route = None
+            self.goal = None
+            self.sender = None
+            self.release = None
+            self.pilot = None
+            self.auto_run = False
+            self.trail.clear()
+            self.frame_jpg = b""
+            self.err = ""
+            self._last_st = None
+            self._last_pw = None
+            self._last_feet = None
+            self._last_localization_at = 0.0
+            self._dark_frames = 0
+            self._last_grab_ts = 0.0
+            self.info = {}
+
+    def shutdown(self):
+        self.force_stop_for_profile_switch()
+        with self.lock:
+            self.stop_evt.set()
+            thread = self.thread
+            senders = list(self._owned_senders)
+        if thread is not None:
+            thread.join(timeout=10)
+            if thread.is_alive():
+                raise RuntimeError("navigation thread did not stop")
+        failures = []
+        for sender in senders:
+            try:
+                sender.close()
+            except Exception as exc:
+                failures.append(str(exc))
+            else:
+                self._owned_senders.remove(sender)
+        if failures:
+            raise RuntimeError("navigation input cleanup failed: " + "; ".join(failures))
 
     # ---- 帧间稳定（防抖） ------------------------------------------------
     def _stabilize(self, st):
@@ -1289,6 +1344,7 @@ class NavDebugger:
             if not p:
                 raise RuntimeError("没找到应答 CH9329 的串口（小板没插/被别的进程占了？）")
             k = hidinput.HidKeyboard(p)
+            self._owned_senders.append(k)
             return k, k.release_all, f"硬件 HID {p}", None
         if kind == "soft":
             import bot
@@ -1299,11 +1355,13 @@ class NavDebugger:
             # Sender("soft") 不会扫串口/起 hid-retry，且会检查 SendInput 返回值
             # （被系统拒时把原因写进 .err），比裸 send_key 好。
             s = bot.Sender("soft")
+            self._owned_senders.append(s)
             return s, s.release_all, "软件注入 SendInput（管理员）", None
         if kind == "vm":
             import bot
             s = bot.Sender("vm")
             if s.vm is None or s.vm.admin is None:
+                s.close()
                 raise RuntimeError(
                     "VM 输入代理没应答：虚拟机里先跑 python tools/vm_input_agent.py，"
                     "并保证画面 UDP 推流在跑（否则不知道 VM 的地址）")
@@ -1311,6 +1369,7 @@ class NavDebugger:
             if s.vm.backend == "sendinput":
                 warn += ("（代理走 SendInput，带注入标记；在 VM 里装 Interception "
                          "驱动可消除，见 tools/vm_input_agent.py 头部注释）")
+            self._owned_senders.append(s)
             return s, s.release_all, f"VM 输入代理{warn}", None
         # auto：优先硬件 HID，扫不到才回落软件注入
         import bot
@@ -1319,9 +1378,11 @@ class NavDebugger:
         desc = (f"auto → 硬件 HID {s.hid.port}" if got
                 else "auto → 软件注入回落（需管理员）")
         if not got and wincap.is_admin() is not True:
+            s.close()
             raise RuntimeError(
                 "没连上 CH9329，auto 回落到软件注入，但服务不是管理员："
                 "SendInput 会被 UIPI 丢弃。请用 启动.bat 选 2「管理员启动」重启服务")
+        self._owned_senders.append(s)
         return s, s.release_all, desc, None
 
     # ---- 单步 -----------------------------------------------------------
@@ -2325,6 +2386,12 @@ class NavDebugger:
 
 
 dbg = NavDebugger()
+
+
+def reload_profile(cfg_file):
+    global CFG_FILE
+    CFG_FILE = cfg_file
+    dbg.reload_profile(cfg_file)
 _nav_stream_ensure_t = 0.0
 _terrain_log_prev = None
 _cross_log_prev_t = 0.0

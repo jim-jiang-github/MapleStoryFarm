@@ -1,13 +1,27 @@
 # -*- coding: utf-8 -*-
-"""FastAPI 应用。"""
+"""FastAPI 应用与生命周期。"""
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from infra.profile_wiring import build_profile_service
 
 
-app = FastAPI(title="Capture Preview")
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+def create_app(services, profile_service=None):
+    @asynccontextmanager
+    async def lifespan(app):
+        services.start()
+        try:
+            yield
+        finally:
+            services.stop()
+
+    app = FastAPI(title="Capture Preview", lifespan=lifespan)
+    app.state.profile_service = profile_service or build_profile_service()
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+    return app

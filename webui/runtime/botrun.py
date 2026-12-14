@@ -96,8 +96,40 @@ def _bot_state():
             "hud": hud}
 
 
-game_bot = botmod.Bot(_bot_state)
+game_bot = botmod.Bot(_bot_state, defer_sender=True)
 # 上次关着/开着都不自动续跑：重启服务器就自己开始按键盘太吓人了。
 # 参数（血线、距离…）照旧从 botconf.json 读，只有开关强制回关。
 game_bot.update_cfg({"on": False, "auto_supplies": False}, save=False)
 minimap.set_config_source(lambda: game_bot.snapshot()[0])
+
+
+def start():
+    game_bot.sender.start()
+
+
+def stop():
+    game_bot.stop()
+
+
+def stop_for_profile_switch():
+    game_bot.set_on(False, save=False)
+    game_bot.set_auto_supplies(False, save=False)
+    game_bot.release_all()
+
+
+def prepare_profile_reload():
+    from bot import config
+    from infra import paths
+
+    config.CONF_FILE = paths.data_file("botconf.json")
+    botmod.CONF_FILE = config.CONF_FILE
+
+
+def reload_profile():
+    from bot import config
+
+    game_bot.release_all()
+    cfg = config.load_cfg()
+    cfg["on"] = False
+    cfg["auto_supplies"] = False
+    game_bot.update_cfg(cfg, save=False)

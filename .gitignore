@@ -152,6 +152,7 @@ activemq-data/
 # Environments
 .env
 .envrc
+.python/
 .venv
 env/
 venv/

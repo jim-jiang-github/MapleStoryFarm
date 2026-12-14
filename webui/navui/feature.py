@@ -76,6 +76,25 @@ def bind(grabber, encode_fn, bring_fn, char_provider, teleport_callback):
     navdbg.dbg.teleport_callback = teleport_callback
 
 
+def stop_for_profile_switch():
+    if available:
+        navdbg.dbg.force_stop_for_profile_switch()
+
+
+def shutdown():
+    if available:
+        navdbg.dbg.shutdown()
+
+
+def reload_profile():
+    if available:
+        from infra import paths
+
+        cfg_file = paths.DATA_DIR / "navdbg.json"
+        navdbg.reload_profile(cfg_file)
+        maptool.reload_profile(cfg_file)
+
+
 def nameplate():
     """寻路流水线当前的名字牌定位器；功能不可用或还没建图时为 None。"""
     if not available or navdbg.dbg.nav is None:

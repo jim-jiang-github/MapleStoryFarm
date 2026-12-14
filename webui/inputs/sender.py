@@ -22,7 +22,7 @@ class Sender:
     RETRY_SEC = 5.0
     RETRY_MAX_SEC = 60.0
 
-    def __init__(self, mode="auto", port="", vm_host=""):
+    def __init__(self, mode="auto", port="", vm_host="", defer_start=False):
         self._lock = threading.Lock()
         self.mode = mode
         self.req_port = port or ""
@@ -33,9 +33,34 @@ class Sender:
         self._next_try = 0.0
         self._wait = self.RETRY_SEC
         self._retry_thread = None
-        self._apply(mode, self.req_port, self.vm_host)
+        self._retry_stop = threading.Event()
+        self._started = False
+        if not defer_start:
+            self.start()
+
+    def start(self):
+        if self._started:
+            return
+        self._retry_stop.clear()
+        self._apply(self.mode, self.req_port, self.vm_host)
+        self._started = True
         self._start_retry()
 
+    def close(self):
+        self._retry_stop.set()
+        if self._retry_thread is not None:
+            self._retry_thread.join(timeout=10)
+            if self._retry_thread.is_alive():
+                raise RuntimeError("input retry thread did not stop")
+            self._retry_thread = None
+        with self._lock:
+            if self.hid is not None:
+                self.hid.close()
+                self.hid = None
+            self.vm = None
+            self._started = False
+
+    # ---- 硬件 ----
     def _open_hid(self):
         from inputs import hid as hidinput
         p = self.req_port or hidinput.find_port()
@@ -92,8 +117,7 @@ class Sender:
 
     def _retry_loop(self):
         """在后台补连硬件，不阻塞按键和鼠标路径。"""
-        while True:
-            time.sleep(0.5)
+        while not self._retry_stop.wait(0.5):
             if self.mode not in ("auto", "hid"):
                 continue
             if self.hid is not None:
@@ -127,6 +151,10 @@ class Sender:
     def configure(self, mode, port, vm_host=None):
         """切换出口；配置没变时不重连串口。"""
         port = port or ""
+        if not self._started:
+            self.mode, self.req_port = mode, port
+            self.vm_host = vm_host if vm_host is not None else self.vm_host
+            return True
         if (mode == self.mode and port == self.req_port
                 and (vm_host is None or vm_host == self.vm_host)):
             return False

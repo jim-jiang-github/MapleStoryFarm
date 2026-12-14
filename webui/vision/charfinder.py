@@ -45,6 +45,7 @@ CHAR_SCALE_ACCEPT = 0.82        # 全尺度扫描采纳新尺度的实际底线�
                                 # 仍远高于面板阈值；旧代码固定 0.88 会把正确尺度丢掉。
 
 char_lock = threading.Lock()
+char_conf_lock = threading.RLock()
 char_state = {
     "enabled": True,
     "thresh": CHAR_THRESH_DEFAULT,
@@ -71,7 +72,10 @@ char_state = {
 # 找人的线程句柄。以前用一个 [False] 布尔记「起过了」，一旦线程因为异常挂了，
 # 这个标记还是 True，之后就不再有人去匹配了 —— 表现就是「清掉模板之后再传图，
 # 人物标记再也不回来」。改成看 is_alive()，挂了能自己重新拉起来。
-char_thread = None
+from infra.worker import Worker
+
+char_thread = Worker("character")
+stop = char_thread.stop
 _profile_generation = 0
 
 
@@ -111,15 +115,53 @@ def _clamp_thresh(v) -> float:
 
 
 def _save_char_conf():
-    if apppaths.PROFILE_SWITCHING:
-        return
+    with char_conf_lock:
+        if apppaths.PROFILE_SWITCHING:
+            return
+        try:
+            jsonstore.write_json(CHAR_CONF_FILE, {
+                "enabled": char_state["enabled"], "thresh": char_state["thresh"],
+                "scale": char_state["scale"], "calib_w": char_state["calib_w"]},
+                indent=None)
+        except Exception:
+            pass
+
+
+def _read_profile_conf(path):
     try:
-        jsonstore.write_json(CHAR_CONF_FILE, {
-            "enabled": char_state["enabled"], "thresh": char_state["thresh"],
-            "scale": char_state["scale"], "calib_w": char_state["calib_w"]},
-            indent=None)
-    except Exception:
-        pass
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    if not isinstance(raw, dict):
+        raise ValueError("人物识别配置格式无效")
+    return raw
+
+
+def profile_threshold(path, active):
+    if active:
+        with char_lock:
+            return char_state["thresh"]
+    with char_conf_lock:
+        return _clamp_thresh(_read_profile_conf(path).get("thresh", CHAR_THRESH_DEFAULT))
+
+
+def set_profile_threshold(path, value, active):
+    value = _clamp_thresh(value)
+    if active:
+        with char_lock:
+            with char_conf_lock:
+                data = _read_profile_conf(path)
+                data.update({key: char_state[key] for key in ("enabled", "scale", "calib_w")})
+                data["thresh"] = value
+                jsonstore.write_json(path, data, indent=None)
+                char_state["thresh"] = value
+                char_state["misses"] = 0
+    else:
+        with char_conf_lock:
+            data = _read_profile_conf(path)
+            data["thresh"] = value
+            jsonstore.write_json(path, data, indent=None)
+    return value
 
 
 def _load_char_conf():
@@ -776,7 +818,7 @@ def _auto_recalibrate(frame):
 
 def char_loop():
     """独立线程：按 CHAR_FPS 找人，结果写进 char_state 供画面叠加用。"""
-    while True:
+    while not char_thread.stopping.is_set():
         if apppaths.PROFILE_SWITCHING:
             time.sleep(0.05)
             continue
@@ -881,11 +923,7 @@ def ensure_char_thread():
     之前这里用一次性布尔标记，线程一死就再也不会有新的——模板明明在、开关也开着，
     人物标记却永远不出现，看着就像「功能被我点坏了」。
     """
-    global char_thread
-    if char_thread is not None and char_thread.is_alive():
-        return
-    char_thread = threading.Thread(target=char_loop, daemon=True)
-    char_thread.start()
+    char_thread.start(char_loop)
 
 
 _load_char_conf()

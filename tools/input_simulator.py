@@ -201,14 +201,13 @@ def _font(size):
     size = max(10, int(size))
     if size not in _FONT_CACHE:
         font = None
-        for candidate in (
-            "C:/Windows/Fonts/msyh.ttc",
-            "C:/Windows/Fonts/simhei.ttf",
-            "C:/Windows/Fonts/arial.ttf",
-        ):
-            if Path(candidate).is_file():
-                font = ImageFont.truetype(candidate, size)
-                break
+        windows_dir = os.environ.get("WINDIR")
+        if windows_dir:
+            for name in ("msyh.ttc", "simhei.ttf", "arial.ttf"):
+                candidate = Path(windows_dir) / "Fonts" / name
+                if candidate.is_file():
+                    font = ImageFont.truetype(str(candidate), size)
+                    break
         if font is None:
             try:
                 font = ImageFont.load_default(size=size)
