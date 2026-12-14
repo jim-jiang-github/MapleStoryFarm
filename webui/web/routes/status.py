@@ -4,8 +4,9 @@ import os
 import time
 
 from fastapi.responses import JSONResponse
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 
+from infra import launcher
 from capture import screen
 from capture import window
 from runtime import botrun
@@ -23,14 +24,22 @@ router = APIRouter()
 _APP_INSTANCE = f"{os.getpid()}-{time.time_ns()}"
 
 
+def launch_mode_for(app):
+    """返回当前服务进程已经选定的启动方式。"""
+    mode = getattr(app.state, "launch_mode", "")
+    return mode if mode in launcher.MODES else launcher.launch_mode_from_argv()
+
+
 @router.get("/api/startup")
-async def startup_status():
+async def startup_status(request: Request):
     """首屏加载页使用的真实启动状态。"""
     started = detector.det_state["preload_t0"]
     elapsed_ms = ((time.perf_counter() - started) * 1000) if started else 0
     stage = detector.det_state["stage"]
     return JSONResponse({
         "instance": _APP_INSTANCE,
+        "launch_mode": launch_mode_for(request.app),
+        "admin": launcher.is_admin(),
         "detector": {
             "started": detector.det_state["preload_started"],
             "done": detector.det_state["preload_done"],

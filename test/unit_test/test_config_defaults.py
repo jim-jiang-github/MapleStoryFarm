@@ -32,6 +32,32 @@ class ConfigDefaultsTest(unittest.TestCase):
         )
         self.assertEqual(template, config.DEFAULTS)
 
+    def test_pick_interval_is_fixed_at_200ms(self):
+        self.assertEqual(config.PICK_INTERVAL_MS, 200)
+        self.assertEqual(config.DEFAULTS["pick_ms"], 200)
+        for requested in (60, 130, 200, 500, 2000, "bad"):
+            cfg = config.clamp_cfg({"pick_ms": requested})
+            self.assertEqual(cfg["pick_ms"], 200)
+
+    def test_skill_count_is_unbounded(self):
+        keys = [f"Key{chr(ord('A') + index)}" for index in range(12)]
+        cfg = config.clamp_cfg({"skills": [{"key": key} for key in keys]})
+        self.assertEqual(len(cfg["skills"]), 12)
+        self.assertEqual([skill["key"] for skill in cfg["skills"]], keys)
+
+    def test_buff_config_clamps_and_is_unbounded(self):
+        buffs = config.clamp_cfg({"buffs": [
+            {"key": "KeyQ", "interval_ms": 2500, "hp_min_pct": 80.55, "mp_min_pct": 30},
+            {"key": "Nope", "interval_ms": -1, "hp_min_pct": 999, "mp_min_pct": -1},
+        ]})["buffs"]
+        self.assertEqual(len(buffs), 2)
+        self.assertEqual(buffs[0], {"key": "KeyQ", "interval_ms": 2500,
+                                    "hp_min_pct": 80.5, "mp_min_pct": 30.0})
+        self.assertEqual(buffs[1], {"key": "", "interval_ms": 60000,
+                                    "hp_min_pct": 100.0, "mp_min_pct": 0.0})
+        self.assertEqual(
+            len(config.clamp_cfg({"buffs": [{"key": "KeyA"}] * 12})["buffs"]), 12)
+
     def test_initialization_and_existing_files(self):
         with (
             tempfile.TemporaryDirectory() as tmp,

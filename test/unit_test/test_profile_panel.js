@@ -126,7 +126,7 @@ test("failed switch restores the selection and clears the busy overlay", async (
   assert.equal(ui.element("profileBusy").classList.contains("show"), false);
 });
 
-test("delete button is hidden only for the currently selected role", async () => {
+test("selected role reserves an empty action slot while other roles show delete", async () => {
   const requests = [];
   const ui = setup(async (url, options) => {
     requests.push([url, options]);
@@ -136,8 +136,10 @@ test("delete button is hidden only for the currently selected role", async () =>
   });
   await flush();
   const rows = ui.element("profileList").children;
-  assert.equal(rows[0].children.length, 1);
-  rows[1].children[1].listeners.click();
+  assert.equal(rows[0].children.length, 2);
+  assert.equal(rows[0].children[1].children.length, 0);
+  assert.equal(rows[1].children[1].children.length, 1);
+  rows[1].children[1].children[0].listeners.click();
   assert.match(ui.element("profileDeleteDesc").textContent, /Other/);
   assert.equal(ui.element("profileConfirmBox").classList.contains("open"), true);
   assert.equal(requests.length, 1);
@@ -160,8 +162,9 @@ test("default role can be deleted when another role is selected", async () => {
   await flush();
   const rows = ui.element("profileList").children;
   assert.equal(rows[0].children.length, 2);
-  assert.equal(rows[1].children.length, 1);
-  rows[0].children[1].listeners.click();
+  assert.equal(rows[1].children.length, 2);
+  assert.equal(rows[1].children[1].children.length, 0);
+  rows[0].children[1].children[0].listeners.click();
   assert.equal(ui.element("profileConfirmBox").classList.contains("open"), true);
   assert.match(ui.element("profileDeleteDesc").textContent, /Default/);
   await ui.element("profileDelOk").listeners.click();
@@ -169,18 +172,43 @@ test("default role can be deleted when another role is selected", async () => {
   assert.equal(JSON.parse(requests.at(-1)[1].body).id, "default");
 });
 
-test("resource pack has no file selector in WebUI settings", () => {
+test("resource pack import lives in the startup gate, not profile settings", () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "index.html"), "utf8");
   assert.equal(html.includes('id="resourceZip"'), false);
   assert.equal(html.includes('id="resourceImportBtn"'), false);
-  assert.equal(html.includes("/api/resources/import"), false);
+  assert.equal(html.includes('id="resourcePackInput"'), true);
+  assert.equal(html.includes('id="resourceImportButton"'), true);
+  assert.equal(html.includes("/api/resources/import"), true);
+  assert.equal(html.includes('id="resourceImportProgress"'), true);
+  assert.equal(html.includes('id="resourceImportFill"'), true);
+  assert.equal(html.includes('id="resourceImportPercent"'), true);
+  assert.equal(html.includes("/api/resources/import-progress"), true);
+  assert.equal(html.includes("new XMLHttpRequest()"), true);
+});
+
+test("normal startup waits for the initialization request before checking restarts", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "index.html"), "utf8");
+  const chooseStart = html.indexOf("async function chooseMode");
+  const pollStart = html.indexOf("async function poll()", chooseStart);
+  const chooseMode = html.slice(chooseStart, html.indexOf("async function readLegacyStartupStatus", chooseStart));
+  const poll = html.slice(pollStart, html.indexOf("for (const button of modeButtons)", pollStart));
+  assert.ok(chooseStart >= 0 && pollStart > chooseStart);
+  assert.ok(
+    chooseMode.indexOf("switchBaseline = baseline || null") <
+    chooseMode.indexOf('rawFetch("/api/launcher/start"'),
+  );
+  assert.match(poll, /if \(switchAwaitingResponse\)/);
+  assert.ok(
+    poll.indexOf("if (switchAwaitingResponse)") <
+    poll.indexOf("backend.instance !== switchBaseline"),
+  );
 });
 
 test("cancel deletion does not change any profile", async () => {
   let requests = 0;
   const ui = setup(async () => { requests++; return response(profiles); });
   await flush();
-  ui.element("profileList").children[1].children[1].listeners.click();
+  ui.element("profileList").children[1].children[1].children[0].listeners.click();
   ui.element("profileDelCancel").listeners.click();
   await ui.element("profileDelOk").listeners.click();
   assert.equal(requests, 1);
@@ -351,4 +379,50 @@ test("low-score active template requires confirmation before retrying", async ()
   assert.equal(requests.length, 3);
   assert.equal(requests[2][0], "/api/profiles/default/template");
   assert.equal(requests[2][1].force, true);
+});
+
+
+test("mode switch progress advances using its own recorded duration", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "index.html"), "utf8");
+  const match = html.match(/function switchProgress\(elapsed\) \{[\s\S]*?\n  \}/);
+  assert.ok(match, "startup HTML should define switchProgress");
+  const context = {
+    SWITCH_START_PERCENT: 12,
+    SWITCH_END_PERCENT: 94,
+    switchExpectedMs: 40000,
+  };
+  const progress = vm.runInNewContext(match[0] + "\nswitchProgress;", context);
+  assert.equal(progress(0), 12);
+  assert.equal(progress(20000), 53);
+  assert.equal(progress(40000), 94);
+  assert.equal(progress(120000), 94);
+  assert.match(html, /SWITCH_HISTORY_KEY = "webuiModeSwitchDurationsV1"/);
+  assert.match(html, /const switchHistory = readHistory\(SWITCH_HISTORY_KEY\)/);
+  assert.match(html, /switchHistory\[switchHistory\.length - 1\]/);
+  assert.match(html, /lastProgress = SWITCH_START_PERCENT/);
+  assert.match(html, /paint\(switchValue, startingMessage, startingNote\)/);
+  assert.match(html, /switchProgressTimer = setInterval\(paintSelectedModeProgress, 100\)/);
+  assert.match(html, /function paintSelectedModeProgress\(\)/);
+});
+
+test("buff dock uses the shared close button and spells out its label", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "index.html"), "utf8");
+  assert.match(html, /#skillModal \.sm-close,\r?\n\s*#buffModal \.sm-close/);
+  assert.match(html, />Buff<small id="buffDockCount">/);
+  assert.doesNotMatch(html, />B<small id="buffDockCount">/);
+});
+
+test("shortcut dock is left of Buff and owns the action key settings", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "index.html"), "utf8");
+  const keyDockAt = html.indexOf('<div id="keyDock"');
+  const buffDockAt = html.indexOf('<div id="buffDock"');
+  assert.ok(keyDockAt >= 0 && buffDockAt > keyDockAt, "shortcut dock should precede Buff");
+  assert.match(html, /#keyDock \{\s*position:absolute; right:114px; bottom:8px;/);
+  assert.match(html, /#buffDock \{\s*position:absolute; right:58px; bottom:8px;/);
+  assert.equal((html.match(/id="pickKey"/g) || []).length, 1);
+  assert.equal((html.match(/id="jumpKey"/g) || []).length, 1);
+  const keyDock = html.slice(keyDockAt, buffDockAt);
+  assert.match(keyDock, /id="pickKey"/);
+  assert.match(keyDock, /id="jumpKey"/);
+  assert.match(keyDock, /拾取间隔固定 200ms/);
 });

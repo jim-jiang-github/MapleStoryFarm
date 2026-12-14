@@ -69,6 +69,40 @@ def _ui_mask(shape):
 _UI_MASK_CACHE = {}
 
 
+def load_fullmap(directory):
+    """Load panorama gray + valid mask from the current map resource layout.
+
+    New maps store the terrain mask in fullmap.png alpha. Legacy maps may still
+    carry valid_mask.png; it is read only when present, so missing legacy files
+    no longer produce OpenCV warnings.
+    """
+    full = fullmap_path(directory)
+    pano = None
+    valid = None
+    if full.is_file():
+        rgba = cv2.imread(str(full), cv2.IMREAD_UNCHANGED)
+        if rgba is not None and rgba.ndim == 3 and rgba.shape[2] == 4:
+            bgr = rgba[:, :, :3].astype(np.float32)
+            alpha = rgba[:, :, 3].astype(np.float32) / 255.0
+            white = np.full_like(bgr, 255.0)
+            comp = (bgr * alpha[:, :, None]
+                    + white * (1.0 - alpha[:, :, None])).astype(np.uint8)
+            pano = cv2.cvtColor(comp, cv2.COLOR_BGR2GRAY)
+            valid = rgba[:, :, 3]
+    if pano is None:
+        pano_path = directory / "panorama.jpg"
+        if pano_path.is_file():
+            pano = cv2.imread(str(pano_path), cv2.IMREAD_GRAYSCALE)
+        if pano is None and full.is_file():
+            pano = cv2.imread(str(full), cv2.IMREAD_GRAYSCALE)
+        valid_path = directory / "valid_mask.png"
+        valid = (cv2.imread(str(valid_path), cv2.IMREAD_GRAYSCALE)
+                 if valid_path.is_file() else None)
+        if valid is None and pano is not None:
+            valid = np.where(pano > 8, 255, 0).astype(np.uint8)
+    return pano, valid
+
+
 class Locator:
     """输入 BGR 帧，输出 screen->world 仿射变换与置信度。
 
@@ -78,29 +112,7 @@ class Locator:
 
     def __init__(self, map_id=102000000, quiet=False):
         self.md = MapData(map_id)
-        nobg_path = fullmap_path(self.md.dir)
-        pano = None
-        valid = None
-        if nobg_path.is_file():
-            rgba = cv2.imread(str(nobg_path), cv2.IMREAD_UNCHANGED)
-            if rgba is not None and rgba.ndim == 3 and rgba.shape[2] == 4:
-                bgr = rgba[:, :, :3].astype(np.float32)
-                alpha = rgba[:, :, 3].astype(np.float32) / 255.0
-                white = np.full_like(bgr, 255.0)
-                comp = (bgr * alpha[:, :, None]
-                        + white * (1.0 - alpha[:, :, None])).astype(np.uint8)
-                pano = cv2.cvtColor(comp, cv2.COLOR_BGR2GRAY)
-                valid = rgba[:, :, 3]
-        if pano is None:
-            pano_path = self.md.dir / "panorama.jpg"
-            pano = cv2.imread(str(pano_path), cv2.IMREAD_GRAYSCALE)
-            if pano is None:
-                pano = cv2.imread(str(nobg_path), cv2.IMREAD_GRAYSCALE)
-            valid_path = self.md.dir / "valid_mask.png"
-            valid = (cv2.imread(str(valid_path), cv2.IMREAD_GRAYSCALE)
-                     if valid_path.is_file() else None)
-            if valid is None and pano is not None:
-                valid = np.where(pano > 8, 255, 0).astype(np.uint8)
+        pano, valid = load_fullmap(self.md.dir)
         if pano is None or valid is None:
             raise FileNotFoundError(f"缺少全景图数据：{self.md.dir}")
         self.pano = pano

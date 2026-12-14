@@ -14,8 +14,8 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from nav.locator import _ui_mask
-from nav.mapdata import MapData, fullmap_path
+from nav.locator import _ui_mask, load_fullmap
+from nav.mapdata import MapData
 
 
 BASE = "http://127.0.0.1:8765"
@@ -46,11 +46,7 @@ def main() -> int:
         return 2
 
     md = MapData(map_id)
-    pano_path = md.dir / "panorama.jpg"
-    if not pano_path.is_file():
-        pano_path = fullmap_path(md.dir)
-    pano = cv2.imread(str(pano_path), cv2.IMREAD_GRAYSCALE)
-    valid = cv2.imread(str(md.dir / "valid_mask.png"), cv2.IMREAD_GRAYSCALE)
+    pano, valid = load_fullmap(md.dir)
     if pano is None or valid is None:
         print(f"pano/valid missing: {md.dir}")
         return 2

@@ -181,6 +181,21 @@ class EnvironmentSetupTests(unittest.TestCase):
         path = self.run_setup("-PathOnly")
         self.assertTrue(Path(path.stdout.strip()).is_file())
 
+    def test_double_click_launcher_opens_webui_without_terminal_menu(self):
+        import json
+
+        result = subprocess.run(
+            ["cmd.exe", "/c", "launcher.bat"],
+            cwd=self.root,
+            env=self.env,
+            input="\n",
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        args = json.loads((self.root / "server-args.json").read_text())
+        self.assertEqual(args, ["--open"])
+        self.assertNotIn("== MapleStoryFarm ==", result.stdout)
     def test_debug_launcher_runs_source_without_pyinstaller(self):
         import json
 

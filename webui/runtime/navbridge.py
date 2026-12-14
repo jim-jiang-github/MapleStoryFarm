@@ -18,13 +18,9 @@ def _nav_force_char_reacquire():
 def _nav_char_provider():
     """把挂机那套名字牌识别结果转成寻路 NavPipeline 要的人物锚点。
 
-    挂机 char_state["box"] 是名字牌框（全分辨率）；寻路原来自己跑
-    NamePlate 模板匹配再套 name_dx/name_dy 偏移。现在直接复用这个框，
-    偏移按牌高同比缩放（名牌像素尺寸 ∝ 牌高），不重复跑一次模板匹配。
-
-    只用寻路那边的偏移参数，不要求它自己的模板文件（nav/data/nameplate.png）
-    在场：那个文件不在时以前这里恒返回「没锚点」，寻路只能假设人物在画面
-    正中，地形标注整体偏出几十像素。
+    挂机 char_state["box"] 是角色名牌框（全分辨率），寻路复用这个框，
+    偏移按牌高同比缩放（名牌像素尺寸 ∝ 牌高）。偏移参数来自当前角色的
+    名牌识别，不再依赖任何全局模板文件。
     """
     with charfinder.char_lock:
         box = charfinder.char_state.get("box")
@@ -46,11 +42,10 @@ def _nav_char_provider():
         }
     x1, y1, x2, y2 = (float(v) for v in box)
     cx, cy = (x1 + x2) / 2.0, (y1 + y2) / 2.0
-    # nav 模板高度在 REF_SCALE 尺度下对应实际牌高，据此推出当前缩放比
+    # 标定牌高在 REF_SCALE 尺度下对应实际牌高，据此推出当前缩放比
     plate_h = max(8.0, y2 - y1)
     ref_scale = navfeature.REF_SCALE
-    tpl_h = name.tpl.shape[0] if name.tpl is not None else navfeature.REF_TPL_H
-    ref_h = max(1.0, tpl_h * ref_scale)
+    ref_h = max(1.0, navfeature.REF_TPL_H * ref_scale)
     k = plate_h / ref_h
     return {
         "ok": True,

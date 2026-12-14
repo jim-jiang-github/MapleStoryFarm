@@ -33,7 +33,7 @@ from .locator import Locator
 from .flowlocator import FlowLocator
 from .fusion import PositionFusion
 from .minilocator import MinimapLocator
-from .nameplate import NamePlate, NAME_DX, NAME_DY
+from .nameplate import NAME_DX, NAME_DY
 
 # 名牌世界坐标与小地图粗坐标的容许偏差（超过则判定某一级跟丢）
 CONSISTENCY_TOL = 48.0
@@ -90,9 +90,9 @@ class NavPipeline:
         self.mini = MinimapLocator(map_id, quiet=quiet)
         self.loc = Locator(map_id, quiet=quiet)
         self.flow = FlowLocator(map_id, quiet=quiet)
-        # 用户自己的名字牌模板：固定文字、全画面唯一，比蓝色称号牌精准得多。
-        # 偏移可校准（set_name_offset），模板文件缺失时自动回退。
-        self.nameplate = NamePlate(name_dx=name_dx, name_dy=name_dy)
+        # 名牌只剩校准偏移；实际匹配结果来自角色自己的 chartpl.png。
+        self.name_dx = float(name_dx)
+        self.name_dy = float(name_dy)
         self.use_nameplate = bool(use_nameplate)
         self.anchor_dy = float(anchor_dy)
         self.mini_jump_max = MINI_JUMP_MAX
@@ -108,8 +108,8 @@ class NavPipeline:
         # 渲染层相机微调：只修全景图/小地图换算的固定小偏差，不改定位状态。
         self.cam_dx = 0.0
         self.cam_dy = 0.0
-        # 注入外部人物框来源（挂机那套名字牌识别）。给了 provider 就不再
-        # 本地跑 NamePlate，两边共用同一份识别结果，省一份重复计算。
+        # 注入外部人物框来源（挂机那套角色名牌识别）。本流水线不再自己跑
+        # 全局模板匹配，没有 provider 时本帧就没有名牌锚点。
         self.char_provider = char_provider
         self.teleport_callback = teleport_callback
         self.md = self.loc.md
@@ -155,7 +155,10 @@ class NavPipeline:
 
     def set_name_offset(self, dx=None, dy=None):
         """页面调 name_dx/name_dy 时实时生效。"""
-        self.nameplate.set_offset(dx, dy)
+        if dx is not None:
+            self.name_dx = float(dx)
+        if dy is not None:
+            self.name_dy = float(dy)
 
     def set_hud_box(self, box):
         """手动框选的 HUD 内容区（标注工具写入），None = 清除框选。"""
@@ -366,11 +369,8 @@ class NavPipeline:
         _no_name = {"ok": False, "conf": 0.0, "box": None, "screen": None,
                     "scale": None, "ms": 0.0, "tpl": False}
         name = _no_name
-        if self.use_nameplate:
-            if self.char_provider is not None:
-                name = self.char_provider() or _no_name
-            else:
-                name = self.nameplate.locate(frame)
+        if self.use_nameplate and self.char_provider is not None:
+            name = self.char_provider() or _no_name
             if name.get("ok"):
                 a = (float(name["screen"][0]), float(name["screen"][1]))
                 if self._prev_anchor is not None and not teleport:

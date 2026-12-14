@@ -379,8 +379,8 @@ jd_cfg = bot.clamp_cfg({"skills": [{"jump_delay_ms": -5000},
                                    {"jump_delay_ms": 0}]})["skills"]
 check("跳放延迟正负都保留并钳到 ±3000ms",
       [s["jump_delay_ms"] for s in jd_cfg] == [-3000, 3000, 0], jd_cfg)
-check("技能超过 3 个截断",
-      len(bot.clamp_cfg({"skills": [{"key": "KeyA"}] * 20})["skills"]) == 3)
+check("技能数量不设上限且保留顺序",
+      len(bot.clamp_cfg({"skills": [{"key": "KeyA"}] * 20})["skills"]) == 20)
 check("旧配置（atk_key+距离/高度）自动换成第一个技能",
       bot.clamp_cfg({"atk_key": "KeyX", "range_px": 80, "range_h": 100,
                      "jump_reach": 120})["skills"] ==
@@ -1207,6 +1207,72 @@ b.cfg["pick"] = False
 b.set_auto_supplies(True, save=False)
 check("可以在挂机关闭时单独打开自动补给并带上拾取",
       not b.cfg["on"] and b.cfg["auto_supplies"] and b.cfg["pick"], b.cfg)
+
+print("[32] Buff：只按间隔和 HP/MP 下限释放")
+b = make(mode="fixed")
+b.cfg["buffs"] = [{"key": "KeyQ", "interval_ms": 60000,
+                   "hp_min_pct": 0, "mp_min_pct": 0}]
+c = step(b, now=1.0, hp=100.0, mp=100.0)
+check("到点释放 Buff", "KeyQ" in down_keys(c), c)
+c = step(b, now=2.0, hp=100.0, mp=100.0)
+check("间隔未到不重复", "KeyQ" not in down_keys(c), c)
+c = step(b, now=61.0, hp=100.0, mp=100.0)
+check("间隔到了再次释放", "KeyQ" in down_keys(c), c)
+
+b = make(mode="fixed")
+b.cfg["buffs"] = [{"key": "KeyE", "interval_ms": 1000,
+                   "hp_min_pct": 50, "mp_min_pct": 60}]
+c = step(b, now=10.0, hp=49.0, mp=100.0)
+check("血量低于下限不放 Buff", "KeyE" not in down_keys(c), c)
+c = step(b, now=10.0, hp=50.0, mp=59.0)
+check("魔法低于下限不放 Buff", "KeyE" not in down_keys(c), c)
+c = step(b, now=10.0, hp=50.0, mp=60.0)
+check("HP/MP 都满足才释放", "KeyE" in down_keys(c), c)
+c = step(b, now=10.1, hp=100.0, mp=100.0)
+check("条件满足但间隔未到也不重复", "KeyE" not in down_keys(c), c)
+
+b = make(mode="fixed")
+b.cfg["on"] = False
+b.cfg["auto_supplies"] = True
+b.cfg["buffs"] = [{"key": "KeyQ", "interval_ms": 1000,
+                   "hp_min_pct": 0, "mp_min_pct": 0}]
+c = step(b, now=1.0, hp=100.0, mp=100.0)
+check("只开自动补给时也会释放 Buff", "KeyQ" in down_keys(c), c)
+
+b = make(mode="fixed")
+b.cfg["on"] = False
+b.cfg["auto_supplies"] = False
+b.cfg["buffs"] = [{"key": "KeyQ", "interval_ms": 1000,
+                   "hp_min_pct": 0, "mp_min_pct": 0}]
+c = step(b, now=1.0, hp=100.0, mp=100.0)
+check("挂机关闭时配置 Buff 仍会释放", "KeyQ" in down_keys(c), c)
+
+b = make()
+b.cfg["on"] = False
+b.cfg["auto_supplies"] = False
+b.cfg["buffs"] = [{"key": "KeyQ", "interval_ms": 1000,
+                   "hp_min_pct": 0, "mp_min_pct": 0}]
+started = []
+b._ensure_thread = lambda: started.append(True)
+b.ensure_active()
+check("配置 Buff 后启动决策线程", started == [True], started)
+b.cfg["buffs"] = []
+b.ensure_active()
+check("没有有效 Buff 时不重复启动", started == [True], started)
+
+print("[32b] Buff 配置钳位")
+bc = bot.clamp_cfg({"buffs": [
+    {"key": "Nope", "interval_ms": 0, "hp_min_pct": 999, "mp_min_pct": -5},
+    {"key": "KeyQ", "interval_ms": 99999999, "hp_min_pct": 20.55, "mp_min_pct": 30},
+]})["buffs"]
+check("非法 Buff 键清空", bc[0]["key"] == "", bc[0])
+check("非法间隔退默认 60s", bc[0]["interval_ms"] == 60000, bc[0])
+check("血量/魔法百分比钳到 0~100",
+      bc[0]["hp_min_pct"] == 100.0 and bc[0]["mp_min_pct"] == 0.0, bc[0])
+check("间隔钳到 1~3600s", bc[1]["interval_ms"] == 3600000, bc[1])
+check("百分比保留 1 位小数", bc[1]["hp_min_pct"] == 20.6, bc[1])
+check("Buff 数量不设上限",
+      len(bot.clamp_cfg({"buffs": [{"key": "KeyQ"}] * 20})["buffs"]) == 20)
 
 print("\n通过 {} / {}".format(ok, ok + fail))
 sys.exit(1 if fail else 0)

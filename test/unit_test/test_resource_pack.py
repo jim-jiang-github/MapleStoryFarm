@@ -32,6 +32,10 @@ class ResourcePackTest(unittest.TestCase):
         (models / "best_ft3.pt").write_bytes(b"lie")
         (int8 / "best.xml").write_text("int8", encoding="utf-8")
         (fp16 / "best.xml").write_text("fp16", encoding="utf-8")
+        species = models / "monster_species"
+        species.mkdir(parents=True)
+        (species / "catalog.json").write_text("{}", encoding="utf-8")
+        (species / "prototypes.npy").write_bytes(b"npy")
         mapdir = root / "mapdata" / "001000000"
         mapdir.mkdir(parents=True)
         (mapdir / "annotations.json").write_text("{}", encoding="utf-8")
@@ -59,6 +63,8 @@ class ResourcePackTest(unittest.TestCase):
             buf = io.BytesIO()
             with zipfile.ZipFile(buf, "w") as archive:
                 archive.writestr("manifest.json", "{}")
+                archive.writestr("models/", b"")
+                archive.writestr("mapdata/", b"")
                 archive.writestr("models/best.pt", b"new-pt")
                 archive.writestr("models/best_int8_openvino_model/best.xml", "new")
                 archive.writestr("mapdata/001000000/annotations.json", "{}")
@@ -78,6 +84,95 @@ class ResourcePackTest(unittest.TestCase):
                     str((target / "models" / "best_int8_openvino_model").resolve()),
                 )
 
+    def test_import_zip_accepts_resources_folder_layout_and_extra_models(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "resources"
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as archive:
+                archive.writestr("resources/", b"")
+                archive.writestr("resources/models/", b"")
+                archive.writestr("resources/models/best.pt", b"pt")
+                archive.writestr(
+                    "resources/models/best_fp32_openvino_model/best.xml",
+                    "fp32",
+                )
+                archive.writestr("resources/models/best_ft31.pt", b"lie31")
+                archive.writestr(
+                    "resources/mapdata/001000000/annotations.json",
+                    "{}",
+                )
+            buf.seek(0)
+            events = []
+            with patch.object(apppaths, "RESOURCE_ROOT", target):
+                installed = resources.import_zip(buf, lambda *event: events.append(event))
+                self.assertEqual(
+                    installed["models"],
+                    ["best.pt", "best_fp32_openvino_model/", "best_ft31.pt"],
+                )
+                self.assertEqual(installed["mapdata"], ["001000000/"])
+                self.assertEqual(
+                    (target / "models" / "best_fp32_openvino_model" / "best.xml").read_text(),
+                    "fp32",
+                )
+                self.assertTrue(
+                    (target / "mapdata" / "001000000" / "annotations.json").is_file()
+                )
+            stages = [event[0] for event in events]
+            self.assertIn("inspect", stages)
+            self.assertIn("extract", stages)
+            self.assertIn("install", stages)
+            extract = [(done, total) for stage, done, total in events if stage == "extract"]
+            self.assertEqual(extract[0][0], 0)
+            self.assertEqual(extract[-1][0], extract[-1][1])
+            self.assertEqual([done for done, _total in extract], sorted(done for done, _total in extract))
+
+    def test_import_route_accepts_resources_folder_and_reports_progress(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from web.routes import resources as resource_route
+
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "resources"
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as archive:
+                archive.writestr("resources/models/best.pt", b"pt")
+                archive.writestr(
+                    "resources/mapdata/001000000/annotations.json",
+                    "{}",
+                )
+            payload = buf.getvalue()
+            events = []
+            original_import = resources.import_zip
+
+            def tracked_import(fileobj, progress=None):
+                def relay(stage, done, total):
+                    events.append((stage, done, total))
+                    if progress is not None:
+                        progress(stage, done, total)
+                return original_import(fileobj, relay)
+
+            app = FastAPI()
+            app.include_router(resource_route.router)
+            with patch.object(apppaths, "RESOURCE_ROOT", target), \
+                 patch.object(resource_route.detector, "invalidate_models"), \
+                 patch.object(resources, "import_zip", side_effect=tracked_import):
+                with TestClient(app) as client:
+                    before = client.get("/api/resources/import-progress")
+                    response = client.post(
+                        "/api/resources/import",
+                        files={"file": ("resources.zip", payload, "application/zip")},
+                    )
+                    after = client.get("/api/resources/import-progress")
+
+            self.assertEqual(before.status_code, 200)
+            self.assertEqual(before.json()["stage"], "idle")
+            self.assertEqual(response.status_code, 200)
+            self.assertTrue(response.json()["ok"])
+            self.assertIn("extract", [stage for stage, _done, _total in events])
+            self.assertEqual(after.json()["active"], False)
+            self.assertEqual(after.json()["stage"], "done")
+            self.assertEqual(after.json()["percent"], 100)
+
     def test_imported_model_falls_back_to_legacy_data_layout(self):
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp)
@@ -89,10 +184,56 @@ class ResourcePackTest(unittest.TestCase):
                  patch.object(apppaths, "LEGACY_RESOURCE_ROOT", target / "resources"):
                 self.assertEqual(apppaths.model_dir("best.pt"), str(old.resolve()))
 
+    def _complete_resource_root(self, root):
+        for relative, _label in resources.REQUIRED_FILES:
+            path = root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"resource")
+        mapdir = root / "mapdata" / "001000000"
+        mapdir.mkdir(parents=True)
+        (mapdir / "annotations.json").write_text("{}", encoding="utf-8")
+        (mapdir / "minimap.png").write_bytes(b"png")
+        (mapdir / "fullmap.png").write_bytes(b"png")
+        return root
+
+    def test_validate_checks_runtime_files_and_mapdata(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = self._complete_resource_root(Path(tmp) / "resources")
+            legacy = Path(tmp) / "legacy"
+            with patch.object(apppaths, "RESOURCE_ROOT", target), \
+                 patch.object(apppaths, "LEGACY_RESOURCE_ROOT", legacy):
+                result = resources.validate()
+                self.assertTrue(result["ready"], result["issues"])
+                self.assertEqual(result["missing"], [])
+                self.assertTrue(all(result["references"]["models"].values()))
+                self.assertTrue(result["references"]["mapdata"]["loaded"])
+
+    def test_validate_reports_missing_model_and_maps(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = self._complete_resource_root(Path(tmp) / "resources")
+            legacy = Path(tmp) / "legacy"
+            (target / "models" / "best_ft3.pt").unlink()
+            (target / "models" / "best_int8_openvino_model" / "best.bin").unlink()
+            for path in (target / "mapdata").iterdir():
+                if path.is_dir():
+                    (path / "annotations.json").unlink()
+            with patch.object(apppaths, "RESOURCE_ROOT", target), \
+                 patch.object(apppaths, "LEGACY_RESOURCE_ROOT", legacy):
+                result = resources.validate()
+                self.assertFalse(result["ready"])
+                self.assertIn("models/best_ft3.pt", result["missing"])
+                self.assertIn("models/best_int8_openvino_model/best.bin", result["missing"])
+                self.assertTrue(any(item.startswith("mapdata/") for item in result["missing"]))
+
     def test_import_zip_rejects_traversal_and_unknown_entries(self):
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp)
-            for name in ("models/../evil.txt", "scripts/run.py"):
+            for name in (
+                "models/../evil.txt",
+                "scripts/run.py",
+                "resources/../evil.txt",
+                "resources/scripts/run.py",
+            ):
                 buf = io.BytesIO()
                 with zipfile.ZipFile(buf, "w") as archive:
                     archive.writestr(name, b"bad")

@@ -37,7 +37,7 @@ from .mapdata import MapData
 from .locator import Locator
 from .minilocator import MinimapLocator
 from .charplate import CharPlate
-from .nameplate import NamePlate, NAME_DX, NAME_DY
+from .nameplate import NAME_DX, NAME_DY
 from .pipeline import NavPipeline
 from .navgraph import NavGraph, jump_feasible
 from .overlay import Overlay
@@ -49,6 +49,6 @@ from .driver import AutoRunner
 from . import wincap
 
 __all__ = ["MapData", "Locator", "MinimapLocator", "CharPlate",
-           "NamePlate", "NAME_DX", "NAME_DY",
+           "NAME_DX", "NAME_DY",
            "NavPipeline", "NavGraph", "jump_feasible", "Overlay",
            "Pilot", "SimWorld", "sim_reachable", "AutoRunner", "wincap"]

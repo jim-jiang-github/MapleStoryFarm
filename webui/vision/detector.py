@@ -386,17 +386,13 @@ def draw_tracks(frame, tracks, locked_tid=None, hp_by_tid=None):
                           hp_color, 1)
         species = (str(tr.get("species_name") or "")
                    if tr.get("species_state") == "ok" else "")
-        label = f"{tr['name']}:{species}" if species else tr["name"]
-        tag = (("LOCK " if locked else "") +
-               ("GHOST " if tr.get("hp_ghost") else "") +
-               f"#{tr['tid']} {label} {tr['conf']:.2f}")
+        label = species or tr["name"]
+        tag = f"#{tr['tid']} {label}"
         (tw, th2), _ = cv2.getTextSize(tag, cv2.FONT_HERSHEY_SIMPLEX, 0.45, 1)
         ty = y1 - 5 if y1 - 5 > th2 else y2 + th2 + 5
         _draw_track_tag(img, tag, x1, ty, color)
         if info:
             hp_text = "HP ?" if hp_pct is None else f"HP {float(hp_pct):.0f}%"
-            if hp_state != "alive":
-                hp_text += f" {hp_state.upper()}"
             hp_color = ((0, 0, 255) if hp_state == "dead"
                         else (0, 215, 255) if hp_state == "low"
                         else (0, 220, 0))

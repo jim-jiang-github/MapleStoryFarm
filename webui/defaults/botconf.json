@@ -46,10 +46,11 @@
       "mp_min_pct": 0
     }
   ],
+  "buffs": [],
   "single_slow": false,
   "single_slow_ms": 600,
   "pick": true,
-  "pick_ms": 130,
+  "pick_ms": 200,
   "bot_mode": "fixed",
   "move": true,
   "patrol": false,

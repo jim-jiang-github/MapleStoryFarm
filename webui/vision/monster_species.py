@@ -23,30 +23,23 @@ from infra import paths as apppaths
 
 MOB_CLASS_NAMES = frozenset({"mob", "boss"})
 INDEX_NAME = "monster_species"
+OVERRIDES_NAME = "map_overrides.json"
 CONF_FILE = apppaths.data_file("speciesconf.json")
+CONFIG_VERSION = 2
+DEFAULT_MIN_SCORE = 0.42
+DEFAULT_MIN_MARGIN = 0.005
+LEGACY_MIN_MARGIN = 0.04
 _HOG = None
 _INDEX = None
 _INDEX_ERROR = ""
 _LOCK = threading.Lock()
 
 
-def _load_conf() -> dict:
-    data = jsonstore.read_json(CONF_FILE, default={}) or {}
-    return {
-        "enabled": bool(data.get("enabled", True)),
-        "min_score": _clamp_score(data.get("min_score", 0.42)),
-        "min_margin": _clamp_score(data.get("min_margin", 0.04)),
-        "vote_window": _clamp_int(data.get("vote_window", 5), 1, 12),
-        "min_votes": _clamp_int(data.get("min_votes", 2), 1, 6),
-        "interval_s": _clamp_score(data.get("interval_s", 0.35)),
-    }
-
-
-def _clamp_score(value) -> float:
+def _clamp_score(value, default: float = 0.42) -> float:
     try:
         return min(0.95, max(0.0, float(value)))
     except (TypeError, ValueError):
-        return 0.42
+        return default
 
 
 def _clamp_int(value, low: int, high: int) -> int:
@@ -54,6 +47,32 @@ def _clamp_int(value, low: int, high: int) -> int:
         return min(high, max(low, int(value)))
     except (TypeError, ValueError):
         return low
+
+
+def _load_conf() -> dict:
+    data = jsonstore.read_json(CONF_FILE, default={}) or {}
+    try:
+        version = int(data.get("version", 1) or 1)
+    except (TypeError, ValueError):
+        version = 1
+    legacy_margin = version < 2
+    margin_default = LEGACY_MIN_MARGIN if legacy_margin else DEFAULT_MIN_MARGIN
+    margin = data.get("min_margin", margin_default)
+    if legacy_margin:
+        try:
+            if abs(float(margin) - LEGACY_MIN_MARGIN) < 1e-9:
+                margin = DEFAULT_MIN_MARGIN
+        except (TypeError, ValueError):
+            margin = DEFAULT_MIN_MARGIN
+    return {
+        "version": CONFIG_VERSION,
+        "enabled": bool(data.get("enabled", True)),
+        "min_score": _clamp_score(data.get("min_score"), DEFAULT_MIN_SCORE),
+        "min_margin": _clamp_score(margin, DEFAULT_MIN_MARGIN),
+        "vote_window": _clamp_int(data.get("vote_window", 5), 1, 12),
+        "min_votes": _clamp_int(data.get("min_votes", 2), 1, 6),
+        "interval_s": _clamp_score(data.get("interval_s"), 0.35),
+    }
 
 
 def normalize_map_id(value) -> str:
@@ -80,10 +99,128 @@ def current_map_id() -> str:
         return ""
 
 
+class _FallbackHOG:
+    """NumPy implementation of OpenCV 4's default 64x64 HOG descriptor.
+
+    OpenCV 5 removed ``cv2.HOGDescriptor`` from some Python builds. The index
+    prototypes were extracted with that descriptor, so this fallback follows
+    its block layout, Gaussian weighting, L2-Hys normalization and cell
+    interpolation closely enough to produce the same 1764-dim vector.
+    """
+    BINS = 9
+    CELL = 8
+    BLOCK = 16
+    STRIDE = 8
+    SIGMA = 4.0
+    SIZE = 64
+    BLOCKS = (SIZE - BLOCK) // STRIDE + 1
+
+    def __init__(self):
+        (self._block_index, self._pixel_index,
+         self._cell_offsets, self._weights) = self._build_tables()
+
+    @classmethod
+    def _build_tables(cls):
+        g = np.arange(cls.BLOCK, dtype=np.float32) - cls.BLOCK * 0.5
+        weights = np.exp(-(g[:, None] ** 2 + g[None, :] ** 2)
+                         / (2 * cls.SIGMA ** 2)).astype(np.float32)
+        block_index = []
+        pixel_index = []
+        cell_offsets = []
+        cell_weights = []
+        for bx in range(cls.BLOCKS):
+            for by in range(cls.BLOCKS):
+                for x in range(cls.BLOCK):
+                    for y in range(cls.BLOCK):
+                        cell_x = (x + 0.5) / cls.CELL - 0.5
+                        cell_y = (y + 0.5) / cls.CELL - 0.5
+                        x0, y0 = int(np.floor(cell_x)), int(np.floor(cell_y))
+                        x1, y1 = x0 + 1, y0 + 1
+                        fx, fy = cell_x - x0, cell_y - y0
+
+                        if 0 <= x0 < 2 and 0 <= x1 < 2:
+                            if 0 <= y0 < 2 and 0 <= y1 < 2:
+                                pairs = ((x0, y0, (1 - fx) * (1 - fy)),
+                                         (x1, y0, fx * (1 - fy)),
+                                         (x0, y1, (1 - fx) * fy),
+                                         (x1, y1, fx * fy))
+                            elif 0 <= y0 < 2:
+                                pairs = ((x0, y0, (1 - fx) * (1 - fy)),
+                                         (x1, y0, fx * (1 - fy)))
+                            else:
+                                pairs = ((x0, y1, (1 - fx) * fy),
+                                         (x1, y1, fx * fy))
+                        else:
+                            if 0 <= x0 < 2:
+                                fx, x1 = 1 - fx, x0
+                            if 0 <= y0 < 2 and 0 <= y1 < 2:
+                                pairs = ((x1, y0, fx * (1 - fy)),
+                                         (x1, y1, fx * fy))
+                            elif 0 <= y0 < 2:
+                                pairs = ((x1, y0, fx * (1 - fy)),)
+                            else:
+                                pairs = ((x1, y1, fx * fy),)
+
+                        offsets = [0] * 4
+                        hist_weights = [0.0] * 4
+                        for slot, (cx, cy, share) in enumerate(pairs):
+                            offsets[slot] = (cx * 2 + cy) * cls.BINS
+                            hist_weights[slot] = float(weights[y, x]) * share
+                        block_index.append(bx * cls.BLOCKS + by)
+                        pixel_index.append((by * cls.STRIDE + y) * cls.SIZE
+                                           + bx * cls.STRIDE + x)
+                        cell_offsets.append(offsets)
+                        cell_weights.append(hist_weights)
+        return (np.asarray(block_index),
+                np.asarray(pixel_index),
+                np.asarray(cell_offsets, dtype=np.int64),
+                np.asarray(cell_weights, dtype=np.float32))
+
+    def compute(self, image):
+        gray = np.asarray(image, dtype=np.uint8)
+        padded = cv2.copyMakeBorder(gray, 1, 1, 1, 1, cv2.BORDER_REFLECT_101)
+        dx = padded[1:-1, 2:].astype(np.float32) - padded[1:-1, :-2].astype(np.float32)
+        dy = padded[2:, 1:-1].astype(np.float32) - padded[:-2, 1:-1].astype(np.float32)
+        magnitude = np.empty_like(dx)
+        angle = np.empty_like(dx)
+        cv2.cartToPolar(dx, dy, magnitude, angle, angleInDegrees=False)
+
+        scaled = angle.astype(np.float32) * np.float32(self.BINS / np.pi) - np.float32(0.5)
+        bin_index = np.floor(scaled).astype(np.int32)
+        fraction = (scaled - bin_index).astype(np.float32)
+        grad_a = (magnitude * (1 - fraction)).reshape(-1)
+        grad_b = (magnitude * fraction).reshape(-1)
+        bin_a = (bin_index % self.BINS).reshape(-1)
+        bin_b = ((bin_index + 1) % self.BINS).reshape(-1)
+
+        targets = np.empty((len(self._pixel_index), 4, 2), dtype=np.int64)
+        targets[:, :, 0] = self._cell_offsets + bin_a[self._pixel_index][:, None]
+        targets[:, :, 1] = self._cell_offsets + bin_b[self._pixel_index][:, None]
+        values = np.empty((len(self._pixel_index), 4, 2), dtype=np.float32)
+        values[:, :, 0] = grad_a[self._pixel_index][:, None] * self._weights
+        values[:, :, 1] = grad_b[self._pixel_index][:, None] * self._weights
+
+        histograms = np.zeros((self.BLOCKS * self.BLOCKS, 4 * self.BINS),
+                              dtype=np.float32)
+        blocks = np.broadcast_to(self._block_index[:, None, None], targets.shape)
+        np.add.at(histograms, (blocks, targets), values)
+
+        out = []
+        for histogram in histograms:
+            scale = 1.0 / (np.sqrt(np.sum(histogram * histogram)) + histogram.size * 0.1)
+            clipped = np.minimum(histogram * scale, 0.2)
+            scale = 1.0 / (np.sqrt(np.sum(clipped * clipped)) + 1e-3)
+            out.append(clipped * scale)
+        return np.concatenate(out).astype(np.float32)
+
+
 def _hog():
     global _HOG
     if _HOG is None:
-        _HOG = cv2.HOGDescriptor((64, 64), (16, 16), (8, 8), (8, 8), 9)
+        if hasattr(cv2, "HOGDescriptor"):
+            _HOG = cv2.HOGDescriptor((64, 64), (16, 16), (8, 8), (8, 8), 9)
+        else:
+            _HOG = _FallbackHOG()
     return _HOG
 
 
@@ -138,7 +275,13 @@ class _Index:
         self.order = [str(v) for v in self.catalog.get("mob_order", [])]
         self.mobs = self.catalog.get("mobs") or {}
         self.aliases = self.catalog.get("aliases") or {}
-        self.maps = self.catalog.get("maps") or {}
+        self.maps = dict(self.catalog.get("maps") or {})
+        self.overrides = self._load_overrides(base / OVERRIDES_NAME)
+        for map_id, mob_ids in self.overrides.items():
+            if mob_ids:
+                self.maps[map_id] = mob_ids
+            else:
+                self.maps.pop(map_id, None)
         self.rows = {mob_id: i for i, mob_id in enumerate(self.order)}
         self.map_id = ""
         self.candidate_ids = []
@@ -146,6 +289,34 @@ class _Index:
         self.votes = {}
         self.last_run = {}
         self.last_result = {}
+
+    @staticmethod
+    def _load_overrides(path: Path) -> dict:
+        """Curated map candidates that supersede stale exported data."""
+        if not path.is_file():
+            return {}
+        try:
+            with path.open("r", encoding="utf-8-sig") as fh:
+                doc = json.load(fh)
+        except Exception:                    # noqa: BLE001 - optional override
+            return {}
+        raw_maps = doc.get("maps") if isinstance(doc, dict) else doc
+        if not isinstance(raw_maps, dict):
+            return {}
+        out = {}
+        for raw_map_id, raw_ids in raw_maps.items():
+            map_id = normalize_map_id(raw_map_id)
+            if not map_id or not isinstance(raw_ids, list):
+                continue
+            mob_ids = []
+            for value in raw_ids:
+                if isinstance(value, dict):
+                    value = value.get("id") or value.get("mob_id")
+                mob_id = str(value or "").strip()
+                if mob_id and mob_id not in mob_ids:
+                    mob_ids.append(mob_id)
+            out[map_id] = mob_ids
+        return out
 
     def set_map(self, map_id: str) -> None:
         map_id = normalize_map_id(map_id)
@@ -240,6 +411,7 @@ def status() -> dict:
         "available": idx is not None,
         "map_id": normalize_map_id(current_map_id()),
         "candidates": len(idx.candidate_ids) if idx else 0,
+        "overrides": len(getattr(idx, "overrides", {})) if idx else 0,
         "min_score": conf["min_score"],
         "min_margin": conf["min_margin"],
     }

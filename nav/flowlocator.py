@@ -9,8 +9,8 @@ import time
 import cv2
 import numpy as np
 
-from .locator import _ui_mask
-from .mapdata import MapData, fullmap_path
+from .locator import _ui_mask, load_fullmap
+from .mapdata import MapData
 
 
 MAX_FEATURES = 160
@@ -36,14 +36,7 @@ class FlowLocator:
 
     def __init__(self, map_id=102000000, quiet=False):
         self.md = MapData(map_id)
-        pano_path = self.md.dir / "panorama.jpg"
-        if not pano_path.is_file():
-            pano_path = fullmap_path(self.md.dir)
-        self.pano = cv2.imread(str(pano_path), cv2.IMREAD_GRAYSCALE)
-        valid_path = self.md.dir / "valid_mask.png"
-        self.valid = cv2.imread(str(valid_path), cv2.IMREAD_GRAYSCALE)
-        if self.valid is None and self.pano is not None:
-            self.valid = np.where(self.pano > 8, 255, 0).astype(np.uint8)
+        self.pano, self.valid = load_fullmap(self.md.dir)
         if self.pano is None or self.valid is None:
             raise FileNotFoundError(f"缺少全景图数据：{self.md.dir}")
         self.minx, self.miny = self.md.minx, self.md.miny

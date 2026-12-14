@@ -18,6 +18,7 @@ from __future__ import annotations
 import html
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 from fastapi import APIRouter
 from fastapi.responses import HTMLResponse, JSONResponse
@@ -30,6 +31,8 @@ navdbg = None                           # navui.debugger 模块；不可用时�
 maptool = None                          # navui.maptool 模块；不可用时为 None
 REF_SCALE = 1.0
 REF_TPL_H = 18
+NAME_DX = 26.0
+NAME_DY = -75.0
 
 
 def has_map_data(data_dir):
@@ -42,7 +45,7 @@ def has_map_data(data_dir):
 
 
 def _load():
-    global available, reason, navdbg, maptool, REF_SCALE, REF_TPL_H
+    global available, reason, navdbg, maptool, REF_SCALE, REF_TPL_H, NAME_DX, NAME_DY
     if os.environ.get("MAPLE_NAV") == "0":
         reason = "已用环境变量 MAPLE_NAV=0 关闭"
         return
@@ -55,12 +58,15 @@ def _load():
         from navui import maptool as mt
         from nav.nameplate import REF_SCALE as ref_scale
         from nav.nameplate import REF_TPL_H as ref_tpl_h
+        from nav.nameplate import NAME_DX as name_dx
+        from nav.nameplate import NAME_DY as name_dy
     except Exception as e:                                  # noqa: BLE001
         # 不只接 ImportError：数据文件损坏、缺 DLL 等也在 import 期抛，
         # 一样只该关掉寻路，不该拖垮整个服务。原因原样留给日志和页面。
         reason = f"寻路模块加载失败：{type(e).__name__}: {e}"
         return
-    navdbg, maptool, REF_SCALE, REF_TPL_H = nd, mt, ref_scale, ref_tpl_h
+    navdbg, maptool = nd, mt
+    REF_SCALE, REF_TPL_H, NAME_DX, NAME_DY = ref_scale, ref_tpl_h, name_dx, name_dy
     available = True
 
 
@@ -96,10 +102,14 @@ def reload_profile():
 
 
 def nameplate():
-    """寻路流水线当前的名字牌定位器；功能不可用或还没建图时为 None。"""
+    """当前寻路流水线使用的名牌校准偏移；没有全局模板定位器。"""
     if not available or navdbg.dbg.nav is None:
         return None
-    return getattr(navdbg.dbg.nav, "nameplate", None)
+    nav = navdbg.dbg.nav
+    return SimpleNamespace(
+        name_dx=float(getattr(nav, "name_dx", NAME_DX)),
+        name_dy=float(getattr(nav, "name_dy", NAME_DY)),
+    )
 
 
 def terrain_overlay(frame):

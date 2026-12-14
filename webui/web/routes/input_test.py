@@ -106,7 +106,7 @@ def _debug_mode_enabled():
 
 def _debug_mode_required():
     return JSONResponse(
-        {"error": "输入模拟器仅在调试模式下可用，请先运行启动.bat 3"},
+        {"error": "输入模拟器仅在调试模式下可用，请在 WebUI 启动页选择「调试模式启动」"},
         status_code=409,
     )
 

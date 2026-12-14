@@ -38,7 +38,8 @@ class Bot:
                                        defer_start=defer_sender)
         self._lock = threading.Lock()
         self._status = {"act": "空闲", "target": "", "hp": None, "face": 0,
-                        "atk": 0, "pot": 0, "mpot": 0, "pick": 0, "jmp": 0, "err": ""}
+                        "atk": 0, "pot": 0, "mpot": 0, "buff": 0,
+                        "pick": 0, "jmp": 0, "err": ""}
         self._thread = None
         self._stop_event = threading.Event()
         self._held = 0            # 当前按住的左右方向：-1 / 0 / 1
@@ -63,6 +64,8 @@ class Bot:
         self._t_atk = 0.0
         self._t_jump = 0.0
         self._t_sk = {}         # 每个技能上次出手的时刻（键 = 技能键名）
+        self._t_buffs = {}      # 每个 Buff 上次释放的时刻（键 = 格位 + 按键）
+        self._buff_counts = {}  # 每个 Buff 本次运行的释放次数
         self._t_pick = 0.0
         self._jcast = None      # 跳放待续段：(待按动作, 按键, 到期时刻)。负数延迟先跳、
                                 # 后补技能；正数延迟先放技能、后补跳；到期后清空。
@@ -199,6 +202,18 @@ class Bot:
         elif not self.cfg.get("on", False):
             self.release_all()
         return on
+
+    def _has_active_buff(self, cfg):
+        return any(
+            isinstance(buff, dict) and buff.get("key") in keymap.CODE_VK
+            for buff in (cfg.get("buffs") or [])
+        )
+
+    def ensure_active(self):
+        """配置变化后启动决策线程，让独立 Buff 也能按间隔执行。"""
+        if (self.cfg.get("on") or self.cfg.get("auto_supplies")
+                or self._has_active_buff(self.cfg)):
+            self._ensure_thread()
 
     def _ensure_thread(self):
         if self._thread and self._thread.is_alive():
@@ -340,7 +355,8 @@ class Bot:
         while not self._stop_event.is_set():
             with self._lock:
                 cfg = dict(self.cfg)
-            active = bool(cfg.get("on")) or bool(cfg.get("auto_supplies"))
+            active = (bool(cfg.get("on")) or bool(cfg.get("auto_supplies"))
+                      or self._has_active_buff(cfg))
             if not active:
                 self.release_all()
                 # 全停时也继续观测朝向：画面上的身前技能框得跟着你手动转向翻
@@ -450,6 +466,82 @@ class Bot:
         except (TypeError, ValueError):
             return False
 
+    def _buff_step(self, cfg, hp, mp, now):
+        """按每个 Buff 自己的间隔和 HP/MP 下限释放，完全不看怪物坐标。
+
+        Buff 是独立定时任务：挂机关闭时也会按间隔释放。间隔到点且条件满足
+        就点一下按键；HP/MP 下限为 0 表示不限制。
+        条件设了但血量/魔法读不到时保守跳过，免得误放。诊断里保留每个
+        Buff 的放行原因，方便从调试包判断是条件没到还是冷却没到。
+        """
+        rows = []
+        fired = []
+        for index, buff in enumerate(cfg.get("buffs") or []):
+            if not isinstance(buff, dict):
+                continue
+            key = buff.get("key")
+            if key not in keymap.CODE_VK:
+                continue
+
+            def pct(name):
+                try:
+                    value = float(buff.get(name) or 0)
+                except (TypeError, ValueError):
+                    return 0.0
+                return 0.0 if value != value else min(100.0, max(0.0, value))
+
+            hp_min = pct("hp_min_pct")
+            mp_min = pct("mp_min_pct")
+            try:
+                interval = float(buff.get("interval_ms") or 0) / 1000.0
+            except (TypeError, ValueError):
+                interval = 60.0
+            if interval != interval or interval <= 0:
+                interval = 60.0
+            interval = min(3600.0, max(1.0, interval))
+
+            row = {"index": index, "key": key, "interval_s": round(interval, 1),
+                   "hp_min_pct": hp_min, "mp_min_pct": mp_min,
+                   "fired": False, "reason": ""}
+            rows.append(row)
+
+            if hp_min > 0:
+                try:
+                    hp_value = None if hp is None else float(hp)
+                except (TypeError, ValueError):
+                    hp_value = None
+                if hp_value is None or hp_value < hp_min:
+                    row["reason"] = "血量不足或未识别"
+                    continue
+            if mp_min > 0:
+                try:
+                    mp_value = None if mp is None else float(mp)
+                except (TypeError, ValueError):
+                    mp_value = None
+                if mp_value is None or mp_value < mp_min:
+                    row["reason"] = "魔法不足或未识别"
+                    continue
+
+            stamp_key = (index, key)
+            last = self._t_buffs.get(stamp_key)
+            if last is not None:
+                left = interval - (now - last)
+                if left > 0:
+                    row["reason"] = f"冷却中({left:.1f}s)"
+                    continue
+
+            self._tap(key)
+            self._t_buffs[stamp_key] = now
+            self._buff_counts[stamp_key] = self._buff_counts.get(stamp_key, 0) + 1
+            self._count("buff")
+            fired.append(key)
+            row["fired"] = True
+
+        self._set_diag(buffs=rows)
+        if fired:
+            labels = ", ".join(keymap._key_label(key) for key in fired)
+            self._set_status(act=f"释放 Buff {labels}", err="")
+
     def _pot_step(self, cfg, hp, now):
         """红药按界面格位从左到右逐格判断。
 
@@ -524,7 +616,7 @@ class Bot:
             mode=cfg.get("bot_mode"),
             fg=bool(st.get("fg")),
             export_capture=export_capture,
-            hp=hp, mp=mp,
+            hp=hp, mp=mp, buffs=[],
             char=list(st.get("char")) if st.get("char") else None,
             size=list(st.get("size")) if st.get("size") else None,
             face=self._face,
@@ -568,7 +660,7 @@ class Bot:
                 self._mpot_step(cfg, mp, now)
 
             # 2) 拾取：无脑一直按，跟其它动作不冲突（不同键）
-            if cfg["pick"] and (now - self._t_pick) * 1000.0 >= cfg["pick_ms"]:
+            if cfg["pick"] and (now - self._t_pick) * 1000.0 >= config.PICK_INTERVAL_MS:
                 self._tap(cfg["pick_key"], 25)
                 self._t_pick = now
                 self._count("pick")
@@ -580,6 +672,8 @@ class Bot:
             if st.get("char"):
                 self._watch_face(st["char"])
             self._set_status(act="自动补给中" if auto_supplies else "已停止")
+            # Buff 不依赖挂机和自动补给：保存配置后仍按自己的间隔释放。
+            self._buff_step(cfg, hp, mp, now)
             return
 
         # 2.5) 跳放连招的等待段：先跳时这里等技能，先放技能时这里等补跳。
@@ -604,6 +698,11 @@ class Bot:
                 self._set_status(act=(f"空中待出招 {keymap._key_label(jkey)}"
                                       if action == "skill" else "等待补跳"), err="")
             return
+
+        # Buff 不依赖坐标/目标：挂机运行时按各自间隔与 HP/MP 下限释放。
+        # 跳放连招等待段不插入别的按键。
+        if cfg.get("on", False):
+            self._buff_step(cfg, hp, mp, now)
 
         # 小地图限位只在范围模式生效。巡逻模式必须忽略旧范围，才能走完整张
         # 地图；范围模式没有黄点时不发移动键，避免无法判断左右边界时误走出去。

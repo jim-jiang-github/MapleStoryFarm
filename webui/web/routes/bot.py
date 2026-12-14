@@ -80,6 +80,8 @@ async def bot_set(payload: dict = Body(...)):
         cfg["on"] = botrun.game_bot.set_on(on)
     if auto_supplies is not None:
         cfg["auto_supplies"] = botrun.game_bot.set_auto_supplies(auto_supplies)
+    # 挂机关闭时配置了 Buff 也需要决策线程持续计时。
+    botrun.game_bot.ensure_active()
     return JSONResponse({"cfg": cfg, "focus_ok": focus_ok, "focus_msg": focus_msg})
 
 

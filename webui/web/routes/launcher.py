@@ -1,0 +1,88 @@
+# -*- coding: utf-8 -*-
+"""WebUI 首屏的启动模式接口。"""
+from urllib.parse import urlsplit
+
+from fastapi import APIRouter, Body, Request
+from fastapi.responses import JSONResponse
+
+from infra import launcher, resources
+
+
+router = APIRouter()
+
+
+def _is_loopback(host):
+    return str(host or "").split(":", 1)[0].strip("[]").lower() in {
+        "127.0.0.1",
+        "::1",
+        "localhost",
+    }
+
+
+def _local_request(request):
+    """只允许本机页面切换服务进程，避免局域网设备触发 UAC/重启。"""
+    if not _is_loopback(request.client.host if request.client else ""):
+        return False
+    origin = request.headers.get("origin", "")
+    if origin:
+        try:
+            parsed = urlsplit(origin)
+        except ValueError:
+            return False
+        if parsed.scheme not in ("http", "https") or not _is_loopback(parsed.hostname):
+            return False
+    return True
+
+
+@router.post("/api/launcher/start")
+def start_launcher(request: Request, payload: dict = Body(...)):
+    """校验资源后进入普通模式，或启动管理员/调试服务接管当前端口。"""
+    mode = str((payload or {}).get("mode") or "").strip().lower()
+    if mode not in launcher.MODES:
+        return JSONResponse(
+            {"ok": False, "error": "不支持的启动模式"},
+            status_code=400,
+        )
+    if mode != "normal" and not _local_request(request):
+        return JSONResponse(
+            {"ok": False, "error": "管理员和调试模式只能在运行服务的本机上切换"},
+            status_code=403,
+        )
+
+    resource_status = resources.validate()
+    if not resource_status["ready"]:
+        return JSONResponse({
+            "ok": False,
+            "error": "资源文件不完整，请先导入资源数据包。",
+            "resources": resource_status,
+        }, status_code=409)
+
+    try:
+        # 首次打开时资源不完整、导入后才变完整的进程需要重新装配一次，
+        # 因为导航模块在进程启动时已经根据旧资源决定了是否启用。
+        resources_ready_at_boot = bool(getattr(
+            request.app.state, "resources_ready_at_boot", True))
+        result = launcher.activate_mode(
+            mode,
+            force_restart=not resources_ready_at_boot,
+        )
+        # 普通模式（以及本来就已经提权的管理员模式）在当前进程内进入功能。
+        # 启动页阶段刻意没有初始化后台资源，这里选完模式后才统一启动。
+        if not result.get("restart"):
+            services = getattr(request.app.state, "services", None)
+            if services is not None:
+                if hasattr(services, "ensure_started"):
+                    services.ensure_started()
+                elif not getattr(services, "active", False):
+                    services.start()
+            # 当前进程内完成切换时记住结果，刷新页面不应再次询问启动方式。
+            # 需要重启的模式由新进程参数携带模式，这里不提前改写旧进程状态。
+            request.app.state.launch_mode = mode
+    except launcher.LaunchError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse(
+            {"ok": False, "error": f"初始化或切换启动模式失败：{exc}"},
+            status_code=500,
+        )
+    return JSONResponse(result)

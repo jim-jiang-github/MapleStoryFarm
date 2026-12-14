@@ -1079,7 +1079,7 @@ check("/api/stats 带 nav 段（页面据此收起寻路入口）",
 import types as _types   # noqa: E402
 _nb = srv.navbridge
 _np0 = _nb.navfeature.nameplate
-_nb.navfeature.nameplate = lambda: _types.SimpleNamespace(tpl=None, name_dx=0.0, name_dy=-50.0)
+_nb.navfeature.nameplate = lambda: _types.SimpleNamespace(name_dx=0.0, name_dy=-50.0)
 with srv.charfinder.char_lock:
     _cb0, _ce0 = srv.charfinder.char_state["box"], srv.charfinder.char_state["enabled"]
     srv.charfinder.char_state["box"], srv.charfinder.char_state["enabled"] = [644, 468, 670, 483], True
@@ -1089,7 +1089,7 @@ finally:
     with srv.charfinder.char_lock:
         srv.charfinder.char_state["box"], srv.charfinder.char_state["enabled"] = _cb0, _ce0
     _nb.navfeature.nameplate = _np0
-check("寻路人物锚点不依赖 nav 自带的名字牌模板文件",
+check("寻路人物锚点只依赖角色名牌和校准偏移",
       _pa["ok"] and abs(_pa["screen"][0] - 657.0) < 0.5 and 425 < _pa["screen"][1] < 432, _pa)
 
 print("[S7] 真实 HTTP 冒烟（uvicorn 线程 + MJPEG）")
@@ -1388,7 +1388,6 @@ check("调大跳跃参数时标尺同步变长", _o2 > _o1 * 1.2, (_o1, _o2))
 # ---- 最小起跳高度 / 落点内缩 / 名字牌精定位 -----------------------------
 from nav.mapdata import MapData                              # noqa: E402
 from nav.navgraph import NavGraph, JUMP_MIN_UP, LAND_INSET   # noqa: E402
-from nav import NamePlate                                    # noqa: E402
 import cv2                                                   # noqa: E402
 
 check("离线常量默认 0（新约束不影响离线闭环零回归）",
@@ -1458,22 +1457,6 @@ check("诊断洪泛信息齐全（占比 / 最高点 / 卡点坐标）",
       all(x in _diag for x in ("节点", "y=", "卡点约在")))
 check("离线默认建图零回归（不加约束时路径不变）",
       NavGraph(_md).path((2264.0, 1839.0), _goal)[0] is not None)
-
-# 名字牌模板：合成帧贴上模板应能命中，且稳态 <5ms（20Hz 预算）
-_tpl = cv2.imread(str(ROOT / "nav" / "data" / "nameplate.png"))
-check("名字牌模板文件存在", _tpl is not None and _tpl.shape[1] > 20)
-_bg = np.full((480, 800, 3), 96, np.uint8)
-if _tpl is not None:
-    _bg[200:200 + _tpl.shape[0], 300:300 + _tpl.shape[1]] = _tpl
-_np = NamePlate()
-_r0 = _np.locate(_bg, expect_screen=(327.0, 209.0))
-check("名字牌模板能在合成帧里命中", _r0["ok"] and _r0["conf"] > 0.9, _r0)
-_r1 = _np.locate(_bg, expect_screen=(327.0, 209.0))
-check("名字牌稳态走局部快路径（<5ms）", _r1["ok"] and _r1["ms"] < 5.0,
-      _r1["ms"])
-check("名字牌未命中时自动清空帧间缓存（不会锁死旧位置）",
-      (lambda n: (n.locate(np.full((480, 800, 3), 96, np.uint8)),
-                  n._last_center is None)[1])(NamePlate()))
 
 check("页面有 min_up / land_inset / 名字牌偏移 输入框与开关",
       all(x.encode() in _dh2 for x in

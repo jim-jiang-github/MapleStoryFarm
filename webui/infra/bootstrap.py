@@ -124,8 +124,10 @@ def stop_port_occupiers(port, host="127.0.0.1", timeout=6.0):
         _log(f"结束占用 port={port} pid={pid}")
         try:
             if sys.platform.startswith("win"):
+                # 不用 /T：页面切换模式时，新服务是由旧服务直接启动的子进程；
+                # 按进程树清理会把刚启动的新服务也一起结束。
                 subprocess.run(
-                    ["taskkill", "/PID", str(pid), "/T", "/F"],
+                    ["taskkill", "/PID", str(pid), "/F"],
                     capture_output=True, text=True, timeout=8,
                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 )

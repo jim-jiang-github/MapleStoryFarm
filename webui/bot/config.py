@@ -13,8 +13,11 @@ CONF_FILE = apppaths.data_file("botconf.json")
 
 # 红药/蓝药各 3 格；链、阈值、冷却都按这个长度。
 POT_SLOTS = 3
-# 技能列表固定最多 3 个；顺序就是技能使用顺序。
-MAX_SKILLS = 3
+# 技能顺序就是使用顺序；数量不设上限。
+# Buff 不参与目标判定：挂机关闭时也会按间隔释放；HP/MP 下限满足才按键。
+BUFF_DFLT = {"key": "", "interval_ms": 60000, "hp_min_pct": 0.0, "mp_min_pct": 0.0}
+# 拾取按键间隔固定，不再允许角色配置覆盖。
+PICK_INTERVAL_MS = 200
 
 
 # ---------------- 配置 ----------------
@@ -37,7 +40,7 @@ DEFAULTS = {
     # ↑ 每格蓝药的蓝量阈值（%）。按界面顺序逐格判断；蓝量≤阈值就按该格；0=关闭。
     "jump_key": "AltLeft",      # 跳跃键（跳放连招用）
     "pick_key": "KeyZ",         # 拾取键
-    # 技能列表：最多 3 个，顺序 = 技能使用顺序（面板上拖动排序）。
+    # 技能列表：数量不限，顺序 = 技能使用顺序（面板上拖动排序）。
     #   key    快捷键（KeyboardEvent.code 名，空 = 还没录，决策时跳过）
     #   type   aoe 群攻 / single 单体：保留为技能类型标记，不再抢列表顺序
     #   dir    方向，只有两种：center 以人物为中心（左右对称，人物两侧都打，
@@ -64,8 +67,14 @@ DEFAULTS = {
          "jump": True, "jump_delay_ms": -100,
          "jrect": [100, 100, 200, 60], "cd_ms": 0, "mp_min_pct": 0},
     ],
+    # Buff 列表：数量不限。每个只有 4 个参数，不需要坐标/范围/朝向。
+    #   key          快捷键，空 = 不启用
+    #   interval_ms  释放间隔，1000~3600000ms；默认 60s
+    #   hp_min_pct   当前血量 >= 它才释放，0 = 不限制
+    #   mp_min_pct   当前魔法 >= 它才释放，0 = 不限制
+    "buffs": [],
     "pick": True,        # 全程按 Z 拾取
-    "pick_ms": 130,      # 拾取按键间隔（毫秒）
+    "pick_ms": PICK_INTERVAL_MS, # 拾取按键间隔（固定 200 毫秒）
     "single_slow": False,      # 攻击范围内只有 1 只怪时降低出手频率，等确认它真的死了
     "single_slow_ms": 600,     # 单怪降频时的最小出手间隔（毫秒）
     # 走位逻辑由 bot_mode 唯一控制：
@@ -104,7 +113,6 @@ CLAMP = {
     "hp_pct": (10.0, 95.0),
     "mp_pct": (10.0, 95.0),
     "pot_sec": (0.5, 30.0),
-    "pick_ms": (60, 2000),
     "single_slow_ms": (200, 2000),
     "dy_tol": (40, 400),
     "base_w": (0, 8192),
@@ -163,11 +171,11 @@ def _skill_dir(raw_dir, rect):
 
 
 def _clamp_skills(v, dflt):
-    """技能列表：逐项校验，最多 3 个；保留顺序作为技能使用顺序。"""
+    """技能列表：逐项校验并按输入顺序保留，数量不设上限。"""
     base = dflt[0]
     out = []
     if isinstance(v, list):
-        for s in v[:MAX_SKILLS]:
+        for s in v:
             if not isinstance(s, dict):
                 continue
             key = s.get("key")
@@ -199,6 +207,39 @@ def _clamp_skills(v, dflt):
             })
     return out
 
+
+
+def _clamp_buffs(v, dflt):
+    """Buff 列表：逐项校验，数量不限，顺序保留；空键仍保留方便界面编辑。"""
+    base = BUFF_DFLT
+    out = []
+    if isinstance(v, list):
+        for b in v:
+            if not isinstance(b, dict):
+                continue
+            key = b.get("key")
+            try:                              # 间隔 1~3600 秒，非法退 60 秒
+                interval = float(b.get("interval_ms", base["interval_ms"]))
+            except (TypeError, ValueError):
+                interval = base["interval_ms"]
+            if interval != interval or interval <= 0:
+                interval = base["interval_ms"]
+            interval = int(round(min(3600000.0, max(1000.0, interval))))
+
+            def pct(name):
+                try:
+                    value = float(b.get(name) or 0)
+                except (TypeError, ValueError):
+                    return 0.0
+                return 0.0 if value != value else round(min(100.0, max(0.0, value)), 1)
+
+            out.append({
+                "key": key if key in keymap.CODE_VK else "",
+                "interval_ms": interval,
+                "hp_min_pct": pct("hp_min_pct"),
+                "mp_min_pct": pct("mp_min_pct"),
+            })
+    return out
 
 def _clamp_rect01(v, dflt):
     """归一化矩形 [x1,y1,x2,y2]：4 个 0~1、自动排好 x1<x2 / y1<y2，太窄不要。
@@ -242,6 +283,9 @@ def clamp_cfg(raw):
         v = raw[k]
         if k == "skills":
             out[k] = _clamp_skills(v, dv)
+            continue
+        if k == "buffs":
+            out[k] = _clamp_buffs(v, dv)
             continue
         if k == "mm_zone":
             zone = _clamp_rect01(v, [])
@@ -303,8 +347,9 @@ def clamp_cfg(raw):
         out["pot_thresholds"] = [out["hp_pct"]] * POT_SLOTS
     if missing_mp_thresholds:
         out["mp_thresholds"] = [out["mp_pct"]] * POT_SLOTS
-    for k in ("pick_ms", "single_slow_ms", "dy_tol", "base_w"):   # 毫秒/像素：整数更好读
+    for k in ("single_slow_ms", "dy_tol", "base_w"):   # 毫秒/像素：整数更好读
         out[k] = int(out[k])
+    out["pick_ms"] = PICK_INTERVAL_MS
     return out
 
 

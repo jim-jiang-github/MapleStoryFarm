@@ -198,6 +198,8 @@ function createProfilePanel({ api, toast, refreshCharAfterProfile, openProfileTe
       details.appendChild(accuracy);
       loadThreshold(p.id, input, value);
       row.appendChild(details);
+      const action = document.createElement("span");
+      action.className = "profile-item-action";
       if (p.id !== data.selected) {
         const del = document.createElement("button");
         del.type = "button";
@@ -205,8 +207,9 @@ function createProfilePanel({ api, toast, refreshCharAfterProfile, openProfileTe
         del.textContent = "×";
         del.setAttribute("aria-label", "删除角色「" + p.name + "」");
         del.addEventListener("click", () => askDeleteProfile(p.id));
-        row.appendChild(del);
+        action.appendChild(del);
       }
+      row.appendChild(action);
       return row;
     }));
     $("profileStatus").textContent = data.active === data.selected

@@ -305,7 +305,7 @@ def _uipi_would_block_click():
 
 def _uipi_error_message():
     return ("游戏以管理员运行，而服务不是管理员；鼠标点击会被 Windows 拦截。"
-            "请用 启动.bat 选 2「管理员权限启动」后重试")
+            "请在 WebUI 启动页选择「管理员权限启动」后重试")
 
 
 def _focus_game():

@@ -93,7 +93,7 @@
   .fpsbadge:hover, .fpsbadge:active { background: rgba(12,10,9,.82); }
   .fpsbadge .fps-icon { display: none; }
   @media (max-width: 720px) {
-    #tile #detDock, #tile #profileDock, #tile #skillDock, #tile #navGuide,
+    #tile #detDock, #tile #profileDock, #tile #skillDock, #tile #buffDock, #tile #keyDock, #tile #navGuide,
     #tile #maskGuide, #tile #navHudMask, #tile #mmLayer, #tile .hudstats,
     #tileWrap #maskLayer, #rangeGuide { display: none; }
     #fpsBadge { z-index: 60; pointer-events: auto; cursor: pointer; border-radius: 6px; }
@@ -101,7 +101,7 @@
     #fpsBadge.collapsed .fps-icon { display: block; font-size: 16px; }
   }
   body.phone-preview #tile #detDock, body.phone-preview #tile #profileDock,
-  body.phone-preview #tile #skillDock, body.phone-preview #tile #navGuide,
+  body.phone-preview #tile #skillDock, body.phone-preview #tile #buffDock, body.phone-preview #tile #keyDock, body.phone-preview #tile #navGuide,
   body.phone-preview #tile #maskGuide, body.phone-preview #tile #navHudMask,
   body.phone-preview #tile #mmLayer, body.phone-preview #tile .hudstats,
   body.phone-preview #tileWrap #maskLayer, body.phone-preview #rangeGuide { display: none; }
@@ -1030,26 +1030,169 @@
   #mapMatchBox .status.bad { color:#ff9aa5; }
   @media (max-width:760px) { #mapMatchBox .body { grid-template-columns:1fr; } }
 
-  /* 右下角技能入口：白色半透明背景压在画面上，三个槽位直达技能配置 */
+  /* 右下角技能入口：平时只露一枚小按钮，悬停后向上展开竖向技能列表 */
   #skillDock {
-    position:absolute; right:0; bottom:0; width:clamp(180px,20%,240px);
-    display:grid; grid-template-columns:repeat(3,1fr); gap:5px;
-    padding:8px; z-index:45;
-    background:rgba(255,255,255,.8); border-radius:12px;
-    box-shadow:0 8px 24px rgba(0,0,0,.16); backdrop-filter:blur(6px);
+    position:absolute; right:8px; bottom:8px; z-index:45;
+    font-size:12px; color:#1c1917;
   }
-  #skillDock button {
-    border:0; border-radius:9px; min-height:38px; cursor:grab;
-    background:rgba(255,255,255,.78); color:#111827;
-    font-size:12px; font-weight:700; line-height:1.25;
-    padding:4px 3px; box-shadow:0 1px 4px rgba(0,0,0,.12);
+  #skillDockTrigger {
+    width:42px; height:42px; border:1px solid rgba(255,255,255,.85);
+    border-radius:12px; background:rgba(255,255,255,.86); color:#15803d;
+    box-shadow:0 6px 18px rgba(0,0,0,.18); backdrop-filter:blur(6px);
+    font-size:15px; font-weight:800; cursor:default; position:relative;
+  }
+  #skillDockTrigger small {
+    position:absolute; right:-5px; top:-5px; min-width:17px; height:17px;
+    padding:0 4px; border-radius:999px; background:#16a34a; color:#fff;
+    font-size:10px; line-height:17px; text-align:center;
+  }
+  #skillPopover {
+    position:absolute; right:0; bottom:calc(100% + 8px);
+    width:190px; max-height:min(62vh, 420px); overflow:auto;
+    display:flex; flex-direction:column; gap:5px; padding:6px;
+    border:1px solid rgba(231,229,228,.95); border-radius:12px;
+    background:rgba(255,255,255,.94); box-shadow:0 10px 30px rgba(0,0,0,.18);
+    backdrop-filter:blur(8px); opacity:0; visibility:hidden;
+    transform:translateY(4px); pointer-events:none;
+    transition:opacity .14s ease, transform .14s ease, visibility .14s;
+  }
+  #skillDock:hover #skillPopover,
+  #skillDock:focus-within #skillPopover {
+    opacity:1; visibility:visible; transform:translateY(0); pointer-events:auto;
+  }
+
+  /* 覆盖按钮与弹窗之间的 8px 空档，避免鼠标移向弹窗时悬停中断 */
+  #skillDock:hover::before,
+  #skillDock:focus-within::before,
+  #keyDock:hover::before,
+  #keyDock:focus-within::before,
+  #buffDock:hover::before,
+  #buffDock:focus-within::before {
+    content:""; position:absolute; right:0; bottom:100%;
+    width:190px; height:8px;
+  }
+  #skillQuickList { display:flex; flex-direction:column; gap:5px; }
+  #skillDock .skdock-btn {
+    width:100%; min-height:42px; display:grid;
+    grid-template-columns:20px minmax(0,1fr); align-items:center;
+    gap:1px 7px; padding:5px 8px; border:1px solid #e7e5e4;
+    border-radius:9px; background:#fff; color:#1c1917;
+    text-align:left; cursor:grab; box-shadow:0 1px 4px rgba(0,0,0,.08);
     user-select:none; touch-action:none; -webkit-user-drag:none;
   }
-  #skillDock button:hover { background:#fff; transform:translateY(-1px); }
-  #skillDock button.dragging { position:relative; z-index:2; opacity:.65; transform:none; }
-  #skillDock button.dragover { outline:2px solid #38bdf8; outline-offset:-2px; background:rgba(219,234,254,.95); }
-  #skillDock button small { display:block; font-size:9px; font-weight:600; color:#64748b; margin-top:2px;
-    white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #skillDock .skdock-btn:hover { background:#f0fdf4; border-color:#86efac; transform:none; }
+  #skillDock .skdock-btn.dragging { position:relative; z-index:2; opacity:.65; transform:none; }
+  #skillDock .skdock-btn.dragover { outline:2px solid #38bdf8; outline-offset:-2px; }
+  #skillDock .skdock-index {
+    grid-row:1 / 3; width:20px; height:20px; border-radius:6px;
+    background:#f5f5f4; color:#78716c; font-size:10px; font-weight:700;
+    line-height:20px; text-align:center;
+  }
+  #skillDock .skdock-name { font-size:12px; font-weight:700; line-height:1.25; }
+  #skillDock .skdock-btn small {
+    display:block; min-width:0; font-size:9px; font-weight:600; color:#78716c;
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  }
+  #skillDock .skill-empty { padding:12px 8px; color:#78716c; font-size:11px; text-align:center; }
+  #skillAddButton {
+    width:100%; min-height:34px; border:1px dashed #a8a29e; border-radius:9px;
+    background:#fafaf9; color:#57534e; font-size:18px; line-height:1;
+  }
+  #skillAddButton:hover { background:#f0fdf4; border-color:#16a34a; color:#15803d; }
+
+  /* 快捷键入口：放在 Buff 左边，统一配置拾取键和跳跃键 */
+  #keyDock {
+    position:absolute; right:114px; bottom:8px; z-index:45;
+    font-size:12px; color:#1c1917;
+  }
+  #keyDockTrigger {
+    width:58px; height:42px; padding:0; border:1px solid rgba(255,255,255,.85);
+    border-radius:12px; background:rgba(255,251,235,.92); color:#b45309;
+    box-shadow:0 6px 18px rgba(0,0,0,.18); backdrop-filter:blur(6px);
+    font-size:13px; font-weight:800; cursor:default; position:relative;
+  }
+  #keyPopover {
+    position:absolute; right:0; bottom:calc(100% + 8px);
+    width:190px; padding:8px;
+    border:1px solid rgba(231,229,228,.95); border-radius:12px;
+    background:rgba(255,255,255,.94); box-shadow:0 10px 30px rgba(0,0,0,.18);
+    backdrop-filter:blur(8px); opacity:0; visibility:hidden;
+    transform:translateY(4px); pointer-events:none;
+    transition:opacity .14s ease, transform .14s ease, visibility .14s;
+  }
+  #keyDock:hover #keyPopover,
+  #keyDock:focus-within #keyPopover {
+    opacity:1; visibility:visible; transform:translateY(0); pointer-events:auto;
+  }
+  #keyPopover .shortcut-row {
+    display:grid; grid-template-columns:1fr 68px; align-items:center; gap:10px;
+    padding:5px 2px;
+  }
+  #keyPopover .shortcut-row + .shortcut-row { border-top:1px solid #f1f0ef; }
+  #keyPopover .shortcut-label { font-size:12px; font-weight:700; color:#57534e; }
+  #keyPopover .slot {
+    flex:none; width:100%; height:26px; padding:0 6px;
+    font-size:11px; line-height:24px; border-color:#e7e5e4; border-radius:7px;
+  }
+  #keyPopover .shortcut-note {
+    margin-top:4px; padding-top:6px; border-top:1px solid #f1f0ef;
+    color:#78716c; font-size:10px; text-align:center;
+  }
+  /* Buff 入口：技能按钮左边的小按钮，悬停后同样向上展开竖向列表 */
+  #buffDock {
+    position:absolute; right:58px; bottom:8px; z-index:45;
+    font-size:12px; color:#1c1917;
+  }
+  #buffDockTrigger {
+    width:48px; height:42px; padding:0; border:1px solid rgba(255,255,255,.85);
+    border-radius:12px; background:rgba(239,246,255,.9); color:#2563eb;
+    box-shadow:0 6px 18px rgba(0,0,0,.18); backdrop-filter:blur(6px);
+    font-size:13px; font-weight:800; cursor:default; position:relative;
+  }
+  #buffDockTrigger small {
+    position:absolute; right:-5px; top:-5px; min-width:17px; height:17px;
+    padding:0 4px; border-radius:999px; background:#2563eb; color:#fff;
+    font-size:10px; line-height:17px; text-align:center;
+  }
+  #buffPopover {
+    position:absolute; right:0; bottom:calc(100% + 8px);
+    width:190px; max-height:min(62vh, 420px); overflow:auto;
+    display:flex; flex-direction:column; gap:5px; padding:6px;
+    border:1px solid rgba(231,229,228,.95); border-radius:12px;
+    background:rgba(255,255,255,.94); box-shadow:0 10px 30px rgba(0,0,0,.18);
+    backdrop-filter:blur(8px); opacity:0; visibility:hidden;
+    transform:translateY(4px); pointer-events:none;
+    transition:opacity .14s ease, transform .14s ease, visibility .14s;
+  }
+  #buffDock:hover #buffPopover,
+  #buffDock:focus-within #buffPopover {
+    opacity:1; visibility:visible; transform:translateY(0); pointer-events:auto;
+  }
+  #buffQuickList { display:flex; flex-direction:column; gap:5px; }
+  #buffDock .buff-btn {
+    width:100%; min-height:42px; display:grid;
+    grid-template-columns:20px minmax(0,1fr); align-items:center;
+    gap:1px 7px; padding:5px 8px; border:1px solid #e7e5e4;
+    border-radius:9px; background:#fff; color:#1c1917;
+    text-align:left; cursor:pointer;
+  }
+  #buffDock .buff-btn:hover { background:#eff6ff; border-color:#93c5fd; }
+  #buffDock .buff-index {
+    grid-row:1 / 3; width:20px; height:20px; border-radius:6px;
+    background:#f5f5f4; color:#78716c; font-size:10px; font-weight:700;
+    line-height:20px; text-align:center;
+  }
+  #buffDock .buff-name { font-size:12px; font-weight:700; line-height:1.25; }
+  #buffDock .buff-btn small {
+    display:block; min-width:0; font-size:9px; font-weight:600; color:#78716c;
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  }
+  #buffDock .buff-empty { padding:12px 8px; color:#78716c; font-size:11px; text-align:center; }
+  #buffAddButton {
+    width:100%; min-height:34px; border:1px dashed #a8a29e; border-radius:9px;
+    background:#fafaf9; color:#57534e; font-size:18px; line-height:1;
+  }
+  #buffAddButton:hover { background:#eff6ff; border-color:#2563eb; color:#1d4ed8; }
 
   #skillModal {
     position:fixed; z-index:90; display:none;
@@ -1072,14 +1215,16 @@
     position:sticky; top:0; background:var(--surface); z-index:2;
   }
   #skillModal h2 { margin:0; font-size:17px; }
-  #skillModal .sm-close {
+  #skillModal .sm-close,
+  #buffModal .sm-close {
     position:absolute; right:12px; top:50%; transform:translateY(-50%);
     flex:0 0 26px; width:26px; height:26px; min-width:26px; padding:0;
     border:1px solid #fecaca; border-radius:6px; cursor:pointer;
     background:#fff; color:#b91c1c; font-size:18px; line-height:1;
     display:grid; place-items:center; z-index:3;
   }
-  #skillModal .sm-close:hover { background:#fef2f2; border-color:#fca5a5; }
+  #skillModal .sm-close:hover,
+  #buffModal .sm-close:hover { background:#fef2f2; border-color:#fca5a5; }
   #skillModal .sm-host { padding:10px 12px 14px; }
   #skillModal .sm-hint {
     margin-bottom:10px; padding:8px 10px; border:1px solid var(--border);
@@ -1110,6 +1255,41 @@
   #skillModal .sksum, #skillModal .gsum, #skillModal .skhnd { color:var(--muted); }
   #skillModal .skhnd { cursor:default; }
 
+  #buffModal {
+    position:fixed; z-index:90; display:none;
+    width:min(380px, calc(100vw - 24px));
+    max-height:min(72vh, 620px); overflow:auto;
+    color-scheme:light;
+    --surface:#ffffff; --border:#e7e5e4; --text:#1c1917; --muted:#78716c;
+    background:var(--surface); color:var(--text); border:1px solid var(--border);
+    border-radius:12px; box-shadow:0 18px 48px rgba(0,0,0,.24);
+  }
+  #buffModal.open { display:block; }
+  #buffModal .sm-card { background:var(--surface); }
+  #buffModal header {
+    display:flex; align-items:center; justify-content:flex-start;
+    gap:12px; padding:12px 48px 12px 16px; border-bottom:1px solid var(--border);
+    position:sticky; top:0; background:var(--surface); z-index:2;
+  }
+  #buffModal h2 { margin:0; font-size:17px; }
+  #buffModal .sm-host { padding:10px 14px 14px; }
+  #buffModal .sm-hint { color:var(--muted); font-size:11px; line-height:1.5; margin-bottom:10px; }
+  #buffModal .buff-field {
+    display:grid; grid-template-columns:1fr 130px; align-items:center;
+    gap:10px; padding:7px 0; border-bottom:1px solid var(--border);
+  }
+  #buffModal .buff-field > span { color:var(--muted); font-size:12px; }
+  #buffModal input[type="number"] {
+    width:100%; padding:6px 8px; border:1px solid var(--border);
+    border-radius:8px; background:#fff; color:var(--text); font-size:12px;
+  }
+  #buffModal .slot.rec { background:#fff1f2; color:#b91c1c; border-color:#fca5a5; }
+  #buffModal .buffdel {
+    width:100%; margin-top:12px; padding:8px; border:1px solid #fecaca;
+    border-radius:8px; background:#fff; color:#b91c1c; cursor:pointer; font-size:12px;
+  }
+  #buffModal .buffdel:hover { background:#fef2f2; }
+
   /* 首屏启动遮罩：先露出这一层，后台继续初始化所有功能。 */
   body.app-loading { overflow:hidden; background:#f7f7f6; }
   body.app-loading > :not(#startupLoading):not(script):not(style) {
@@ -1127,7 +1307,7 @@
   }
   #startupLoading.done { opacity:0; visibility:hidden; pointer-events:none; }
   .startup-card {
-    width:min(440px, 100%);
+    width:min(560px, 100%);
     padding:28px 28px 24px;
     border:1px solid #e7e5e4;
     border-radius:18px;
@@ -1163,6 +1343,66 @@
     margin-top:20px; padding-top:14px; border-top:1px solid #f1efee;
     color:#a8a29e; font-size:11px; line-height:1.55;
   }
+  .startup-progress[hidden], .startup-modes[hidden], .startup-resources[hidden], .startup-error[hidden] { display:none; }
+  .startup-modes { display:grid; gap:10px; margin-top:24px; }
+  .startup-mode {
+    width:100%; display:grid; grid-template-columns:minmax(0,1fr) auto;
+    align-items:center; gap:16px; padding:15px 16px; text-align:left;
+    border:1px solid #dedbd8; border-radius:13px; background:#fff; color:#1c1917;
+    cursor:pointer; transition:border-color .16s ease, box-shadow .16s ease, transform .16s ease;
+  }
+  .startup-mode:hover:not(:disabled), .startup-mode:focus-visible {
+    border-color:#22c55e; outline:none; transform:translateY(-1px);
+    box-shadow:0 7px 20px rgba(21,128,61,.10);
+  }
+  .startup-mode:disabled { cursor:wait; opacity:.55; }
+  .startup-mode-copy b { display:block; font-size:14px; line-height:1.35; }
+  .startup-mode-copy span { display:block; margin-top:3px; color:#78716c; font-size:11px; line-height:1.5; }
+  .startup-mode-enter {
+    border-radius:999px; padding:6px 10px; background:#f0fdf4; color:#15803d;
+    font-size:11px; font-weight:700; white-space:nowrap;
+  }
+  .startup-resources {
+    margin-top:22px; padding:16px; border-radius:13px;
+    background:#fffbeb; border:1px solid #fde68a; color:#78350f;
+  }
+  .startup-resource-head b { display:block; font-size:14px; }
+  .startup-resource-head span { display:block; margin-top:4px; color:#92400e; font-size:12px; line-height:1.55; }
+  .startup-missing {
+    margin:12px 0 0; padding:10px 12px 10px 28px; max-height:156px; overflow:auto;
+    border-radius:9px; background:rgba(255,255,255,.72); color:#7f1d1d;
+    font:11px/1.7 ui-monospace, SFMono-Regular, Consolas, monospace;
+  }
+  .startup-resource-actions {
+    display:flex; align-items:center; gap:10px; margin-top:14px; flex-wrap:wrap;
+  }
+  .startup-resource-button {
+    appearance:none; border:0; border-radius:9px; padding:10px 15px;
+    background:#b45309; color:#fff; font-size:12px; font-weight:700; cursor:pointer;
+  }
+  .startup-resource-button:hover:not(:disabled), .startup-resource-button:focus-visible {
+    background:#92400e; outline:none;
+  }
+  .startup-resource-button:disabled { cursor:wait; opacity:.55; }
+  .startup-resource-progress {
+    margin-top:14px; padding:11px 12px; border-radius:10px;
+    background:rgba(255,255,255,.7); border:1px solid rgba(217,119,6,.18);
+  }
+  .startup-resource-progress[hidden] { display:none; }
+  .startup-resource-progress .startup-track { margin-top:0; height:7px; background:#fde68a; }
+  .startup-resource-progress .startup-fill {
+    background:linear-gradient(90deg,#b45309,#f59e0b);
+    box-shadow:0 0 14px rgba(217,119,6,.22);
+  }
+  .startup-resource-progress .startup-meta { margin-top:8px; color:#92400e; }
+  .startup-resource-progress .startup-percent { color:#92400e; }
+  .startup-resource-status { margin-top:10px; color:#92400e; font-size:12px; line-height:1.55; }
+  .startup-resource-path { margin-top:10px; color:#a16207; font-size:10px; line-height:1.5; word-break:break-all; }
+  .startup-error {
+    margin-top:12px; padding:10px 12px; border-radius:9px;
+    background:#fef2f2; border:1px solid #fecaca; color:#b91c1c;
+    font-size:12px; line-height:1.55;
+  }
   @media (max-width:480px) {
     .startup-card { padding:24px 20px 20px; }
     .startup-title { margin-top:24px; font-size:20px; }
@@ -1177,23 +1417,81 @@
       <div class="startup-mark" aria-hidden="true">M</div>
       <div><b>MapleStory Farm</b><span>WebUI 启动</span></div>
     </div>
-    <div class="startup-title">正在准备功能界面</div>
+    <div class="startup-title" id="startupTitle">正在准备功能界面</div>
     <div class="startup-copy" id="startupCopy">正在连接本地服务…</div>
-    <div class="startup-track" role="progressbar" aria-label="WebUI 加载进度"
-         aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-      <div class="startup-fill" id="startupFill"></div>
+    <div class="startup-progress" id="startupProgress">
+      <div class="startup-track" role="progressbar" aria-label="WebUI 加载进度"
+           aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+        <div class="startup-fill" id="startupFill"></div>
+      </div>
+      <div class="startup-meta">
+        <span class="startup-percent" id="startupPercent">0%</span>
+        <span id="startupTiming">正在记录首次启动耗时</span>
+      </div>
+      <div class="startup-detail" id="startupDetail">首次运行会记录初始化时间，后续启动按历史耗时估算进度。</div>
     </div>
-    <div class="startup-meta">
-      <span class="startup-percent" id="startupPercent">0%</span>
-      <span id="startupTiming">正在记录首次启动耗时</span>
+    <div class="startup-resources" id="startupResources" hidden>
+      <div class="startup-resource-head">
+        <b id="startupResourceTitle">资源文件不完整</b>
+        <span id="startupResourceCopy">请导入发布时提供的资源数据包。</span>
+      </div>
+      <ul class="startup-missing" id="startupMissing"></ul>
+      <div class="startup-resource-actions">
+        <button class="startup-resource-button" id="resourceImportButton" type="button">导入数据包</button>
+        <input id="resourcePackInput" type="file" accept=".zip,application/zip" hidden>
+      </div>
+      <div class="startup-resource-progress" id="resourceImportProgress" hidden>
+        <div class="startup-track" id="resourceImportProgressbar" role="progressbar"
+             aria-label="资源包导入进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <div class="startup-fill" id="resourceImportFill"></div>
+        </div>
+        <div class="startup-meta">
+          <span id="resourceImportStage">准备导入资源包…</span>
+          <span class="startup-percent" id="resourceImportPercent">0%</span>
+        </div>
+      </div>
+      <div class="startup-resource-status" id="resourceImportStatus" role="status" hidden></div>
+      <div class="startup-resource-path" id="startupResourcePath"></div>
     </div>
-    <div class="startup-detail" id="startupDetail">首次运行会记录初始化时间，后续启动按历史耗时估算进度。</div>
+    <div class="startup-modes" id="startupModes" hidden>
+      <button class="startup-mode" type="button" data-mode="normal">
+        <span class="startup-mode-copy"><b>普通权限启动</b><span>预览 / 识别 / 硬件按键挂机</span></span>
+        <span class="startup-mode-enter">进入</span>
+      </button>
+      <button class="startup-mode" type="button" data-mode="admin">
+        <span class="startup-mode-copy"><b>管理员权限启动</b><span>软件注入按键、寻路调试需要（会弹 UAC）</span></span>
+        <span class="startup-mode-enter">进入</span>
+      </button>
+      <button class="startup-mode" type="button" data-mode="debug">
+        <span class="startup-mode-copy"><b>调试模式启动</b><span>启动视频模拟器和调试服务</span></span>
+        <span class="startup-mode-enter">进入</span>
+      </button>
+    </div>
+    <div class="startup-error" id="startupModeError" role="alert" hidden></div>
   </div>
 </div>
 <script>
 (() => {
   "use strict";
   const root = document.getElementById("startupLoading");
+  const title = document.getElementById("startupTitle");
+  const progress = document.getElementById("startupProgress");
+  const modes = document.getElementById("startupModes");
+  const resourcePanel = document.getElementById("startupResources");
+  const resourceTitle = document.getElementById("startupResourceTitle");
+  const resourceCopy = document.getElementById("startupResourceCopy");
+  const resourceMissing = document.getElementById("startupMissing");
+  const resourceImportButton = document.getElementById("resourceImportButton");
+  const resourcePackInput = document.getElementById("resourcePackInput");
+  const resourceImportProgress = document.getElementById("resourceImportProgress");
+  const resourceImportProgressbar = document.getElementById("resourceImportProgressbar");
+  const resourceImportFill = document.getElementById("resourceImportFill");
+  const resourceImportPercent = document.getElementById("resourceImportPercent");
+  const resourceImportStage = document.getElementById("resourceImportStage");
+  const resourceImportStatus = document.getElementById("resourceImportStatus");
+  const startupResourcePath = document.getElementById("startupResourcePath");
+  const modeError = document.getElementById("startupModeError");
+  const modeButtons = Array.from(root.querySelectorAll(".startup-mode"));
   const fill = document.getElementById("startupFill");
   const percent = document.getElementById("startupPercent");
   const timing = document.getElementById("startupTiming");
@@ -1202,8 +1500,18 @@
   const progressbar = root.querySelector('[role="progressbar"]');
   const HISTORY_KEY = "webuiStartupDurationsV1";
   const RECORDED_KEY = "webuiStartupRecordedInstanceV1";
+  const SWITCH_HISTORY_KEY = "webuiModeSwitchDurationsV1";
+  const SWITCH_RECORDED_KEY = "webuiModeSwitchRecordedInstanceV1";
+  const SWITCH_START_PERCENT = 12;
+  const SWITCH_END_PERCENT = 94;
   const DEFAULT_EXPECTED_MS = 20000;
   const OPTIONAL_GRACE_MS = 30000;
+  const SWITCH_TIMEOUT_MS = 180000;
+  const MODE_LABELS = {
+    normal: "普通模式",
+    admin: "管理员模式",
+    debug: "调试模式",
+  };
   const startedAt = performance.now();
   const required = new Map([
     ["/api/profiles", false],
@@ -1221,10 +1529,22 @@
   let rendererReady = false;
   let finished = false;
   let lastProgress = 0;
+  let chooserShown = false;
+  let resourcesReady = false;
+  let resourceChecking = false;
+  let resourceImporting = false;
+  let resourceImportPollTimer = 0;
+  let resourceImportPollGeneration = 0;
+  let selectedMode = null;
+  let switching = false;
+  let switchAwaitingResponse = false;
+  let switchBaseline = null;
+  let switchStartedAt = 0;
+  let switchProgressTimer = 0;
 
-  function readHistory() {
+  function readHistory(key = HISTORY_KEY) {
     try {
-      const values = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
+      const values = JSON.parse(localStorage.getItem(key) || "[]");
       return Array.isArray(values)
         ? values.filter((v) => Number.isFinite(v) && v >= 800 && v <= 300000).slice(-5)
         : [];
@@ -1233,10 +1553,52 @@
     }
   }
 
-  const history = readHistory();
-  const expectedMs = history.length
-    ? history.reduce((sum, value) => sum + value, 0) / history.length
-    : DEFAULT_EXPECTED_MS;
+  function averageHistory(values, fallback) {
+    return values.length
+      ? values.reduce((sum, value) => sum + value, 0) / values.length
+      : fallback;
+  }
+
+  const expectedMs = averageHistory(readHistory(), DEFAULT_EXPECTED_MS);
+  // 启动方式切换单独计时：首次沿用整次启动的估计，之后用上一次真实完成耗时。
+  const switchHistory = readHistory(SWITCH_HISTORY_KEY);
+  const switchExpectedMs = switchHistory.length
+    ? switchHistory[switchHistory.length - 1]
+    : expectedMs;
+
+  function switchProgress(elapsed) {
+    const ratio = switchExpectedMs > 0 ? elapsed / switchExpectedMs : 1;
+    return Math.min(SWITCH_END_PERCENT,
+      SWITCH_START_PERCENT + ratio * (SWITCH_END_PERCENT - SWITCH_START_PERCENT));
+  }
+
+  function switchTimingText(elapsed) {
+    return (elapsed / 1000).toFixed(1) + "s / 预计 "
+      + (switchExpectedMs / 1000).toFixed(1) + "s";
+  }
+
+  function stopSelectedModeProgress() {
+    if (!switchProgressTimer) return;
+    clearInterval(switchProgressTimer);
+    switchProgressTimer = 0;
+  }
+
+  function paintSelectedModeProgress() {
+    if (finished || !selectedMode || !switchStartedAt) {
+      stopSelectedModeProgress();
+      return;
+    }
+    const elapsed = performance.now() - switchStartedAt;
+    paint(switchProgress(elapsed));
+    const text = switchTimingText(elapsed);
+    timing.textContent = switchAwaitingResponse ? text : "已等待 " + text;
+  }
+
+  function startSelectedModeProgress() {
+    stopSelectedModeProgress();
+    paintSelectedModeProgress();
+    switchProgressTimer = setInterval(paintSelectedModeProgress, 100);
+  }
 
   const rawFetch = window.fetch.bind(window);
   window.fetch = async function startupTrackedFetch(input, init) {
@@ -1251,8 +1613,8 @@
     return response;
   };
 
-  function paint(progress, message, note) {
-    const value = Math.max(lastProgress, Math.min(100, Math.round(progress)));
+  function paint(progressValue, message, note) {
+    const value = Math.max(lastProgress, Math.min(100, Math.round(progressValue)));
     lastProgress = value;
     fill.style.width = value + "%";
     percent.textContent = value + "%";
@@ -1264,19 +1626,31 @@
   function recordDuration(instance) {
     if (!instance || instance.startsWith("legacy:")) return;
     try {
-      if (localStorage.getItem(RECORDED_KEY) === instance) return;
-      const duration = Math.round(performance.now() - startedAt);
-      const values = readHistory();
-      values.push(duration);
-      localStorage.setItem(HISTORY_KEY, JSON.stringify(values.slice(-5)));
-      localStorage.setItem(RECORDED_KEY, instance);
+      if (localStorage.getItem(RECORDED_KEY) !== instance) {
+        const duration = Math.round(performance.now() - startedAt);
+        const values = readHistory();
+        values.push(duration);
+        localStorage.setItem(HISTORY_KEY, JSON.stringify(values.slice(-5)));
+        localStorage.setItem(RECORDED_KEY, instance);
+      }
+      if (switchStartedAt && localStorage.getItem(SWITCH_RECORDED_KEY) !== instance) {
+        const switchMs = Math.round(performance.now() - switchStartedAt);
+        const values = readHistory(SWITCH_HISTORY_KEY);
+        values.push(switchMs);
+        localStorage.setItem(SWITCH_HISTORY_KEY, JSON.stringify(values.slice(-5)));
+        localStorage.setItem(SWITCH_RECORDED_KEY, instance);
+      }
     } catch (_) { /* 隐私模式 */ }
   }
 
   function finish() {
     if (finished) return;
+    stopSelectedModeProgress();
     finished = true;
     recordDuration(backend && backend.instance);
+    progress.hidden = false;
+    modes.hidden = true;
+    resourcePanel.hidden = true;
     paint(100, "加载完成", "功能模块已经就绪。");
     timing.textContent = "完成 · " + ((performance.now() - startedAt) / 1000).toFixed(1) + "s";
     root.classList.add("done");
@@ -1290,6 +1664,328 @@
     return required.get("/api/profiles") && required.get("/api/stats");
   }
 
+  function backendReady(elapsed) {
+    const detectorDone = backend && backend.detector && backend.detector.done;
+    const allRequired = [...required.values()].every(Boolean);
+    const graceReady = elapsed >= OPTIONAL_GRACE_MS && detectorDone && coreEndpointsReady();
+    return !!(rendererReady && detectorDone && (allRequired || graceReady));
+  }
+
+  function setModeButtonsDisabled(disabled) {
+    for (const button of modeButtons) button.disabled = disabled;
+  }
+
+  function showModeError(message) {
+    modeError.textContent = message || "";
+    modeError.hidden = !message;
+  }
+
+  function setResourceImportStatus(message) {
+    resourceImportStatus.textContent = message || "";
+    resourceImportStatus.hidden = !message;
+  }
+
+  function setResourceImportProgress(value, label) {
+    const next = Math.max(0, Math.min(100, Math.round(Number(value) || 0)));
+    resourceImportProgress.hidden = false;
+    resourceImportFill.style.width = next + "%";
+    resourceImportProgressbar.setAttribute("aria-valuenow", String(next));
+    resourceImportPercent.textContent = next + "%";
+    if (label) resourceImportStage.textContent = label;
+  }
+
+  function resetResourceImportProgress() {
+    resourceImportProgress.hidden = true;
+    resourceImportFill.style.width = "0%";
+    resourceImportProgressbar.setAttribute("aria-valuenow", "0");
+    resourceImportPercent.textContent = "0%";
+    resourceImportStage.textContent = "准备导入资源包…";
+  }
+
+  function resourceImportStageText(progress) {
+    if (progress && progress.msg) return progress.msg;
+    switch (progress && progress.stage) {
+      case "inspect": return "正在检查资源包…";
+      case "extract": return "正在解压资源…";
+      case "install": return "正在安装模型和地图…";
+      case "validate": return "正在校验资源文件…";
+      case "done": return "资源导入完成";
+      case "error": return "资源导入失败";
+      default: return "正在处理资源包…";
+    }
+  }
+
+  function stopResourceImportPolling() {
+    resourceImportPollGeneration += 1;
+    if (resourceImportPollTimer) {
+      clearTimeout(resourceImportPollTimer);
+      resourceImportPollTimer = 0;
+    }
+  }
+
+  async function pollResourceImportProgress(generation) {
+    if (!resourceImporting || generation !== resourceImportPollGeneration) return;
+    try {
+      const response = await rawFetch("/api/resources/import-progress", { cache: "no-store" });
+      const payload = await response.json();
+      if (response.ok && payload && payload.ok !== false
+          && resourceImporting && generation === resourceImportPollGeneration) {
+        if (payload.stage !== "idle") {
+          setResourceImportProgress(payload.percent, resourceImportStageText(payload));
+        }
+      }
+    } catch (_) { /* 主上传请求会给出最终错误 */ }
+    if (!resourceImporting || generation !== resourceImportPollGeneration) return;
+    resourceImportPollTimer = setTimeout(() => pollResourceImportProgress(generation), 220);
+  }
+
+  function startResourceImportPolling() {
+    stopResourceImportPolling();
+    const generation = resourceImportPollGeneration;
+    pollResourceImportProgress(generation);
+  }
+
+  function uploadResourcePack(file) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      const form = new FormData();
+      form.append("file", file);
+      xhr.open("POST", "/api/resources/import");
+      xhr.upload.addEventListener("progress", (event) => {
+        if (!event.lengthComputable || !event.total) return;
+        const uploadPercent = Math.min(20, (event.loaded / event.total) * 20);
+        setResourceImportProgress(uploadPercent, "正在上传 " + file.name + "…");
+      });
+      xhr.upload.addEventListener("load", () => {
+        setResourceImportProgress(20, "正在检查资源包…");
+        startResourceImportPolling();
+      });
+      xhr.addEventListener("load", () => {
+        let payload = {};
+        try { payload = JSON.parse(xhr.responseText || "{}"); } catch (_) { /* 保留状态码错误 */ }
+        resolve({ ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status, payload });
+      });
+      xhr.addEventListener("error", () => reject(new Error("上传资源包失败，请检查本地服务连接。")));
+      xhr.addEventListener("abort", () => reject(new Error("资源包上传已取消。")));
+      xhr.send(form);
+    });
+  }
+
+  function resourceStatusOf(payload) {
+    return payload && payload.status ? payload.status : (payload || {});
+  }
+
+  function showResourceCheck() {
+    chooserShown = true;
+    selectedMode = null;
+    resetResourceImportProgress();
+    progress.hidden = false;
+    modes.hidden = true;
+    resourcePanel.hidden = true;
+    root.setAttribute("aria-busy", "true");
+    title.textContent = "正在校验资源文件";
+    copy.textContent = "正在检查模型权重和地图数据是否完整…";
+    showModeError("");
+    detail.textContent = "资源校验通过后才会显示启动模式。";
+    timing.textContent = "资源校验";
+    paint(Math.max(lastProgress, 8), "正在检查资源文件…", "模型和地图文件必须齐全才能进入功能。");
+  }
+
+  function showResourceGate(payload, message) {
+    stopSelectedModeProgress();
+    const status = resourceStatusOf(payload);
+    const issues = Array.isArray(status.issues) && status.issues.length
+      ? status.issues
+      : (Array.isArray(status.missing)
+        ? status.missing.map((path) => ({ path }))
+        : []);
+    resourcesReady = false;
+    chooserShown = true;
+    selectedMode = null;
+    progress.hidden = true;
+    modes.hidden = true;
+    resourcePanel.hidden = false;
+    root.setAttribute("aria-busy", "false");
+    title.textContent = "需要导入资源数据包";
+    copy.textContent = message || "必要资源不完整，请先导入发布时提供的数据包。";
+    resourceTitle.textContent = "缺少 " + issues.length + " 项必要资源";
+    resourceCopy.textContent = "导入的 zip 会解压到下方目录，校验通过后即可继续选择启动模式。";
+    resourceMissing.replaceChildren();
+    for (const issue of issues) {
+      const item = document.createElement("li");
+      const path = issue && issue.path ? issue.path : "";
+      const label = issue && issue.label ? issue.label : "";
+      let text = label && path ? label + "：" + path : (path || label || "资源文件");
+      if (issue && issue.reason === "runtime_path_mismatch") text += "（程序引用路径不一致）";
+      item.textContent = text;
+      resourceMissing.appendChild(item);
+    }
+    startupResourcePath.textContent = status.root ? "目标目录：" + status.root : "";
+    resourceImportButton.disabled = false;
+    setResourceImportStatus("");
+    showModeError("");
+  }
+
+  function showModeChooser(message) {
+    if (finished || switching) return;
+    stopSelectedModeProgress();
+    resourcesReady = true;
+    chooserShown = true;
+    selectedMode = null;
+    progress.hidden = true;
+    resourcePanel.hidden = true;
+    modes.hidden = false;
+    root.setAttribute("aria-busy", "false");
+    title.textContent = "选择启动方式";
+    copy.textContent = "请选择本次要使用的功能";
+    timing.textContent = "本地服务已就绪";
+    detail.textContent = "选择普通或管理员模式会进入控制台，调试模式会启动视频模拟器。";
+    setModeButtonsDisabled(false);
+    showModeError(message);
+  }
+
+  async function checkResources() {
+    if (resourceChecking || finished) return false;
+    resourceChecking = true;
+    showResourceCheck();
+    try {
+      const response = await rawFetch("/api/resources", { cache: "no-store" });
+      let payload = {};
+      try { payload = await response.json(); } catch (_) { /* 保留状态码错误 */ }
+      if (!response.ok || payload.ok === false) {
+        throw new Error(payload.msg || payload.error || ("资源校验失败（" + response.status + "）"));
+      }
+      const status = resourceStatusOf(payload);
+      if (payload.ready || status.ready) {
+        showModeChooser();
+        return true;
+      }
+      showResourceGate(payload);
+      return false;
+    } catch (error) {
+      showResourceGate(null, "资源校验失败：" + (error && error.message ? error.message : "本地服务无响应"));
+      return false;
+    } finally {
+      resourceChecking = false;
+    }
+  }
+
+  async function importResourcePack() {
+    if (resourceImporting) return;
+    const file = resourcePackInput.files && resourcePackInput.files[0];
+    if (!file) return;
+    resourceImporting = true;
+    resourceImportButton.disabled = true;
+    resetResourceImportProgress();
+    setResourceImportProgress(0, "正在准备 " + file.name + "…");
+    setResourceImportStatus("正在导入 " + file.name + "，请保持页面打开…");
+    try {
+      const result = await uploadResourcePack(file);
+      stopResourceImportPolling();
+      if (!result.ok || result.payload.ok === false) {
+        throw new Error(result.payload.msg || result.payload.error || ("资源导入失败（" + result.status + "）"));
+      }
+      const payload = result.payload;
+      const status = resourceStatusOf(payload);
+      setResourceImportProgress(100, "资源导入完成");
+      setResourceImportStatus("");
+      if (payload.ready || status.ready) {
+        showModeChooser();
+        copy.textContent = "资源数据包已导入并通过校验，请选择本次启动方式。";
+      } else {
+        showResourceGate(payload, "数据包已导入，但仍有必要文件缺失。");
+        setResourceImportStatus(payload.msg || "请检查缺失列表并重新导入完整数据包。");
+      }
+    } catch (error) {
+      stopResourceImportPolling();
+      resourcePanel.hidden = false;
+      progress.hidden = true;
+      modes.hidden = true;
+      chooserShown = true;
+      root.setAttribute("aria-busy", "false");
+      setResourceImportProgress(
+        Number(resourceImportPercent.textContent.replace("%", "")) || 0,
+        "资源导入失败"
+      );
+      setResourceImportStatus(error && error.message ? error.message : "资源导入失败");
+    } finally {
+      stopResourceImportPolling();
+      resourceImporting = false;
+      resourceImportButton.disabled = false;
+      resourcePackInput.value = "";
+    }
+  }
+
+  function showProgress(heading, message, note) {
+    chooserShown = false;
+    modes.hidden = true;
+    resourcePanel.hidden = true;
+    progress.hidden = false;
+    root.setAttribute("aria-busy", "true");
+    title.textContent = heading;
+    showModeError("");
+    paint(Math.max(lastProgress, 8), message, note);
+  }
+
+  async function chooseMode(mode) {
+    if (finished || switching || !Object.prototype.hasOwnProperty.call(MODE_LABELS, mode)) return;
+    if (!resourcesReady) {
+      await checkResources();
+      return;
+    }
+    const baseline = backend && backend.instance;
+    selectedMode = mode;
+    switching = true;
+    switchAwaitingResponse = true;
+    switchBaseline = baseline || null;
+    switchStartedAt = performance.now();
+    lastProgress = SWITCH_START_PERCENT;
+    chooserShown = false;
+    setModeButtonsDisabled(true);
+    const heading = "正在切换到" + MODE_LABELS[mode];
+    const initialMessage = mode === "admin"
+      ? "正在请求管理员权限，请确认 Windows UAC 弹窗…"
+      : (mode === "debug" ? "正在启动视频模拟器和调试服务…" : "正在进入普通模式…");
+    showProgress(heading, initialMessage, mode === "normal"
+      ? "加载完成后进入主控制台。"
+      : "新服务接管同一端口后，这个页面会自动进入对应功能。");
+    startSelectedModeProgress();
+    try {
+      const response = await rawFetch("/api/launcher/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode }),
+      });
+      let data = {};
+      try { data = await response.json(); } catch (_) { /* 保留状态码错误 */ }
+      if (!response.ok || !data.ok) {
+        if (data.resources) {
+          switching = false;
+          setModeButtonsDisabled(false);
+          showResourceGate({ status: data.resources }, data.error);
+          return;
+        }
+        throw new Error(data.error || ("启动模式切换失败（" + response.status + "）"));
+      }
+      if (!data.restart) {
+        switching = false;
+        switchAwaitingResponse = false;
+        switchBaseline = null;
+        if (backendReady(performance.now() - startedAt)) finish();
+        return;
+      }
+      switchAwaitingResponse = false;
+      showProgress(heading, initialMessage, "正在等待新服务接管端口，请稍候…");
+      timing.textContent = "等待权限确认";
+    } catch (error) {
+      switching = false;
+      switchAwaitingResponse = false;
+      switchBaseline = null;
+      setModeButtonsDisabled(false);
+      showModeChooser(error && error.message ? error.message : "启动模式切换失败");
+    }
+  }
+
   async function readLegacyStartupStatus() {
     const response = await rawFetch("/api/stats", { cache: "no-store" });
     if (!response.ok) throw new Error("stats " + response.status);
@@ -1298,6 +1994,8 @@
     required.set("/api/stats", true);
     return {
       instance: "legacy:" + location.host,
+      launch_mode: "normal",
+      admin: false,
       detector: {
         done: !busy,
         error: stats.detect_preload_error || "",
@@ -1307,69 +2005,133 @@
     };
   }
 
+  function renderLoadingState(elapsed) {
+    const virtual = Math.min(94, 4 + elapsed / expectedMs * 90);
+    let message = "正在连接本地服务…";
+    let note = history.length
+      ? "按最近 " + history.length + " 次启动记录估算，实际就绪后会显示启动方式。"
+      : "首次运行会记录初始化时间，后续启动按历史耗时估算进度。";
+    if (backendFailed) message = "本地服务正在启动…";
+    if (backend) {
+      const det = backend.detector || {};
+      if (!det.done) {
+        const stageLabel = det.label && det.label !== "准备中" ? det.label : "加载识别资源";
+        message = "正在" + stageLabel + "…";
+        note = "YOLO 模型会在进入界面前完成预热，加载一次后使用更快。";
+      } else if (![...required.values()].every(Boolean)) {
+        message = "正在初始化功能模块…";
+        note = "角色、识别、血条、挂机和寻路配置正在读取。";
+      } else if (!rendererReady) {
+        message = "正在布置界面…";
+        note = "即将显示启动方式。";
+      }
+      if (det.error) note = "识别模型预热失败，进入界面后会再次尝试。";
+    }
+    paint(virtual, message, note);
+    timing.textContent = (elapsed / 1000).toFixed(1) + "s / 预计 "
+      + (expectedMs / 1000).toFixed(1) + "s";
+  }
+
   async function poll() {
     const elapsed = performance.now() - startedAt;
     if (!finished) {
-      const virtual = Math.min(94, 4 + elapsed / expectedMs * 90);
-      let message = "正在连接本地服务…";
-      let note = history.length
-        ? "按最近 " + history.length + " 次启动记录估算，实际就绪后会进入界面。"
-        : "首次运行会记录初始化时间，后续启动按历史耗时估算进度。";
-      if (backendFailed) message = "本地服务正在启动…";
-      if (backend) {
-        const det = backend.detector || {};
-        if (!det.done) {
-          const stageLabel = det.label && det.label !== "准备中" ? det.label : "加载识别资源";
-          message = "正在" + stageLabel + "…";
-          note = "YOLO 模型会在进入界面前完成预热，加载一次后使用更快。";
-        } else if (![...required.values()].every(Boolean)) {
-          message = "正在初始化功能模块…";
-          note = "角色、识别、血条、挂机和寻路配置正在读取。";
-        } else if (!rendererReady) {
-          message = "正在布置界面…";
-          note = "即将进入主控制台。";
-        }
-        if (det.error) note = "识别模型预热失败，进入界面后会再次尝试。";
-      }
-      paint(virtual, message, note);
-      timing.textContent = (elapsed / 1000).toFixed(1) + "s / 预计 "
-        + (expectedMs / 1000).toFixed(1) + "s";
+      const launchMode = backend && backend.launch_mode;
+      const ready = backendReady(elapsed);
 
-      const navAvailable = backend && backend.nav_available;
-      if (backend && !navAvailable) required.set("/api/navdbg/state", true);
-      const allRequired = [...required.values()].every(Boolean);
-      const backendReady = backend && backend.detector && backend.detector.done;
-      const graceReady = elapsed >= OPTIONAL_GRACE_MS && backendReady && coreEndpointsReady();
-      if (rendererReady && backendReady && (allRequired || graceReady)) finish();
-    }
-
-    if (!finished) {
-      let delay = 300;
-      try {
-        if (legacyBackend) {
-          backend = await readLegacyStartupStatus();
+      if (switching) {
+        const switchElapsed = performance.now() - switchStartedAt;
+        const switchValue = switchProgress(switchElapsed);
+        const switchTiming = switchTimingText(switchElapsed);
+        if (switchAwaitingResponse) {
+          const startingMessage = selectedMode === "normal"
+            ? "正在初始化普通模式…"
+            : (selectedMode === "admin"
+              ? "正在请求管理员权限，请确认 Windows UAC 弹窗…"
+              : "正在启动调试服务…");
+          const startingNote = selectedMode === "normal"
+            ? "正在加载模型、捕获和功能模块，完成后会自动进入主控制台。"
+            : "启动请求返回后会自动等待新服务接管端口。";
+          paint(switchValue, startingMessage, startingNote);
+          timing.textContent = switchTiming;
+        } else if (backend && backend.instance !== switchBaseline && launchMode === selectedMode) {
+          switching = false;
+        } else if (backend && backend.instance !== switchBaseline) {
+          switching = false;
+          selectedMode = null;
+          setModeButtonsDisabled(false);
+          showModeChooser("服务已重启，但没有进入所选的启动模式，请重新选择。");
+        } else if (performance.now() - switchStartedAt > SWITCH_TIMEOUT_MS) {
+          switching = false;
+          selectedMode = null;
+          setModeButtonsDisabled(false);
+          showModeChooser("等待新服务超时，请重新选择启动方式。");
         } else {
-          const response = await rawFetch("/api/startup", { cache: "no-store" });
-          if (response.status === 404) {
-            legacyBackend = true;
-            backend = await readLegacyStartupStatus();
-            delay = 3000;
+          const waitingAdmin = selectedMode === "admin";
+          paint(switchValue,
+            waitingAdmin ? "正在请求管理员权限，请确认 UAC 弹窗…" : "正在启动调试服务…",
+            "新服务接管端口后会自动进入" + MODE_LABELS[selectedMode] + "。");
+          timing.textContent = "已等待 " + switchTiming;
+        }
+      }
+
+      if (!finished && !switching) {
+        if (ready) {
+          if (selectedMode) {
+            finish();
+          } else if (["normal", "admin", "debug"].includes(launchMode)) {
+            finish();
+          } else if (!chooserShown) {
+            showModeChooser();
+          }
+        } else if (!selectedMode && !chooserShown
+                   && backend && launchMode === "chooser" && rendererReady) {
+          checkResources();
+        } else if (!chooserShown) {
+          if (selectedMode) {
+            const heading = "正在进入" + MODE_LABELS[selectedMode];
+            showProgress(heading, "正在加载" + MODE_LABELS[selectedMode] + "…", "加载完成后进入主控制台。");
+            const selectedElapsed = performance.now() - switchStartedAt;
+            timing.textContent = "已等待 " + switchTimingText(selectedElapsed);
           } else {
-            if (!response.ok) throw new Error("startup status " + response.status);
-            backend = await response.json();
+            renderLoadingState(elapsed);
           }
         }
-        backendFailed = false;
-      } catch (_) {
-        backendFailed = true;
-        delay = 1500;
       }
-      setTimeout(poll, finished ? 1000 : delay);
-      return;
     }
-    setTimeout(poll, 1000);
+
+    if (finished) return;
+
+    let delay = 300;
+    try {
+      if (legacyBackend) {
+        backend = await readLegacyStartupStatus();
+      } else {
+        const response = await rawFetch("/api/startup", { cache: "no-store" });
+        if (response.status === 404) {
+          legacyBackend = true;
+          backend = await readLegacyStartupStatus();
+          delay = 3000;
+        } else {
+          if (!response.ok) throw new Error("startup status " + response.status);
+          backend = await response.json();
+        }
+      }
+      backendFailed = false;
+    } catch (_) {
+      backendFailed = true;
+      delay = 1500;
+    }
+    const navAvailable = backend && backend.nav_available;
+    if (backend && !navAvailable) required.set("/api/navdbg/state", true);
+    if (chooserShown && !switching && !selectedMode) delay = 1000;
+    setTimeout(poll, delay);
   }
 
+  for (const button of modeButtons) {
+    button.addEventListener("click", () => chooseMode(button.dataset.mode));
+  }
+  resourceImportButton.addEventListener("click", () => resourcePackInput.click());
+  resourcePackInput.addEventListener("change", () => importResourcePack());
   window.startupLoading = {
     rendererReady() { rendererReady = true; },
   };
@@ -1588,9 +2350,32 @@
           </div>
         </div>
         <div id="skillDock" aria-label="技能配置">
-          <button class="skdock-btn" data-slot="0" type="button" draggable="false">技能 1<small>未配置</small></button>
-          <button class="skdock-btn" data-slot="1" type="button" draggable="false">技能 2<small>未配置</small></button>
-          <button class="skdock-btn" data-slot="2" type="button" draggable="false">技能 3<small>未配置</small></button>
+          <button id="skillDockTrigger" type="button" aria-label="悬停展开技能列表" aria-expanded="false" title="悬停展开技能列表">技<small id="skillDockCount">0</small></button>
+          <div id="skillPopover">
+            <div id="skillQuickList"></div>
+            <button id="skillAddButton" type="button" aria-label="添加技能" title="添加技能">＋</button>
+          </div>
+        </div>
+        <div id="keyDock" aria-label="快捷键配置">
+          <button id="keyDockTrigger" type="button" aria-label="悬停展开快捷键配置" aria-expanded="false" title="悬停展开快捷键配置">快捷键</button>
+          <div id="keyPopover">
+            <div class="shortcut-row">
+              <span class="shortcut-label">拾取按键</span>
+              <button id="pickKey" class="slot" data-hint="Z" title="自动拾取时按的键。点格子后按一个键即可设置" data-cfg="pick_key" data-def="KeyZ"></button>
+            </div>
+            <div class="shortcut-row">
+              <span class="shortcut-label">跳跃按键</span>
+              <button id="jumpKey" class="slot" data-hint="Alt" title="跳放技能的起跳键。点格子后按一个键即可设置" data-cfg="jump_key" data-def="AltLeft"></button>
+            </div>
+            <div class="shortcut-note">拾取间隔固定 200ms</div>
+          </div>
+        </div>
+        <div id="buffDock" aria-label="Buff 配置">
+          <button id="buffDockTrigger" type="button" aria-label="悬停展开 Buff 列表" aria-expanded="false" title="悬停展开 Buff 列表">Buff<small id="buffDockCount">0</small></button>
+          <div id="buffPopover">
+            <div id="buffQuickList"></div>
+            <button id="buffAddButton" type="button" aria-label="添加 Buff" title="添加 Buff">＋</button>
+          </div>
         </div>
         <div id="mmOutHint" aria-hidden="true"><span class="mm-out-label">超出范围</span></div>
       </div>
@@ -1669,10 +2454,7 @@
               <span class="k">血线</span>
               <span class="v"><input id="hpRange" class="rng" type="range" min="10" max="95" step="5" value="40" title="血量低于这个百分比就喝药；读不到血量（血条没标定）时不会瞎按。HP 血条下面那个三角箭头就是这条线"><b id="hpVal">40%</b></span>
             </div>
-            <!-- 攻击距离/方向/高度/放技能间隔都不要了：节奏由各技能自己的 CD 管 -->            <div class="row conf">
-              <span class="k">拾取键</span>
-              <span class="v"><button id="pickKey" class="slot" data-hint="Z" title="自动补给开启时按的拾取键，跟游戏里的「拾取」对应。点格子 → 按一个键即设置" data-cfg="pick_key" data-def="KeyZ"></button><b class="sub">130ms · 自动补给控制</b></span>
-            </div>
+            <!-- 攻击距离/方向/高度/放技能间隔都不要了：节奏由各技能自己的 CD 管 -->
             <div class="row conf">
               <span class="k"></span>
               <span class="v">
@@ -1692,10 +2474,7 @@
                 <button id="mmBtn" class="mini" title="点击后自动切到「范围」模式，在小地图里按下并左右拖动，松手即用按下的 X 和松手的 X 作为左右边界。已有两条蓝线可直接拖动。只限制左右，不限制上下。Esc 取消。">圈范围</button>
               </span>
             </div>
-            <div class="row conf">
-              <span class="k">跳跃键</span>
-              <span class="v"><button id="jumpKey" class="slot" data-hint="Alt" title="跳放技能（空中施放）的连招键：先按它起跳，约 100ms 后按技能键。跟游戏里的「跳跃」对应。点格子 → 按一个键即设置" data-cfg="jump_key" data-def="AltLeft"></button></span>
-            </div>
+
             <!-- 红药/蓝药的主键不在这里设了：血条卡片里 HP/MP 条下面那排格子就是 -->
             <div class="row conf" style="display:none">
               <span class="k">蓝线</span>
@@ -1758,7 +2537,7 @@
     </div>
   </div>
 
-  <p class="note">底栏灰色固定屏蔽区始终生效，不需要配置。红色自定义排除区：双击进入编辑（拖动移动 · 拉角缩放 · 右上角 ✕ 删除）· 右键画面可添加 · 改动即时保存到当前角色的 masks.json；新角色默认没有自定义排除区。三条状态条由后台自动定位，换客户端/换分辨率会自己重定位；画面上始终画出定位框（白框=判定区，洋红框=整条槽，黄线=填充终点）。技能入口在画面右下角，最多配置 3 个技能，点击只编辑当前技能，拖动按钮调整优先触发顺序；画面上那条橙框只用来对照，不能拖。坐标真要手动框时，在地址后面加 <code>?cal=1</code> 放出「标定条」按钮</p>
+  <p class="note">底栏灰色固定屏蔽区始终生效，不需要配置。红色自定义排除区：双击进入编辑（拖动移动 · 拉角缩放 · 右上角 ✕ 删除）· 右键画面可添加 · 改动即时保存到当前角色的 masks.json；新角色默认没有自定义排除区。三条状态条由后台自动定位，换客户端/换分辨率会自己重定位；画面上始终画出定位框（白框=判定区，洋红框=整条槽，黄线=填充终点）。技能入口在画面右下角，悬停后按添加顺序竖向列出技能，点击技能编辑配置，拖动列表项调整触发顺序；画面上那条橙框只用来对照，不能拖。坐标真要手动框时，在地址后面加 <code>?cal=1</code> 放出「标定条」按钮</p>
 </div>
 
 <div class="wrap" id="navPanel" hidden>
@@ -1803,13 +2582,25 @@
       <button class="sm-close" id="skillModalClose" type="button" aria-label="关闭技能配置" title="关闭">×</button>
     </header>
     <div class="sm-host" id="skillModalHost">
-      <div class="sm-hint" id="skillModalHint">点击技能按钮弹出对应配置；按住并拖动按钮可调整技能使用顺序，最多配置 3 个技能。</div>
+      <div class="sm-hint" id="skillModalHint">点击技能按钮弹出对应配置；按住并拖动列表项可调整技能使用顺序。</div>
       <details class="group" data-cap="技能" open>
         <summary hidden><b>技能</b><span class="gsum" id="sumSkills">—</span></summary>
         <div class="gbody">
           <div id="skillList"></div>
         </div>
       </details>
+    </div>
+  </div>
+</div>
+
+<div id="buffModal" role="dialog" aria-modal="false" aria-labelledby="buffModalTitle">
+  <div class="sm-card">
+    <header>
+      <h2 id="buffModalTitle">Buff 配置</h2>
+      <button class="sm-close" id="buffModalClose" type="button" aria-label="关闭 Buff 配置" title="关闭">×</button>
+    </header>
+    <div class="sm-host" id="buffModalHost">
+      <div class="sm-hint" id="buffModalHint">只需要设置快捷键、释放间隔、血量下限和魔法下限；0% 表示不限制。挂机运行时按间隔释放。</div>
     </div>
   </div>
 </div>
@@ -3979,8 +4770,11 @@
   /* 技能列表的状态（模块实现在后面「技能列表」一段）。提前声明：
      paintGroupSums 在脚本加载时就跑第一次，得让它读得到。 */
   let skillsNow = [];            // 当前技能配置（和后端 cfg.skills 同步）
-  const SK_MAX = 3;              // 最多 3 个技能；卡片顺序就是技能使用顺序
+  let buffsNow = [];             // 当前 Buff 配置（和后端 cfg.buffs 同步）
   let activeSkillIndex = -1;     // 弹窗当前只展示这一个技能槽位
+  let activeBuffIndex = -1;      // Buff 弹窗当前只展示这一项
+  let buffLockUntil = 0;
+  let buffSnap = "";
   let skillLockUntil = 0;        // 本地刚改过技能：这段时间别让轮询覆盖
   let skillSnap = "";            // 上次同步的 skills JSON（没变不重画）
   let skillK = 1;                // 当前画面 / 技能基准宽度的比例（数值上限要跟着缩放）
@@ -3995,7 +4789,7 @@
       key("confVal"), key("hitVal") + "帧", opt("fpsSel").replace("（跑满）", ""),
     ].join(" · "));
     set("sumSkills", skillsNow.length
-      ? `${skillsNow.length}/${SK_MAX} 个 · 按排列顺序使用 · ` + skillsNow.map((s) => potKeyLabel(s.key) || "?").join(" ")
+      ? `${skillsNow.length} 个 · 按排列顺序使用 · ` + skillsNow.map((s) => potKeyLabel(s.key) || "?").join(" ")
       : "未设置");
   }
   paintGroupSums();
@@ -4359,6 +5153,7 @@
       paintChains(cfg);                   // 红/蓝药水键和 HP/MP 条上的 1~3 号触发线
       paintActionKeys();                  // 跳跃/拾取/红蓝药主键
       syncSkills(cfg);                    // 技能卡片（没变不重画）
+      syncBuffs(cfg);                     // Buff 列表（没变不重画）
     }
     paintBotMode(cfg);
     $("singleSlowBtn").classList.toggle("on", !!cfg.single_slow);
@@ -4417,7 +5212,7 @@
 
   /* ================= 技能列表 =================
      键位分组整个换成了技能：每个技能一张卡（快捷键 / 群攻单体 / 方向 / 可跳放），
-     最多 3 个；卡片顺序 = 技能使用顺序（⠿ 拖动换位）。
+     数量不限；列表顺序 = 技能使用顺序（⠿ 拖动换位）。
      范围只填 宽 / 上 / 下（单位是画面像素，以人物身体中心为基准、按「朝右」量）。
      左/右不再单独填：以人物为中心 = 宽两边各一半，正前方 = 从人物中心往前量宽。
      选项里的 left/right 是旧值，clamp 会归类，这里不用管。
@@ -4525,7 +5320,7 @@
     const k = (bw > 0 && lastFrameW) ? lastFrameW / bw : 1;
     skillK = k;
     const sc = (r) => r.map((v) => Math.round(Number(v) * k));
-    const next = cfg.skills.slice(0, SK_MAX).map((s) => {
+    const next = cfg.skills.map((s) => {
       // 方向只有 center / front（旧配置的 both、left、right 后端已经归类过）
       const dir = s.dir === "front" ? "front" : "center";
       return {
@@ -4555,7 +5350,7 @@
     if (!skillList) return;
     if (rec && rec.skSkill) return;             // 录键期间别把格子重建了
     skillList.textContent = "";
-    skillsNow.slice(0, SK_MAX).forEach((s, i) => {
+    skillsNow.forEach((s, i) => {
       if (i !== activeSkillIndex) return;       // 弹窗只画当前点击的那个槽位
       const card = document.createElement("div");
       // 三条滑块：宽 / 上 / 下（拖动时画面上那条框会跟着变）
@@ -4856,31 +5651,62 @@
   const skillPanel = skillList && skillList.closest("details");
   if (skillPanel) skillPanel.addEventListener("toggle", () => { if (skillPanel.open) renderSkills(); });
 
-  /* 右下角三个技能槽：点击弹出当前页面内的轻量配置窗；按住按钮拖动排序。 */
+  /* 右下角技能入口：悬停展开竖向列表，加号追加技能，点击技能打开配置，拖动列表项排序。 */
   const skillDock = $("skillDock");
   const skillModal = $("skillModal");
-  const skillBtns = () => [...skillDock.querySelectorAll(".skdock-btn")];
+  const skillDockTrigger = $("skillDockTrigger");
+  const skillDockCount = $("skillDockCount");
+  const skillQuickList = $("skillQuickList");
+  const skillAddButton = $("skillAddButton");
+  const skillBtns = () => skillQuickList
+    ? [...skillQuickList.querySelectorAll(".skdock-btn")]
+    : [];
   const freshSkill = () => ({ ...SK_DFLT, ground: [...SK_DFLT.ground], jrect: [...SK_DFLT.jrect] });
   let skillDrag = null;
   let suppressSkillClick = false;
 
   function paintSkillDock() {
-    const buttons = skillBtns();
-    buttons.forEach((btn, orderIndex) => {
-      const slotIndex = Number(btn.dataset.slot);
-      const skill = skillsNow[slotIndex];
+    if (!skillQuickList) return;
+    skillQuickList.textContent = "";
+    if (!skillsNow.length) {
+      const empty = document.createElement("div");
+      empty.className = "skill-empty";
+      empty.textContent = "还没有技能，点下面的 ＋ 添加";
+      skillQuickList.appendChild(empty);
+    }
+    skillsNow.forEach((skill, slotIndex) => {
       const key = skill && skill.key ? potKeyLabel(skill.key) : "";
-      const label = key || "未配置";
-      const name = btn.firstChild.textContent.trim();
-      btn.querySelector("small").textContent = key ? `快捷键：${key}` : label;
-      btn.title = `点击配置${name}（${key ? `快捷键：${key}` : label}；当前顺序 ${orderIndex + 1}）；按住拖动按钮调整技能使用顺序`;
+      const name = `技能 ${slotIndex + 1}`;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "skdock-btn";
+      button.draggable = false;
+      button.dataset.slot = String(slotIndex);
+      button.dataset.name = name;
+      button.innerHTML = `<span class="skdock-index">${slotIndex + 1}</span>`
+        + `<span class="skdock-name">${name}</span>`
+        + `<small>${key ? `快捷键：${key}` : "未配置"}</small>`;
+      button.title = `点击配置${name}（${key ? `快捷键：${key}` : "未配置"}；当前顺序 ${slotIndex + 1}）；按住拖动手柄调整技能使用顺序`;
+      skillQuickList.appendChild(button);
     });
+    if (skillDockCount) {
+      skillDockCount.textContent = skillsNow.length > 99 ? "99+" : String(skillsNow.length);
+    }
+    if (skillDockTrigger) {
+      skillDockTrigger.title = `悬停展开技能列表（${skillsNow.length} 个技能）`;
+    }
     paintGroupSums();
+  }
+
+  function addSkill() {
+    skillsNow.push(freshSkill());
+    paintSkillDock();
+    commitSkills();
   }
 
   function positionSkillPopup() {
     if (!skillModal.classList.contains("open")) return;
-    const dockRect = skillDock.getBoundingClientRect();
+    const dockRect = (skillDockTrigger || skillDock).getBoundingClientRect();
     const viewportWidth = window.innerWidth, viewportHeight = window.innerHeight;
     const popupWidth = Math.min(440, viewportWidth - 24);
     skillModal.style.width = `${popupWidth}px`;
@@ -4896,7 +5722,7 @@
   }
 
   function openSkillConfig(slotIndex, name) {
-    if (!skillPanel || !skillModal || !Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex >= SK_MAX) return;
+    if (!skillPanel || !skillModal || !Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex >= skillsNow.length) return;
     const missing = slotIndex + 1 - skillsNow.length;
     if (missing > 0) {
       for (let count = 0; count < missing; count++) skillsNow.push(freshSkill());
@@ -4922,7 +5748,7 @@
     const titleEl = $("skillModalTitle");
     const hintEl = $("skillModalHint");
     if (titleEl) titleEl.textContent = "技能配置";
-    if (hintEl) hintEl.textContent = "点击技能按钮弹出对应配置；按住并拖动按钮可调整技能使用顺序，最多配置 3 个技能。";
+    if (hintEl) hintEl.textContent = "点击技能按钮弹出对应配置；按住并拖动列表项可调整技能使用顺序。";
     paintSkillDock();
   }
 
@@ -4971,18 +5797,9 @@
 
   function applySkillOrder(fromIndex, toIndex) {
     if (!Number.isInteger(fromIndex) || !Number.isInteger(toIndex) || fromIndex < 0 || toIndex < 0
-        || fromIndex >= SK_MAX || toIndex >= SK_MAX || fromIndex === toIndex) return;
-    while (skillsNow.length <= Math.max(fromIndex, toIndex)) skillsNow.push(freshSkill());
-    const buttons = skillBtns();
-    const targetButton = buttons[toIndex];
-    const draggedButton = buttons[fromIndex];
-    if (!targetButton || !draggedButton) return;
-    if (fromIndex < toIndex) skillDock.insertBefore(draggedButton, targetButton.nextSibling);
-    else skillDock.insertBefore(draggedButton, targetButton);
-    const movedSkill = skillsNow[fromIndex];
-    skillsNow.splice(fromIndex, 1);
+        || fromIndex >= skillsNow.length || toIndex >= skillsNow.length || fromIndex === toIndex) return;
+    const movedSkill = skillsNow.splice(fromIndex, 1)[0];
     skillsNow.splice(toIndex, 0, movedSkill);
-    skillBtns().forEach((button, buttonIndex) => { button.dataset.slot = String(buttonIndex); });
     const remap = (oldIndex) => {
       if (oldIndex === fromIndex) return toIndex;
       if (fromIndex < toIndex) return (oldIndex > fromIndex && oldIndex <= toIndex) ? oldIndex - 1 : oldIndex;
@@ -4995,6 +5812,7 @@
     if (activeSkillIndex >= 0) activeSkillIndex = remap(activeSkillIndex);
     commitSkills();
     renderSkills();
+    paintSkillDock();
     toast("技能使用顺序已更新");
   }
 
@@ -5046,9 +5864,11 @@
     }
   }
 
-  skillBtns().forEach((button) => {
-    button.addEventListener("pointerdown", (event) => {
+  if (skillQuickList) {
+    skillQuickList.addEventListener("pointerdown", (event) => {
       if (event.button !== 0 || skillDrag) return;
+      const button = event.target.closest && event.target.closest(".skdock-btn");
+      if (!button) return;
       const fromIndex = skillBtns().indexOf(button);
       if (fromIndex < 0 || fromIndex >= skillsNow.length) return;
       skillDrag = {
@@ -5057,15 +5877,33 @@
       };
       addSkillDragListeners();
     });
-    button.addEventListener("click", (event) => {
+    skillQuickList.addEventListener("click", (event) => {
+      const button = event.target.closest && event.target.closest(".skdock-btn");
+      if (!button) return;
       if (suppressSkillClick) { event.preventDefault(); event.stopPropagation(); return; }
-      openSkillConfig(Number(button.dataset.slot), button.firstChild.textContent.trim());
+      closeBuffConfig();
+      openSkillConfig(Number(button.dataset.slot), button.dataset.name);
     });
-  });
+  }
+  const keyDock = $("keyDock");
+  const keyDockTrigger = $("keyDockTrigger");
+  if (keyDock && keyDockTrigger) {
+    keyDock.addEventListener("pointerenter", () => keyDockTrigger.setAttribute("aria-expanded", "true"));
+    keyDock.addEventListener("pointerleave", () => keyDockTrigger.setAttribute("aria-expanded", "false"));
+    keyDock.addEventListener("focusin", () => keyDockTrigger.setAttribute("aria-expanded", "true"));
+    keyDock.addEventListener("focusout", () => keyDockTrigger.setAttribute("aria-expanded", "false"));
+  }
+  if (skillAddButton) skillAddButton.addEventListener("click", addSkill);
+  if (skillDock && skillDockTrigger) {
+    skillDock.addEventListener("pointerenter", () => skillDockTrigger.setAttribute("aria-expanded", "true"));
+    skillDock.addEventListener("pointerleave", () => skillDockTrigger.setAttribute("aria-expanded", "false"));
+    skillDock.addEventListener("focusin", () => skillDockTrigger.setAttribute("aria-expanded", "true"));
+    skillDock.addEventListener("focusout", () => skillDockTrigger.setAttribute("aria-expanded", "false"));
+  }
   $("skillModalClose").addEventListener("click", closeSkillConfig);
   document.addEventListener("pointerdown", (event) => {
     if (!skillModal.classList.contains("open")) return;
-    if (skillModal.contains(event.target) || (event.target.closest && event.target.closest(".skdock-btn"))) return;
+    if (skillModal.contains(event.target) || skillDock.contains(event.target)) return;
     closeSkillConfig();
   }, true);
   document.addEventListener("keydown", (event) => {
@@ -5077,6 +5915,273 @@
   window.addEventListener("resize", positionSkillPopup);
   window.addEventListener("scroll", positionSkillPopup, { passive: true });
   paintSkillDock();
+
+  /* ---- Buff 入口：悬停展开列表，加号新增，点列表项才进四项配置 ---- */
+  const buffDock = $("buffDock");
+  const buffModal = $("buffModal");
+  const buffDockTrigger = $("buffDockTrigger");
+  const buffDockCount = $("buffDockCount");
+  const buffQuickList = $("buffQuickList");
+  const buffAddButton = $("buffAddButton");
+  const buffModalHost = $("buffModalHost");
+  const buffBtns = () => buffQuickList
+    ? [...buffQuickList.querySelectorAll(".buff-btn")]
+    : [];
+  const BUFF_DFLT = { key: "", interval_ms: 60000, hp_min_pct: 0, mp_min_pct: 0 };
+  const freshBuff = () => ({ ...BUFF_DFLT });
+  const buffSec = (ms) => Math.round((Number(ms) || BUFF_DFLT.interval_ms) / 100) / 10;
+  const buffPct = (v) => Math.max(0, Math.min(100, Number(v) || 0));
+
+  function paintBuffDock() {
+    if (!buffQuickList) return;
+    buffQuickList.textContent = "";
+    if (!buffsNow.length) {
+      const empty = document.createElement("div");
+      empty.className = "buff-empty";
+      empty.textContent = "还没有 Buff，点下面的 ＋ 添加";
+      buffQuickList.appendChild(empty);
+    }
+    buffsNow.forEach((buff, index) => {
+      const name = `Buff ${index + 1}`;
+      const key = buff.key ? potKeyLabel(buff.key) : "";
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "buff-btn";
+      button.dataset.slot = String(index);
+      button.dataset.name = name;
+      button.innerHTML = `<span class="buff-index">${index + 1}</span>`
+        + `<span class="buff-name">${name}</span>`
+        + `<small>${key ? `快捷键：${key}` : "未配置"}</small>`;
+      button.title = `点击配置${name}（${key ? `快捷键：${key}` : "未配置"}）`;
+      buffQuickList.appendChild(button);
+    });
+    if (buffDockCount) {
+      buffDockCount.textContent = buffsNow.length > 99 ? "99+" : String(buffsNow.length);
+    }
+    if (buffDockTrigger) {
+      buffDockTrigger.title = `悬停展开 Buff 列表（${buffsNow.length} 个）`;
+    }
+  }
+
+  function addBuff() {
+    buffsNow.push(freshBuff());
+    paintBuffDock();
+    commitBuffs();
+  }
+
+  function commitBuffs() {
+    buffLockUntil = Date.now() + 1200;
+    buffSnap = JSON.stringify(buffsNow);
+    setBot({ buffs: buffsNow }).catch(botFail);
+    paintBuffDock();
+  }
+
+  function sameBuffs(a, b) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    return a.every((x, i) => {
+      const y = b[i];
+      return x.key === y.key
+        && Math.abs(Number(x.interval_ms) - Number(y.interval_ms)) <= 50
+        && Math.abs(buffPct(x.hp_min_pct) - buffPct(y.hp_min_pct)) <= 0.05
+        && Math.abs(buffPct(x.mp_min_pct) - buffPct(y.mp_min_pct)) <= 0.05;
+    });
+  }
+
+  function syncBuffs(cfg) {
+    if (!Array.isArray(cfg.buffs)) return;
+    if (rec && rec.buffKey) return;
+    if (Date.now() < buffLockUntil) return;
+    const next = cfg.buffs.map((b) => ({
+      key: b.key || "",
+      interval_ms: Math.min(3600000, Math.max(1000, Number(b.interval_ms) || BUFF_DFLT.interval_ms)),
+      hp_min_pct: buffPct(b.hp_min_pct),
+      mp_min_pct: buffPct(b.mp_min_pct),
+    }));
+    if (sameBuffs(next, buffsNow)) {
+      buffSnap = JSON.stringify(cfg.buffs);
+      return;
+    }
+    buffsNow = next;
+    buffSnap = JSON.stringify(cfg.buffs);
+    paintBuffDock();
+    if (buffModal && buffModal.classList.contains("open")) {
+      if (activeBuffIndex >= buffsNow.length) closeBuffConfig();
+      else renderBuffForm();
+    }
+  }
+
+  function positionBuffPopup() {
+    if (!buffModal || !buffModal.classList.contains("open")) return;
+    const dockRect = (buffDockTrigger || buffDock).getBoundingClientRect();
+    const viewportWidth = window.innerWidth, viewportHeight = window.innerHeight;
+    const popupWidth = Math.min(380, viewportWidth - 24);
+    buffModal.style.width = `${popupWidth}px`;
+    const roomAbove = Math.max(160, dockRect.top - 18);
+    buffModal.style.maxHeight = `${Math.max(160, Math.min(620, roomAbove))}px`;
+    const popupHeight = buffModal.offsetHeight;
+    const left = Math.max(12, Math.min(dockRect.right - popupWidth, viewportWidth - popupWidth - 12));
+    const top = Math.max(8, Math.min(dockRect.top - popupHeight - 8, viewportHeight - popupHeight - 8));
+    buffModal.style.left = `${left}px`;
+    buffModal.style.top = `${top}px`;
+  }
+
+  function openBuffConfig(index) {
+    if (!buffModal || !Number.isInteger(index) || index < 0 || index >= buffsNow.length) return;
+    if (skillModal && skillModal.classList.contains("open")) closeSkillConfig();
+    activeBuffIndex = index;
+    const titleEl = $("buffModalTitle");
+    if (titleEl) titleEl.textContent = `Buff ${index + 1} 配置`;
+    renderBuffForm();
+    buffModal.classList.add("open");
+    positionBuffPopup();
+  }
+
+  function applyBuffInput(input) {
+    const buff = activeBuffIndex >= 0 ? buffsNow[activeBuffIndex] : null;
+    const field = input && input.dataset ? input.dataset.buffField : "";
+    if (!buff || !field) return false;
+    if (field === "interval") {
+      const n = Number(input.value);
+      const sec = Number.isFinite(n) ? Math.min(3600, Math.max(1, n)) : 60;
+      input.value = String(sec);
+      const intervalMs = Math.round(sec * 1000);
+      if (Number(buff.interval_ms) === intervalMs) return false;
+      buff.interval_ms = intervalMs;
+      return true;
+    }
+    if (field !== "hp_min_pct" && field !== "mp_min_pct") return false;
+    const n = Number(input.value);
+    const value = Number.isFinite(n) ? Math.min(100, Math.max(0, n)) : 0;
+    input.value = String(value);
+    if (buffPct(buff[field]) === value) return false;
+    buff[field] = value;
+    return true;
+  }
+
+  function commitBuffInputs() {
+    if (!buffModalHost || activeBuffIndex < 0) return false;
+    let changed = false;
+    buffModalHost.querySelectorAll("input[data-buff-field]").forEach((input) => {
+      if (applyBuffInput(input)) changed = true;
+    });
+    if (changed) commitBuffs();
+    return changed;
+  }
+
+  function closeBuffConfig(commitChanges = true) {
+    if (!buffModal) return;
+    if (commitChanges) commitBuffInputs();
+    buffModal.classList.remove("open");
+    activeBuffIndex = -1;
+    if (buffModalHost) buffModalHost.querySelectorAll(".buff-field, .buffdel").forEach((el) => el.remove());
+  }
+
+  function renderBuffForm() {
+    if (!buffModalHost || activeBuffIndex < 0) return;
+    const buff = buffsNow[activeBuffIndex];
+    if (!buff) return;
+    buffModalHost.querySelectorAll(".buff-field, .buffdel").forEach((el) => el.remove());
+    const atBuff = () => (activeBuffIndex >= 0 ? buffsNow[activeBuffIndex] : null);
+
+    const field = (labelText, titleText) => {
+      const row = document.createElement("div");
+      row.className = "buff-field";
+      const label = document.createElement("span");
+      label.textContent = labelText;
+      if (titleText) label.title = titleText;
+      const input = document.createElement("input");
+      row.append(label, input);
+      buffModalHost.appendChild(row);
+      return { row, label, input };
+    };
+    const bindBuffInput = (input, buffField) => {
+      input.dataset.buffField = buffField;
+      const sync = () => {
+        if (applyBuffInput(input)) commitBuffs();
+      };
+      input.addEventListener("change", sync);
+      input.addEventListener("focusout", sync);
+    };
+
+    const keyRow = document.createElement("div");
+    keyRow.className = "buff-field";
+    const keyLabel = document.createElement("span");
+    keyLabel.textContent = "快捷键";
+    keyLabel.title = "点右边格子后按一下要录制的按键";
+    const keySlot = document.createElement("button");
+    keySlot.type = "button";
+    keySlot.className = "slot";
+    const keySlotObj = makeSlot(keySlot,
+      () => atBuff() && atBuff().key,
+      (v) => { if (atBuff()) atBuff().key = v; },
+      () => commitBuffs());
+    keySlotObj.buffKey = true;
+    keySlotObj.paint();
+    keyRow.append(keyLabel, keySlot);
+    buffModalHost.appendChild(keyRow);
+
+    const interval = field("释放间隔（秒）", "1~3600 秒；间隔到了且条件满足就按一次快捷键，挂机关闭时也会释放");
+    interval.input.type = "number";
+    interval.input.min = "1";
+    interval.input.max = "3600";
+    interval.input.step = "0.1";
+    interval.input.value = String(buffSec(buff.interval_ms));
+    bindBuffInput(interval.input, "interval");
+
+    [["血量 ≥ (%)", "hp_min_pct", "0 = 不限制；当前血量不低于这个值才释放"],
+     ["魔法 ≥ (%)", "mp_min_pct", "0 = 不限制；当前魔法不低于这个值才释放"]].forEach(([labelText, key, titleText]) => {
+      const row = field(labelText, titleText);
+      row.input.type = "number";
+      row.input.min = "0";
+      row.input.max = "100";
+      row.input.step = "0.1";
+      row.input.value = String(buffPct(buff[key]));
+      bindBuffInput(row.input, key);
+    });
+
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "buffdel";
+    del.textContent = "删除这个 Buff";
+    del.addEventListener("click", () => {
+      if (!window.confirm(`删除 Buff ${activeBuffIndex + 1}？`)) return;
+      const index = activeBuffIndex;
+      closeBuffConfig(false);
+      buffsNow.splice(index, 1);
+      commitBuffs();
+    });
+    buffModalHost.appendChild(del);
+  }
+
+  if (buffQuickList) {
+    buffQuickList.addEventListener("click", (event) => {
+      const button = event.target.closest && event.target.closest(".buff-btn");
+      if (!button) return;
+      openBuffConfig(Number(button.dataset.slot));
+    });
+  }
+  if (buffAddButton) buffAddButton.addEventListener("click", addBuff);
+  if (buffDock && buffDockTrigger) {
+    buffDock.addEventListener("pointerenter", () => buffDockTrigger.setAttribute("aria-expanded", "true"));
+    buffDock.addEventListener("pointerleave", () => buffDockTrigger.setAttribute("aria-expanded", "false"));
+    buffDock.addEventListener("focusin", () => buffDockTrigger.setAttribute("aria-expanded", "true"));
+    buffDock.addEventListener("focusout", () => buffDockTrigger.setAttribute("aria-expanded", "false"));
+  }
+  if ($("buffModalClose")) $("buffModalClose").addEventListener("click", closeBuffConfig);
+  document.addEventListener("pointerdown", (event) => {
+    if (!buffModal || !buffModal.classList.contains("open")) return;
+    if (buffModal.contains(event.target) || (buffDock && buffDock.contains(event.target))) return;
+    closeBuffConfig();
+  }, true);
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || !buffModal || !buffModal.classList.contains("open")) return;
+    if (rec && rec.buffKey) return;           // 录键时先让录制逻辑取消
+    event.stopPropagation();
+    closeBuffConfig();
+  }, true);
+  window.addEventListener("resize", positionBuffPopup);
+  window.addEventListener("scroll", positionBuffPopup, { passive: true });
+  paintBuffDock();
 
 
   async function pollBot() {

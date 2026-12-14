@@ -56,6 +56,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import settings  # noqa: E402
 from capture import screen, window  # noqa: E402
 from infra import bootstrap  # noqa: E402
+from infra import launcher, resources  # noqa: E402
 from infra.lifecycle import ApplicationServices  # noqa: E402
 from runtime import botrun, navbridge, partyinvite, uistate, upgrade  # noqa: E402,F401
 from runtime import lie  # noqa: E402,F401
@@ -67,7 +68,8 @@ from web.routes import bot as r_bot  # noqa: E402
 from web.routes import char as r_char  # noqa: E402
 from web.routes import debug as r_debug  # noqa: E402
 from web.routes import detect as r_detect  # noqa: E402
-from web.routes import input_test as r_input_test  # noqa: E402
+from web.routes import input_test as r_input_test
+from web.routes import launcher as r_launcher  # noqa: E402
 from web.routes import lie as r_lie  # noqa: E402
 from web.routes import masks as r_masks  # noqa: E402
 from web.routes import partyinvite as r_partyinvite  # noqa: E402
@@ -127,12 +129,17 @@ def build_services(debug_frames=False):
     ))
 
 
-def create_app(services):
-    app = webapp.create_app(services)
+def create_app(services, *, auto_start=True):
+    app = webapp.create_app(services, auto_start=auto_start)
+    # 用户在启动页选过模式后写回这里，页面刷新仍属于同一个服务进程，
+    # 因此直接沿用已选模式；服务重启后会重新从启动参数解析。
+    app.state.launch_mode = launcher.launch_mode_from_argv()
+    # 启动页选择普通模式时据此判断：若资源是本次页面导入的，需要新进程重新装配导航。
+    app.state.resources_ready_at_boot = bool(resources.validate()["ready"])
     for router in navfeature.routers():
         app.include_router(router)
     for module in (
-        r_pages, r_status, r_bars, r_detect, r_input_test, r_bot, r_minimap,
+        r_pages, r_status, r_bars, r_detect, r_input_test, r_launcher, r_bot, r_minimap,
         r_masks, r_char, r_stream, r_debug, r_lie, r_profiles, r_partyinvite, r_upgrade,
         r_resources,
     ):
@@ -141,7 +148,11 @@ def create_app(services):
 
 
 services = build_services(debug_frames="--debug-frames" in sys.argv)
-app = create_app(services)
+app = create_app(
+    services,
+    # 双击启动时先只提供启动模式页；选完普通模式后再初始化抓屏、识别等后台资源。
+    auto_start=not (__name__ == "__main__" and launcher.launch_mode_from_argv() == launcher.CHOOSER),
+)
 
 if __name__ == "__main__" and not bootstrap.stop_port_occupiers(settings.PORT):
     raise SystemExit(1)
@@ -153,7 +164,7 @@ if __name__ == "__main__":
     want_open = ("--open" in sys.argv) or getattr(sys, "frozen", False)
 
     # 走到这里才是真正要起服务。预览/识别调试默认普通权限启动，避免 UAC。
-    # 只有确实需要 SendInput 软件注入时，才用管理员启动（启动.bat 选 2）。
+    # 只有确实需要 SendInput 软件注入时，才在 WebUI 启动页选择管理员模式。
     try:
         _admin = bool(ctypes.windll.shell32.IsUserAnAdmin())
     except Exception:                          # noqa: BLE001

@@ -79,6 +79,23 @@ class FusionTests(unittest.TestCase):
         self.assertFalse(fusion.update(mini(200), name(False), camera(), 1.1)["safe"])
 
 
+class MapResourceTests(unittest.TestCase):
+    def test_flow_locator_uses_fullmap_alpha_without_valid_mask(self):
+        rgba = np.zeros((64, 64, 4), dtype=np.uint8)
+        rgba[:, :, :3] = 90
+        rgba[10:50, 10:50, 3] = 255
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            self.assertTrue(cv2.imwrite(str(path / "fullmap.png"), rgba))
+            self.assertFalse((path / "valid_mask.png").exists())
+            md = Mock(dir=path, minx=0.0, miny=0.0, size=(64, 64))
+            with patch("nav.flowlocator.MapData", return_value=md):
+                locator = FlowLocator(1, quiet=True)
+            self.assertEqual(locator.valid.shape, (64, 64))
+            self.assertGreater(locator.valid[30, 30], 128)
+            self.assertEqual(locator.valid[5, 5], 0)
+
+
 class CameraTests(unittest.TestCase):
     def test_pipeline_acquires_real_image_match_and_tracks_through_occlusion(self):
         rng = np.random.default_rng(42)
@@ -98,7 +115,6 @@ class CameraTests(unittest.TestCase):
                 patch("nav.pipeline.MinimapLocator", return_value=minimap),
                 patch("nav.locator.MapData", return_value=md),
                 patch("nav.flowlocator.MapData", return_value=md),
-                patch("nav.pipeline.NamePlate"),
             ):
                 pipe = NavPipeline(1, quiet=True, char_provider=lambda: current_name)
             pipe.fusion_enabled = True
