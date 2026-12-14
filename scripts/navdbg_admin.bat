@@ -37,10 +37,16 @@ exit /b 0
 set "EXTRA=%*"
 if "%EXTRA%"=="--default" set "EXTRA="
 
-set "PICKED=.venv\Scripts\python.exe"
+set "PICKED="
 powershell -NoProfile -ExecutionPolicy Bypass -File "scripts\install_python.ps1"
 if errorlevel 1 (
     echo [ERROR] Environment setup failed. Service was not started.
+    pause
+    exit /b 1
+)
+for /f "delims=" %%P in ('powershell -NoProfile -ExecutionPolicy Bypass -File "scripts\install_python.ps1" -PathOnly') do set "PICKED=%%P"
+if not defined PICKED (
+    echo [ERROR] Could not locate the user Python environment.
     pause
     exit /b 1
 )

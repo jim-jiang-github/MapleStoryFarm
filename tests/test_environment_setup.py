@@ -49,10 +49,6 @@ class EnvironmentSetupTests(unittest.TestCase):
             "Path('build-started').touch()\n",
             encoding="utf-8",
         )
-        subprocess.run(
-            [sys.executable, "-m", "venv", "--without-pip", str(self.root / ".venv")],
-            check=True,
-        )
         self.modules = self.root / "modules"
         self.modules.mkdir()
         for module in PACKAGES:
@@ -73,9 +69,21 @@ class EnvironmentSetupTests(unittest.TestCase):
             encoding="utf-8",
         )
         self.env = os.environ.copy()
+        self.env["LOCALAPPDATA"] = str(self.root / "user A! 用户")
         self.env["PYTHONPATH"] = str(self.modules)
         self.env["FAKE_MODULES"] = str(self.modules)
         self.env.pop("FAKE_PIP_FAIL", None)
+        self.venv = self.create_user_venv()
+
+    def create_user_venv(self):
+        result = self.run_setup("-PathOnly")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        venv = Path(result.stdout.strip()).parent.parent
+        subprocess.run(
+            [sys.executable, "-m", "venv", "--without-pip", str(venv)],
+            check=True,
+        )
+        return venv
 
     def run_setup(self, *args):
         return subprocess.run(
@@ -135,12 +143,40 @@ class EnvironmentSetupTests(unittest.TestCase):
         self.assertFalse((self.modules / "pip-log.json").exists())
 
     def test_incomplete_environment_is_not_overwritten(self):
-        python = self.root / ".venv" / "Scripts" / "python.exe"
+        python = self.venv / "Scripts" / "python.exe"
         python.unlink()
         result = self.run_setup()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("existing virtual environment is incomplete", result.stdout)
         self.assertFalse((self.root / ".python").exists())
+
+    def test_different_windows_users_have_separate_environments(self):
+        legacy = self.root / ".venv"
+        legacy.mkdir()
+        (legacy / "keep").touch()
+        first = self.venv
+        self.env["LOCALAPPDATA"] = str(self.root / "user B")
+        second = self.create_user_venv()
+
+        result = self.run_setup()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotEqual(first, second)
+        self.assertTrue((first / "Scripts" / "python.exe").is_file())
+        self.assertTrue((second / "Scripts" / "python.exe").is_file())
+        self.assertTrue((legacy / "keep").exists())
+
+    def test_missing_user_environment_is_created_from_user_python(self):
+        self.env["LOCALAPPDATA"] = str(self.root / "new user")
+        managed = Path(self.env["LOCALAPPDATA"]) / "Programs" / "MapleStoryFarm" / "Python313"
+        subprocess.run(
+            [sys.executable, "-m", "venv", "--without-pip", str(managed)],
+            check=True,
+        )
+        shutil.copy(managed / "Scripts" / "python.exe", managed / "python.exe")
+        result = self.run_setup()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        path = self.run_setup("-PathOnly")
+        self.assertTrue(Path(path.stdout.strip()).is_file())
 
     def test_debug_launcher_runs_source_without_pyinstaller(self):
         import json

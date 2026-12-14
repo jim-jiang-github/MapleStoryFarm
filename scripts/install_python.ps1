@@ -1,17 +1,30 @@
 param(
-    [switch]$Build
+    [switch]$Build,
+    [switch]$PathOnly
 )
 
 $ErrorActionPreference = 'Stop'
 
 $pythonVersion = '3.13.12'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$pythonInstall = Join-Path $repoRoot '.python'
+$pythonInstall = Join-Path $env:LOCALAPPDATA 'Programs\MapleStoryFarm\Python313'
 $managedPython = Join-Path $pythonInstall 'python.exe'
 $downloadUrl = "https://www.python.org/ftp/python/$pythonVersion/python-$pythonVersion-amd64.exe"
-$venvPath = Join-Path $repoRoot '.venv'
+$sha256 = [System.Security.Cryptography.SHA256]::Create()
+try {
+    $pathBytes = [System.Text.Encoding]::UTF8.GetBytes($repoRoot.ToUpperInvariant())
+    $repoHash = ([BitConverter]::ToString($sha256.ComputeHash($pathBytes))).Replace('-', '').Substring(0, 20)
+} finally {
+    $sha256.Dispose()
+}
+$venvPath = Join-Path $env:LOCALAPPDATA "MapleStoryFarm\Environments\$repoHash\.venv"
 $venvPython = Join-Path $venvPath 'Scripts\python.exe'
 $installerPath = $null
+
+if ($PathOnly) {
+    Write-Output $venvPython
+    exit 0
+}
 
 try {
     if (-not [Environment]::Is64BitOperatingSystem) {
@@ -31,7 +44,7 @@ try {
             [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
             Invoke-WebRequest -UseBasicParsing -Uri $downloadUrl -OutFile $installerPath
 
-            Write-Host 'Installing Python into the project directory...'
+            Write-Host 'Installing Python for the current Windows user...'
             $installer = Start-Process -FilePath $installerPath -Wait -PassThru -ArgumentList @(
                 '/quiet', 'InstallAllUsers=0', 'PrependPath=0', 'Include_launcher=0',
                 'Include_test=0', 'Include_pip=1', "TargetDir=`"$pythonInstall`""

@@ -32,7 +32,8 @@ exit /b 0
 set "EXTRA=%*"
 if "%EXTRA%"=="--default" set "EXTRA="
 
-set "PICKED=.venv\Scripts\python.exe"
+set "PICKED="
+for /f "delims=" %%P in ('powershell -NoProfile -ExecutionPolicy Bypass -File "scripts\install_python.ps1" -PathOnly') do set "PICKED=%%P"
 if not exist "%PICKED%" (
     echo [ERROR] Project Python environment not found.
     echo         Run the launcher and choose option 1 to set up the environment.

@@ -3,15 +3,21 @@
 rem NOTE: This file MUST stay GBK(ANSI)-encoded with CRLF line endings.
 rem       cmd parses .bat in the system ANSI codepage - saving it as UTF-8
 rem       garbles the Chinese filename below and the call fails.
-setlocal enabledelayedexpansion
+setlocal
 cd /d "%~dp0.."
 title Capture Preview
 
-set "PICKED=.venv\Scripts\python.exe"
+set "PICKED="
 powershell -NoProfile -ExecutionPolicy Bypass -File "scripts\install_python.ps1"
 if errorlevel 1 (
     echo [ERROR] Environment setup failed. Service was not started.
     echo.
+    pause
+    exit /b 1
+)
+for /f "delims=" %%P in ('powershell -NoProfile -ExecutionPolicy Bypass -File "scripts\install_python.ps1" -PathOnly') do set "PICKED=%%P"
+if not defined PICKED (
+    echo [ERROR] Could not locate the user Python environment.
     pause
     exit /b 1
 )
