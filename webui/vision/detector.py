@@ -28,7 +28,7 @@ LOW_DETECT_CONF = 0.10
 # 跟踪器内部仍用低分框续命（上面那段），所以「看不见」不等于「跟丢了」——
 # 阈值调高只是把 0.2/0.3 这种拿不准的框藏起来，不影响已经确认的目标继续被跟踪。
 # 这个值可以在页面上用滑块实时改（/api/detect/conf），存在同目录的 detconf.json。
-SHOW_CONF_DEFAULT = float(os.environ.get("PREVIEW_SHOW_CONF") or 0.80)
+SHOW_CONF_DEFAULT = float(os.environ.get("PREVIEW_SHOW_CONF") or 0.85)
 # 稳定帧数 6→3：确认延迟从 ~400ms 降到 ~200ms，挂机反应快一倍。跟踪器还有
 # 卡尔曼续命和去重兜着，误检冒头两帧的概率实测没涨（这是当初调到 6 的顾虑）。
 SHOW_HITS_DEFAULT = int(os.environ.get("PREVIEW_MIN_HITS") or 3)
