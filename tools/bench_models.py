@@ -40,7 +40,7 @@ def detect(model, frame, imgsz, conf):
 
 
 def main():
-    files = sorted(glob.glob(".image/calib/*.jpg"))
+    files = sorted(glob.glob(".tmp/image/calib/*.jpg"))
     files = files[::2][:30]
     frames = [cv2.imread(f) for f in files]
     frames = [f for f in frames if f is not None]

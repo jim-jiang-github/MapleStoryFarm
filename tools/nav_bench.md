@@ -1,6 +1,6 @@
 # 定位方案实测记录（地图 102000000 勇士部落）
 
-所有数据都在本机用真实截图 + WZ 导出的 1:1 全景图实测，脚本在 `.image/nav/`（不入库）。
+所有数据都在本机用真实截图 + WZ 导出的 1:1 全景图实测，脚本在 `.tmp/image/nav/`（不入库）。
 
 ## 1. 全景图配准（SIFT 打底验证）
 
@@ -73,7 +73,7 @@ HUD 里显示的是这张 canvas 的一个 **208×110 滚动窗口**（随人物
 
 ```bash
 python tools/nav_minimap_demo.py                 # 真实截图可视化验收
-python .image/nav/generalize.py                  # 多位置合成泛化
-python .image/nav/robust.py                     # 连续移动 / 遮挡
-python .image/nav/profile.py                    # 分项性能
+python .tmp/image/nav/generalize.py                  # 多位置合成泛化
+python .tmp/image/nav/robust.py                     # 连续移动 / 遮挡
+python .tmp/image/nav/profile.py                    # 分项性能
 ```

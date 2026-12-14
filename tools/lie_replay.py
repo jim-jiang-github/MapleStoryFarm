@@ -25,6 +25,9 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "webui"))
+from infra import paths as apppaths  # noqa: E402
+
 
 WINDOW = "MXD Lie Replay"
 FONT = cv2.FONT_HERSHEY_SIMPLEX
@@ -34,12 +37,18 @@ TRACK_HELP = "T / button: replay YoloTracker on saved detections"
 def _tracker_source():
     candidates = []
     if getattr(sys, "frozen", False):
-        candidates.append(Path(sys._MEIPASS) / "track_core.py")  # type: ignore[attr-defined]
-        candidates.append(Path(sys.executable).resolve().parent / "track_core.py")
-    candidates.append(Path(__file__).resolve().parent.parent / "lie_detector" / "track_core.py")
+        candidates.append(
+            Path(sys._MEIPASS) / "webui" / "runtime" / "lie_track_core.py"  # type: ignore[attr-defined]
+        )
+        candidates.append(
+            Path(sys.executable).resolve().parent / "webui" / "runtime" / "lie_track_core.py"
+        )
+    candidates.append(
+        Path(__file__).resolve().parent.parent / "webui" / "runtime" / "lie_track_core.py"
+    )
     for start in (Path.cwd(), Path(__file__).resolve().parent):
         for parent in (start, *start.parents):
-            candidates.append(parent / "lie_detector" / "track_core.py")
+            candidates.append(parent / "webui" / "runtime" / "lie_track_core.py")
     for p in candidates:
         if p.is_file():
             return p
@@ -82,12 +91,12 @@ def _run_saved_tracker(rows, session):
 def _debug_roots(explicit=None):
     if explicit:
         return [Path(explicit)]
+    found = [apppaths.debug_dir()]
     starts = [Path.cwd()]
     if getattr(sys, "frozen", False):
         starts.append(Path(sys.executable).resolve().parent)
     else:
         starts.append(Path(__file__).resolve().parent)
-    found = []
     for start in starts:
         for parent in (start, *start.parents):
             candidates = [parent / "webui" / "lie_debug"]
@@ -98,7 +107,7 @@ def _debug_roots(explicit=None):
             for p in candidates:
                 if p.is_dir() and p not in found:
                     found.append(p)
-    return found or [Path("webui/lie_debug")]
+    return found
 
 
 def _session_dir(arg, root):
@@ -441,7 +450,7 @@ def main():
     p.add_argument("session", nargs="?", default="",
                    help="取证目录名/路径；省略则选最新一局")
     p.add_argument("--root", default="",
-                   help="lie_debug 根目录，默认自动查找 webui/lie_debug")
+                   help="测谎取证目录，默认读 AppData/MapleStoryFarm/debug")
     p.add_argument("--fps", type=float, default=0.0,
                    help="固定回放 FPS；0=按保存的时间戳")
     p.add_argument("--use-frame-fps", action="store_true",

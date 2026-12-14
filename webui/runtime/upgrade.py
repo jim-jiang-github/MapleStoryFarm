@@ -173,7 +173,7 @@ def _loop():
         if apppaths.PROFILE_SWITCHING:
             time.sleep(0.05)
             continue
-        if not screen.grabber.window_found or _lie_running():
+        if not _bot_on() or not screen.grabber.window_found or _lie_running():
             time.sleep(0.15)
             continue
         try:
@@ -192,11 +192,19 @@ def _loop():
                     if partyinvite._uipi_would_block_click():
                         with _lock:
                             _state["error"] = partyinvite._uipi_error_message()
+                        waiting_gone = True
+                        hits = 0
                         time.sleep(1.0)
                         continue
-                    _click_confirm(frame, match)
-                    waiting_gone = True
-                    hits = 0
+                    try:
+                        _click_confirm(frame, match)
+                    except Exception as e:  # noqa: BLE001
+                        with _lock:
+                            _state["error"] = f"{type(e).__name__}: {e}"
+                        time.sleep(0.3)
+                    finally:
+                        waiting_gone = True
+                        hits = 0
             else:
                 hits = 0
                 missing += 1

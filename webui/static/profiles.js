@@ -198,7 +198,7 @@ function createProfilePanel({ api, toast, refreshCharAfterProfile, openProfileTe
       details.appendChild(accuracy);
       loadThreshold(p.id, input, value);
       row.appendChild(details);
-      if (p.id !== "default") {
+      if (p.id !== data.selected) {
         const del = document.createElement("button");
         del.type = "button";
         del.className = "profile-item-delete";
@@ -261,16 +261,15 @@ function createProfilePanel({ api, toast, refreshCharAfterProfile, openProfileTe
     $("profileConfirmBox").classList.remove("open");
   }
   function askDeleteProfile(id) {
-    if (!id || id === "default") {
-      toast("默认角色不能删除", true);
+    if (!id || id === profileData.selected) {
+      toast("当前选中的角色不能删除", true);
       return;
     }
     const selected = profileData.profiles.find(p => p.id === id);
     if (!selected) return;
     closeMenu();
     $("profileDeleteDesc").textContent =
-      "将停止自动任务，并删除角色「" + selected.name + "」及其全部独立配置。"
-      + (id === profileData.active ? "当前角色将自动切回默认角色。" : "");
+      "将停止自动任务，并删除角色「" + selected.name + "」及其全部独立配置。";
     pendingProfileDelete = id;
     $("profileConfirmBox").classList.add("open");
   }

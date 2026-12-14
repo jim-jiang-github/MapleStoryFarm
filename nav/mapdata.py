@@ -7,10 +7,12 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
-DATA_DIR = Path(__file__).resolve().parents[1] / "mapdata"
-DATA_DIR_WZ = Path(__file__).resolve().parents[1] / "mapdata"
+ROOT = Path(__file__).resolve().parents[1]
+DATA_DIR = Path(os.environ.get("MAPLE_MAPDATA_DIR") or (ROOT / "mapdata"))
+DATA_DIR_WZ = DATA_DIR
 
 
 FULLMAP_FILES = ("fullmap.png", "fullmap_nobg.png")   # 新布局在前，旧布局兜底

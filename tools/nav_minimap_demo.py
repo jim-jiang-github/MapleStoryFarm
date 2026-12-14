@@ -8,7 +8,7 @@
   - 蓝框：蓝色称号牌（名牌精定位）
   - 红十字：名牌换算出的精确人物世界坐标（反投到屏幕）
   - 绿线 / 青线 / 橙线：投影到画面的可站立地面 / 绳索 / 梯子
-产物写到 .image/nav/ 下，不依赖游戏窗口、模型、硬件。
+产物写到 .tmp/image/nav/ 下，不依赖游戏窗口、模型、硬件。
 """
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ sys.path.insert(0, str(ROOT))
 
 from nav import NavPipeline, Overlay  # noqa: E402
 
-OUT = ROOT / ".image" / "nav"
+OUT = ROOT / ".tmp/image" / "nav"
 OUT.mkdir(parents=True, exist_ok=True)
 DEFAULT_SHOT = OUT / "shot.jpg"
 

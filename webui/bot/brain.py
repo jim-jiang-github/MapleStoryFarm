@@ -35,7 +35,6 @@ class Bot:
         # sender 传进来时是测试用的假出口（只记录事件，不发真按键）；
         # 不传就按界面配置打开全局键鼠出口。
         self.sender = sender or Sender(self.cfg["input"], self.cfg["hid_port"],
-                                       self.cfg.get("vm_host", ""),
                                        defer_start=defer_sender)
         self._lock = threading.Lock()
         self._status = {"act": "空闲", "target": "", "hp": None, "face": 0,
@@ -99,7 +98,7 @@ class Bot:
     def set_export_capture(self, active):
         """调试包采样期间保留挂机决策。
 
-        只有 CH9329F / VM 代理这类不依赖本机前台窗口的出口才会打开；
+        只有 CH9329F 这类不依赖本机前台窗口的出口才会打开；
         软件注入时点击 WebUI 会把焦点从游戏抢走，继续发键会打进浏览器。
         """
         with self._lock:
@@ -146,8 +145,7 @@ class Bot:
         if hasattr(self.sender, "configure"):
             self.release_all()
             try:
-                self.sender.configure(cfg["input"], cfg["hid_port"],
-                                      cfg.get("vm_host"))
+                self.sender.configure(cfg["input"], cfg["hid_port"])
             except Exception as e:  # noqa: BLE001
                 self._set_status(err=f"切换输入方式失败: {e}")
             # 换出口后必须把本地「按住中」状态也清掉：否则 bot 以为方向键

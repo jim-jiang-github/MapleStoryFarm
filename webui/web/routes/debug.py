@@ -292,7 +292,7 @@ def _export_map(z):
     elif not mid.isascii() or not mid.isdecimal():
         result["errors"]["map"] = "地图 ID 不是数字"
     else:
-        root = ROOT / "mapdata"
+        root = apppaths.mapdata_dir()
         if directory is None:
             candidates = [
                 root / name
@@ -377,7 +377,7 @@ async def debug_export():
     cfg, _ = botrun.game_bot.snapshot()
     inp = botrun.game_bot.input_info()
     keep_running = (bool(cfg.get("on"))
-                    and inp.get("route") in ("hid", "vm"))
+                    and inp.get("route") == "hid")
     if keep_running:
         botrun.game_bot.set_export_capture(True)
     try:
@@ -389,7 +389,7 @@ async def debug_export():
         states["export"] = {
             "keep_bot_running": keep_running,
             "input": inp,
-            "note": ("硬件/VM 出口：导出期间挂机继续运行"
+            "note": ("硬件出口：导出期间挂机继续运行"
                      if keep_running else
                      "软件注入或挂机关闭：导出期间保持原状态，继续发键会打进 WebUI"),
         }

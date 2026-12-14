@@ -20,14 +20,10 @@ import itertools
 import json
 import math
 import time
-from pathlib import Path
-
 import cv2
 import numpy as np
 
-DATA_DIR = Path(__file__).resolve().parents[1] / "mapdata"
-from .mapdata import load_minimap, map_dir  # noqa: E402
-DATA_DIR_WZ = Path(__file__).resolve().parents[1] / "mapdata"
+from .mapdata import DATA_DIR, DATA_DIR_WZ, load_minimap, map_dir  # noqa: E402
 # 窗口偏移先验搜索半径（canvas px）。窗口移动速度 = 人物速度/小地图缩放，
 # 24px 半径 ≈ 384 世界像素/帧，正常移动/跳跃足够；超出就退回全图搜。
 MINI_PRIOR_PAD = 24

@@ -10,21 +10,6 @@ import win32con
 import win32gui
 
 
-# 抓屏目标改为 Hyper-V 虚拟机窗口。窗口没激活时也能抓：
-# Hyper-V 的窗口 DC/PrintWindow 实测会返回全黑，所以必须走屏幕区域抓取。
-DEFAULT_WINDOW_TITLE = "Clone_1 on JIMJIANGWIN11 - Virtual Machine Connection"
-WINDOW_TITLE = DEFAULT_WINDOW_TITLE
-VM_WINDOW_SUFFIX = "Virtual Machine Connection"
-
-VM_REGION_WIDTH = 1366
-VM_REGION_HEIGHT = 768
-# 以虚拟机窗口客户区左上角为原点，先裁掉窗口边框/工具栏，再取虚拟机画面。
-# 实测 Hyper-V 默认布局是 (1, 52)；换 DPI/工具栏状态后可在 captureconf.json 调。
-DEFAULT_VM_REGION_OFFSET_X = 1
-DEFAULT_VM_REGION_OFFSET_Y = 52
-VM_REGION_OFFSET_X = DEFAULT_VM_REGION_OFFSET_X
-VM_REGION_OFFSET_Y = DEFAULT_VM_REGION_OFFSET_Y
-
 # 游戏本体窗口：画面来源选「游戏窗口」时直接 BitBlt 它的绘制表面。
 GAME_WINDOW_TITLE = "冒险岛怀旧服"
 GAME_TITLE_HINTS = ("冒险岛", "MapleStory", "Maple", "mxdc")
@@ -161,82 +146,6 @@ def screen_capture_info():
     }
 
 
-def find_window():
-    hwnd = win32gui.FindWindow(None, WINDOW_TITLE)
-    if hwnd and win32gui.IsWindowVisible(hwnd):
-        return hwnd
-    for item in list_vm_windows():
-        if item["title"] == WINDOW_TITLE:
-            return item["hwnd"]
-    return None
-
-
-def list_vm_windows():
-    """列出当前可见的 Hyper-V 虚拟机连接窗口，供面板选择。"""
-    hits = []
-
-    def cb(hwnd, _):
-        if not win32gui.IsWindowVisible(hwnd):
-            return
-        title = win32gui.GetWindowText(hwnd)
-        if VM_WINDOW_SUFFIX not in title:
-            return
-        name = title.split(" on ", 1)[0] or title
-        hits.append({"hwnd": hwnd, "title": title, "name": name})
-
-    win32gui.EnumWindows(cb, None)
-    return hits
-
-
-def set_vm_window(title):
-    """切换抓屏目标 VM；标题存盘后由 screen.py 写回配置。"""
-    global WINDOW_TITLE
-    if not isinstance(title, str) or VM_WINDOW_SUFFIX not in title:
-        return False
-    WINDOW_TITLE = title
-    return True
-
-
-def client_region(hwnd):
-    if win32gui.IsIconic(hwnd):
-        return None
-    l, t, r, b = win32gui.GetClientRect(hwnd)
-    if r - l < 64 or b - t < 64:
-        return None
-    x, y = win32gui.ClientToScreen(hwnd, (0, 0))
-    return {
-        "left": x + VM_REGION_OFFSET_X,
-        "top": y + VM_REGION_OFFSET_Y,
-        "width": VM_REGION_WIDTH,
-        "height": VM_REGION_HEIGHT,
-    }
-
-
-def capture_info():
-    """虚拟机窗口与当前抓屏区域的实时参数（给 /api/stats 和设置面板用）。"""
-    hwnd = find_window()
-    region = client_region(hwnd) if hwnd else None
-    if hwnd:
-        l, t, r, b = win32gui.GetClientRect(hwnd)
-        client_w, client_h = r - l, b - t
-    else:
-        client_w = client_h = 0
-    return {
-        "window_title": WINDOW_TITLE,
-        "window_found": bool(hwnd),
-        "client_width": client_w,
-        "client_height": client_h,
-        "region_width": VM_REGION_WIDTH,
-        "region_height": VM_REGION_HEIGHT,
-        "offset_x": VM_REGION_OFFSET_X,
-        "offset_y": VM_REGION_OFFSET_Y,
-        "left": region["left"] if region else None,
-        "top": region["top"] if region else None,
-        "window_too_small": (client_w < VM_REGION_WIDTH + VM_REGION_OFFSET_X
-                             or client_h < VM_REGION_HEIGHT + VM_REGION_OFFSET_Y),
-    }
-
-
 def _wait_foreground(hwnd, timeout=0.6):
     """等到游戏真的成了前台窗口。
 
@@ -265,10 +174,9 @@ def bring_to_front():
 
     返回 (ok, 说明文字)。
     """
-    # 本地游戏优先；游戏在 VM 里时宿主看不到游戏窗口，退回前置 VM 连接窗口。
-    hwnd = find_game_window() or find_window()
+    hwnd = find_game_window()
     if not hwnd:
-        return False, "未找到游戏窗口或虚拟机窗口"
+        return False, "未找到游戏窗口"
     u32 = ctypes.windll.user32
     SWP = win32con.SWP_NOMOVE | win32con.SWP_NOSIZE | win32con.SWP_SHOWWINDOW
     was_min = bool(win32gui.IsIconic(hwnd))

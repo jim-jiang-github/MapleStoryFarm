@@ -2,8 +2,7 @@
 """本机在局域网里的地址（给「手机同 WiFi 看画面」用）。
 
 为什么需要这个模块：`socket.gethostbyname_ex(hostname)` 会把**所有**网卡的
-IPv4 都吐出来，包括 Hyper-V 的 vEthernet（WSL / Default Switch，典型 172.x
-段）、VMware/VirtualBox 的 host-only、各类 VPN 的 tun/tap、蓝牙 PAN。这些
+IPv4 都吐出来，包括虚拟交换机、host-only、各类 VPN 的 tun/tap、蓝牙 PAN。这些
 地址对手机来说完全不通——照着它打开只会一直转圈，还得多猜「两个地址哪个
 才是对的」。
 

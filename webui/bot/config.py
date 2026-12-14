@@ -83,9 +83,8 @@ DEFAULTS = {
     #   大小、换系统缩放（游戏是 DPI-unaware，会被 Windows 位图拉伸）、RDP 重连
     #   都会改这个宽度。运行时长按 base_w 等比换算，打怪范围才不会缩水或超伸。
     "input": "auto",     # 全局键鼠出口：auto 有硬件用硬件 / hid 只认硬件 /
-                         # soft 只用软件输入（需管理员）/ vm 发给虚拟机代理
+                         # soft 只用软件输入（需管理员）
     "hid_port": "",      # 硬件串口，留空自动扫描（CH9329 通常挂在 CH343 那个口上）
-    "vm_host": "",       # VM 输入代理地址，留空＝从画面 UDP 推流的源地址自动发现
     # 小地图范围：mm_zone 保留四位格式以兼容旧配置，但只用 x1/x2 做左右
     # 边界，坐标就是导航识别出的小地图 HUD 内的归一化 X，y1/y2 固定为 0/1。
     # 黄点直接取导航定位结果，不再单独保存小地图框。
@@ -99,7 +98,7 @@ ENUMS = {"pot_key": _KEY_NAMES, "mp_key": _KEY_NAMES,
          "jump_key": tuple(keymap.CODE_VK),
          "pick_key": tuple(keymap.CODE_VK),
          "bot_mode": ("fixed", "area", "patrol"),
-         "input": ("auto", "hid", "soft", "vm")}
+         "input": ("auto", "hid", "soft")}
 
 CLAMP = {
     "hp_pct": (10.0, 95.0),

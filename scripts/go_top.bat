@@ -8,7 +8,7 @@ rem
 rem  Safety: keys are sent ONLY while the game window is in front.
 rem          Switch away -> all keys released immediately.
 rem          Ctrl-C stops and releases all keys.
-rem  Output: .image\nav\go_top\<timestamp>\  (frames + track.jsonl + report.json)
+rem  Output: .tmp/image\nav\go_top\<timestamp>\  (frames + track.jsonl + report.json)
 rem ============================================================
 setlocal
 cd /d "%~dp0.."
@@ -63,6 +63,6 @@ echo.
 "%PICKED%" "tools\nav_autorun.py" --input soft --jump-up 78 --jump-dx 105 --jump-min-up 30 --land-inset 20 --step-len 40 --walk-lead 0 --jump-shape --takeoff-inset 12 --cruise --speed-brake 0.10 --max-seconds 180 %EXTRA%
 
 echo.
-echo   Auto-run stopped. Results are under .image\nav\go_top\
+echo   Auto-run stopped. Results are under .tmp/image\nav\go_top\
 echo   (report.json = how high it climbed / where it got stuck)
 pause

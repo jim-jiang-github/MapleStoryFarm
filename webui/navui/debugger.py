@@ -263,7 +263,7 @@ def _merge_saved(cfg, raw):
                 cfg["hud_box_manual"] = vals
         except (TypeError, ValueError):
             pass
-    if cfg.get("input") not in ("none", "hid", "soft", "vm", "auto"):
+    if cfg.get("input") not in ("none", "hid", "soft", "auto"):
         cfg["input"] = "none"
     return _clamp_cfg(cfg)
 
@@ -447,7 +447,7 @@ class NavDebugger:
     def _build_nav(self):
         self._last_localization_at = 0.0
         self.info.pop("localization", None)
-        data_dir = ROOT / "mapdata" / str(self.map_id)
+        data_dir = apppaths.mapdata_dir() / str(self.map_id)
         if not (data_dir / "annotations.json").exists():
             self._log(f"地图 {self.map_id} 没有导航数据（{data_dir}），"
                       f"回退默认 {MAP_ID}；可用 /navdbg 页面继续导航")
@@ -501,7 +501,7 @@ class NavDebugger:
         map_id = str(map_id or "").strip()
         if not map_id:
             return False, "map_id 不能为空"
-        data_dir = ROOT / "mapdata" / map_id
+        data_dir = apppaths.mapdata_dir() / map_id
         if not (data_dir / "annotations.json").is_file():
             return False, f"地图 {map_id} 没有导航数据（{data_dir}）；先把小地图数据复制进 mapdata"
         if self.mode == "running":
@@ -548,7 +548,7 @@ class NavDebugger:
         box = self.cfg.get("hud_box_manual")
         if not map_id:
             return False, "请先用标注工具框选小地图并匹配地图"
-        if not (ROOT / "mapdata" / map_id / "annotations.json").is_file():
+        if not (apppaths.mapdata_dir() / map_id / "annotations.json").is_file():
             return False, f"地图 {map_id} 缺少 mapdata 导航数据"
         try:
             x0, y0, x1, y1 = [int(v) for v in box]
@@ -1357,20 +1357,6 @@ class NavDebugger:
             s = bot.Sender("soft")
             self._owned_senders.append(s)
             return s, s.release_all, "软件注入 SendInput（管理员）", None
-        if kind == "vm":
-            import bot
-            s = bot.Sender("vm")
-            if s.vm is None or s.vm.admin is None:
-                s.close()
-                raise RuntimeError(
-                    "VM 输入代理没应答：虚拟机里先跑 python tools/vm_input_agent.py，"
-                    "并保证画面 UDP 推流在跑（否则不知道 VM 的地址）")
-            warn = "" if s.vm.admin else "（代理不是管理员，按键可能被 UIPI 拦）"
-            if s.vm.backend == "sendinput":
-                warn += ("（代理走 SendInput，带注入标记；在 VM 里装 Interception "
-                         "驱动可消除，见 tools/vm_input_agent.py 头部注释）")
-            self._owned_senders.append(s)
-            return s, s.release_all, f"VM 输入代理{warn}", None
         # auto：优先硬件 HID，扫不到才回落软件注入
         import bot
         s = bot.Sender("auto", self.cfg["port"] or None)
@@ -3119,7 +3105,7 @@ async def init():
 async def navdbg_maps():
     """列出 mapdata 下已有导航数据的地图，供手动切换下拉框使用。"""
     maps = []
-    root = ROOT / "mapdata"
+    root = apppaths.mapdata_dir()
     if root.is_dir():
         for d in sorted(root.iterdir()):
             if not d.is_dir() or not (d / "annotations.json").is_file():

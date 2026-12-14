@@ -3,7 +3,7 @@
 
 start.png 命中就进入测谎模式并立即开始逐帧取证；白色图形出现才是真正开始跟踪、
 接管鼠标的时间点。debug 模式检测到开始信号时同样立即开录。追踪复用
-lie_detector/track_core.py 的 YoloTracker（白团/漩涡匀速跟踪），识别中心来自
+webui/runtime/lie_track_core.py 的 YoloTracker（白团/漩涡匀速跟踪），识别中心来自
 检测框中心（权重带掩码时用 float32 轮廓矩质心），鼠标用 150Hz 临界阻尼弹簧平滑跟随目标。
 调试模式和真实模式使用同一条鼠标控制线程；Esc 单向释放鼠标，跟踪和取证继续。
 调试模式用同一份权重直接检测高置信 white_shape，作为真正开始条件。
@@ -31,12 +31,12 @@ from vision import detector
 
 
 ROOT = apppaths.RES_DIR.parent
-WEIGHTS = ROOT / "lie_detector" / "best_ft3.pt"
-TRACK_CORE = ROOT / "lie_detector" / "track_core.py"
-END_TEMPLATE = ROOT / "lie_detector_assets" / "end.png"
-TEMPLATE = ROOT / "lie_detector_assets" / "start.png"
-FAIL_TEMPLATE = ROOT / "lie_detector_assets" / "die_failed.png"
-ALARM_FILE = ROOT / "lie_detector_assets" / "alarm.wav"
+WEIGHTS = Path(apppaths.model_dir("best_ft3.pt"))
+TRACK_CORE = apppaths.RES_DIR / "runtime" / "lie_track_core.py"
+END_TEMPLATE = ROOT / "assets" / "lie_detector" / "end.png"
+TEMPLATE = ROOT / "assets" / "lie_detector" / "start.png"
+FAIL_TEMPLATE = ROOT / "assets" / "lie_detector" / "die_failed.png"
+ALARM_FILE = ROOT / "assets" / "lie_detector" / "alarm.wav"
 LOG_FILE = apppaths.DATA_DIR / "lie.log"
 CONF_FILE = apppaths.data_file("lieconf.json")
 
@@ -53,7 +53,9 @@ CONFIRM_HITS = 2
 COOLDOWN_S = 6.0
 TRACK_W, TRACK_H = 750, 500           # YOLO/模板跟踪使用的中心裁剪尺寸
 RECORD_W, RECORD_H = 1366, 768        # 测谎取证图片保存为完整游戏区域
-GAME_LIE_ROI = (0.22, 0.11, 0.78, 0.90)  # 追踪裁剪边界，相对游戏客户区
+# 探测窗内部图案区：左上角 (308, 116)，右下角 (1058, 616)，即 750x500。
+# 坐标以 1366x768 游戏客户区为基准，其他分辨率按比例缩放。
+GAME_LIE_ROI = (308, 116, 1058, 616)
 END_MATCH_THRESH = 0.86        # end.png 匹配阈值，低了会把开始对话框认成结束
 END_CONFIRM_HITS = 2           # 连续命中这么多次才点确认
 END_ORANGE_MIN = 40            # 没有橙色确认按钮就不算结束对话框
@@ -66,7 +68,7 @@ VK_ESCAPE = 0x1B
 VK_CONTROL = 0x11
 VK_MENU = 0x12
 VK_S = 0x53
-DEBUG_DIR = apppaths.DATA_DIR / "lie_debug"
+DEBUG_DIR = apppaths.debug_dir()
 DEBUG_JPEG_QUALITY = 92
 DEBUG_RECORD_FPS = 25       # 取证保存帧率上限；实际帧率按每帧真实写盘时间统计
 
@@ -217,6 +219,14 @@ _escape_watch_stop = threading.Event()
 _start_lock = threading.Lock()
 _model = None
 _model_lock = threading.Lock()
+
+
+def invalidate_model():
+    """Drop cached lie detector and refresh the weight path after import."""
+    global _model, WEIGHTS
+    with _model_lock:
+        _model = None
+        WEIGHTS = Path(apppaths.model_dir("best_ft3.pt"))
 _tpl = None
 _start_detector = None           # 由启动层注入；默认走 start.png 模板
 _frame_lock = threading.Lock()
@@ -472,7 +482,7 @@ def reload_profile():
     global LOG_FILE, CONF_FILE, DEBUG_DIR
     LOG_FILE = apppaths.DATA_DIR / "lie.log"
     CONF_FILE = apppaths.data_file("lieconf.json")
-    DEBUG_DIR = apppaths.DATA_DIR / "lie_debug"
+    DEBUG_DIR = apppaths.debug_dir()
     cfg = _load_cfg()
     with _state_lock:
         _state.update(cfg)
@@ -819,12 +829,9 @@ def _mouse_status_text(status):
 class _SmoothMouse:
     """150 Hz cursor controller. Esc and the WebUI release button pause it once."""
 
-    def __init__(self, ox, oy, sx, sy, hz=150.0, tau=0.07,
-                 frame_region=None, frame_size=None):
+    def __init__(self, ox, oy, sx, sy, hz=150.0, tau=0.07):
         self.ox, self.oy = ox, oy
         self.sx, self.sy = sx, sy
-        self._frame_region = dict(frame_region or {})
-        self._frame_size = tuple(frame_size or ())
         self._mapping_lock = threading.Lock()
         self._status_lock = threading.Lock()
         self.dt = 1.0 / hz
@@ -900,22 +907,6 @@ class _SmoothMouse:
             self.ox, self.oy = float(ox), float(oy)
             self.sx, self.sy = float(sx), float(sy)
 
-    def set_frame_context(self, region=None, frame_size=None):
-        with self._mapping_lock:
-            if region is not None:
-                self._frame_region = dict(region)
-            if frame_size is not None:
-                self._frame_size = tuple(frame_size)
-
-    def _frame_point(self, target):
-        with self._mapping_lock:
-            region = dict(self._frame_region)
-            size = tuple(self._frame_size)
-        if not region or len(size) < 2 or not region.get("width") or not region.get("height"):
-            return None
-        return ((target[0] - region["left"]) * size[0] / region["width"],
-                (target[1] - region["top"]) * size[1] / region["height"])
-
     def pause(self, actual=None):
         """Permanently yield mouse control for this tracking session."""
         if actual is None:
@@ -965,11 +956,8 @@ class _SmoothMouse:
                 self._next_hw_send = now + self._hw_interval
             self._set_calls += 1
             try:
-                frame_point = self._frame_point(target)
                 self.sender.mouse_move_abs(
-                    target[0], target[1], self._screen_w, self._screen_h,
-                    frame_point=frame_point,
-                    frame_size=self._frame_size or None)
+                    target[0], target[1], self._screen_w, self._screen_h)
                 moved = True
             except Exception as e:  # noqa: BLE001
                 moved = False
@@ -1175,9 +1163,7 @@ def _frame_screen_region(_frame, fallback=None):
     elif prefer in ("game_shot", "window", "auto"):
         region = window.game_client_region()
     else:
-        hwnd = window.find_window()
-        region = window.client_region(hwnd) if hwnd else None
-
+        region = None
     return region or fallback
 
 
@@ -1217,7 +1203,9 @@ def _tracking_frame_roi(frame, abs_box, screen_region):
     prefer = screen.grabber.prefer
     if prefer in ("game_shot", "window", "auto"):
         x1, y1, x2, y2 = GAME_LIE_ROI
-        bounds = (int(w * x1), int(h * y1), int(w * x2), int(h * y2))
+        sx, sy = w / RECORD_W, h / RECORD_H
+        bounds = (int(round(x1 * sx)), int(round(y1 * sy)),
+                  int(round(x2 * sx)), int(round(y2 * sy)))
         center = ((bounds[0] + bounds[2]) / 2,
                   (bounds[1] + bounds[3]) / 2)
     elif abs_box and screen_region:
@@ -1316,7 +1304,7 @@ def _tracking_frame_from_screen(frame_roi, source_shape, fallback_region, sct):
 def _default_tracking_frame_source(frame_roi, source_shape, fallback_region, sct):
     mode = screen.grabber.mode
     prefer = screen.grabber.prefer
-    if mode == "debug_frames" or prefer == "udp":
+    if mode == "debug_frames":
         return _tracking_frame_from_snapshot(
             frame_roi, source_shape, fallback_region, sct)
     if prefer == "game_shot":
@@ -1385,9 +1373,10 @@ def _load_track_core():
 
 
 def _load_model():
-    global _model
+    global _model, WEIGHTS
     with _model_lock:
         if _model is None:
+            WEIGHTS = Path(apppaths.model_dir("best_ft3.pt"))
             if not WEIGHTS.exists():
                 raise RuntimeError("权重不存在 " + str(WEIGHTS))
             from ultralytics import YOLO
@@ -1616,12 +1605,11 @@ def _click_confirm(x, y, frame_point=None, frame_size=None):
     if sender is None or not hasattr(sender, "mouse_button"):
         raise RuntimeError("全局键鼠出口尚未初始化")
     width, height = _primary_screen_size()
-    sender.mouse_move_abs(int(x), int(y), width, height,
-                          frame_point=frame_point, frame_size=frame_size)
+    sender.mouse_move_abs(int(x), int(y), width, height)
     time.sleep(0.05)
-    sender.mouse_button(True, frame_point=frame_point, frame_size=frame_size)
+    sender.mouse_button(True)
     time.sleep(0.06)
-    sender.mouse_button(False, frame_point=frame_point, frame_size=frame_size)
+    sender.mouse_button(False)
 
 def _track_loop(abs_box, force=False, skip_start_wait=False,
                 wait_for_shape=False):
@@ -1734,10 +1722,7 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
         roi = _screen_roi_from_frame(frame_roi, source_shape, current_region)
         sx = roi["width"] / TRACK_W
         sy = roi["height"] / TRACK_H
-        mover = _SmoothMouse(
-            roi["left"], roi["top"], sx, sy,
-            frame_region=current_region,
-            frame_size=(game_frame.shape[1], game_frame.shape[0]))
+        mover = _SmoothMouse(roi["left"], roi["top"], sx, sy)
         preview_fps = screen.grabber.capture_fps
         if preview_fps <= 0:
             preview_fps = 1.0 / max(screen.grabber.interval, 1e-3)
@@ -1764,7 +1749,7 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
                 _log("停止快捷键按下，停止测谎")
                 finish = {"result": "manual", "reason": "F12 按下"}
                 break
-            if screen.grabber.mode == "debug_frames" or screen.grabber.prefer == "udp":
+            if screen.grabber.mode == "debug_frames":
                 if not screen.grabber.wait_fresh(last_frame_ts, timeout=0.1):
                     continue
                 last_frame_ts = screen.grabber.stamp()
@@ -1776,8 +1761,6 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
             mover.set_mapping(roi["left"], roi["top"],
                               roi["width"] / TRACK_W,
                               roi["height"] / TRACK_H)
-            mover.set_frame_context(
-                current_region, (game_frame.shape[1], game_frame.shape[0]))
             if time.time() - t_end_check >= 0.5:
                 t_end_check = time.time()
                 if force:

@@ -2,8 +2,6 @@
 """抓屏：BitBlt 游戏窗口的绘制表面，后台线程保留最新一帧。"""
 import ctypes
 import json
-import socket
-import struct
 import threading
 import time
 from pathlib import Path
@@ -23,7 +21,6 @@ from settings import DEFAULT_FPS as STREAM_FPS_DEFAULT
 SCREENSHOT = getattr(mss, "MSS", None) or getattr(mss, "mss")
 CAPTURE_CONF_FILE = apppaths.data_file("captureconf.json")
 CONF_LOCK = threading.Lock()
-UDP_PORT = 9999
 DEBUG_FRAME_INTERVAL = 1.0
 
 
@@ -127,7 +124,7 @@ def grab_window(hwnd, region=None):
 class Grabber:
     """持续抓取游戏客户区，保留最新一帧供 Web 层取用。"""
 
-    def __init__(self, target_fps=50):
+    def __init__(self, target_fps=15):
         self._thread = None
         self._thread_lock = threading.Lock()
         self.interval = 1.0 / target_fps
@@ -144,25 +141,22 @@ class Grabber:
         self.frames_sent = 0
         self.last_frame_ts = 0.0
         self.error = ""
-        self.udp_peer = ""    # UDP 推流发送端的地址，VM 输入代理拿它自动找 VM
         self.debug_frames = None
         self.debug_frame_name = ""
         self.debug_frame_index = 0
         self.debug_frame_count = 0
         self.running = True
-        self.mode = "window"      # window = VM 窗口 DC 裁剪；screen = 退回桌面区域
-        self.prefer = "screen"    # 固定抓 1366×768 VM 区域，保留字段兼容旧接口
+        self.mode = "window"      # window = 游戏窗口；screen = 屏幕区域
+        self.prefer = "screen"    # 当前画面来源，保留字段兼容旧接口
         self.win_fails = 0        # 窗口抓取连续失败次数
         self.win_error = ""       # 窗口抓取为什么失败（和屏幕的错误分开记，好排查）
         self.screen_until = 0.0   # 在这之前不再试窗口抓取（避免每帧白折腾）
 
     def set_prefer(self, value):
-        """udp=VM 内推流；window=屏幕上的游戏窗口；game_shot=游戏绘制表面；screen=屏幕区域。"""
+        """auto/window=屏幕上的游戏窗口；game_shot=游戏绘制表面；screen=屏幕区域。"""
         if self.debug_frames is not None:
             return "debug_frames"
-        if value == "udp":
-            self.prefer = "udp"
-        elif value in ("auto", "window"):   # auto 是旧接口的兼容值，归到游戏窗口
+        if value in ("auto", "window"):   # auto 是旧接口的兼容值，归到游戏窗口
             self.prefer = "window"
         elif value == "game_shot":
             self.prefer = "game_shot"
@@ -197,15 +191,6 @@ class Grabber:
                 "debug_frame_count": self.debug_frame_count,
             }
 
-    def set_vm_offset(self, x, y):
-        """微调虚拟机画面起点，立即生效并写回 captureconf.json。"""
-        x = max(-200, min(200, int(x)))
-        y = max(-200, min(200, int(y)))
-        window.VM_REGION_OFFSET_X = x
-        window.VM_REGION_OFFSET_Y = y
-        self._save_conf()
-        return {"offset_x": x, "offset_y": y}
-
     def set_screen_offset(self, x, y):
         """屏幕区域左上角的绝对坐标，立即生效并写回 captureconf.json。"""
         x = max(-4096, min(8192, int(x)))
@@ -214,13 +199,6 @@ class Grabber:
         window.SCREEN_REGION_Y = y
         self._save_conf()
         return {"offset_x": x, "offset_y": y}
-
-    def set_vm_window(self, title):
-        """切换抓屏目标 VM，立即生效并自动保存。"""
-        if not window.set_vm_window(title):
-            return None
-        self._save_conf()
-        return window.capture_info()
 
     def set_capture_fps(self, value):
         """限制抓屏线程每秒最多抓多少帧，立即生效并自动保存。"""
@@ -254,9 +232,6 @@ class Grabber:
                     "prefer": self.prefer,
                     "screen_x": window.SCREEN_REGION_X,
                     "screen_y": window.SCREEN_REGION_Y,
-                    "vm_title": window.WINDOW_TITLE,
-                    "vm_offset_x": window.VM_REGION_OFFSET_X,
-                    "vm_offset_y": window.VM_REGION_OFFSET_Y,
                     "capture_fps": int(self.target_fps),
                     "stream_fps": int(self.stream_fps_limit),
                 }, indent=None)
@@ -345,78 +320,12 @@ class Grabber:
         time.sleep(0.2)
         return None
 
-    def _run_udp(self):
-        """收 UDP 帧，sender 跑在 VM 内。协议见 tools/udp_game_stream.py。"""
-        with self.lock:
-            self.mode = "udp"
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 * 1024 * 1024)
-        sock.bind(("0.0.0.0", UDP_PORT))
-        sock.settimeout(1.0)
-        print(f"udp capture -> listening on :{UDP_PORT}", flush=True)
-
-        header = struct.Struct("<4sIIII")
-        frame_id = None
-        chunks = {}
-        last_packet = time.time()
-        count, t0 = 0, time.perf_counter()
-        try:
-            while self.running and self.prefer == "udp":
-                try:
-                    data, addr = sock.recvfrom(65535)
-                    self.udp_peer = addr[0]
-                except socket.timeout:
-                    if time.time() - last_packet > 2.0:
-                        with self.lock:
-                            self.window_found = False
-                            self.error = "UDP 抓屏：超过 2 秒没收到帧"
-                    continue
-                last_packet = time.time()
-                if len(data) < header.size or data[:4] != b"MSF1":
-                    continue
-                _, fid, idx, total, plen = header.unpack(data[:header.size])
-                payload = data[header.size:]
-                if fid != frame_id:
-                    frame_id = fid
-                    chunks = {}
-                if idx >= total:
-                    continue
-                chunks[idx] = payload
-                if len(chunks) != total:
-                    continue
-                if sum(map(len, chunks.values())) != plen:
-                    continue
-                payload = b"".join(chunks[i] for i in range(total))
-                img = cv2.imdecode(np.frombuffer(payload, np.uint8),
-                                   cv2.IMREAD_COLOR)
-                chunks = {}
-                if img is None:
-                    continue
-                with self.lock:
-                    self.frame = img
-                    self.window_found = True
-                    self.window_minimized = False
-                    self.client_size = (img.shape[1], img.shape[0])
-                    self.mode = "udp"
-                    self.last_frame_ts = time.time()
-                    self.error = ""
-                count += 1
-                now = time.perf_counter()
-                if now - t0 >= 1.0:
-                    self.capture_fps, count, t0 = count / (now - t0), 0, now
-        finally:
-            sock.close()
-
     def run(self):
         if self.debug_frames is not None:
             self._run_debug_frames()
             return
         while self.running:
-            if self.prefer == "udp":
-                self._run_udp()
-            else:
-                self._run_screen()
+            self._run_screen()
 
     def start(self):
         with self._thread_lock:
@@ -496,7 +405,7 @@ class Grabber:
     def _run_screen(self):
         with SCREENSHOT() as sct:
             count, t0 = 0, time.perf_counter()
-            while self.running and self.prefer != "udp":
+            while self.running:
                 tick = time.perf_counter()
                 got = self._grab(sct, None, None)
                 if got is None:
@@ -538,38 +447,21 @@ def _load_capture_conf():
             raw = json.loads(CAPTURE_CONF_FILE.read_text("utf-8"))
         except Exception:
             raw = {}
-    window.WINDOW_TITLE = window.DEFAULT_WINDOW_TITLE
     window.SCREEN_REGION_X = window.DEFAULT_SCREEN_REGION_X
     window.SCREEN_REGION_Y = window.DEFAULT_SCREEN_REGION_Y
-    window.VM_REGION_OFFSET_X = window.DEFAULT_VM_REGION_OFFSET_X
-    window.VM_REGION_OFFSET_Y = window.DEFAULT_VM_REGION_OFFSET_Y
-    # udp = VM 内 sender 推帧；auto/window/screen = 宿主机抓窗口的兼容策略。
+    # auto/window=屏幕上的游戏窗口；game_shot=游戏绘制表面；screen=屏幕区域。
     prefer = raw.get("prefer")
-    if prefer == "udp":
-        grabber.prefer = "udp"
-    elif prefer in ("auto", "window", "screen", "game_shot"):
+    if prefer in ("auto", "window", "screen", "game_shot"):
         grabber.prefer = prefer
     else:
         grabber.prefer = "screen"
-    vm_title = raw.get("vm_title")
-    if isinstance(vm_title, str) and vm_title:
-        window.set_vm_window(vm_title)
-    # 允许在 captureconf.json 里微调虚拟机画面的起点：
-    #   vm_offset_x / vm_offset_y（相对 VM 窗口客户区左上角）
+    # 允许在 captureconf.json 里微调屏幕区域左上角坐标：
     try:
         window.SCREEN_REGION_X = int(raw.get("screen_x", window.SCREEN_REGION_X))
     except Exception:
         pass
     try:
         window.SCREEN_REGION_Y = int(raw.get("screen_y", window.SCREEN_REGION_Y))
-    except Exception:
-        pass
-    try:
-        window.VM_REGION_OFFSET_X = int(raw.get("vm_offset_x", window.VM_REGION_OFFSET_X))
-    except Exception:
-        pass
-    try:
-        window.VM_REGION_OFFSET_Y = int(raw.get("vm_offset_y", window.VM_REGION_OFFSET_Y))
     except Exception:
         pass
     try:

@@ -26,7 +26,7 @@ echo.
 if "%PICK%"=="1" call "scripts\start.bat"
 if "%PICK%"=="2" call "scripts\navdbg_admin.bat" --open
 if "%PICK%"=="3" call "scripts\debug.bat"
-if "%PICK%"=="4" call "scripts\build.bat"
+if "%PICK%"=="4" call "packaging\build.bat"
 set "RC=%errorlevel%"
 if "%~1"=="" goto :menu
 exit /b %RC%

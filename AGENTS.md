@@ -18,15 +18,15 @@ MapleStoryFarm 是运行在 Windows 上的 FastAPI WebUI：抓取游戏或模拟
 | `webui\capture\` | Windows 窗口查找、抓屏及调试画面。 |
 | `webui\vision\` | 人物、怪物、小地图、状态条识别和画面标注。 |
 | `webui\bot\`、`webui\runtime\botrun.py` | 挂机决策，以及决策与状态、输入的运行时连接。 |
-| `webui\inputs\` | 软件注入、硬件 HID 和虚拟机输入出口。 |
+| `webui\inputs\` | 软件注入和硬件 HID 输入出口。 |
 | `webui\runtime\` | 运行时协调，包括挂机、导航与测谎。 |
 | `webui\navui\`、`nav\` | 导航调试界面、规划、定位和地图处理；地图数据缺失时导航可停用。 |
 | `webui\infra\` | 路径、角色配置、生命周期等基础设施。 |
 | `webui\index.html`、`webui\static\` | 主页及已提取的前端资源；`m.html` 是手机页。 |
-| `lie_detector\`、`lie_detector_assets\` | 测谎跟踪、训练、评估及资源。 |
+| `webui\runtime\lie_track_core.py`、`assets\lie_detector\` | WebUI 测谎共用的追踪器与模板音效；权重在 `models\`。 |
 | `mapdata\` | 导航地图数据；新检出的仓库不一定包含本地地图。 |
-| `tools\`、`tests\` | 本地工具、模拟器与自动化测试。 |
-| `build_exe.py`、`build_simulator.py` | 服务与模拟器的 PyInstaller 打包脚本。 |
+| `assets\`、`tools\`、`test\` | 共用资源、本地工具与自动化测试；单元测试在 `test\unit_test\`，图片在 `test\unit_test\assets\`；手动调试脚本在 `test\manual\`。 |
+| `packaging\build_exe.py`、`packaging\build_resources.py`、`packaging\build_simulator.py`、两个 `.spec` | 服务、资源包、模拟器和工具的打包脚本与配置。 |
 
 ## 设计思路与约束
 
@@ -45,9 +45,9 @@ MapleStoryFarm 是运行在 Windows 上的 FastAPI WebUI：抓取游戏或模拟
 - 真实输入可能影响正在运行的游戏：保留前台与权限检查，停止时释放按键，自动测试使用
   替身。未获用户同意，不要在真实游戏或物理设备上执行操作。
 - `webui\defaults\` 是受版本管理的配置模板。角色运行数据位于数据根目录的
-  `profiles\<id>\`；可用 `MAPLE_DATA_DIR` 隔离。未经明确要求，不改变现有数据、迁移、
+  %APPDATA%\MapleStoryFarm\profiles\<id>\，测谎取证在 `debug\`，导入的模型在 `models\`，地图数据在 `mapdata\`；旧版 `resources\` 子目录仍可读取。可用 `MAPLE_DATA_DIR` 隔离。未经明确要求，不改变现有数据、迁移、
   API 响应或启动脚本的兼容行为。
-- 拆分前端资源时，同步维护资源路由、`/api/ver` 和 `build_exe.py` 的打包收集，并分别
+- 拆分前端资源时，同步维护资源路由、`/api/ver` 和 `packaging\build_exe.py` 的打包收集，并分别
   验证源码与打包路径。
 
 ## 验证方式
@@ -57,12 +57,12 @@ MapleStoryFarm 是运行在 Windows 上的 FastAPI WebUI：抓取游戏或模拟
 
 ```powershell
 $env:PYTHONUTF8 = '1'
-.\.venv\Scripts\python.exe -m unittest discover -s tests -p test_lifecycle.py
-.\.venv\Scripts\python.exe -m unittest discover -s tests -p test_profiles.py
-.\.venv\Scripts\python.exe -m unittest discover -s tests -p test_lie_capture.py
-node --test tests\test_profile_panel.js
+.\.venv\Scripts\python.exe -m unittest discover -s test/unit_test -p test_lifecycle.py
+.\.venv\Scripts\python.exe -m unittest discover -s test/unit_test -p test_profiles.py
+.\.venv\Scripts\python.exe -m unittest discover -s test/unit_test -p test_lie_capture.py
+node --test test\unit_test\test_profile_panel.js
 ```
 
-`tests\test_bot.py` 和 `tests\test_navfeature.py` 是独立脚本，不是 `unittest` 模块。
-`tests\test_headless.py` 覆盖更广的模拟流程，运行前先检查依赖和执行行为。真实游戏、
+`test\unit_test\test_bot.py` 和 `test\unit_test\test_navfeature.py` 是独立脚本，不是 `unittest` 模块。
+`test\unit_test\test_headless.py` 覆盖更广的模拟流程，运行前先检查依赖和执行行为。真实游戏、
 HID、GPU、抓屏性能及 exe 打包效果仍需设备验证；明确报告失败和未运行的检查。

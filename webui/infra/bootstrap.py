@@ -148,8 +148,8 @@ def stop_port_occupiers(port, host="127.0.0.1", timeout=6.0):
 def lan_ipv4():
     """本机在局域网里的地址（手机连同一个 WiFi 时该用这个，而不是穿透域名）。
 
-    实现在 infra/netinfo.py：默认出口网卡排最前，其余把虚拟网卡（Hyper-V 的
-    vEthernet / WSL、VMware、VirtualBox、VPN）上的地址滤掉——那些地址手机
+    实现在 infra/netinfo.py：默认出口网卡排最前，其余把虚拟网卡（虚拟交换机、
+    host-only、VPN 等）上的地址滤掉——那些地址手机
     根本连不上，打出来只会让人多猜一次「这两个哪个是对的」。
     """
     return netinfo.lan_ipv4()

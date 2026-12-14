@@ -57,7 +57,6 @@
   "base_w": 0,
   "input": "auto",
   "hid_port": "",
-  "vm_host": "",
   "mm_zone": [],
   "mp_thresholds": [
     30.0,

@@ -27,7 +27,7 @@
 
 用法示例：
     python tools/nav_autorun.py --once                      # 上线前校准
-    python tools/nav_autorun.py --once --overlay-out .image/nav/autorun_once.png
+    python tools/nav_autorun.py --once --overlay-out .tmp/image/nav/autorun_once.png
     python tools/nav_autorun.py --dry-run                   # 离线自测
     python tools/nav_autorun.py                             # 真机(默认=管理员软件注入)
     python tools/nav_autorun.py --input soft                # 同上，显式写法
@@ -256,7 +256,7 @@ def _make_recorder(args, nav, graph, goal):
         return None
     from collections import Counter
     d = Path(args.record_dir) if args.record_dir else (
-        ROOT / ".image" / "nav" / "go_top" / time.strftime("%Y%m%d_%H%M%S"))
+        ROOT / ".tmp/image" / "nav" / "go_top" / time.strftime("%Y%m%d_%H%M%S"))
     d.mkdir(parents=True, exist_ok=True)
     return {
         "dir": d, "every": max(1, args.record_every), "graph": graph,
@@ -615,7 +615,7 @@ def main(argv=None):
     ap.add_argument("--shot", default="", help="--once 时改用本地截图而非抓窗口")
     ap.add_argument("--overlay-out", default="", help="--once 时叠加图输出路径")
     ap.add_argument("--record-dir", default="",
-                    help="真机过程帧/轨迹/report.json 输出目录（默认 .image/nav/go_top/<时间戳>）")
+                    help="真机过程帧/轨迹/report.json 输出目录（默认 .tmp/image/nav/go_top/<时间戳>）")
     ap.add_argument("--record-every", type=int, default=15,
                     help="每多少帧存一张叠图（默认 15，约 0.5s 一张）")
     ap.add_argument("--no-record", action="store_true",

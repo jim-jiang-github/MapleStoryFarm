@@ -29,7 +29,7 @@ sys.path.insert(0, str(ROOT / "webui"))
 from capture import screen, window  # noqa: E402
 
 
-DEFAULT_WEIGHTS = ROOT / "lie_detector" / "best_ft3.pt"
+DEFAULT_WEIGHTS = ROOT / "models" / "best_ft3.pt"
 WINDOW_TITLE = "raw YOLO | Esc/q quit"
 PALETTE = (
     (60, 220, 60), (60, 140, 255), (255, 180, 40),
@@ -171,7 +171,7 @@ def infer(model, frame, args):
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--weights", default=str(DEFAULT_WEIGHTS),
-                    help="YOLO .pt 权重，默认 lie_detector/best_ft3.pt")
+                    help="YOLO .pt 权重，默认 models/best_ft3.pt")
     ap.add_argument("--source", default="window",
                     help="window（默认，抓 mdxs 模拟器）或图片/视频路径")
     ap.add_argument("--title", default="",

@@ -75,6 +75,7 @@ from web.routes import upgrade as r_upgrade  # noqa: E402
 from web.routes import minimap as r_minimap  # noqa: E402
 from web.routes import pages as r_pages  # noqa: E402
 from web.routes import profiles as r_profiles  # noqa: E402
+from web.routes import resources as r_resources  # noqa: E402
 from web.routes import status as r_status  # noqa: E402
 from web.routes import stream as r_stream  # noqa: E402
 
@@ -133,6 +134,7 @@ def create_app(services):
     for module in (
         r_pages, r_status, r_bars, r_detect, r_input_test, r_bot, r_minimap,
         r_masks, r_char, r_stream, r_debug, r_lie, r_profiles, r_partyinvite, r_upgrade,
+        r_resources,
     ):
         app.include_router(module.router)
     return app
@@ -168,7 +170,7 @@ if __name__ == "__main__":
     if not navfeature.available:
         print(f"寻路    -> 已停用（{navfeature.reason}）；挂机打怪等其它功能照常")
     if settings.HOST in ("0.0.0.0", "::"):
-        ips = bootstrap.lan_ipv4()          # 虚拟网卡（Hyper-V/WSL/VMware/VPN）的地址已被滤掉
+        ips = bootstrap.lan_ipv4()          # 虚拟网卡（虚拟交换机/VPN 等）的地址已被滤掉
         if ips:
             for ip in ips:
                 print(f"手机(同 WiFi) -> http://{ip}:{settings.PORT}   ← 在家就用这个，最流畅")
@@ -184,7 +186,7 @@ if __name__ == "__main__":
             root / "dist" / "MapleStoryFarmSimulator"
             / "MapleStoryFarmSimulator.exe"
         )
-        build_script = root / "build_simulator.py"
+        build_script = root / "packaging" / "build_simulator.py"
         source_time = max(
             path.stat().st_mtime
             for path in (simulator_source, build_script)

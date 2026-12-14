@@ -35,7 +35,7 @@ def _game_foreground():
     但桌面上谁也没拿焦点。这种时候按键打不到别人的窗口（压根没人接收），
     却正是最需要挂机的时候。以前一刀切判成「不在前台」，一断远程就整段停摆。
     """
-    hwnd = window.find_game_window() or window.find_window()
+    hwnd = window.find_game_window()
     if not hwnd:
         return False
     try:
@@ -44,7 +44,7 @@ def _game_foreground():
     except Exception:
         pass
     # 用 win32gui 而不是 ctypes.windll：后者默认按 c_int 返回，64 位句柄会被
-    # 截成 32 位，和 find_window() 给的整数对不上，闸门就永远判成「不在前台」。
+    # 截成 32 位，和 find_game_window() 给的整数对不上，闸门就永远判成「不在前台」。
     fg = int(win32gui.GetForegroundWindow())
     if fg == int(hwnd):
         return True

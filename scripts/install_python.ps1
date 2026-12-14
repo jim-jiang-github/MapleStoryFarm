@@ -73,6 +73,7 @@ try {
         mss = 'mss'
         cv2 = 'opencv-python'
         fastapi = 'fastapi'
+        multipart = 'python-multipart'
         uvicorn = 'uvicorn'
         win32gui = 'pywin32'
         numpy = 'numpy'

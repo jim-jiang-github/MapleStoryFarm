@@ -1406,7 +1406,7 @@
               </div>
               <div class="row conf">
                 <span class="k">画面来源</span>
-<span class="v"><select id="captureSourceSel" title="UDP画面 = 接收虚拟机内推流程序发来的游戏画面；游戏窗口 = 按窗口位置抓屏幕；游戏截图 = 直接读游戏绘制表面；屏幕区域 = 抓屏幕上的固定 1366×768 区域；模拟器截图 = 调试模式下直接抓输入模拟器窗口"><option value="udp">UDP画面</option><option value="window">游戏窗口</option><option value="game_shot">游戏截图</option><option value="screen">屏幕区域</option><option value="simulator" hidden>模拟器截图</option></select></span>
+<span class="v"><select id="captureSourceSel" title="游戏窗口 = 按窗口位置抓屏幕；游戏截图 = 直接读游戏绘制表面；屏幕区域 = 抓屏幕上的固定 1366×768 区域；模拟器截图 = 调试模式下直接抓输入模拟器窗口"><option value="window">游戏窗口</option><option value="game_shot">游戏截图</option><option value="screen">屏幕区域</option><option value="simulator" hidden>模拟器截图</option></select></span>
               </div>
               <div class="row conf" id="screenRegionRow">
                 <span class="k">屏幕区域</span>
@@ -1427,11 +1427,11 @@
               </div>
               <div class="row conf">
                 <span class="k">截图帧率</span>
-                <span class="v"><select id="captureFpsSel" title="限制后端抓屏线程每秒最多抓多少帧，立即生效并自动保存"><option value="60">60 帧/秒</option><option value="50" selected>50 帧/秒</option><option value="40">40 帧/秒</option><option value="30">30 帧/秒</option><option value="25">25 帧/秒</option><option value="20">20 帧/秒</option><option value="15">15 帧/秒</option><option value="12">12 帧/秒</option><option value="10">10 帧/秒</option><option value="8">8 帧/秒</option><option value="5">5 帧/秒</option></select></span>
+                <span class="v"><select id="captureFpsSel" title="限制后端抓屏线程每秒最多抓多少帧，立即生效并自动保存"><option value="60">60 帧/秒</option><option value="50">50 帧/秒</option><option value="40">40 帧/秒</option><option value="30">30 帧/秒</option><option value="25">25 帧/秒</option><option value="20">20 帧/秒</option><option value="15" selected>15 帧/秒</option><option value="12">12 帧/秒</option><option value="10">10 帧/秒</option><option value="8">8 帧/秒</option><option value="5">5 帧/秒</option></select></span>
               </div>
               <div class="row conf">
                 <span class="k">推送帧率</span>
-                <span class="v"><select id="streamFpsSel" title="限制浏览器预览每秒最多收到多少帧 MJPEG，立即生效并自动保存"><option value="60">60 帧/秒</option><option value="50">50 帧/秒</option><option value="40">40 帧/秒</option><option value="30" selected>30 帧/秒</option><option value="25">25 帧/秒</option><option value="20">20 帧/秒</option><option value="15">15 帧/秒</option><option value="12">12 帧/秒</option><option value="10">10 帧/秒</option><option value="8">8 帧/秒</option><option value="5">5 帧/秒</option></select></span>
+                <span class="v"><select id="streamFpsSel" title="限制浏览器预览每秒最多收到多少帧 MJPEG，立即生效并自动保存"><option value="60">60 帧/秒</option><option value="50">50 帧/秒</option><option value="40">40 帧/秒</option><option value="30">30 帧/秒</option><option value="25">25 帧/秒</option><option value="20">20 帧/秒</option><option value="15" selected>15 帧/秒</option><option value="12">12 帧/秒</option><option value="10">10 帧/秒</option><option value="8">8 帧/秒</option><option value="5">5 帧/秒</option></select></span>
               </div>
               <div class="row conf">
                 <span class="k">只识别怪物</span>
@@ -1568,7 +1568,7 @@
               <div class="gbody">
             <div class="row conf">
               <span class="k">按键出口</span>
-              <span class="v"><select id="inputSel" title="这是全局键鼠出口：挂机、测谎、组队、升级等所有自动化操作都会跟随这里的选择。CH9329F = 串口转 USB HID 硬件，不需要管理员；软件 = 本机软件输入，需要管理员方式启动服务；自动 = 有 CH9329 时用硬件，没有时用软件；VM 代理 = 注入发生在虚拟机里"><option value="auto">自动</option><option value="hid">CH9329F（硬件）</option><option value="soft">软件（需管理员）</option><option value="vm">VM代理</option></select><b class="sub" id="inputNow">—</b></span>
+              <span class="v"><select id="inputSel" title="这是全局键鼠出口：挂机、测谎、组队、升级等所有自动化操作都会跟随这里的选择。CH9329F = 串口转 USB HID 硬件，不需要管理员；软件 = 本机软件输入，需要管理员方式启动服务；自动 = 有 CH9329 时用硬件，没有时用软件"><option value="auto">自动</option><option value="hid">CH9329F（硬件）</option><option value="soft">软件（需管理员）</option></select><b class="sub" id="inputNow">—</b></span>
             </div>
             <!-- 血线/蓝线滑块不再显示：改用 HP/MP 条上的三角箭头直接拖动调（值照常落盘）。
                  input 必须留在 DOM 里（隐藏），条上拖动和 JS 回显都读写它。 -->
@@ -1628,7 +1628,7 @@
           </div>
           <button id="lieLogBtn" title="查看/收起测谎日志">测谎日志</button>
           <button id="bgBtn" title="预览里要不要显示游戏画面。关 = 黑底上只留标注（识别框、人物标记、状态条框、地形线）；框选小地图 / 范围时会临时显示画面。只影响这个页面的预览，识别和挂机照常">画面: 关</button>
-          <button id="exportBtn" title="导出时记录约 10 秒坐标、YOLO 原始框、挂机决策状态和截图。使用 CH9329F / VM 代理且挂机开启时，导出期间挂机会继续运行；软件注入时保持原样以免按键打进浏览器。截图可能包含角色名和聊天内容，请检查后再分享">导出调试包</button>
+          <button id="exportBtn" title="导出时记录约 10 秒坐标、YOLO 原始框、挂机决策状态和截图。使用 CH9329F 且挂机开启时，导出期间挂机会继续运行；软件注入时保持原样以免按键打进浏览器。截图可能包含角色名和聊天内容，请检查后再分享">导出调试包</button>
           <input type="file" id="charFile" accept="image/*" hidden>
           <!-- 标定/自动定位平时用不上：auto 定位在后台自己跑，坐标存在 webui/bars.json。
                真要手动框的时候在地址后面加 ?cal=1 把这两个按钮放出来。 -->
@@ -4940,7 +4940,6 @@
       let short = "软件";
       if (nm.startsWith("CH9329F ")) short = nm.slice(8);
       else if (route === "hid") short = "CH9329不可用";
-      else if (route === "vm") short = "VM代理";
       else if (inp.err && inp.mode === "auto") short = "软件·回退";
       $("inputNow").textContent = short;
       $("inputNow").className = "sub" + (inp.err ? " warn" : "");
@@ -5177,7 +5176,7 @@
         if (captureSourceSel.value !== "simulator") captureSourceSel.value = "simulator";
         updateCapturePanels();
       } else if (typeof s.capture_prefer === "string") {
-        const pref = ["udp", "window", "game_shot", "screen"].includes(s.capture_prefer) ? s.capture_prefer : "screen";
+        const pref = ["window", "game_shot", "screen"].includes(s.capture_prefer) ? s.capture_prefer : "screen";
         if (captureSourceSel.value !== pref) captureSourceSel.value = pref;
         updateCapturePanels();
       }

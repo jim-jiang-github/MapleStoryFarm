@@ -8,7 +8,7 @@ import os
 
 PREVIEW_W = 320          # 小方格宽度（px）
 STREAM_W = 1024          # 推流分辨率宽度：预览可放大到千px级，1024 仍有清晰余量
-DEFAULT_FPS = 30
+DEFAULT_FPS = 15
 JPEG_QUALITY = 72
 JPEG_STREAM_Q = 85      # 实时流用：比 72 清楚，但按显示尺寸缩放后体积只有原来的 1/3
 # 默认监听所有网卡：手机连同一个 WiFi 时直接走局域网地址最顺畅（往返几毫秒）。

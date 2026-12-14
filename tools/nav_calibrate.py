@@ -3,7 +3,7 @@
 
 用法（使用项目虚拟环境）：
     .\\.venv\\Scripts\\python.exe tools\\nav_calibrate.py
-  python tools/nav_calibrate.py                        # 扫 .image/nav/**/track.jsonl 出报告
+  python tools/nav_calibrate.py                        # 扫 .tmp/image/nav/**/track.jsonl 出报告
   python tools/nav_calibrate.py path/to/track.jsonl   # 指定文件 / 目录
   python tools/nav_calibrate.py --apply               # 把够置信的建议写回 navdbg.json（自动备份）
   python tools/nav_calibrate.py --json                # 机器可读输出
@@ -427,11 +427,11 @@ def apply_cfg(res, cfg_path=CFG):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="从真机轨迹自动校准跳跃参数")
-    ap.add_argument("paths", nargs="*", help="track.jsonl / 目录；默认扫 .image/nav")
+    ap.add_argument("paths", nargs="*", help="track.jsonl / 目录；默认扫 .tmp/image/nav")
     ap.add_argument("--apply", action="store_true", help="写回 navdbg.json（自动备份）")
     ap.add_argument("--json", action="store_true", help="只输出 JSON")
     a = ap.parse_args(argv)
-    paths = a.paths or [str(ROOT / ".image" / "nav")]
+    paths = a.paths or [str(ROOT / ".tmp/image" / "nav")]
     rows, used = load(paths)
     if not rows:
         print("没找到可用的 track.jsonl。先跑一次真机（启动.bat 选 4）录下轨迹。")

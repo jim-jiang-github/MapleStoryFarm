@@ -5,13 +5,14 @@
 
 1. **可写文件不能放 `_MEIPASS`。** onefile 模式下那是每次启动新建的临时目录，
    往里写标定/配置 = 关掉程序就没了；onedir 下也在 `_internal` 里，升级解压
-   覆盖就丢。所以可写的一律放 exe 旁边的 `data/`。
+   覆盖就丢。可写的一律放 `%APPDATA%/MapleStoryFarm/`，其中角色配置在
+   `profiles/<id>/`，测谎取证在 `debug/`，导入资源和开发资源统一在
+   `resources/models/` 与 `resources/mapdata/`。
 2. **内置资源在 `_MEIPASS`。** html、默认配置、默认人物模板都打进去了，只读。
 3. **模型目录不能靠当前工作目录。** 快捷方式启动时 CWD 可能是 system32，
-   `YOLO("models/model_int8_fast_openvino_model")` 会找不到 —— 必须基于资源根拼绝对路径。
+   `YOLO("models/best_int8_openvino_model")` 会找不到 —— 必须基于资源根拼绝对路径。
 
-源码运行时 `RES_DIR == DATA_ROOT == webui/`；运行数据放在对应角色的
-`profiles/<id>/` 目录。
+`MAPLE_DATA_DIR` 优先级最高，用来把测试、临时运行的数据隔离到别的目录。
 """
 from __future__ import annotations
 
@@ -30,37 +31,115 @@ if FROZEN:
 else:
     RES_DIR = Path(__file__).resolve().parent.parent      # webui/
 
+LEGACY_DATA_NAMES = (
+    "profiles", "profiles.json",
+    "bars.json", "masks.json", "botconf.json", "detconf.json",
+    "lieconf.json", "captureconf.json", "ui.json", "navdbg.json",
+    "explog.jsonl", "lie.log", "lie.old.log",
+    "chartpl.png", "charconf.json",
+)
+
+
+def _writable(path):
+    path = Path(path)
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+        probe = path / ".write-test"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink()
+        return True
+    except OSError:
+        return False
+
+
+def _copy_missing(src, dst, skip_names=()):
+    if src.is_dir():
+        if src.name in skip_names:
+            return False
+        dst.mkdir(parents=True, exist_ok=True)
+        copied = False
+        for item in src.iterdir():
+            copied = _copy_missing(item, dst / item.name, skip_names) or copied
+        return copied
+    if src.is_file() and not dst.exists():
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst)
+        return True
+    return False
+
+
+def _migrate_legacy_data(target):
+    """把旧版 webui/profiles 和 webui/lie_debug 复制进 AppData，已有文件保留。"""
+    if os.environ.get("MAPLE_DATA_DIR", "").strip():
+        return
+    target = Path(target)
+    sources = []
+    if not FROZEN and RES_DIR != target:
+        sources.append(RES_DIR)
+    if FROZEN:
+        exe_data = Path(sys.executable).resolve().parent / "data"
+        if exe_data != target:
+            sources.append(exe_data)
+    local = os.environ.get("LOCALAPPDATA", "").strip()
+    if local:
+        local_root = Path(local) / "MapleStoryFarm"
+        if local_root != target and local_root.exists():
+            sources.append(local_root)
+    migrated = False
+    for src in sources:
+        if not src.is_dir():
+            continue
+        for name in LEGACY_DATA_NAMES:
+            item = src / name
+            if not item.exists():
+                continue
+            skip = {"lie_debug"} if name == "profiles" else ()
+            migrated = _copy_missing(item, target / name, skip) or migrated
+        legacy_debug = src / "lie_debug"
+        if legacy_debug.is_dir():
+            migrated = _copy_missing(legacy_debug, target / "debug") or migrated
+        legacy_profiles = src / "profiles"
+        if legacy_profiles.is_dir():
+            for profile_dir in legacy_profiles.iterdir():
+                profile_debug = profile_dir / "lie_debug"
+                if profile_debug.is_dir():
+                    migrated = _copy_missing(
+                        profile_debug,
+                        target / "debug" / "profiles" / profile_dir.name,
+                    ) or migrated
+    if migrated:
+        print(f"[paths] 旧配置和调试数据已迁移到 {target}")
+
 
 def _pick_data_dir():
-    """exe 旁边放 data/；那里不可写（比如装在 Program Files）就退到用户目录。
-
-    MAPLE_DATA_DIR 环境变量优先级最高：无头自测（tests/test_headless.py）用它把
-    配置/标定/日志全部指到临时目录，跑多少遍都不会碰仓库里真实的那几份 json。
-    """
     env = os.environ.get("MAPLE_DATA_DIR", "").strip()
     if env:
         p = Path(env)
         p.mkdir(parents=True, exist_ok=True)
         return p
-    if not FROZEN:
-        return RES_DIR
-    cand = Path(sys.executable).resolve().parent / "data"
-    try:
-        cand.mkdir(parents=True, exist_ok=True)
-        probe = cand / ".write-test"
-        probe.write_text("ok", encoding="utf-8")
-        probe.unlink()
-        return cand
-    except OSError:
-        fallback = (
-            Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "MapleStoryFarm"
-        )
-        fallback.mkdir(parents=True, exist_ok=True)
-        print(f"[paths] {cand} 不可写，配置改放 {fallback}")
-        return fallback
+
+    candidates = []
+    for key in ("APPDATA", "LOCALAPPDATA"):
+        base = os.environ.get(key, "").strip()
+        if base:
+            candidates.append(Path(base) / "MapleStoryFarm")
+    if FROZEN:
+        candidates.append(Path(sys.executable).resolve().parent / "data")
+    candidates.append(Path.home() / ".maplestoryfarm")
+
+    for candidate in candidates:
+        if _writable(candidate):
+            _migrate_legacy_data(candidate)
+            return candidate
+    raise RuntimeError("找不到可写的数据目录")
 
 
 DATA_ROOT = _pick_data_dir()
+RESOURCE_ROOT = DATA_ROOT / "resources"
+LEGACY_RESOURCE_ROOT = DATA_ROOT
+RESOURCE_ROOT.mkdir(parents=True, exist_ok=True)
+DEBUG_ROOT = DATA_ROOT / "debug"
+DEBUG_ROOT.mkdir(parents=True, exist_ok=True)
 ACTIVE_PROFILE = profiles.read(DATA_ROOT)["selected"]
 profiles.ensure_default_directory(DATA_ROOT)
 DATA_DIR = profiles.directory(DATA_ROOT, ACTIVE_PROFILE)
@@ -70,6 +149,13 @@ PROFILE_SWITCHING = False
 
 DEFAULT_CONFIGS = frozenset({"bars.json", "masks.json", "botconf.json", "detconf.json"})
 GLOBAL_CONFIGS = frozenset({"bars.json"})
+
+
+def debug_dir(name=""):
+    """测谎取证目录，所有角色共用 AppData 下的 debug。"""
+    p = DEBUG_ROOT / name if name else DEBUG_ROOT
+    p.mkdir(parents=True, exist_ok=True)
+    return p
 
 
 def set_profile_switching(value):
@@ -100,7 +186,7 @@ def default_config_file(name):
 def data_file(name):
     """可写文件（配置/标定/模板）。
 
-    第一次运行从内置资源复制一份默认值过去，之后都读 data/ 里的那份——
+    第一次运行从内置资源复制一份默认值过去，之后都读数据目录里的那份——
     升级 exe 不会把用户标定好的血条、屏蔽区冲掉。
     """
     dst = DATA_DIR / name
@@ -141,11 +227,70 @@ def global_data_file(name):
 
 
 def res_file(name):
-    """只读资源（html）。data/ 里有同名文件就以它为准，方便临时替换。"""
+    """只读资源（html）。数据目录里有同名文件就以它为准，方便临时替换。"""
     p = DATA_DIR / name
     return p if p.exists() else (RES_DIR / name)
 
 
+def resource_root():
+    """Writable root for resource packs imported from WebUI."""
+    return RESOURCE_ROOT
+
+
+def legacy_resource_root():
+    """Old resource root kept readable for existing installations."""
+    return LEGACY_RESOURCE_ROOT
+
+
+def _model_relative_path(name):
+    relative = Path(str(name).replace("\\", "/"))
+    if relative.is_absolute() or ".." in relative.parts:
+        raise ValueError("模型路径无效")
+    if relative.parts and relative.parts[0] == "models":
+        relative = Path(*relative.parts[1:])
+    if not relative.parts:
+        raise ValueError("模型路径无效")
+    return relative
+
+
+def imported_model(name):
+    """Imported model path when present, otherwise None."""
+    relative = _model_relative_path(name)
+    for root in (RESOURCE_ROOT, LEGACY_RESOURCE_ROOT):
+        p = root / "models" / relative
+        if p.exists():
+            return p
+    return None
+
+
 def model_dir(name):
-    """模型目录的绝对路径。源码=项目根/xxx，打包=_MEIPASS/xxx。"""
-    return str((RES_DIR.parent / name).resolve())
+    """Absolute model path. AppData resources win over source/bundled ones."""
+    relative = _model_relative_path(name)
+    imported = imported_model(relative)
+    if imported is not None:
+        return str(imported.resolve())
+    return str((RES_DIR.parent / "models" / relative).resolve())
+
+
+def imported_mapdata_dir():
+    """Imported mapdata root when it contains at least one annotated map."""
+    for root in (RESOURCE_ROOT, LEGACY_RESOURCE_ROOT):
+        candidate = root / "mapdata"
+        try:
+            if any((d / "annotations.json").is_file() for d in candidate.iterdir()
+                   if d.is_dir()):
+                return candidate
+        except OSError:
+            pass
+    return None
+
+
+def mapdata_dir():
+    """Map data root used by nav package and map tools."""
+    imported = imported_mapdata_dir()
+    if imported is not None:
+        return imported
+    return RES_DIR.parent / "mapdata"
+
+
+os.environ.setdefault("MAPLE_MAPDATA_DIR", str(mapdata_dir()))

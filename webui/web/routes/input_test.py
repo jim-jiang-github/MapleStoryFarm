@@ -162,7 +162,7 @@ async def register(request: Request, payload: dict = Body(...)):
         }
         _mouse_events.clear()
     return JSONResponse({"ok": True, "input": _input_info(),
-                         "can_send": sender.mode != "vm",
+                         "can_send": True,
                          "expires_in": SESSION_SECONDS,
                          "mouse_cursor": _mouse_event_id})
 
@@ -237,11 +237,6 @@ async def send_test_key(request: Request, payload: dict = Body(...)):
         return JSONResponse({"error": "按键时长无效"}, status_code=400)
     duration_ms = min(600, max(80, duration_ms))
     sender = botrun.game_bot.sender
-    if sender.mode == "vm":
-        return JSONResponse(
-            {"error": "VM 代理模式仅支持查看鼠标数据，不支持本机按键测试"},
-            status_code=409,
-        )
 
     async with _send_lock:
         if _bot_is_on() or not _is_foreground(session["hwnd"]):

@@ -60,9 +60,12 @@ class ProfileService:
         active = self.context.active
         if active in data["profiles"] and self.repository.exists(active):
             return active
-        self.context.activate("default")
+        selected = data["selected"]
+        if selected not in data["profiles"] or not self.repository.exists(selected):
+            raise FileNotFoundError("当前选中的角色配置目录不存在")
+        self.context.activate(selected)
         self.reload_state()
-        return "default"
+        return selected
 
     def _restore(self, previous, exc, operation):
         try:
@@ -110,36 +113,14 @@ class ProfileService:
     def delete(self, profile_id):
         with self.lock:
             data = self.repository.read()
-            previous = self._ensure_active(data)
-            if profile_id == "default":
-                raise ValueError("默认角色不能删除")
             if profile_id not in data["profiles"]:
                 raise ValueError("角色不存在")
-            if previous != profile_id:
-                self.context.set_switching(True)
-                try:
-                    stopped = self.stop()
-                    selected_was_deleted = data["selected"] == profile_id
-                    if selected_was_deleted:
-                        self.context.activate("default")
-                        self.reload_state()
-                    self.repository.delete(profile_id)
-                    if selected_was_deleted:
-                        self.repository.select("default")
-                finally:
-                    self.context.set_switching(False)
-                return stopped
-
+            if profile_id == data["selected"] or profile_id == self.context.active:
+                raise ValueError("当前选中的角色不能删除")
             self.context.set_switching(True)
             try:
                 stopped = self.stop()
-                try:
-                    self.context.activate("default")
-                    self.reload_state()
-                    self.repository.delete(profile_id)
-                    self.repository.select("default")
-                except Exception as exc:
-                    self._restore(previous, exc, "删除角色")
+                self.repository.delete(profile_id)
             finally:
                 self.context.set_switching(False)
             return stopped

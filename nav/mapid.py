@@ -11,14 +11,10 @@ import json
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
-
 import cv2
 import numpy as np
 
-DATA_DIR = Path(__file__).resolve().parents[1] / "mapdata"
-from .mapdata import load_minimap  # noqa: E402
-DATA_DIR_WZ = Path(__file__).resolve().parents[1] / "mapdata"
+from .mapdata import DATA_DIR, DATA_DIR_WZ, load_minimap  # noqa: E402
 THUMB_PX = 64
 CLS_BG = 63
 VIEWPORTS = 3

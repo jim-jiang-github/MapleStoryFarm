@@ -17,11 +17,11 @@
 | 1 普通权限启动 | 普通权限启动服务并打开页面（预览 / 识别 / 硬件按键挂机） | `scripts\start.bat` |
 | 2 管理员权限启动 | 软件注入按键、寻路调试需要（会弹 UAC） | `scripts\navdbg_admin.bat --open` |
 | 3 调试模式启动 | 启动「mdxs」视频模拟器和调试服务 | `启动.bat 3` |
-| 4 打包脚本 | 运行 PyInstaller 生成 exe | `scripts\build.bat` |
+| 4 打包脚本 | 运行 PyInstaller 生成 exe | `packaging\build.bat` |
 
 也可以带参数跳过菜单：`启动.bat 1`、`启动.bat 2`、`启动.bat 3` 或 `启动.bat 4`。寻路和校准脚本仍可从 `scripts\` 单独运行。
 
-选择「3 调试模式启动」不需要 PyInstaller，也不会强制打包模拟器。调试服务优先打开已有且最新的模拟器 exe，否则直接运行 `tools/input_simulator.py`；服务端会抓取这个窗体，WebUI 预览直接显示它的画面。把 mp4 / avi / mkv / mov / webm 等视频直接放在应用目录（或 videos / sim_videos 子目录）即可，播放器按文件名顺序循环播放，窗体客户区会自动变成视频原始尺寸。视频上叠加红色鼠标点和最近收到的按键名称；鼠标数据来自 `/api/vminput/mouse`，按键来自模拟窗体收到的键盘事件。播放器会自动连接调试服务，测试前请先停止挂机并让模拟窗体保持前台。普通模式不会抓取这个模拟窗体。
+选择「3 调试模式启动」不需要 PyInstaller，也不会强制打包模拟器。调试服务优先打开已有且最新的模拟器 exe，否则直接运行 `tools/input_simulator.py`；服务端会抓取这个窗体，WebUI 预览直接显示它的画面。把 mp4 / avi / mkv / mov / webm 等视频直接放在应用目录（或 videos / sim_videos 子目录）即可，播放器按文件名顺序循环播放，窗体客户区会自动变成视频原始尺寸。视频上叠加红色鼠标点和最近收到的按键名称；鼠标数据来自 `/api/input-test/events`，按键来自模拟窗体收到的键盘事件。播放器会自动连接调试服务，测试前请先停止挂机并让模拟窗体保持前台。普通模式不会抓取这个模拟窗体。
 
 选择 1、2、3 或 4 时，会在当前 Windows 用户的 `%LOCALAPPDATA%\MapleStoryFarm\Environments\` 下检查此项目的虚拟环境；缺失时为该用户安装 Python 3.13.12 并创建环境，安装缺失的运行依赖。选择 4 时还会安装 PyInstaller 等打包依赖。不同 Windows 账户轮流使用同一份项目时，各自安装运行环境，但共享项目内的角色和配置；各账户需要有权读写项目目录。首次安装需要网络和磁盘空间；已有用户环境损坏时脚本会报错，不会覆盖。旧的项目目录 `.venv` 和 `.python` 不会自动删除或使用。
 
@@ -37,7 +37,7 @@ Web 服务通过应用生命周期启动抓屏、输入和识别线程，并在�
 
 ## 默认配置与本机配置
 
-`webui/defaults/` 中的 `bars.json`、`masks.json`、`botconf.json` 和 `detconf.json` 是受版本管理的默认模板。首次启动缺少对应本机文件时才复制，已有配置不会被覆盖。源码运行时本机文件在 `webui/`；打包后在 exe 旁的 `data/`（不可写时退到用户目录）；设置 `MAPLE_DATA_DIR` 可指定其他目录。这四个本机文件不再提交，也不会被打包进 exe。
+`webui/defaults/` 中的 `bars.json`、`masks.json`、`botconf.json` 和 `detconf.json` 是受版本管理的默认模板。首次启动缺少对应本机文件时才复制，已有配置不会被覆盖。源码运行和打包后都在 `%APPDATA%/MapleStoryFarm/`，角色配置在 `profiles/<id>/`，测谎取证在 `debug/`；设置 `MAPLE_DATA_DIR` 可覆盖。这四个本机文件不再提交，也不会被打包进 exe。
 
 血条和屏蔽区的现有重置功能读取对应模板。挂机和检测配置若需重置，请先停止服务，再将模板复制到本机配置目录覆盖同名文件，重启服务生效。重置会丢失对应的本机设置，请先自行备份。挂机、血条和屏蔽区模板采用原代码中的默认值；检测模板沿用之前发布的配置。
 
@@ -201,7 +201,7 @@ Web 服务通过应用生命周期启动抓屏、输入和识别线程，并在�
 - 关掉挂机时 `release_all()` 把所有键松开。
 - 单轮决策抛异常只松键、记错误，线程继续跑，不会因为一次意外就哑掉。
 
-决策用例在 `tests/test_bot.py`（34 条，用假 sender 跑，不发真按键）：范围内攻击、范围外走近、进范围松键、上下层不打、血低喝药、冷却生效、失焦松键、失焦不重复发抬起、找不到人物不乱按、巡逻换向、配置钳位。
+决策用例在 `test/unit_test/test_bot.py`（34 条，用假 sender 跑，不发真按键）：范围内攻击、范围外走近、进范围松键、上下层不打、血低喝药、冷却生效、失焦松键、失焦不重复发抬起、找不到人物不乱按、巡逻换向、配置钳位。
 
 硬件这条路的实测（2026-11-08）：记事本里打 `zz`（硬件）+ `8`（软件注入）= `zz8`，方向键按 3 次光标正好移 3 格、没有连发；游戏里只开拾取跑 3 秒，Z 按下 21 次，`input` 全程是「硬件 COM5」、无错误。
 
@@ -287,10 +287,10 @@ Web 服务通过应用生命周期启动抓屏、输入和识别线程，并在�
 目标机器不用装 Python，把整个文件夹拷过去双击就能跑：
 
 ```
-python build_exe.py            # 目录版，推荐
-python build_exe.py --clean    # 清 PyInstaller 缓存后重打（输出目录自动让路）
-python build_exe.py --onefile  # 单文件版（每次启动要解压运行时，慢）
-python build_exe.py --dry-run  # 只打印 PyInstaller 命令，不真的打包
+python packaging/build_exe.py            # 目录版，推荐
+python packaging/build_exe.py --clean    # 清 PyInstaller 缓存后重打（输出目录自动让路）
+python packaging/build_exe.py --onefile  # 单文件版（每次启动要解压运行时，慢）
+python packaging/build_exe.py --dry-run  # 只打印 PyInstaller 命令，不真的打包
 ```
 
 产物：
@@ -298,29 +298,37 @@ python build_exe.py --dry-run  # 只打印 PyInstaller 命令，不真的打包
 ```
 dist/MapleStoryFarm/
     MapleStoryFarm.exe      双击运行，浏览器开 http://127.0.0.1:8765
-    _internal/              python、torch、openvino、两个模型都在这里
+    _internal/              python、torch、openvino（不含模型和地图）
     data/                   第一次运行自动生成
 ```
 
 **要拷就整个文件夹拷**，只拿 exe 过去会缺 `_internal`。
 
+框架包不带模型和 mapdata。单独生成资源包：
+
+```bash
+python packaging/build_resources.py
+```
+
+产物是 `dist/MapleStoryFarm-resources.zip`，包含 `models/best.pt`、两份 OpenVINO IR、测谎权重 `best_ft3.pt` 和整个 `mapdata/`。框架包不带这些文件，WebUI 也不再提供选择文件入口；运行时默认从 `%APPDATA%\MapleStoryFarm\resources` 读取，将资源包里的 `models/` 和 `mapdata/` 放到该目录即可（设置 `MAPLE_DATA_DIR` 时，以该数据目录下的 `resources/` 为准）。
+
 几个刻意这么设计的地方：
 
 - **`data/` 必须在 exe 旁边，不能打进包里。** onefile 的 `_MEIPASS` 是每次启动新建的临时目录，配置写进去一关就没了。`webui/infra/paths.py` 统一处理：内置资源从包里读，`detconf.json`/`masks.json`/`bars.json`/`charconf.json`/`chartpl.png`/`botconf.json` 第一次运行时复制到 `data/`，之后都读写那一份——**换新 exe 不会冲掉已经标定好的血条和屏蔽区**。`data/` 不可写（比如装在 Program Files）会自动退到 `%LOCALAPPDATA%\MapleStoryFarm`，启动时有一行提示。
-- **模型目录按资源根拼绝对路径。** 快捷方式启动时 CWD 可能是 system32，`YOLO("models/best_int8_openvino_model")` 会直接找不到。
+- **模型目录按数据根拼绝对路径。** 导入的权重放在 `%APPDATA%\MapleStoryFarm\models`，地图放在同目录的 `mapdata/`，源码运行时才用仓库根目录 `models/` 和 `mapdata/` 兜底。
 - **必须 `--collect-all ultralytics` / `torchvision` / `openvino`。** 模型类和跟踪器是运行时按名字导入的，静态分析看不见；torchvision 0.29 把扩展改名成 `_C_stable.pyd`，PyInstaller 自带的 hook 还在找旧的 `tv._C`，漏收就是「exe 能启动、一点识别就 `RuntimeError: operator torchvision::nms does not exist`」。这个坑踩过一次，`/api/stats` 的 `detect_preload_error` 会直接写出来。
 - **保留控制台。** 端口、局域网手机地址、识别加载进度、报错都在里面，出问题能直接看。
 - **重复打包不删旧产物。** `dist/MapleStoryFarm-20261109-1732` 这种是上一次的备份（改名让路，不是删除）——几千个文件的批量删除容易被安全策略拦，改名还能留个回滚点。脚本只保留最近一个，更早的会尝试清掉，删不掉会提示你手动删。
 - **剔掉用不到的依赖。** `polars` 的运行时是 161MB 的巨型 pyd，但只在 `Result.to_df/to_csv` 里 import；`onnxruntime`/`onnx` 只在 `model.export()` 里用；`matplotlib` 在 ultralytics 里没有顶层导入——全部 `--exclude-module`。openvino 的 `--collect-all` 没法只收一部分，打包后由 `prune_openvino()` 删掉 NPU 编译器/NPU/GPU 插件（固定 `device="cpu"`，这三样永远不会加载，省 152MB）。要再加白名单之外的依赖，先确认它在导入期（模块顶层）不会被用到。
 
-体积参考：实测目录版 **824 MB**，构建约 6 分钟。构成：`torch 373MB`（`torch_cpu.dll` 单独 295MB，ultralytics 的硬依赖，砍不掉）+ `cv2 112MB` + `openvino 91MB`（只剩 CPU 插件）+ `scipy 72MB`（`vision/tracking.py` 用 `linear_sum_assignment`）+ `numpy 27MB` + 模型 20MB + exe 56MB。压缩后拷贝约 300～400MB。
+体积参考：实测目录版约 **800 MB**（不含模型和地图），构建约 6 分钟。构成仍以 `torch`、`cv2`、`openvino`、`scipy` 为主；压缩后拷贝约 300～400MB。
 
 其它注意：
 
 - 首次启动要做初始化（导入推理库、建 OpenVINO 引擎），比之后慢；ultralytics 会往用户目录写配置，正常。
 - 放到 Program Files、桌面都行，别放在需要管理员权限才能写的目录（`data/` 写不进去会退到 LOCALAPPDATA）。
 - 杀毒软件可能对 PyInstaller 产物误报（尤其 onefile 自解压），加白名单即可。
-- exe 里带 `best.pt` 与两份 OpenVINO IR，按面板四类模式使用；换权重需要替换 `models/` 下文件后重新打包。
+- exe 不带模型和 mapdata；用上面的资源 zip 在 WebUI 里导入。换权重只需要重新打资源 zip，不用重打框架包。
 
 ## 导出调试包
 
@@ -347,7 +355,7 @@ webui/
 nav/               寻路核心（定位、导航图、Pilot、AutoRunner），不依赖 webui
 tools/             命令行工具（真机寻路、标定、量化…）
 scripts/           启动脚本（由根目录 启动.bat 的菜单调用）
-tests/             自测脚本
+test/              自测脚本（unit_test/、manual/）
 ```
 
 约定：
@@ -356,7 +364,7 @@ tests/             自测脚本
 - **状态留在所属模块**，别的模块通过 `模块.名字` 访问（不要 `from x import 状态`），这样自测可以只在一处打补丁。
 - **后台线程不在 import 时启动**：每个模块提供 `start()`，由 `server.py` 统一按顺序调用。
 - **配置落盘走 `infra/jsonstore.py`**（原子写），各功能只负责自己的字段清洗。
-- 提交前跑 `python tests/test_headless.py`（会顺带跑其余几个自测脚本）。
+- 提交前跑 `python test/unit_test/test_headless.py`（会顺带跑其余几个自测脚本）。
 
 ## 寻路 / 小地图定位是可选功能
 
@@ -376,4 +384,4 @@ pip install mss opencv-python fastapi uvicorn pywin32 numpy scipy ultralytics op
 
 CH9329F 小板还需要装 CH343 串口驱动（设备管理器里出现 `USB-Enhanced-SERIAL CH343` 就是好了）。挂机服务会把 COM 口占住，这时 `hidbot.exe` 用不了同一个口。
 
-权重统一放在根目录 `models/` 下（`best.pt`、`*_openvino_model/`），不入库，换机器要自己拷。面板「识别模式」按 AMD 显卡 / 英伟达显卡 / 纯 CPU / 英特尔 GPU 四类选择推理模式。
+权重统一放在 `%APPDATA%\MapleStoryFarm\resources\models` 下（`best.pt`、两份 `*_openvino_model/`、测谎 `best_ft3.pt`），源码运行时根目录 `models/` 只作兜底。`mapdata/` 同样从 `resources/` 读取。面板「识别模式」按 AMD 显卡 / 英伟达显卡 / 纯 CPU / 英特尔 GPU 四类选择推理模式。

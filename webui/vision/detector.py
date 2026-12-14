@@ -50,8 +50,8 @@ MOB_CLASS_NAMES = {"mob", "boss"}
 DISPLAY_MAX_MISS = 2
 # 两条轨迹框到同一只怪（检测偶尔分裂 / 类别名不一致）时，IoU 超过它就只留一条
 DUP_TRACK_IOU = 0.55
-# 面板按硬件分四类，每类对应一份模型和推理设备。换权重时替换 models/ 下
-# 对应的文件/目录即可，界面上的分类文字保持不变。
+# 面板按硬件分四类，每类对应一份模型和推理设备。换权重时重新导入资源包即可，
+# 界面上的分类文字保持不变。
 #   best.pt                     PyTorch：AMD 用 DirectML，NVIDIA 用 CUDA
 #   best_int8_openvino_model    OpenVINO IR INT8：纯 CPU
 #   best_fp16_openvino_model    OpenVINO IR FP16：Intel 核显 / Arc
@@ -516,6 +516,21 @@ def pick_visible(tracks, shown, now, show_conf, show_hits, prev_tid=None):
 
 _YOLO = [None]              # 懒加载的 ultralytics.YOLO 类（导入一次就缓存）
 _det_load_lock = threading.Lock()   # 预加载线程和检测线程可能同时想装模型
+
+
+def invalidate_models():
+    """Drop cached detectors so imported models are used without a restart."""
+    global det_models
+    with _det_load_lock:
+        det_models.clear()
+    det_state["preloaded"] = False
+    det_state["preload_done"] = False
+    det_state["preload_error"] = ""
+    if det_state["enabled"]:
+        det_state["ready"] = False
+        det_state["loading"] = True
+        det_state["det_t0"] = time.perf_counter()
+        _det_stage("load")
 
 
 def _yolo_cls():

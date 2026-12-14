@@ -28,7 +28,7 @@ from nav.minilocator import HUD_REF_SIZE, refine_hud_box           # noqa: E402
 
 PAGE = _WEBUI / "maptool.html"
 CFG_FILE = apppaths.DATA_DIR / "navdbg.json"
-MAP_DATA_DIR = ROOT / "mapdata"
+MAP_DATA_DIR = apppaths.mapdata_dir()
 MAP_FILES = ("annotations.json", "minimap.png")
 router = APIRouter()
 app = FastAPI(title="MapleStory Farm Map Tool", docs_url=None, redoc_url=None)
@@ -69,7 +69,7 @@ def _as_box(value):
 
 
 def _current_frame():
-    """用 WebUI 当前帧，UDP / 虚拟机窗口抓屏都走同一条链路。"""
+    """用 WebUI 当前帧，所有画面来源都走同一条链路。"""
     try:
         img = screen.grabber.snapshot()
     except Exception as e:  # noqa: BLE001

@@ -1,0 +1,93 @@
+# -*- coding: utf-8 -*-
+"""Startup smoke tests for the WebUI service."""
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+INSTALL_SCRIPT = ROOT / "scripts" / "install_python.ps1"
+ROUTE_DIR = ROOT / "webui" / "web" / "routes"
+BUILD_EXE = ROOT / "packaging" / "build_exe.py"
+
+DRY_RUN = r'''
+import runpy
+import subprocess
+import sys
+import threading
+import webbrowser
+from pathlib import Path
+
+root = Path(sys.argv[1])
+sys.path.insert(0, str(root / "webui"))
+sys.argv = [str(root / "webui" / "server.py"), "--open", "--debug-frames"]
+
+import uvicorn
+from infra import bootstrap
+
+class FakeTimer:
+    def __init__(self, *args, **kwargs):
+        pass
+
+    def start(self):
+        print("[dry] browser timer skipped")
+
+def fake_popen(cmd, **kwargs):
+    print("[dry] Popen " + " ".join(str(x) for x in cmd))
+    return object()
+
+def fake_uvicorn_run(self):
+    print("[dry] uvicorn.Server.run")
+
+bootstrap.stop_port_occupiers = lambda port: True
+subprocess.Popen = fake_popen
+uvicorn.Server.run = fake_uvicorn_run
+threading.Timer = FakeTimer
+webbrowser.open = lambda url: print("[dry] webbrowser.open " + url)
+
+runpy.run_path(str(root / "webui" / "server.py"), run_name="__main__")
+'''
+
+
+class StartupDependencyTest(unittest.TestCase):
+    def test_install_script_declares_multipart_for_upload_routes(self):
+        script = INSTALL_SCRIPT.read_text(encoding="utf-8")
+        route_sources = "\n".join(
+            path.read_text(encoding="utf-8")
+            for path in sorted(ROUTE_DIR.glob("*.py"))
+        )
+        build_source = BUILD_EXE.read_text(encoding="utf-8")
+
+        self.assertIn("UploadFile", route_sources)
+        self.assertIn("multipart = 'python-multipart'", script)
+        self.assertIn('"--collect-all", "multipart"', build_source)
+
+    def test_debug_startup_imports_without_starting_service(self):
+        with tempfile.TemporaryDirectory(prefix="msfarm-startup-") as tmp:
+            env = dict(os.environ)
+            env["MAPLE_DATA_DIR"] = tmp
+            env["MAPLE_HEADLESS"] = "1"
+            env["PYTHONIOENCODING"] = "utf-8"
+            result = subprocess.run(
+                [sys.executable, "-c", DRY_RUN, str(ROOT)],
+                cwd=str(ROOT),
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
+            )
+
+        output = (result.stdout or "") + (result.stderr or "")
+        self.assertEqual(result.returncode, 0, output)
+        self.assertIn("[dry] uvicorn.Server.run", output)
+        self.assertIn("input_simulator.py", output)
+
+
+if __name__ == "__main__":
+    unittest.main()

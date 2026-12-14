@@ -39,7 +39,7 @@ def _read(root):
         return {"selected": "default", "profiles": {"default": "默认角色"}}
     data = json.loads(file.read_text(encoding="utf-8"))
     profiles = data["profiles"]
-    if not isinstance(profiles, dict) or profiles.get("default") is None:
+    if not isinstance(profiles, dict) or not profiles:
         raise ValueError("角色配置列表无效")
     if any(
         (key != "default" and not _ID.fullmatch(key)) or not isinstance(name, str)
@@ -88,6 +88,8 @@ def ensure_default_directory(root):
     """Put legacy root-level default-profile data into its character folder."""
     root = Path(root)
     default_dir = directory(root, "default")
+    if "default" not in _read(root)["profiles"]:
+        return default_dir
     default_dir.mkdir(parents=True, exist_ok=True)
     legacy_backup = default_dir / "_legacy_root"
     for name in _DEFAULT_DATA_ITEMS:
@@ -113,18 +115,16 @@ def create(root, name):
 
 
 def delete(root, profile_id):
-    if profile_id == "default":
-        raise ValueError("默认角色不能删除")
     with _lock:
         data = _read(root)
         if profile_id not in data["profiles"]:
             raise ValueError("角色不存在")
+        if data["selected"] == profile_id:
+            raise ValueError("当前选中的角色不能删除")
         target = directory(root, profile_id)
         if target.is_dir():
             shutil.rmtree(target)
         del data["profiles"][profile_id]
-        if data["selected"] == profile_id:
-            data["selected"] = "default"
         jsonstore.write_json(Path(root) / "profiles.json", data)
 
 

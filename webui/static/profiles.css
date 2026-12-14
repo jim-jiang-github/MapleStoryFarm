@@ -25,12 +25,13 @@
   }
   #profileSelectedName { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
   .profile-avatar {
-    display: grid; place-items: center; flex: none; width: 44px; height: 24px;
+    display: grid; place-items: center; flex: 0 0 auto;
+    min-width: 44px; min-height: 24px;
     border-radius: 7px; background: #fff0ee; color: #c45049;
   }
   .profile-avatar img {
-    display: block; width: 100%; height: 100%; border-radius: 5px;
-    object-fit: contain; background: #292524;
+    display: block; width: auto; height: auto; max-width: none; max-height: none;
+    border-radius: 5px; background: #292524;
   }
   .profile-caret {
     flex: none; width: 7px; height: 7px; margin: -3px 3px 0 0;
@@ -63,7 +64,7 @@
     background: #fffbeb; color: #b45309; font-size: 10px; cursor: pointer;
   }
   .profile-template:hover { background: #fef3c7; border-color: #d97706; }
-  .profile-template img { max-width: 55px; max-height: 22px; object-fit: contain; }
+  .profile-template img { display: block; width: auto; height: auto; max-width: none; max-height: none; object-fit: none; }
   .profile-template span { white-space: nowrap; }
   .profile-template img[hidden] { display: none; }
   .profile-accuracy { grid-column: 1 / -1; display: flex; align-items: center; gap: 5px; margin-top: 6px; color: #707986; font-size: 10px; }

@@ -16,6 +16,7 @@ import numpy as np
 from capture import screen, window
 from infra import paths as apppaths
 from infra.worker import Worker
+from inputs.screen_geometry import monitor_rect_for_point, virtual_screen
 
 
 ROOT = apppaths.RES_DIR.parent
@@ -150,6 +151,16 @@ def _screen_point(frame, x, y):
             int(round(region["top"] + y * sy)))
 
 
+def _bot_running():
+    """只有挂机开启时才允许自动点击；手动按钮不受这个限制。"""
+    try:
+        from runtime import botrun
+        cfg, _ = botrun.game_bot.snapshot()
+        return bool(cfg.get("on"))
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _input_sender():
     """使用界面选中的全局键鼠出口。"""
     try:
@@ -187,31 +198,33 @@ def _primary_screen_size():
     return max(1, user32.GetSystemMetrics(0)), max(1, user32.GetSystemMetrics(1))
 
 
-def _park_point():
-    """点击完把鼠标挪到主屏幕右上角，别压在游戏画面上。"""
+def _park_point(point=None):
+    """点击完把鼠标挪到点击所在屏幕的右上角，别压在游戏画面上。"""
+    if point is not None:
+        rect = monitor_rect_for_point(point[0], point[1])
+        if rect:
+            left, top, right, _ = rect
+            return (max(left, right - 2), top + 1)
     width, _ = _primary_screen_size()
     return (max(0, width - 2), 1)
 
 
-def _frame_context(frame_point=None, frame=None):
-    if frame_point is None or frame is None:
-        return {}
-    try:
-        size = (int(frame.shape[1]), int(frame.shape[0]))
-    except Exception:  # noqa: BLE001
-        return {}
-    return {"frame_point": frame_point, "frame_size": size}
+def _ensure_screen_point(point):
+    """拒绝虚拟桌面之外的点击目标。"""
+    ox, oy, width, height = virtual_screen()
+    x, y = point
+    if not (ox <= x < ox + width and oy <= y < oy + height):
+        raise RuntimeError(
+            f"点击坐标超出虚拟桌面：{point}，范围 "
+            f"[{ox},{oy},{width}x{height}]")
 
 
-def _move_cursor(point, frame_point=None, frame=None):
+def _move_cursor(point):
     sender = _input_sender()
     if sender is None or not hasattr(sender, "mouse_move_abs"):
         raise RuntimeError("全局键鼠出口尚未初始化")
     width, height = _primary_screen_size()
-    frame_kw = _frame_context(frame_point, frame)
-    route = sender.mouse_move_abs(point[0], point[1], width, height, **frame_kw)
-    if route == "vm":
-        return route
+    route = sender.mouse_move_abs(point[0], point[1], width, height)
     actual = ctypes.wintypes.POINT()
     user32 = ctypes.WinDLL("user32", use_last_error=True)
     # CH9329 写完串口后，目标机还需要几毫秒处理 USB HID 报文。
@@ -231,12 +244,11 @@ def _move_cursor(point, frame_point=None, frame=None):
         f"鼠标没有移到目标位置：目标 {point}，实际 {last}")
 
 
-def _mouse_button(down, frame_point=None, frame=None):
+def _mouse_button(down):
     sender = _input_sender()
     if sender is None or not hasattr(sender, "mouse_button"):
         raise RuntimeError("全局键鼠出口尚未初始化")
-    frame_kw = _frame_context(frame_point, frame)
-    return sender.mouse_button(down, **frame_kw)
+    return sender.mouse_button(down)
 
 
 def _pid_of_window(hwnd):
@@ -319,20 +331,20 @@ def click_point(point, kind, frame_point=None, frame=None):
     """用挂机当前鼠标出口点击一次；point 是屏幕坐标。"""
     if point is None:
         raise RuntimeError("无法把按钮映射到屏幕坐标")
+    _ensure_screen_point(point)
     x, y = frame_point if frame_point is not None else point
     width = frame.shape[1] if frame is not None else None
     height = frame.shape[0] if frame is not None else None
 
     _focus_game()
-    route = _move_cursor(point, frame_point, frame)
+    route = _move_cursor(point)
     time.sleep(0.04)
-    _mouse_button(True, frame_point, frame)
+    _mouse_button(True)
     time.sleep(0.05)
-    _mouse_button(False, frame_point, frame)
+    _mouse_button(False)
 
     time.sleep(0.02)
-    if route != "vm":
-        _move_cursor(_park_point())
+    _move_cursor(_park_point(point))
 
     _record_click(kind, x, y, width, height, route)
     return route
@@ -370,7 +382,8 @@ def _loop():
             continue
         with _lock:
             enabled = _state["enabled"]
-        if not enabled or not screen.grabber.window_found or _lie_running():
+        if (not enabled or not _bot_running() or not screen.grabber.window_found
+                or _lie_running()):
             time.sleep(0.15)
             continue
         try:
@@ -389,11 +402,19 @@ def _loop():
                     if _uipi_would_block_click():
                         with _lock:
                             _state["error"] = _uipi_error_message()
+                        waiting_gone = True
+                        hits = 0
                         time.sleep(1.0)
                         continue
-                    _click_accept(frame, match)
-                    waiting_gone = True
-                    hits = 0
+                    try:
+                        _click_accept(frame, match)
+                    except Exception as e:  # noqa: BLE001
+                        with _lock:
+                            _state["error"] = f"{type(e).__name__}: {e}"
+                        time.sleep(0.3)
+                    finally:
+                        waiting_gone = True
+                        hits = 0
             else:
                 hits = 0
                 missing += 1

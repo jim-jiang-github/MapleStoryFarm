@@ -6,6 +6,7 @@ import threading
 import time
 
 from inputs import sendinput
+from inputs.screen_geometry import hid_mouse_coords
 
 
 class Sender:
@@ -13,7 +14,6 @@ class Sender:
 
     hid  = CH9329F（串口转 USB HID），严格使用硬件，不会偷偷降级。
     soft = 软件输入，要求服务以管理员权限运行才能稳定写入提权游戏。
-    vm   = 发给虚拟机里的输入代理（兼容原有入口）。
     auto = 有 CH9329 时用硬件，没有或运行中掉线时回落到软件。
 
     界面选中的出口会统一控制挂机、测谎、组队、升级等自动化操作。
@@ -22,13 +22,11 @@ class Sender:
     RETRY_SEC = 5.0
     RETRY_MAX_SEC = 60.0
 
-    def __init__(self, mode="auto", port="", vm_host="", defer_start=False):
+    def __init__(self, mode="auto", port="", defer_start=False):
         self._lock = threading.Lock()
         self.mode = mode
         self.req_port = port or ""
-        self.vm_host = vm_host or ""
         self.hid = None
-        self.vm = None
         self.err = ""
         self._next_try = 0.0
         self._wait = self.RETRY_SEC
@@ -42,7 +40,7 @@ class Sender:
         if self._started:
             return
         self._retry_stop.clear()
-        self._apply(self.mode, self.req_port, self.vm_host)
+        self._apply(self.mode, self.req_port)
         self._started = True
         self._start_retry()
 
@@ -57,7 +55,6 @@ class Sender:
             if self.hid is not None:
                 self.hid.close()
                 self.hid = None
-            self.vm = None
             self._started = False
 
     # ---- 硬件 ----
@@ -74,7 +71,7 @@ class Sender:
             raise
         return k
 
-    def _apply(self, mode, port, vm_host=None):
+    def _apply(self, mode, port):
         with self._lock:
             if self.hid is not None:
                 try:
@@ -82,21 +79,11 @@ class Sender:
                 except Exception:  # noqa: BLE001
                     pass
                 self.hid = None
-            self.vm = None
             self.mode, self.req_port = mode, port or ""
-            self.vm_host = vm_host if vm_host is not None else self.vm_host
             self.err = ""
             self._wait = self.RETRY_SEC
             self._next_try = time.time() + self.RETRY_SEC
             if mode == "soft":
-                return
-            if mode == "vm":
-                from inputs import vmagent
-                try:
-                    self.vm = vmagent.VmAgent(self.vm_host)
-                    self.err = self.vm.err
-                except Exception as e:  # noqa: BLE001
-                    self.err = str(e)
                 return
             try:
                 self.hid = self._open_hid()
@@ -148,17 +135,15 @@ class Sender:
                     except Exception:  # noqa: BLE001
                         pass
 
-    def configure(self, mode, port, vm_host=None):
+    def configure(self, mode, port):
         """切换出口；配置没变时不重连串口。"""
         port = port or ""
         if not self._started:
             self.mode, self.req_port = mode, port
-            self.vm_host = vm_host if vm_host is not None else self.vm_host
             return True
-        if (mode == self.mode and port == self.req_port
-                and (vm_host is None or vm_host == self.vm_host)):
+        if mode == self.mode and port == self.req_port:
             return False
-        self._apply(mode, port, vm_host)
+        self._apply(mode, port)
         return True
 
     @staticmethod
@@ -171,8 +156,6 @@ class Sender:
 
     def active_route(self):
         """当前实际出口。严格模式不会因硬件在线状态改变用户选择。"""
-        if self.mode == "vm":
-            return "vm"
         if self.mode == "soft":
             return "soft"
         if self.hid is not None and self._hid_alive(self.hid):
@@ -227,48 +210,13 @@ class Sender:
 
     def __call__(self, name, down):
         route = self.active_route()
-        if route == "vm":
-            if self.vm is None:
-                self.err = "VM 输入代理不可用"
-                return False, "vm"
-            try:
-                if self.vm(name, down):
-                    return True, "vm"
-            except Exception as e:  # noqa: BLE001
-                self.err = f"VM 代理不可用: {e}"
-                return False, "vm"
-            self.err = "VM 输入代理没有接受按键"
-            return False, "vm"
         if route == "hid":
             return self._hid_key(name, down)
         return self._soft_key(name, down)
 
-    @staticmethod
-    def _frame_args(frame_point, frame_size):
-        if frame_point is None or frame_size is None:
-            return None
-        return (int(round(frame_point[0])), int(round(frame_point[1])),
-                max(1, int(round(frame_size[0]))),
-                max(1, int(round(frame_size[1]))))
-
-    def _vm_mouse(self, frame_point, frame_size, down=None):
-        if self.vm is None:
-            raise RuntimeError("VM 输入代理不可用")
-        args = self._frame_args(frame_point, frame_size)
-        if args is None:
-            raise RuntimeError("VM 鼠标操作缺少游戏画面坐标")
-        if down is None:
-            self.vm.mouse(*args)
-        else:
-            self.vm.mouse(*args, btn="left", down=bool(down))
-
-    def mouse_move_abs(self, x, y, width, height,
-                       frame_point=None, frame_size=None):
-        """移动鼠标；frame_point/frame_size 供 VM 代理换算画面坐标。"""
+    def mouse_move_abs(self, x, y, width, height):
+        """把光标移到屏幕绝对坐标。"""
         route = self.active_route()
-        if route == "vm":
-            self._vm_mouse(frame_point, frame_size)
-            return "vm"
         if route == "hid":
             k = self.hid
             if k is None or not self._hid_alive(k):
@@ -279,7 +227,10 @@ class Sender:
                     raise RuntimeError(message)
             else:
                 try:
-                    k.move_mouse_abs(int(x), int(y), int(width), int(height))
+                    # 绝对坐标来自抓屏/窗口的虚拟桌面坐标。CH9329 必须按
+                    # 整个虚拟桌面归一化，否则第二个屏幕会被夹到主屏边缘。
+                    mx, my, mw, mh = hid_mouse_coords(x, y)
+                    k.move_mouse_abs(mx, my, mw, mh)
                     self.err = ""
                     return "hid"
                 except Exception as e:  # noqa: BLE001
@@ -292,12 +243,9 @@ class Sender:
         self.err = ""
         return "soft"
 
-    def mouse_button(self, down, frame_point=None, frame_size=None):
+    def mouse_button(self, down):
         """按下或抬起鼠标左键。"""
         route = self.active_route()
-        if route == "vm":
-            self._vm_mouse(frame_point, frame_size, down=down)
-            return "vm"
         if route == "hid":
             k = self.hid
             if k is None or not self._hid_alive(k):
@@ -323,11 +271,6 @@ class Sender:
         return "soft"
 
     def release_all(self):
-        if self.vm is not None:
-            try:
-                self.vm.release_all()
-            except Exception:  # noqa: BLE001
-                pass
         k = self.hid
         if k is not None:
             try:
@@ -337,10 +280,6 @@ class Sender:
 
     def describe(self):
         route = self.active_route()
-        if route == "vm" and self.vm is not None:
-            return self.vm.describe()
-        if route == "vm":
-            return "VM 代理（不可用）"
         if route == "hid" and self.hid is not None:
             return f"CH9329F {self.hid.port}"
         if route == "hid":

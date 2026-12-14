@@ -3,7 +3,7 @@
 
 用法：
     python tools/nav_demo.py [截图路径]
-不依赖游戏窗口、不依赖服务、不加载模型。产物写到 .image/nav/ 下。
+不依赖游戏窗口、不依赖服务、不加载模型。产物写到 .tmp/image/nav/ 下。
 """
 from __future__ import annotations
 
@@ -19,9 +19,9 @@ sys.path.insert(0, str(ROOT))
 
 from nav import Locator, NavGraph, Overlay  # noqa: E402
 
-OUT = ROOT / ".image" / "nav"
+OUT = ROOT / ".tmp/image" / "nav"
 OUT.mkdir(parents=True, exist_ok=True)
-DEFAULT_SHOT = ROOT / ".image" / "nav" / "shot.jpg"
+DEFAULT_SHOT = ROOT / ".tmp/image" / "nav" / "shot.jpg"
 
 
 def main():

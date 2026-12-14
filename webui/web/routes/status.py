@@ -63,7 +63,7 @@ async def api_motion():
 
 @router.get("/api/capture/mode")
 async def capture_mode(m: str = "auto"):
-    """udp=VM 内推流；auto/window/screen=宿主机抓窗口的兼容策略。"""
+    """auto/window=游戏窗口；game_shot=游戏绘制表面；screen=屏幕区域。"""
     val = screen.grabber.set_prefer(m)
     return JSONResponse({"prefer": val, "mode": screen.grabber.mode})
 
@@ -90,24 +90,7 @@ async def capture_offset(x: int = 0, y: int = 0):
     except (TypeError, ValueError):
         return JSONResponse({"ok": False, "msg": "x / y 必须是整数"}, status_code=400)
     return JSONResponse({"ok": True, **cfg,
-                         "capture": window.capture_info(),
                          "screen_capture": window.screen_capture_info()})
-
-
-@router.get("/api/capture/vms")
-async def capture_vms():
-    """列出当前可见的虚拟机窗口和已选中的窗口标题。"""
-    return JSONResponse({"windows": window.list_vm_windows(),
-                         "selected": window.WINDOW_TITLE})
-
-
-@router.get("/api/capture/vm")
-async def capture_vm(title: str = ""):
-    """选择要抓取的虚拟机窗口，立即生效并自动保存。"""
-    cfg = screen.grabber.set_vm_window(title)
-    if cfg is None:
-        return JSONResponse({"ok": False, "msg": "虚拟机窗口标题无效"}, status_code=400)
-    return JSONResponse({"ok": True, "capture": cfg})
 
 
 @router.get("/api/stats")
@@ -124,14 +107,11 @@ async def stats():
     return JSONResponse({
         "window_found": screen.grabber.window_found,
         "window_minimized": screen.grabber.window_minimized,
-        "window_title": window.WINDOW_TITLE,
         "client_size": list(screen.grabber.client_size),
         "capture_mode": screen.grabber.mode,
         "capture_prefer": screen.grabber.prefer,
         **screen.grabber.debug_info(),
         "screen_capture": window.screen_capture_info(),
-        "vm_capture": window.capture_info(),
-        "vm_windows": window.list_vm_windows(),
         "capture_fps": round(screen.grabber.capture_fps, 1),
         "capture_fps_limit": int(screen.grabber.target_fps),
         "stream_fps": stream_fps,
