@@ -824,15 +824,12 @@ def detect_loop():
 def ensure_enabled() -> dict:
     """确保 YOLO 检测已开启。挂机启动时调用，避免服务重启后开关默认值导致看不到怪。"""
     det_state["enabled"] = True
-    th = det_thread[0]
-    if th is None or not th.is_alive():
+    if not det_thread.is_alive():
         det_state["error"] = ""
         det_state["det_t0"] = time.perf_counter()
         det_state["loading"] = not det_state["ready"]
         det_state["stage"] = "ready" if det_state["ready"] else "import"
-        th = threading.Thread(target=detect_loop, daemon=True, name="detect")
-        det_thread[0] = th
-        th.start()
+        det_thread.start(detect_loop)
     return det_progress()
 
 

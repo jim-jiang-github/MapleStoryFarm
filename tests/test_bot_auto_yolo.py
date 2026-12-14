@@ -14,6 +14,7 @@ os.environ.setdefault("MAPLE_DATA_DIR", tempfile.mkdtemp(prefix="maple-auto-yolo
 os.environ.setdefault("MAPLE_HEADLESS", "1")
 sys.path.insert(0, str(ROOT / "webui"))
 
+from vision import detector  # noqa: E402
 from web.routes import bot as bot_routes  # noqa: E402
 
 
@@ -39,6 +40,29 @@ class BotAutoYoloTest(unittest.TestCase):
             r = asyncio.run(bot_routes.bot_toggle(payload={"on": True}))
         self.assertTrue(body(r)["on"])
         ensure.assert_called_once_with()
+
+    def test_ensure_enabled_uses_worker_owner(self):
+        class FakeWorker:
+            def __init__(self):
+                self.started = None
+
+            def is_alive(self):
+                return False
+
+            def start(self, target):
+                self.started = target
+
+        fake = FakeWorker()
+        old = detector.det_thread
+        detector.det_thread = fake
+        try:
+            detector.det_state["enabled"] = False
+            detector.det_state["ready"] = True
+            detector.ensure_enabled()
+            self.assertTrue(detector.det_state["enabled"])
+            self.assertIs(fake.started, detector.detect_loop)
+        finally:
+            detector.det_thread = old
 
     def test_bot_set_start_calls_ensure(self):
         prev = {"on": False}
