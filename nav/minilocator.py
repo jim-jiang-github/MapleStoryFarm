@@ -19,9 +19,12 @@ from __future__ import annotations
 import itertools
 import json
 import math
+import os
 import time
 import cv2
 import numpy as np
+
+DOT_DEBUG = os.environ.get("MAPLE_DOT_DEBUG", "").lower() in {"1", "true", "yes", "on"}
 
 from .mapdata import DATA_DIR, DATA_DIR_WZ, load_minimap, map_dir  # noqa: E402
 # 窗口偏移先验搜索半径（canvas px）。窗口移动速度 = 人物速度/小地图缩放，
@@ -391,7 +394,7 @@ class MinimapLocator:
             if near:
                 cands = sorted(near, key=lambda t: (t[0] - pu) ** 2
                                + (t[1] - pv) ** 2)
-                if len(near) > 1 and time.perf_counter() - getattr(
+                if DOT_DEBUG and len(near) > 1 and time.perf_counter() - getattr(
                         self, "_dot_log_t", 0.0) > 0.5:
                     self._dot_log_t = time.perf_counter()
                     print(f"[dotdbg] merged fallback prev=({pu:.1f},{pv:.1f}) "
@@ -402,7 +405,7 @@ class MinimapLocator:
                     and time.perf_counter() - getattr(self, "_last_dot_seen", 0.0) <= 0.5):
                 u, v = self._prev_dot
                 return u, v, 0
-            if time.perf_counter() - getattr(self, "_dot_log_t", 0.0) > 0.5:
+            if DOT_DEBUG and time.perf_counter() - getattr(self, "_dot_log_t", 0.0) > 0.5:
                 self._dot_log_t = time.perf_counter()
                 blocks = [(int(st[i, 4]), int(st[i, 2]), int(st[i, 3]))
                           for i in range(1, n) if st[i, 4] > 0]
@@ -426,7 +429,7 @@ class MinimapLocator:
             best = big
         u, v, area, _, _ = best
         now = time.perf_counter()
-        if len(cands) > 1 and now - getattr(self, "_dot_log_t", 0.0) > 0.5:
+        if DOT_DEBUG and len(cands) > 1 and now - getattr(self, "_dot_log_t", 0.0) > 0.5:
             self._dot_log_t = now
             print(f"[dotdbg] prev=({pu:.1f},{pv:.1f}) "
                   f"cands={[(round(c[0], 1), round(c[1], 1), c[2]) for c in cands]} "

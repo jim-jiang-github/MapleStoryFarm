@@ -14,6 +14,7 @@ from infra import paths as apppaths
 from vision import charfinder
 from vision import masks
 from vision import mobhp
+from vision import monster_species
 from vision.tracking import Tracker
 import bot as botmod
 
@@ -61,9 +62,9 @@ MODES = {
     "nvidia_gpu": {"dir": "models/best.pt", "imgsz": (736, 736),
                    "conf": DETECT_CONF, "label": "英伟达显卡", "device": "0"},
     "cpu": {"dir": "models/best_int8_openvino_model", "imgsz": (736, 736),
-            "conf": DETECT_CONF, "label": "纯 CPU", "device": "intel:cpu"},
+            "conf": DETECT_CONF, "label": "纯 CPU", "device": "cpu"},
     "intel_gpu": {"dir": "models/best_fp16_openvino_model", "imgsz": (736, 736),
-                  "conf": DETECT_CONF, "label": "英特尔 GPU", "device": "intel:gpu"},
+                  "conf": DETECT_CONF, "label": "英特尔 GPU", "device": "xpu"},
 }
 DEFAULT_MODE = "cpu"
 OV_MODEL_DIR = MODES[DEFAULT_MODE]["dir"]
@@ -88,7 +89,7 @@ def resolve_device(mode):
         import torch
         if not torch.cuda.is_available():
             raise RuntimeError("英伟达显卡模式需要 CUDA 版 PyTorch 和 NVIDIA 显卡驱动")
-    if dev == "intel:gpu":
+    if dev == "xpu":
         import openvino as ov
         if not any(d.startswith("GPU") for d in ov.Core().available_devices):
             raise RuntimeError("英特尔 GPU 模式需要 OpenVINO GPU 插件和可用的核显/Arc")
@@ -329,6 +330,42 @@ def draw_yolo_detections(frame, dets, stable_tracks=None):
     return img
 
 
+_LABEL_FONT = None
+
+
+def _label_font():
+    global _LABEL_FONT
+    if _LABEL_FONT is None:
+        from PIL import ImageFont
+        for name in ("C:/Windows/Fonts/msyh.ttc", "C:/Windows/Fonts/simhei.ttf"):
+            try:
+                _LABEL_FONT = ImageFont.truetype(name, 16)
+                break
+            except OSError:
+                continue
+    return _LABEL_FONT
+
+
+def _draw_track_tag(img, tag, x, ty, color):
+    """Draw the track label. PIL is used for Chinese monster names."""
+    if tag.isascii() or _label_font() is None:
+        (tw, th), _ = cv2.getTextSize(tag, cv2.FONT_HERSHEY_SIMPLEX, 0.45, 1)
+        cv2.rectangle(img, (x, ty - th - 4), (x + tw + 4, ty + 2), TXT_BG, -1)
+        cv2.putText(img, tag, (x + 2, ty - 1), cv2.FONT_HERSHEY_SIMPLEX,
+                    0.45, color, 1, cv2.LINE_AA)
+        return
+    from PIL import Image, ImageDraw
+    pil = Image.fromarray(cv2.cvtColor(img, cv2.COLOR_BGR2RGB))
+    draw = ImageDraw.Draw(pil)
+    font = _label_font()
+    box = draw.textbbox((0, 0), tag, font=font)
+    tw, th = box[2] - box[0], box[3] - box[1]
+    draw.rectangle((x, ty - th - 4, x + tw + 4, ty + 2), fill=TXT_BG)
+    draw.text((x + 2, ty - th - 1), tag, font=font,
+              fill=(color[2], color[1], color[0]))
+    img[:] = cv2.cvtColor(np.asarray(pil), cv2.COLOR_RGB2BGR)
+
+
 def draw_tracks(frame, tracks, locked_tid=None, hp_by_tid=None):
     img = frame.copy()
     for tr in tracks:
@@ -347,14 +384,15 @@ def draw_tracks(frame, tracks, locked_tid=None, hp_by_tid=None):
                         else (0, 220, 0))
             cv2.rectangle(img, (bx1, by1), (max(bx1 + 1, bx2 - 1), max(by1, by2 - 1)),
                           hp_color, 1)
+        species = (str(tr.get("species_name") or "")
+                   if tr.get("species_state") == "ok" else "")
+        label = f"{tr['name']}:{species}" if species else tr["name"]
         tag = (("LOCK " if locked else "") +
                ("GHOST " if tr.get("hp_ghost") else "") +
-               f"#{tr['tid']} {tr['name']} {tr['conf']:.2f}")
+               f"#{tr['tid']} {label} {tr['conf']:.2f}")
         (tw, th2), _ = cv2.getTextSize(tag, cv2.FONT_HERSHEY_SIMPLEX, 0.45, 1)
         ty = y1 - 5 if y1 - 5 > th2 else y2 + th2 + 5
-        cv2.rectangle(img, (x1, ty - th2 - 4), (x1 + tw + 4, ty + 2), TXT_BG, -1)
-        cv2.putText(img, tag, (x1 + 2, ty - 1), cv2.FONT_HERSHEY_SIMPLEX,
-                    0.45, color, 1, cv2.LINE_AA)
+        _draw_track_tag(img, tag, x1, ty, color)
         if info:
             hp_text = "HP ?" if hp_pct is None else f"HP {float(hp_pct):.0f}%"
             if hp_state != "alive":
@@ -719,6 +757,7 @@ def detect_loop():
 
         tracks = tracker.update(dets, shift=est_camera_shift(frame, prev_small,
                                                              SMALL_W, SMALL_H))
+        species_status = monster_species.classify_tracks(frame, tracks)
         prev_small = cv2.cvtColor(cv2.resize(frame, (SMALL_W, SMALL_H),
                                              interpolation=cv2.INTER_AREA),
                                   cv2.COLOR_BGR2GRAY).astype(np.float32)
@@ -808,6 +847,10 @@ def detect_loop():
             det_state["vis"] = [{"tid": tr["tid"], "name": tr["name"],
                                  "box": [round(float(v), 1) for v in tr["box"]],
                                  "conf": round(float(tr["conf"]), 3),
+                                 "species_id": tr.get("species_id"),
+                                 "species_name": tr.get("species_name") or "",
+                                 "species_conf": tr.get("species_conf"),
+                                 "species_state": tr.get("species_state") or "disabled",
                                  "hp_pct": tr.get("hp_pct"),
                                  "hp_bar": tr.get("hp_bar"),
                                  "hp_conf": tr.get("hp_conf"),
@@ -820,6 +863,7 @@ def detect_loop():
                  "conf": round(float(conf), 3)}
                 for box, name, conf in raw_dets[:32]
             ]
+            det_state["species"] = species_status
             det_state["lock"] = lock_info
             if lock_box is not None:   # 锁上了才更新；丢了保留最后位置，便于下次接回同一只
                 det_state["lock_box"] = lock_box

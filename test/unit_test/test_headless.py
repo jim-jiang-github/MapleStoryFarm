@@ -1033,9 +1033,11 @@ check("数据目录确实隔离（不在仓库 webui/ 下）",
 # ---------------- S6b 小地图范围线 ----------------
 print("[S6b] 小地图范围线：只用 mm_zone，小地图框接口已移除")
 code, r = post("/api/mm/zone", {"zone": [0.7, 0.1, 0.3, 0.9]})
-check("POST /api/mm/zone 排序归一", code == 200 and r["zone"] == [0.3, 0.1, 0.7, 0.9], r)
+check("POST /api/mm/zone 只取左右并固定上下", code == 200 and r["zone"] == [0.3, 0.0, 0.7, 1.0], r)
 code, r = post("/api/mm/zone", {"zone": "zz"})
 check("非法范围 → 400 报错（不再静默清空成「未启用」）", code == 400, r)
+code, r = post("/api/mm/zone", {"zone": []})
+check("空范围 → 400 报错（范围不能被清除）", code == 400, r)
 code, r = post("/api/mm/box", {"box": [0.0, 0.0, 0.17, 0.26]})
 check("小地图框接口已移除", code == 404, r)
 code, r = get("/api/mm/crop")
@@ -1069,7 +1071,7 @@ check("/api/stats 带 mm 段（面板状态行用）",
 check("/api/stats 带 nav 段（页面据此收起寻路入口）",
       isinstance((r.get("nav") or {}).get("available"), bool)
       and r["nav"]["available"] == srv.navfeature.available, r.get("nav"))
-post("/api/mm/zone", {"zone": []})      # 收尾：关掉限位
+# 范围是必需配置，不再通过空数组关闭。
 
 # ---------------- S7 真实 HTTP 冒烟 ----------------
 # 回归（真机调试包）：寻路自己的名字牌模板文件不在时，人物锚点恒为「没有」，

@@ -147,7 +147,7 @@ if not DATA_DIR.is_dir():
     raise FileNotFoundError(f"角色配置目录不存在: {DATA_DIR}")
 PROFILE_SWITCHING = False
 
-DEFAULT_CONFIGS = frozenset({"bars.json", "masks.json", "botconf.json", "detconf.json"})
+DEFAULT_CONFIGS = frozenset({"bars.json", "masks.json", "botconf.json", "detconf.json", "speciesconf.json"})
 GLOBAL_CONFIGS = frozenset({"bars.json"})
 
 

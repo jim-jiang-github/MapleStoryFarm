@@ -128,6 +128,7 @@ def _sample():
         det = {
             "vis": list(detector.det_state["vis"]),
             "raw": list(detector.det_state.get("raw") or []),
+            "species": dict(detector.det_state.get("species") or {}),
             "lock": detector.det_state["lock"],
         }
     with statusbars.bar_lock:

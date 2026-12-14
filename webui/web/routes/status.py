@@ -148,6 +148,7 @@ async def stats():
                                          detector.MODES[detector.DEFAULT_MODE])["label"],
         "mask": detector.det_state["mask"],
         "only_mob": detector.det_state["only_mob"],
+        "species": dict(detector.det_state.get("species") or {}),
         "bars": dict(statusbars.bar_state.get("display_values",
                                               statusbars.bar_state["values"])),
         "bars_fps": round(statusbars.bar_state["fps"], 1),

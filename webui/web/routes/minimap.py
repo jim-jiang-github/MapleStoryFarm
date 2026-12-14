@@ -19,7 +19,7 @@ async def mm_get():
 
 @router.post("/api/mm/zone")
 async def mm_set_zone(body: dict = Body(...)):
-    """圈/清活动范围（只用 x1/x2，y 固定 0/1）。"""
+    """保存活动范围（只用 x1/x2，y 固定 0/1）；范围必须存在，不能清空。"""
     zone = body.get("zone")
     if isinstance(zone, list) and len(zone) == 4:
         try:
@@ -27,7 +27,7 @@ async def mm_set_zone(body: dict = Body(...)):
         except (TypeError, ValueError):
             zone = []
     zone = botconfig._clamp_rect01(zone, [])
-    if body.get("zone") and not zone:
-        return JSONResponse({"error": "范围拖太小或没圈到小地图上，重圈一次"}, status_code=400)
+    if not zone:
+        return JSONResponse({"error": "范围不能为空，请在小地图上重新圈选范围"}, status_code=400)
     cfg = botrun.game_bot.update_cfg({"mm_zone": zone})
     return JSONResponse({"ok": True, "zone": cfg["mm_zone"]})

@@ -21,6 +21,7 @@ MODEL_ENTRIES = (
     "best_int8_openvino_model",
     "best_fp16_openvino_model",
     "best_ft3.pt",
+    "monster_species",
 )
 SKIP_NAMES = {"__pycache__", ".DS_Store", "Thumbs.db"}
 

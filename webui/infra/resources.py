@@ -12,7 +12,7 @@ from pathlib import Path, PurePosixPath
 from infra import paths as apppaths
 
 MODEL_FILES = frozenset({"best.pt", "best_ft3.pt"})
-MODEL_DIRS = frozenset({"best_int8_openvino_model", "best_fp16_openvino_model"})
+MODEL_DIRS = frozenset({"best_int8_openvino_model", "best_fp16_openvino_model", "monster_species"})
 MAPDATA_PREFIX = "mapdata/"
 MANIFEST = "manifest.json"
 

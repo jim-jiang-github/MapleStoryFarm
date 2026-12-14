@@ -95,7 +95,7 @@
   @media (max-width: 720px) {
     #tile #detDock, #tile #profileDock, #tile #skillDock, #tile #navGuide,
     #tile #maskGuide, #tile #navHudMask, #tile #mmLayer, #tile .hudstats,
-    #tileWrap #maskLayer { display: none; }
+    #tileWrap #maskLayer, #rangeGuide { display: none; }
     #fpsBadge { z-index: 60; pointer-events: auto; cursor: pointer; border-radius: 6px; }
     #fpsBadge.collapsed .fps-stats { display: none; }
     #fpsBadge.collapsed .fps-icon { display: block; font-size: 16px; }
@@ -104,7 +104,7 @@
   body.phone-preview #tile #skillDock, body.phone-preview #tile #navGuide,
   body.phone-preview #tile #maskGuide, body.phone-preview #tile #navHudMask,
   body.phone-preview #tile #mmLayer, body.phone-preview #tile .hudstats,
-  body.phone-preview #tileWrap #maskLayer { display: none; }
+  body.phone-preview #tileWrap #maskLayer, body.phone-preview #rangeGuide { display: none; }
   body.phone-preview #fpsBadge { z-index: 60; pointer-events: auto; cursor: pointer; border-radius: 6px; }
   body.phone-preview #fpsBadge.collapsed .fps-stats { display: none; }
   body.phone-preview #fpsBadge.collapsed .fps-icon { display: block; font-size: 16px; }
@@ -716,6 +716,26 @@
     border-right: 2px solid #38bdf8;
     background: rgba(56, 189, 248, .12);
   }
+  /* 范围越界提示：居中的“超出范围”叠在游戏画面上，不拦截鼠标操作。 */
+  #mmOutHint {
+    position: absolute; inset: 0; z-index: 40;
+    display: none; align-items: center; justify-content: center;
+    pointer-events: none;
+  }
+  #mmOutHint.show { display: flex; }
+  #mmOutHint .mm-out-label {
+    padding: 10px 26px; border-radius: 10px;
+    color: #fff; background: rgba(127, 29, 29, .78);
+    border: 2px solid rgba(248, 113, 113, .95);
+    font-size: clamp(24px, 4vw, 48px); font-weight: 900; letter-spacing: .08em;
+    line-height: 1.25; text-shadow: 0 2px 8px rgba(0, 0, 0, .75);
+    box-shadow: 0 0 26px rgba(239, 68, 68, .45);
+    animation: mmOutTextPulse .7s ease-in-out infinite alternate;
+  }
+  @keyframes mmOutTextPulse {
+    from { opacity: .78; transform: scale(.98); }
+    to { opacity: 1; transform: scale(1.04); }
+  }
   /* ---- 人物模板：有图显示缩略图（右上角红叉删），没图给一块显眼的虚线提示 ---- */
   /* 投放位放回文档流：血条列的第一行，血条组跟着往下排。
      原来是绝对定位按「三条血条」的高度估算上方余量，加了药水链格子后
@@ -905,8 +925,80 @@
     border:1px solid rgba(53,208,127,.45); border-radius:9px;
     padding:3px 8px; color:#e5eef8; font-size:10px; font-weight:600;
     box-shadow:0 8px 22px rgba(0,0,0,.38); pointer-events:auto; white-space:nowrap;
+    margin-top:-6px;
   }
   #navHudMask .nh-name { color:#8ef0bd; max-width:180px; overflow:hidden; text-overflow:ellipsis; }
+  /* 范围框选引导：固定遮罩覆盖整页，只在识别到的小地图位置留出洞口 */
+  #rangeGuide { position:fixed; inset:0; z-index:72; display:none; pointer-events:none; }
+  #rangeGuide.rg-show { display:block; }
+  #rangeGuide .rg-shade {
+    position:fixed; background:rgba(3,8,16,.78); pointer-events:auto;
+  }
+  #rangeGuide .rg-hole {
+    position:fixed; display:none; pointer-events:none;
+    border:2px solid #38bdf8; border-radius:6px;
+    box-shadow:0 0 0 3px rgba(56,189,248,.22), 0 0 28px rgba(56,189,248,.5);
+    animation:rgPulse 1.8s ease-in-out infinite;
+  }
+  @keyframes rgPulse {
+    0%,100% { box-shadow:0 0 0 3px rgba(56,189,248,.18), 0 0 22px rgba(56,189,248,.36); }
+    50% { box-shadow:0 0 0 5px rgba(56,189,248,.28), 0 0 34px rgba(56,189,248,.62); }
+  }
+  #rangeGuide .rg-card {
+    position:fixed; width:min(340px, calc(100vw - 24px)); padding:14px 15px;
+    pointer-events:auto; color:#e5eef8; border-radius:14px;
+    background:linear-gradient(145deg, rgba(16,28,44,.98), rgba(9,16,27,.98));
+    border:1px solid rgba(56,189,248,.62);
+    box-shadow:0 18px 52px rgba(0,0,0,.5), 0 0 0 1px rgba(56,189,248,.08) inset;
+  }
+  #rangeGuide .rg-card::before {
+    content:""; position:absolute; width:0; height:0; border-style:solid;
+  }
+  #rangeGuide .rg-card[data-placement="right"]::before {
+    left:-8px; top:var(--rg-arrow-y, 24px); transform:translateY(-50%);
+    border-width:7px 8px 7px 0; border-color:transparent #172638 transparent transparent;
+  }
+  #rangeGuide .rg-card[data-placement="left"]::before {
+    right:-8px; top:var(--rg-arrow-y, 24px); transform:translateY(-50%);
+    border-width:7px 0 7px 8px; border-color:transparent transparent transparent #172638;
+  }
+  #rangeGuide .rg-card[data-placement="bottom"]::before {
+    top:-8px; left:var(--rg-arrow-x, 24px); transform:translateX(-50%);
+    border-width:0 7px 8px; border-color:transparent transparent #172638;
+  }
+  #rangeGuide .rg-card[data-placement="top"]::before {
+    bottom:-8px; left:var(--rg-arrow-x, 24px); transform:translateX(-50%);
+    border-width:8px 7px 0; border-color:#172638 transparent transparent;
+  }
+  #rangeGuide .rg-card[data-placement="center"]::before { display:none; }
+  #rangeGuide .rg-kicker {
+    display:inline-flex; align-items:center; gap:6px; padding:2px 8px; border-radius:999px;
+    background:rgba(56,189,248,.14); color:#7dd3fc; font-size:11px; font-weight:800;
+  }
+  #rangeGuide .rg-title { display:block; margin-top:8px; color:#f8fafc; font-size:15px; font-weight:800; }
+  #rangeGuide .rg-copy { margin:6px 0 0; color:#b9c8d9; font-size:12px; line-height:1.65; }
+  #rangeGuide .rg-demo {
+    display:flex; align-items:center; gap:9px; margin-top:12px; padding:8px 10px;
+    border-radius:8px; background:rgba(56,189,248,.08); color:#9edcf6; font-size:11px;
+  }
+  #rangeGuide .rg-track {
+    position:relative; flex:1; height:12px;
+    border-top:1px solid rgba(56,189,248,.42); border-bottom:1px solid rgba(56,189,248,.42);
+  }
+  #rangeGuide .rg-track::before, #rangeGuide .rg-track::after {
+    content:""; position:absolute; top:-4px; bottom:-4px; width:2px; border-radius:2px; background:#38bdf8;
+  }
+  #rangeGuide .rg-track::before { left:0; }
+  #rangeGuide .rg-track::after { right:0; }
+  #rangeGuide .rg-actions { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:12px; }
+  #rangeGuide .rg-actions span { color:#8fa3b8; font-size:11px; }
+  #rangeGuide button {
+    flex:0 0 auto; white-space:nowrap;
+    border:1px solid #3a536e; border-radius:8px; padding:6px 11px; cursor:pointer;
+    background:#223247; color:#e5eef8; font-size:12px; font-weight:700;
+  }
+  #rangeGuide button:hover { background:#2c4059; }
+
   /* 内嵌地图匹配弹层：不再跳独立标注工具 */
   #mapMatchBox {
     position:fixed; inset:0; z-index:80; display:none; place-items:center;
@@ -1500,6 +1592,7 @@
           <button class="skdock-btn" data-slot="1" type="button" draggable="false">技能 2<small>未配置</small></button>
           <button class="skdock-btn" data-slot="2" type="button" draggable="false">技能 3<small>未配置</small></button>
         </div>
+        <div id="mmOutHint" aria-hidden="true"><span class="mm-out-label">超出范围</span></div>
       </div>
       <!-- 遮罩层放在 tile 外面：tile 有 overflow:hidden 会把贴边的把手裁掉 -->
       <canvas id="maskLayer" class="masklay"></canvas>
@@ -1597,8 +1690,6 @@
               <span class="k">范围</span>
               <span class="v">
                 <button id="mmBtn" class="mini" title="点击后自动切到「范围」模式，在小地图里按下并左右拖动，松手即用按下的 X 和松手的 X 作为左右边界。已有两条蓝线可直接拖动。只限制左右，不限制上下。Esc 取消。">圈范围</button>
-                <button id="mmClearBtn" class="mini" style="display:none" title="清掉已保存的小地图范围">清除</button>
-                <b class="sub" id="mmStat">范围未启用</b>
               </span>
             </div>
             <div class="row conf">
@@ -1764,6 +1855,21 @@
   </div>
 </div>
 
+<div id="rangeGuide" aria-hidden="true">
+  <div class="rg-shade rg-top"></div>
+  <div class="rg-shade rg-bottom"></div>
+  <div class="rg-shade rg-left"></div>
+  <div class="rg-shade rg-right"></div>
+  <div class="rg-hole" aria-hidden="true"></div>
+  <div class="rg-card" role="status" data-placement="center">
+    <span class="rg-kicker">范围设置</span>
+    <strong class="rg-title">请在小地图上圈出左右范围</strong>
+    <p class="rg-copy">在小地图高亮区域内按住鼠标左键，从一侧拖到另一侧并松手。范围只限制左右，不限制上下。</p>
+    <div class="rg-demo" aria-hidden="true"><span>左边界</span><span class="rg-track"></span><span>右边界</span></div>
+    <div class="rg-actions"><span>按 Esc 可取消</span><button id="rangeGuideCancel" type="button">取消框选</button></div>
+  </div>
+</div>
+
 <div class="dropz" id="dropz"><div class="dropz-card"><b>松手就用这张图当人物模板</b>只截名字牌那一小块最准；整张截图会被拒</div></div>
 <div class="toast" id="toast"></div>
 
@@ -1776,7 +1882,7 @@
     || /Android.*Mobile|iPhone|iPod/i.test(navigator.userAgent);
   const mobilePreview = { get matches() { return isPhone || narrowPreview.matches; } };
   document.body.classList.toggle("phone-preview", isPhone);
-  const overlayOn = false;        // 调试线默认关闭：要核对识别框时再手动打开
+  const overlayOn = true;         // 状态条标注常开：画面上持续显示识别终点竖线
 
   /* 画面只有一条路：MJPEG（/stream）。本地和局域网带宽充足，这条最省事、延迟最低，
      编辑屏蔽区 / 标定姿态条也靠它。
@@ -2017,6 +2123,53 @@
     return maskHatchPatterns[color];
   }
 
+  let mmAlertSide = null;         // null / "x1" / "x2"：当前越界时闪烁哪一边
+  let mmAlertRaf = 0;
+  let mmAlertLastFlip = 0;
+  let mmAlertOn = true;
+
+  function animateMmOutAlert(ts) {
+    mmAlertRaf = 0;
+    if (!mmAlertSide) return;
+    if (!mmAlertLastFlip) mmAlertLastFlip = ts;
+    if (ts - mmAlertLastFlip >= 350) {
+      mmAlertOn = !mmAlertOn;
+      mmAlertLastFlip = ts;
+      drawMasks();
+    }
+    mmAlertRaf = requestAnimationFrame(animateMmOutAlert);
+  }
+
+  function syncMmOutAlert() {
+    const mode = (botCfgNow && botCfgNow.bot_mode) || "fixed";
+    const normalizedMode = mode === "patrol" ? "area" : mode;
+    const z = mmCfgNow && mmCfgNow.zone;
+    const u = mmCfgNow && mmCfgNow.u;
+    let side = null;
+    if (!mmCal && normalizedMode === "area" && Array.isArray(z) && z.length === 4
+        && typeof u === "number" && Number.isFinite(u)) {
+      if (u < z[0]) side = "x1";
+      else if (u > z[2]) side = "x2";
+    }
+    if (side === mmAlertSide) return;
+    mmAlertSide = side;
+    const hint = $("mmOutHint");
+    if (hint) {
+      hint.classList.toggle("show", !!side);
+      hint.setAttribute("aria-hidden", side ? "false" : "true");
+    }
+    if (side) {
+      mmAlertOn = true;
+      mmAlertLastFlip = 0;
+      if (!mmAlertRaf) mmAlertRaf = requestAnimationFrame(animateMmOutAlert);
+    } else {
+      if (mmAlertRaf) cancelAnimationFrame(mmAlertRaf);
+      mmAlertRaf = 0;
+      mmAlertLastFlip = 0;
+      mmAlertOn = true;
+    }
+  }
+
   function mmRangeBars() {
     const mode = botCfgNow && botCfgNow.bot_mode;
     if (mode !== "area" && mode !== "patrol") return null;
@@ -2076,25 +2229,38 @@
     mctx.fillStyle = "rgba(56,189,248,.08)";
     mctx.fillRect(lo, g.y1, hi - lo, g.y2 - g.y1);
     mctx.setLineDash([]);
-    mctx.strokeStyle = "rgba(56,189,248,.22)";
-    mctx.lineWidth = 6;
-    mctx.beginPath();
-    mctx.moveTo(g.x1, g.y1); mctx.lineTo(g.x1, g.y2);
-    mctx.moveTo(g.x2, g.y1); mctx.lineTo(g.x2, g.y2);
-    mctx.stroke();
-    mctx.strokeStyle = "#38bdf8";
-    mctx.lineWidth = 2;
-    mctx.beginPath();
-    mctx.moveTo(g.x1, g.y1); mctx.lineTo(g.x1, g.y2);
-    mctx.moveTo(g.x2, g.y1); mctx.lineTo(g.x2, g.y2);
-    mctx.stroke();
+    const edges = [
+      { x: g.x1, alert: mmAlertSide === "x1" },
+      { x: g.x2, alert: mmAlertSide === "x2" },
+    ];
+    for (const edge of edges) {
+      const hot = edge.alert && mmAlertOn;
+      mctx.strokeStyle = edge.alert
+        ? (hot ? "rgba(239,68,68,.62)" : "rgba(239,68,68,.12)")
+        : "rgba(56,189,248,.22)";
+      mctx.lineWidth = hot ? 9 : 6;
+      mctx.beginPath();
+      mctx.moveTo(edge.x, g.y1); mctx.lineTo(edge.x, g.y2);
+      mctx.stroke();
+      mctx.strokeStyle = edge.alert
+        ? (hot ? "#ff3b3b" : "rgba(239,68,68,.35)")
+        : "#38bdf8";
+      mctx.lineWidth = hot ? 3 : 2;
+      mctx.beginPath();
+      mctx.moveTo(edge.x, g.y1); mctx.lineTo(edge.x, g.y2);
+      mctx.stroke();
+    }
 
     const handleW = 16, handleH = 9;
     const handleGap = Math.max(5, Math.min(8, (g.y2 - g.y1) * 0.06));
     const hy = g.y2 - handleGap;
-    for (const x of [g.x1, g.x2]) {
-      mctx.fillStyle = "#38bdf8";
-      mctx.strokeStyle = "#0c4a6e";
+    for (const edge of edges) {
+      const x = edge.x;
+      const hot = edge.alert && mmAlertOn;
+      mctx.fillStyle = edge.alert
+        ? (hot ? "#ff3b3b" : "rgba(239,68,68,.45)")
+        : "#38bdf8";
+      mctx.strokeStyle = edge.alert ? "#7f1d1d" : "#0c4a6e";
       mctx.lineWidth = 1;
       mctx.fillRect(x - handleW / 2, hy - handleH / 2, handleW, handleH);
       mctx.strokeRect(x - handleW / 2 + 0.5, hy - handleH / 2 + 0.5,
@@ -5217,33 +5383,7 @@
       if (mmRangeDrag && mmCfgNow && mmCfgNow.zone) m.zone = mmCfgNow.zone.slice();
       mmCfgNow = m;
     }
-    const el = $("mmStat");
-    if (!el) return;
-    const z = mmCfgNow && mmCfgNow.zone;
-    const rawMode = (botCfgNow && botCfgNow.bot_mode) || "fixed";
-    const mode = rawMode === "patrol" ? "area" : rawMode;
-    const modeName = { fixed: "定点", area: "范围", patrol: "范围" }[mode] || "定点";
-    $("mmClearBtn").style.display = (z && z.length) ? "" : "none";
-    if (!z || !z.length) {
-      el.textContent = mode === "area" ? "范围 · 请先圈范围" : "范围未启用";
-      el.className = mode === "area" ? "sub warn" : "sub";
-      return;
-    }
-    const xLo = Math.round(z[0] * 100), xHi = Math.round(z[2] * 100);
-    const uNow = mmCfgNow.u == null ? null : Math.round(mmCfgNow.u * 100);
-    if (mode !== "area") {
-      el.textContent = `左右范围已保存（当前${modeName}） · X ${xLo}~${xHi}%`;
-      el.className = "sub";
-    } else if (uNow == null) {
-      el.textContent = `限 X ${xLo}~${xHi}% · 黄点没读到，已停止移动`;
-      el.className = "sub warn";
-    } else if (mmCfgNow.in_zone === false) {
-      el.textContent = `黄点已超出左右范围 · 当前 X ${uNow}%（会往回走）`;
-      el.className = "sub warn";
-    } else {
-      el.textContent = `黄点在左右范围内 · 当前 X ${uNow}% · 限 X ${xLo}~${xHi}%`;
-      el.className = "sub";
-    }
+    syncMmOutAlert();
     drawMasks();
   }
 
@@ -5265,6 +5405,135 @@
     const bw = b[2] - b[0];
     return [(r[0] - b[0]) / bw, 0,
             (r[2] - b[0]) / bw, 1];
+  }
+
+  /* 范围框选引导：整页压暗，只露出小地图；所有定位都跟随实际屏幕矩形。 */
+  const rangeGuideEl = $("rangeGuide");
+  const rangeGuideCard = rangeGuideEl.querySelector(".rg-card");
+  const rangeGuideHole = rangeGuideEl.querySelector(".rg-hole");
+  const rangeGuideShades = {
+    top: rangeGuideEl.querySelector(".rg-top"),
+    bottom: rangeGuideEl.querySelector(".rg-bottom"),
+    left: rangeGuideEl.querySelector(".rg-left"),
+    right: rangeGuideEl.querySelector(".rg-right"),
+  };
+
+  function rangeGuideClamp(value, min, max) {
+    return Math.max(min, Math.min(Math.max(min, max), value));
+  }
+
+  function paintRangeGuide() {
+    if (!rangeGuideEl.classList.contains("rg-show")) return;
+    const vw = window.innerWidth || document.documentElement.clientWidth || 0;
+    const vh = window.innerHeight || document.documentElement.clientHeight || 0;
+    if (!vw || !vh) return;
+    const hud = $("navHudMask");
+    const box = hud && hud.querySelector(".nh-box");
+    if (!box) return;
+    const rect = box.getBoundingClientRect();
+    const holeLeft = rangeGuideClamp(rect.left, 0, vw);
+    const holeRight = rangeGuideClamp(rect.right, 0, vw);
+    const holeTop = rangeGuideClamp(rect.top, 0, vh);
+    const holeBottom = rangeGuideClamp(rect.bottom, 0, vh);
+    const holeWidth = holeRight - holeLeft;
+    const holeHeight = holeBottom - holeTop;
+    const visible = holeWidth >= 2 && holeHeight >= 2;
+    const margin = 12;
+
+    if (!visible) {
+      rangeGuideHole.style.display = "none";
+      rangeGuideShades.top.style.cssText = "left:0;right:0;top:0;width:auto;height:0";
+      rangeGuideShades.bottom.style.cssText = `left:0;right:0;top:0;width:auto;height:${vh}px`;
+      rangeGuideShades.left.style.cssText = "left:0;top:0;width:0;height:0";
+      rangeGuideShades.right.style.cssText = "left:0;top:0;width:0;height:0";
+      rangeGuideCard.dataset.placement = "center";
+      rangeGuideCard.style.left = Math.max(margin, (vw - 340) / 2) + "px";
+      rangeGuideCard.style.top = Math.max(margin, (vh - 170) / 2) + "px";
+      return;
+    }
+
+    rangeGuideHole.style.display = "block";
+    rangeGuideHole.style.left = holeLeft + "px";
+    rangeGuideHole.style.top = holeTop + "px";
+    rangeGuideHole.style.width = holeWidth + "px";
+    rangeGuideHole.style.height = holeHeight + "px";
+    rangeGuideShades.top.style.cssText = `left:0;right:0;top:0;width:auto;height:${holeTop}px`;
+    rangeGuideShades.bottom.style.cssText = `left:0;right:0;top:${holeBottom}px;width:auto;height:${vh - holeBottom}px`;
+    rangeGuideShades.left.style.cssText = `left:0;top:${holeTop}px;width:${holeLeft}px;height:${holeHeight}px`;
+    rangeGuideShades.right.style.cssText = `left:${holeRight}px;top:${holeTop}px;width:${vw - holeRight}px;height:${holeHeight}px`;
+
+    const cardWidth = rangeGuideCard.offsetWidth || Math.min(340, vw - margin * 2);
+    const cardHeight = rangeGuideCard.offsetHeight || 170;
+    const gap = 18;
+    const maxLeft = Math.max(margin, vw - cardWidth - margin);
+    const maxTop = Math.max(margin, vh - cardHeight - margin);
+    const holeMidX = holeLeft + holeWidth / 2;
+    const holeMidY = holeTop + holeHeight / 2;
+    let placement;
+    let cardLeft;
+    let cardTop;
+    let arrowX = 24;
+    let arrowY = 24;
+
+    if (vw - holeRight >= cardWidth + gap + margin) {
+      placement = "right";
+      cardLeft = holeRight + gap;
+      cardTop = rangeGuideClamp(holeMidY - cardHeight / 2, margin, maxTop);
+      arrowY = rangeGuideClamp(holeMidY - cardTop, 16, Math.max(16, cardHeight - 16));
+    } else if (holeLeft >= cardWidth + gap + margin) {
+      placement = "left";
+      cardLeft = holeLeft - gap - cardWidth;
+      cardTop = rangeGuideClamp(holeMidY - cardHeight / 2, margin, maxTop);
+      arrowY = rangeGuideClamp(holeMidY - cardTop, 16, Math.max(16, cardHeight - 16));
+    } else if (vh - holeBottom >= cardHeight + gap + margin) {
+      placement = "bottom";
+      cardLeft = rangeGuideClamp(holeMidX - cardWidth / 2, margin, maxLeft);
+      cardTop = holeBottom + gap;
+      arrowX = rangeGuideClamp(holeMidX - cardLeft, 16, Math.max(16, cardWidth - 16));
+    } else if (holeTop >= cardHeight + gap + margin) {
+      placement = "top";
+      cardLeft = rangeGuideClamp(holeMidX - cardWidth / 2, margin, maxLeft);
+      cardTop = holeTop - gap - cardHeight;
+      arrowX = rangeGuideClamp(holeMidX - cardLeft, 16, Math.max(16, cardWidth - 16));
+    } else {
+      placement = "center";
+      cardLeft = rangeGuideClamp(holeMidX - cardWidth / 2, margin, maxLeft);
+      cardTop = rangeGuideClamp(holeMidY - cardHeight / 2, margin, maxTop);
+    }
+
+    rangeGuideCard.dataset.placement = placement;
+    rangeGuideCard.style.left = cardLeft + "px";
+    rangeGuideCard.style.top = cardTop + "px";
+    rangeGuideCard.style.setProperty("--rg-arrow-x", arrowX + "px");
+    rangeGuideCard.style.setProperty("--rg-arrow-y", arrowY + "px");
+  }
+
+  function showRangeGuide() {
+    rangeGuideEl.classList.add("rg-show");
+    rangeGuideEl.setAttribute("aria-hidden", "false");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    paintRangeGuide();
+  }
+
+  function hideRangeGuide() {
+    rangeGuideEl.classList.remove("rg-show");
+    rangeGuideEl.setAttribute("aria-hidden", "true");
+  }
+
+  $("rangeGuideCancel").addEventListener("click", () => stopMmCal(false));
+  window.addEventListener("scroll", () => {
+    if (mmCal === "zone") paintRangeGuide();
+  }, { passive: true });
+  window.addEventListener("resize", () => {
+    if (mmCal === "zone") paintRangeGuide();
+  });
+  if (typeof ResizeObserver === "function") {
+    const rangeGuideObserver = new ResizeObserver(() => {
+      if (mmCal === "zone") paintRangeGuide();
+    });
+    rangeGuideObserver.observe(tile);
+    const rangeGuideBox = $("navHudMask").querySelector(".nh-box");
+    if (rangeGuideBox) rangeGuideObserver.observe(rangeGuideBox);
   }
 
   function mmClampPoint(p, box) {
@@ -5300,6 +5569,7 @@
     mmRectNorm = mode === "navbox" ? null
       : ((mmCfgNow && mmCfgNow.zone && mmCfgNow.zone.length === 4) ? mmFrameOfZone(mmCfgNow.zone) : null);
     maskLayer.style.pointerEvents = "none";    // 屏蔽区不接收事件也不再显示
+    syncMmOutAlert();
     drawMasks();                               // mmCal 早退 → 叠加全清掉
     mmLayer.style.display = "block";
     if (mode === "navbox") $("navHudMask").classList.remove("ng-on");
@@ -5309,12 +5579,14 @@
     toast(mode === "navbox"
       ? "在预览上拖一个框，只圈小地图深色内容区；松手后自动保存"
       : "在小地图里按下并左右拖动，松手即用左右位置作为范围；只限制左右，Esc 取消");
+    if (mode === "zone") showRangeGuide();
   }
 
   function stopMmCal(save) {
     const mode = mmCal;
     mmCal = null;
     window.mmCalOn = false;
+    if (mode === "zone") hideRangeGuide();
     if (!showGame) refresh();
     mmDragFrom = null;
     mmLayer.style.display = "none";
@@ -5322,6 +5594,7 @@
     maskLayer.style.pointerEvents = "";
     mmBtnPaint();
     syncNavStream();
+    syncMmOutAlert();
     drawMasks();                               // 恢复屏蔽区显示
     if (!save) { mmRectNorm = null; return; }
     if (!mmRectNorm) {
@@ -5438,14 +5711,6 @@
     }
     startMmCal("zone");
   });
-  $("mmClearBtn").addEventListener("click", async () => {
-    try {
-      const r = await postJSON("/api/mm/zone", { zone: [] });
-      if (r && r.ok) toast("已清掉小地图限位");
-      if (mmCal === "zone") stopMmCal(false);
-    } catch (e) { toast("清除失败", true); }
-  });
-
   tick();
   setInterval(tick, 1000);
 
@@ -5806,6 +6071,7 @@
       : "未匹配地图";
     window.navHudBoxNorm = [x0, y0, x1, y1];
     hudMask.classList.add("ng-on");
+    if (mmCal === "zone") paintRangeGuide();
     paintMiniView(lastMiniView || info?.mini_view_norm);
   }
   async function pollMiniDot() {
