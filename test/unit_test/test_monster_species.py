@@ -75,7 +75,56 @@ class MonsterSpeciesTest(unittest.TestCase):
         idx = ms._Index()
         idx.set_map("101040001")
         names = [idx.mobs[idx.order[row]]["name"] for row in idx.candidate_ids]
-        self.assertEqual(names, ["野猪", "黑斧木妖"])
+        self.assertEqual(names, ["野猪", "黑斧木妖", "幼魔精灵"])
+
+    def test_local_map_annotations_supply_candidates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "900000001").mkdir()
+            (root / "900000001" / "annotations.json").write_text(json.dumps({
+                "map_id": "900000001",
+                "life_points": [
+                    {"type": "m", "id": "2230102", "name": "野猪"},
+                    {"type": "m", "id": "3230300", "name": "幼魔精灵"},
+                    {"type": "m", "id": "2230102", "name": "野猪"},
+                    {"type": "n", "id": "9000000", "name": "NPC"},
+                ],
+            }, ensure_ascii=False), encoding="utf-8")
+            with patch.object(ms.apppaths, "mapdata_dir", return_value=tmp):
+                idx = ms._Index()
+                idx.set_map("900000001")
+            names = [idx.mobs[idx.order[row]]["name"] for row in idx.candidate_ids]
+        self.assertEqual(names, ["野猪", "幼魔精灵"])
+
+    def test_per_mob_margin_guard_rejects_ambiguous_match(self):
+        idx = object.__new__(ms._Index)
+        idx.candidate_matrix = np.array([[0.8, 0.0], [0.75, 0.0]], dtype=np.float32)
+        idx.candidate_ids = [0, 1]
+        idx.order = ["3230300", "2230102"]
+        idx.mobs = {
+            "3230300": {"name": "幼魔精灵"},
+            "2230102": {"name": "野猪"},
+        }
+        idx.min_margins = {"3230300": 0.10}
+        idx.votes = {}
+        idx.last_run = {}
+        idx.last_result = {}
+        conf = {"min_score": 0.42, "min_margin": 0.005, "vote_window": 5,
+                "min_votes": 2, "interval_s": 0.0}
+        with patch.object(ms, "feature_vector", return_value=np.array([1.0, 0.0], dtype=np.float32)):
+            result = idx.classify(7, np.zeros((16, 16, 3), dtype=np.uint8), conf)
+        self.assertEqual(result["raw_id"], "3230300")
+        self.assertFalse(result["raw_accepted"])
+        self.assertEqual(result["state"], "voting")
+
+    def test_min_margin_override_is_loaded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "map_overrides.json"
+            path.write_text(json.dumps({
+                "min_margins": {"3230300": 0.08},
+            }, ensure_ascii=False), encoding="utf-8")
+            margins = ms._Index._load_min_margins(path)
+        self.assertAlmostEqual(margins["3230300"], 0.08)
 
     def test_legacy_margin_default_is_migrated(self):
         with tempfile.TemporaryDirectory() as tmp:

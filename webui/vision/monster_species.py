@@ -276,7 +276,13 @@ class _Index:
         self.mobs = self.catalog.get("mobs") or {}
         self.aliases = self.catalog.get("aliases") or {}
         self.maps = dict(self.catalog.get("maps") or {})
-        self.overrides = self._load_overrides(base / OVERRIDES_NAME)
+        overrides_path = base / OVERRIDES_NAME
+        self.overrides = self._load_overrides(overrides_path)
+        self.min_margins = {
+            str(mob_id): _clamp_score(value, 0.0)
+            for mob_id, value in (self.catalog.get("min_margins") or {}).items()
+        }
+        self.min_margins.update(self._load_min_margins(overrides_path))
         for map_id, mob_ids in self.overrides.items():
             if mob_ids:
                 self.maps[map_id] = mob_ids
@@ -318,6 +324,45 @@ class _Index:
             out[map_id] = mob_ids
         return out
 
+    @staticmethod
+    def _load_min_margins(path: Path) -> dict:
+        """Per-mob margin guards for classes that are easy to confuse."""
+        if not path.is_file():
+            return {}
+        try:
+            with path.open("r", encoding="utf-8-sig") as fh:
+                doc = json.load(fh)
+        except Exception:                    # noqa: BLE001 - optional override
+            return {}
+        if not isinstance(doc, dict):
+            return {}
+        out = {}
+        for raw_id, value in (doc.get("min_margins") or {}).items():
+            mob_id = str(raw_id or "").strip()
+            if mob_id:
+                out[mob_id] = _clamp_score(value, 0.0)
+        return out
+
+    @staticmethod
+    def _local_map_candidates(map_id: str) -> list:
+        """Read monster spawns from the imported map annotations."""
+        if not map_id:
+            return []
+        path = Path(apppaths.mapdata_dir()) / map_id / "annotations.json"
+        try:
+            with path.open("r", encoding="utf-8-sig") as fh:
+                doc = json.load(fh)
+        except Exception:                    # noqa: BLE001 - map data is optional
+            return []
+        out = []
+        for life in doc.get("life_points") or []:
+            if str(life.get("type") or "").lower() not in {"m", "monster"}:
+                continue
+            mob_id = str(life.get("id") or "").strip()
+            if mob_id and mob_id not in out:
+                out.append(mob_id)
+        return out
+
     def set_map(self, map_id: str) -> None:
         map_id = normalize_map_id(map_id)
         if map_id == self.map_id:
@@ -328,7 +373,10 @@ class _Index:
         self.last_result.clear()
         self.candidate_ids = []
         self.candidate_matrix = None
-        raw = self.maps.get(map_id) or []
+        if map_id in self.overrides:
+            raw = self.overrides[map_id]
+        else:
+            raw = self._local_map_candidates(map_id) or self.maps.get(map_id) or []
         for mob_id in raw:
             visual = str(self.aliases.get(mob_id, mob_id))
             row = self.rows.get(visual, self.rows.get(str(mob_id)))
@@ -365,7 +413,8 @@ class _Index:
         score = float(scores[top])
         margin = (score - float(scores[int(order[1])])) if len(order) > 1 else 1.0
         raw_id = self.order[self.candidate_ids[top]]
-        accepted = score >= conf["min_score"] and margin >= conf["min_margin"]
+        required_margin = max(conf["min_margin"], self.min_margins.get(raw_id, 0.0))
+        accepted = score >= conf["min_score"] and margin >= required_margin
         raw = raw_id if accepted else None
 
         history = self.votes.setdefault(tid, deque(maxlen=conf["vote_window"]))
@@ -387,6 +436,7 @@ class _Index:
             "state": state,
             "raw_id": raw_id,
             "raw_accepted": bool(accepted),
+            "required_margin": round(required_margin, 3),
         }
         self.last_result[tid] = result
         return result
