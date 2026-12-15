@@ -14,6 +14,8 @@ INSTALL_SCRIPT = ROOT / "scripts" / "install_python.ps1"
 ROUTE_DIR = ROOT / "webui" / "web" / "routes"
 BUILD_EXE = ROOT / "scripts" / "packaging" / "build_exe.py"
 BUILD_SIMULATOR = ROOT / "scripts" / "packaging" / "build_simulator.py"
+sys.path.insert(0, str(ROOT / "scripts" / "packaging"))
+import build_exe  # noqa: E402
 
 DRY_RUN = r'''
 import runpy
@@ -75,6 +77,38 @@ class StartupDependencyTest(unittest.TestCase):
         self.assertIn("tkinterdnd2 = 'tkinterdnd2'", install_script)
         self.assertIn("from tkinterdnd2 import DND_FILES, TkinterDnD", simulator_source)
         self.assertIn('"--hidden-import", "tkinterdnd2"', build_script)
+
+    def test_onedir_build_packages_the_simulator_beside_the_service(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            app_dir = root / "MapleStoryFarm"
+            simulator_dir = root / "MapleStoryFarmSimulator"
+            app_dir.mkdir()
+            simulator_dir.mkdir()
+            (simulator_dir / "MapleStoryFarmSimulator.exe").write_bytes(b"exe")
+            (simulator_dir / "_internal").mkdir()
+            (simulator_dir / "_internal" / "runtime.dll").write_bytes(b"dll")
+
+            packaged = build_exe.package_simulator(app_dir, simulator_dir)
+
+            self.assertEqual(
+                (packaged / "MapleStoryFarmSimulator.exe").read_bytes(), b"exe")
+            self.assertEqual(
+                (packaged / "_internal" / "runtime.dll").read_bytes(), b"dll")
+
+        build_source = BUILD_EXE.read_text(encoding="utf-8")
+        self.assertIn("ensure_simulator(force=clean)", build_source)
+        self.assertIn("package_simulator(out)", build_source)
+
+    def test_build_scripts_set_application_icons_and_collect_tray_backend(self):
+        build_source = BUILD_EXE.read_text(encoding="utf-8")
+        simulator_build_source = BUILD_SIMULATOR.read_text(encoding="utf-8")
+        install_script = INSTALL_SCRIPT.read_text(encoding="utf-8")
+
+        self.assertIn('"--icon", str(ASSETS / "maplestoryfarm.ico")', build_source)
+        self.assertIn('"--hidden-import", "pystray._win32"', build_source)
+        self.assertIn('"maplestoryfarm.ico"', simulator_build_source)
+        self.assertIn("$packages['pystray'] = 'pystray'", install_script)
 
     def test_debug_startup_imports_without_starting_service(self):
         with tempfile.TemporaryDirectory(prefix="msfarm-startup-") as tmp:

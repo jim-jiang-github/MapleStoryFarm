@@ -86,6 +86,7 @@ try {
     if ($Build) {
         $packages['PyInstaller'] = 'pyinstaller'
         $packages['torchvision'] = 'torchvision'
+        $packages['pystray'] = 'pystray'
     }
 
     $missing = @()

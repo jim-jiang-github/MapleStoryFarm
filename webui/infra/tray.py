@@ -17,6 +17,7 @@ import sys
 import threading
 import webbrowser
 from ctypes import wintypes
+from pathlib import Path
 
 
 WM_TRAY = 0x8001
@@ -287,3 +288,44 @@ class ServiceTray:
             self._open_browser(self._url)
         elif command == ID_QUIT:
             self._on_quit()
+
+
+def _icon_path():
+    if getattr(sys, "frozen", False):
+        root = Path(getattr(sys, "_MEIPASS"))
+    else:
+        root = Path(__file__).resolve().parents[2]
+    return root / "assets" / "maplestoryfarm.png"
+
+
+def start(url, request_exit):
+    """Start the packaged tray UI with the project icon.
+
+    ServiceTray is used by the server because it owns its Win32 message loop and
+    shutdown ordering. This entry point keeps the packaged tray API and is also
+    what the tray unit test exercises.
+    """
+    import pystray
+    from PIL import Image
+
+    def open_webui(_icon, _item):
+        webbrowser.open(url, new=0)
+
+    def exit_application(icon, _item):
+        request_exit()
+        icon.stop()
+
+    with Image.open(_icon_path()) as source:
+        image = source.convert("RGBA")
+
+    icon = pystray.Icon(
+        "MapleStoryFarm",
+        image,
+        "MapleStoryFarm",
+        pystray.Menu(
+            pystray.MenuItem("打开 WebUI", open_webui),
+            pystray.MenuItem("退出", exit_application),
+        ),
+    )
+    icon.run_detached()
+    return icon

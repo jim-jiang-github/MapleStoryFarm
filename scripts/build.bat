@@ -30,7 +30,8 @@ set "RC=%errorlevel%"
 
 echo.
 if "%RC%"=="0" (
-    echo Build done. Copy the whole dist\MapleStoryFarm folder to the target machine and run MapleStoryFarm.exe.
+    echo Build done. Directory build: copy dist\MapleStoryFarm.
+    echo Onefile build: copy dist\MapleStoryFarm.exe and dist\MapleStoryFarmSimulator.
 ) else (
     echo Build FAILED ^(exit code %RC%^). Check the errors above.
 )

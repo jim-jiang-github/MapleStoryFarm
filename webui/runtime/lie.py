@@ -980,6 +980,7 @@ class _SmoothMouse:
         self.sx, self.sy = sx, sy
         self._mapping_lock = threading.Lock()
         self._status_lock = threading.Lock()
+        self._send_lock = threading.Lock()
         self.dt = 1.0 / hz
         self.sender = _input_sender()
         if self.sender is None or not hasattr(self.sender, "mouse_move_abs"):
@@ -1085,6 +1086,49 @@ class _SmoothMouse:
         self.tx, self.ty = float(x), float(y)
         self._target.update(self.tx, self.ty)
 
+    def snap_to(self, x, y):
+        """Immediately move to the first acquired target on the selected input route."""
+        if not self.enabled or _mouse_release_was_requested():
+            return False
+        self.tx = max(0.0, min(float(TRACK_W), float(x)))
+        self.ty = max(0.0, min(float(TRACK_H), float(y)))
+        with self._mapping_lock:
+            ox, oy, sx, sy = self.ox, self.oy, self.sx, self.sy
+        snap_x = int(round(ox + self.tx * sx))
+        snap_y = int(round(oy + self.ty * sy))
+        active_route = self.sender.active_route()
+        if active_route != self.route:
+            self.route = active_route
+            self.hid = _hardware_mouse()
+            self._hw_interval = 1.0 / 50.0 if active_route == "hid" else 0.0
+            self._next_hw_send = 0.0
+            self._set_status(route=active_route)
+        try:
+            with self._send_lock:
+                self.sender.mouse_move_abs(
+                    snap_x, snap_y, self._screen_w, self._screen_h)
+        except Exception as e:  # noqa: BLE001
+            _log("第一帧目标瞬间落点失败：" + type(e).__name__ + ": " + str(e)
+                 + "；改为平滑移动到目标 " + _mouse_output_log(self.route))
+            return False
+        self.x, self.y = self.tx, self.ty
+        self._target = TargetInterpolator(self.tx, self.ty)
+        self._mouse.snap_to(self.tx, self.ty)
+        self.last_set = (snap_x, snap_y)
+        self._set_calls += 1
+        self._set_ok += 1
+        moved = math.hypot(snap_x - self.start_pos[0],
+                           snap_y - self.start_pos[1])
+        self._set_status(state="controlled", enabled=True,
+                         actual=(snap_x, snap_y), target=(snap_x, snap_y),
+                         last_set=(snap_x, snap_y),
+                         set_calls=self._set_calls, set_ok=self._set_ok,
+                         moved_pixels=round(moved, 1), last_error="")
+        _log("第一帧目标瞬间落点 target=" + str((round(self.tx, 1), round(self.ty, 1)))
+             + " screen=" + str((snap_x, snap_y))
+             + " " + _mouse_output_log(self.route))
+        return True
+
     def set_mapping(self, ox, oy, sx, sy):
         with self._mapping_lock:
             self.ox, self.oy = float(ox), float(oy)
@@ -1135,8 +1179,9 @@ class _SmoothMouse:
                 self._next_hw_send = now + self._hw_interval
             self._set_calls += 1
             try:
-                self.sender.mouse_move_abs(
-                    target[0], target[1], self._screen_w, self._screen_h)
+                with self._send_lock:
+                    self.sender.mouse_move_abs(
+                        target[0], target[1], self._screen_w, self._screen_h)
                 moved = True
             except Exception as e:  # noqa: BLE001
                 moved = False
@@ -2151,6 +2196,7 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
         live_pos = None
         live_vel = (0.0, 0.0)
         last_select = time.monotonic()
+        first_target_pending = True
         while not _stop_track.is_set():
             if screen.grabber.mode == "debug_frames":
                 if not screen.grabber.wait_fresh(last_frame_ts, timeout=0.1):
@@ -2267,6 +2313,9 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
                 live_vel = (new_pos[0] - live_pos[0],
                             new_pos[1] - live_pos[1])
             live_pos = new_pos
+            if selected is not None and first_target_pending:
+                first_target_pending = False
+                mover.snap_to(live_pos[0], live_pos[1])
             if time.monotonic() - last_select > 3.0:
                 st = "lost"
             mover.set_target(live_pos[0], live_pos[1])

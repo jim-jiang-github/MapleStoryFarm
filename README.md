@@ -295,12 +295,16 @@ scripts\build.bat --dry-run    # 只打印 PyInstaller 命令，不真的打包
 
 ```
 dist/MapleStoryFarm/
-    MapleStoryFarm.exe      双击运行，浏览器开 http://127.0.0.1:8765
-    _internal/              python、torch、openvino（不含模型和地图）
-    data/                   第一次运行自动生成
+    MapleStoryFarm.exe          双击运行，浏览器开 http://127.0.0.1:8765
+    MapleStoryFarmSimulator/    调试模式用的独立输入模拟器
+    _internal/                  python、torch、openvino（不含模型和地图）
+    data/                       第一次运行自动生成
 ```
 
 **要拷就整个文件夹拷**，只拿 exe 过去会缺 `_internal`。
+调试模式依赖 `MapleStoryFarmSimulator/`，目录版构建会将它放进应用文件夹。
+`--onefile` 构建时模拟器仍是独立的 `dist/MapleStoryFarmSimulator/` 目录，发布时需与 exe 一起分发。
+主程序和模拟器 exe 使用同一图标。主程序启动后会在系统托盘显示图标；右键可选择“打开 WebUI”或“退出”。
 
 框架包不带模型和 mapdata。单独生成资源包：
 

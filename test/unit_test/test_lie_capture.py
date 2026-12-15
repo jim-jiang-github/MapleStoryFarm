@@ -129,6 +129,68 @@ class LieCaptureTest(unittest.TestCase):
         self.assertTrue(mover._initial_snap)
         thread.start.assert_called_once_with()
 
+    def test_first_target_snap_sends_immediate_move(self):
+        sender = _FakeSender()
+        thread = Mock()
+        thread.is_alive.return_value = False
+        with (
+            patch.object(lie, "_input_sender", return_value=sender),
+            patch.object(lie, "_hardware_mouse", return_value=None),
+            patch.object(lie, "_primary_screen_size", return_value=(1920, 1080)),
+            patch.object(lie._SmoothMouse, "_read_cursor",
+                         return_value=_FakePoint(0, 0)),
+            patch.object(lie, "_mouse_release_was_requested", return_value=False),
+            patch.object(lie, "_log"),
+            patch.object(lie.threading, "Thread", return_value=thread),
+            patch.object(lie, "_movers", set()),
+        ):
+            mover = lie._SmoothMouse(100, 50, 1.5, 1.5)
+            self.assertEqual(sender.calls, [])
+            self.assertTrue(mover.snap_to(200, 100))
+            mover.stop()
+        self.assertEqual(sender.calls, [(400, 200, 1920, 1080)])
+        self.assertEqual((mover.x, mover.y), (200.0, 100.0))
+        self.assertEqual(mover._target.value(), (200.0, 100.0))
+        self.assertEqual((mover._mouse.x, mover._mouse.y), (200.0, 100.0))
+
+    def test_first_target_snap_respects_escape_release(self):
+        sender = _FakeSender()
+        thread = Mock()
+        thread.is_alive.return_value = False
+        with (
+            patch.object(lie, "_input_sender", return_value=sender),
+            patch.object(lie, "_hardware_mouse", return_value=None),
+            patch.object(lie, "_primary_screen_size", return_value=(1920, 1080)),
+            patch.object(lie._SmoothMouse, "_read_cursor",
+                         return_value=_FakePoint(0, 0)),
+            patch.object(lie, "_mouse_release_was_requested", return_value=True),
+            patch.object(lie, "_log"),
+            patch.object(lie.threading, "Thread", return_value=thread),
+            patch.object(lie, "_movers", set()),
+        ):
+            mover = lie._SmoothMouse(100, 50, 1.5, 1.5)
+            self.assertFalse(mover.snap_to(200, 100))
+            mover.stop()
+        self.assertEqual(sender.calls, [])
+
+    def test_track_loop_snaps_first_selected_target(self):
+        source = Path(lie.__file__).read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        loop = next(node for node in tree.body
+                    if isinstance(node, ast.FunctionDef)
+                    and node.name == "_track_loop")
+        snap_calls = [
+            node for node in ast.walk(loop)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "snap_to"
+        ]
+        self.assertTrue(snap_calls)
+        self.assertTrue(any(
+            isinstance(node, ast.Name) and node.id == "first_target_pending"
+            for node in ast.walk(loop)
+        ))
+
     def test_native_preview_frame_maps_roi_to_physical_screen(self):
         source = np.zeros((768, 1366, 3), dtype=np.uint8)
         region = {"left": 100, "top": 200, "width": 2049, "height": 1152}

@@ -38,6 +38,23 @@ class HumanMouseControllerTest(unittest.TestCase):
         self.assertGreater(model.x, 120.0)
         self.assertLess(abs(model.y - 100.0), 1.0)
 
+    def test_snap_to_resets_delay_and_velocity(self):
+        model = HumanMouseController(
+            100, 100, 750, 500, seed=7,
+            settings={"reaction_delay": (0.12, 0.12), "noise_sigma": 0},
+            initial_target=(200, 100),
+        )
+        for _ in range(20):
+            model.step(200, 100)
+        self.assertGreater(model.vx, 0.0)
+
+        model.snap_to(500, 400)
+        self.assertEqual((model.x, model.y), (500.0, 400.0))
+        self.assertEqual((model.vx, model.vy), (0.0, 0.0))
+        self.assertEqual(model._last_seen, (500.0, 400.0))
+        self.assertTrue(all(point == (500.0, 400.0) for point in model._targets))
+        self.assertEqual(model.step(500, 400), (500.0, 400.0))
+
     def test_position_stays_inside_strict_roi(self):
         points = [(100, 100), (800, 520), (749, 499), (0, 0), (375, 250)] * 30
         path = simulate_mouse_path(points, fps=15, seed=3)

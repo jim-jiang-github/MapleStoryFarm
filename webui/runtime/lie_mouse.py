@@ -116,6 +116,23 @@ class HumanMouseController:
     def _clamp(value, upper):
         return max(0.0, min(float(upper), float(value)))
 
+    def snap_to(self, x, y):
+        """Place the cursor at a known target without reaction delay or smoothing."""
+        tx = self._clamp(x, self.width)
+        ty = self._clamp(y, self.height)
+        self.x = tx
+        self.y = ty
+        self.vx = 0.0
+        self.vy = 0.0
+        self._noise_x = 0.0
+        self._noise_y = 0.0
+        self._target_vx = 0.0
+        self._target_vy = 0.0
+        self._last_seen = (tx, ty)
+        self._targets = deque([(tx, ty)] * self._delay_steps,
+                              maxlen=self._delay_steps)
+        return tx, ty
+
     def step(self, target_x, target_y):
         """Advance one tick and return the controlled cursor position."""
         cfg = self._cfg
