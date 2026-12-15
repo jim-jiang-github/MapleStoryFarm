@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
 """测谎仪接口：状态、开关/参数、手动启停、日志。"""
 from fastapi import Body
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi import APIRouter
 
 from runtime import lie
+from runtime import lie_validation
 
 router = APIRouter()
 
@@ -42,3 +43,42 @@ async def lie_log(clear: int = 0):
     if clear:
         lie.clear_log()
     return JSONResponse({"lines": lines, "file": str(lie.LOG_FILE), "cleared": bool(clear)})
+
+@router.get("/api/lie/validation/config")
+async def lie_validation_config():
+    return JSONResponse(lie_validation.config())
+
+
+@router.get("/api/lie/validation/sessions")
+async def lie_validation_sessions(root: str = "", weights: str = ""):
+    try:
+        return JSONResponse({"ok": True, "sessions": lie_validation.list_sessions(root, weights)})
+    except Exception as e:  # noqa: BLE001
+        return JSONResponse({"ok": False, "msg": str(e), "sessions": []}, status_code=400)
+
+
+@router.post("/api/lie/validation/run")
+async def lie_validation_run(payload: dict = Body(...)):
+    data = payload or {}
+    result = lie_validation.start_validation(
+        data.get("root", ""), data.get("weights", ""), data.get("folders")
+    )
+    return JSONResponse(result, status_code=200 if result.get("ok") else 400)
+
+
+@router.get("/api/lie/validation/status")
+async def lie_validation_status():
+    return JSONResponse(lie_validation.status())
+
+
+@router.get("/api/lie/validation/report")
+async def lie_validation_report():
+    return JSONResponse({"report": lie_validation.latest_report()})
+
+
+@router.get("/api/lie/validation/video/{name}")
+async def lie_validation_video(name: str):
+    path = lie_validation.video_path(name)
+    if path is None:
+        return JSONResponse({"ok": False, "msg": "视频不存在"}, status_code=404)
+    return FileResponse(str(path), media_type="video/mp4", filename=path.name)

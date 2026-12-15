@@ -36,7 +36,7 @@ def _local_request(request):
 
 @router.post("/api/launcher/start")
 def start_launcher(request: Request, payload: dict = Body(...)):
-    """校验资源后进入普通模式，或启动管理员/调试服务接管当前端口。"""
+    """校验资源后进入 CH9329F 硬件输入模式，或启动软件模拟/调试服务接管当前端口。"""
     mode = str((payload or {}).get("mode") or "").strip().lower()
     if mode not in launcher.MODES:
         return JSONResponse(
@@ -45,7 +45,7 @@ def start_launcher(request: Request, payload: dict = Body(...)):
         )
     if mode != "normal" and not _local_request(request):
         return JSONResponse(
-            {"ok": False, "error": "管理员和调试模式只能在运行服务的本机上切换"},
+            {"ok": False, "error": "软件模拟键鼠和调试模式只能在运行服务的本机上切换"},
             status_code=403,
         )
 
@@ -66,7 +66,7 @@ def start_launcher(request: Request, payload: dict = Body(...)):
             mode,
             force_restart=not resources_ready_at_boot,
         )
-        # 普通模式（以及本来就已经提权的管理员模式）在当前进程内进入功能。
+        # CH9329F 硬件输入（以及本来就已经提权的软件模拟键鼠）在当前进程内进入功能。
         # 启动页阶段刻意没有初始化后台资源，这里选完模式后才统一启动。
         if not result.get("restart"):
             services = getattr(request.app.state, "services", None)

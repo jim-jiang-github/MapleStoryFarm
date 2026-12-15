@@ -203,7 +203,7 @@ class Sender:
     def _soft_key(self, name, down):
         n = sendinput.send_key(name, down)
         if n < 1:
-            self.err = "软件输入被系统拦下：请用管理员权限启动服务"
+            self.err = "软件输入被系统拦下：请改用 CH9329F 硬件输入，或选择「软件模拟键鼠」并确认 UAC"
             return False, "soft"
         self.err = ""
         return True, "soft"
@@ -238,7 +238,7 @@ class Sender:
                     if self.mode == "hid":
                         raise RuntimeError(self.err) from e
         if sendinput.move_mouse_abs(int(x), int(y)) < 1:
-            self.err = "软件鼠标移动被系统拦下：请用管理员权限启动服务"
+            self.err = "软件鼠标移动被系统拦下：请改用 CH9329F 硬件输入，或选择「软件模拟键鼠」并确认 UAC"
             raise RuntimeError(self.err)
         self.err = ""
         return "soft"
@@ -265,7 +265,7 @@ class Sender:
                         raise RuntimeError(self.err) from e
         if sendinput.send_mouse_button(bool(down)) < 1:
             action = "按下" if down else "抬起"
-            self.err = f"软件鼠标左键{action}失败：请用管理员权限启动服务"
+            self.err = f"软件鼠标左键{action}失败：请改用 CH9329F 硬件输入，或选择「软件模拟键鼠」并确认 UAC"
             raise RuntimeError(self.err)
         self.err = ""
         return "soft"

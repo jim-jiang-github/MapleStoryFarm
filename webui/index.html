@@ -816,6 +816,29 @@
     font: 11.5px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
     white-space: pre-wrap; color: var(--text);
   }
+  #lieValidatePanel {
+    margin-top: 8px; border: 1px solid var(--border); border-radius: 7px;
+    background: #fff; overflow: hidden;
+  }
+  #lieValidatePanel > summary {
+    padding: 6px 9px; font-size: 12px; cursor: pointer; user-select: none;
+  }
+  .lie-val-body { padding: 0 9px 9px; display: flex; flex-direction: column; gap: 8px; }
+  .lie-val-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; font-size: 12px; }
+  .lie-val-controls input[type="text"] { flex: 1 1 260px; min-width: 180px; }
+  .lie-val-controls select { max-width: 260px; }
+  .lie-val-controls button { padding: 5px 10px; font-size: 12px; }
+  .lie-val-rows { max-height: 180px; overflow: auto; border: 1px solid var(--border); border-radius: 7px; }
+  .lie-val-row { display: flex; align-items: center; gap: 7px; padding: 5px 8px; font-size: 12px; }
+  .lie-val-row + .lie-val-row { border-top: 1px solid var(--border); }
+  .lie-val-row .name { flex: 1; overflow-wrap: anywhere; }
+  .lie-val-row .meta { color: var(--hint); }
+  .lie-val-progress { width: 100%; height: 8px; }
+  .lie-val-results { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 7px; }
+  .lie-val-card { border: 1px solid var(--border); border-radius: 7px; padding: 7px 9px; font-size: 12px; }
+  .lie-val-card b { display: block; overflow-wrap: anywhere; }
+  .lie-val-card span { display: block; color: var(--hint); }
+  .lie-val-card a { font-size: 12px; }
   /* 宽屏时按钮/输入框别拉成一整条，贴着左边排成一行更清爽 */
   @media (min-width: 720px) {
     .actions button { flex: 0 0 auto; min-width: 104px; padding: 7px 16px; }
@@ -1455,15 +1478,15 @@
     </div>
     <div class="startup-modes" id="startupModes" hidden>
       <button class="startup-mode" type="button" data-mode="normal">
-        <span class="startup-mode-copy"><b>普通权限启动</b><span>预览 / 识别 / 硬件按键挂机</span></span>
+        <span class="startup-mode-copy"><b>CH9329F 硬件输入</b><span>必须连接 CH9329F 模块 · 更安全，无需管理员权限 · 没有硬件请选择「软件模拟键鼠」</span></span>
         <span class="startup-mode-enter">进入</span>
       </button>
       <button class="startup-mode" type="button" data-mode="admin">
-        <span class="startup-mode-copy"><b>管理员权限启动</b><span>软件注入按键、寻路调试需要（会弹 UAC）</span></span>
+        <span class="startup-mode-copy"><b>软件模拟键鼠</b><span>由本机软件模拟键鼠 · 需要管理员权限（会弹出 UAC）</span></span>
         <span class="startup-mode-enter">进入</span>
       </button>
       <button class="startup-mode" type="button" data-mode="debug">
-        <span class="startup-mode-copy"><b>调试模式启动</b><span>启动视频模拟器和调试服务</span></span>
+        <span class="startup-mode-copy"><b>调试模式</b><span>启动视频模拟器和调试服务</span></span>
         <span class="startup-mode-enter">进入</span>
       </button>
     </div>
@@ -1508,8 +1531,8 @@
   const OPTIONAL_GRACE_MS = 30000;
   const SWITCH_TIMEOUT_MS = 180000;
   const MODE_LABELS = {
-    normal: "普通模式",
-    admin: "管理员模式",
+    normal: "CH9329F 硬件输入",
+    admin: "软件模拟键鼠",
     debug: "调试模式",
   };
   const startedAt = performance.now();
@@ -1837,9 +1860,9 @@
     modes.hidden = false;
     root.setAttribute("aria-busy", "false");
     title.textContent = "选择启动方式";
-    copy.textContent = "请选择本次要使用的功能";
+    copy.textContent = "请选择本次启动方式";
     timing.textContent = "本地服务已就绪";
-    detail.textContent = "选择普通或管理员模式会进入控制台，调试模式会启动视频模拟器。";
+    detail.textContent = "「CH9329F 硬件输入」必须连接模块，无需管理员权限。没有硬件请选择「软件模拟键鼠」，该模式需要管理员权限。调试模式会启动视频模拟器。";
     setModeButtonsDisabled(false);
     showModeError(message);
   }
@@ -1945,7 +1968,7 @@
     const heading = "正在切换到" + MODE_LABELS[mode];
     const initialMessage = mode === "admin"
       ? "正在请求管理员权限，请确认 Windows UAC 弹窗…"
-      : (mode === "debug" ? "正在启动视频模拟器和调试服务…" : "正在进入普通模式…");
+      : (mode === "debug" ? "正在启动视频模拟器和调试服务…" : "正在进入 CH9329F 硬件输入…");
     showProgress(heading, initialMessage, mode === "normal"
       ? "加载完成后进入主控制台。"
       : "新服务接管同一端口后，这个页面会自动进入对应功能。");
@@ -2044,7 +2067,7 @@
         const switchTiming = switchTimingText(switchElapsed);
         if (switchAwaitingResponse) {
           const startingMessage = selectedMode === "normal"
-            ? "正在初始化普通模式…"
+            ? "正在初始化 CH9329F 硬件输入…"
             : (selectedMode === "admin"
               ? "正在请求管理员权限，请确认 Windows UAC 弹窗…"
               : "正在启动调试服务…");
@@ -2446,7 +2469,7 @@
               <div class="gbody">
             <div class="row conf">
               <span class="k">按键出口</span>
-              <span class="v"><select id="inputSel" title="这是全局键鼠出口：挂机、测谎、组队、升级等所有自动化操作都会跟随这里的选择。CH9329F = 串口转 USB HID 硬件，不需要管理员；软件 = 本机软件输入，需要管理员方式启动服务；自动 = 有 CH9329 时用硬件，没有时用软件"><option value="auto">自动</option><option value="hid">CH9329F（硬件）</option><option value="soft">软件（需管理员）</option></select><b class="sub" id="inputNow">—</b></span>
+              <span class="v"><select id="inputSel" title="这是全局键鼠出口：挂机、测谎、组队、升级等所有自动化操作都会跟随这里的选择。CH9329F = 串口转 USB HID 硬件，不需要管理员；软件 = 本机软件模拟键鼠，启动时请选择「软件模拟键鼠」；自动 = 有 CH9329 时用硬件，没有时用软件"><option value="auto">自动</option><option value="hid">CH9329F（硬件）</option><option value="soft">软件（需管理员）</option></select><b class="sub" id="inputNow">—</b></span>
             </div>
             <!-- 血线/蓝线滑块不再显示：改用 HP/MP 条上的三角箭头直接拖动调（值照常落盘）。
                  input 必须留在 DOM 里（隐藏），条上拖动和 JS 回显都读写它。 -->
@@ -2497,6 +2520,7 @@
             <span>挂机</span>
           </div>
           <button id="lieLogBtn" title="查看/收起测谎日志">测谎日志</button>
+          <button id="lieValidateBtn" title="在测谎页面内回放验证集、生成 Viterbi 轨迹和拟人鼠标标注视频">测谎验证</button>
           <button id="bgBtn" title="预览里要不要显示游戏画面。关 = 黑底上只留标注（识别框、人物标记、状态条框、地形线）；框选小地图 / 范围时会临时显示画面。只影响这个页面的预览，识别和挂机照常">画面: 关</button>
           <button id="exportBtn" title="导出时记录约 10 秒坐标、YOLO 原始框、挂机决策状态和截图。使用 CH9329F 且挂机开启时，导出期间挂机会继续运行；软件注入时保持原样以免按键打进浏览器。截图可能包含角色名和聊天内容，请检查后再分享">导出调试包</button>
           <input type="file" id="charFile" accept="image/*" hidden>
@@ -2521,12 +2545,30 @@
           <label class="check" id="lieSaveFramesLabel" title="测谎过程中保存逐帧截图和帧时间；调试回放模式会强制关闭"><input id="lieSaveFrames" type="checkbox" checked>测谎过程截图保存</label>
           <label class="check" title="启用后，测谎失败时自动停止自动打怪和自动寻路，并释放所有按键"><input id="lieStopBotOnFail" type="checkbox" checked>测谎失败停挂机</label>
           <label class="check" title="自动检测到测谎开始画面时播放提示音"><input id="lieAlarm" type="checkbox" checked>报警音</label>
+          <span class="sub">测谎模型</span>
+          <span class="v"><select id="lieModelSel" title="按硬件选择测谎模型，和怪物识别模式一致；测谎运行中不可切换"><option value="amd_gpu">AMD 显卡</option><option value="nvidia_gpu">英伟达显卡</option><option value="cpu" selected>纯 CPU</option><option value="intel_gpu">英特尔 GPU</option></select></span>
           <span id="lieStat">待机</span>
           <span id="lieDebug" title="测谎取证保存位置和已保存帧数" style="color:#94a3b8;font-size:12px;word-break:break-all">取证：无</span>
         </div>
         <details id="lieLogPanel" hidden>
           <summary>测谎日志</summary>
           <pre id="lieLog"></pre>
+        </details>
+        <details id="lieValidatePanel" hidden>
+          <summary>测谎验证 · Viterbi 轨迹 + 拟人鼠标</summary>
+          <div class="lie-val-body">
+            <div class="lie-val-controls">
+              <input id="lieValidateRoot" type="text" spellcheck="false" title="验证集目录，里面每个子目录包含 jpg 帧和 manual_annotations.json">
+              <select id="lieValidateModel" title="选择用于回放的权重；切换权重会生成独立缓存和视频"></select>
+              <button id="lieValidateRefresh" type="button">刷新列表</button>
+              <button id="lieValidateAll" type="button">全选</button>
+              <button id="lieValidateRun" type="button">生成验证视频</button>
+              <span id="lieValidateStat">待机</span>
+            </div>
+            <progress id="lieValidateProgress" class="lie-val-progress" max="100" value="0"></progress>
+            <div id="lieValidateSessions" class="lie-val-rows"></div>
+            <div id="lieValidateResults" class="lie-val-results"></div>
+          </div>
         </details>
         <div class="lierow" id="partyRow">
           <label class="check" title="自动识别组队邀请并点击加入；开启后手动按钮会置灰"><input id="partyAuto" type="checkbox" checked>自动加入组队</label>
@@ -4546,12 +4588,37 @@
   const lieEnable = $("lieEnable"), lieManual = $("lieManual");
   const lieSaveFrames = $("lieSaveFrames"), lieStopBotOnFail = $("lieStopBotOnFail");
   const lieAlarm = $("lieAlarm");
+  const lieModelSel = $("lieModelSel");
   const lieStat = $("lieStat"), lieDebug = $("lieDebug");
   const lieLogPanel = $("lieLogPanel"), lieLog = $("lieLog");
+  const LIE_MODEL_MODES = [{ key: "amd_gpu", label: "AMD 显卡" },
+                           { key: "nvidia_gpu", label: "英伟达显卡" },
+                           { key: "cpu", label: "纯 CPU" },
+                           { key: "intel_gpu", label: "英特尔 GPU" }];
   let lieState = null;
+  let lieModelSig = "";
+  function paintLieModels(s) {
+    const list = Array.isArray(s.model_modes) && s.model_modes.length
+      ? s.model_modes : LIE_MODEL_MODES;
+    const sig = list.map((m) => m.key + ":" + m.label).join("|");
+    if (sig !== lieModelSig) {
+      lieModelSel.replaceChildren(...list.map((m) => {
+        const o = document.createElement("option");
+        o.value = m.key; o.textContent = m.label;
+        return o;
+      }));
+      lieModelSig = sig;
+    }
+    if (list.some((m) => m.key === s.model_mode)) lieModelSel.value = s.model_mode;
+    lieModelSel.disabled = !!s.running;
+    lieModelSel.title = s.weights_ok === false
+      ? "当前测谎模型文件缺失，请导入完整资源包"
+      : "按硬件选择测谎模型，和怪物识别模式一致；测谎运行中不可切换";
+  }
   function paintLie(s) {
     if (!s) return;
     lieState = s;
+    paintLieModels(s);
     lieEnable.checked = !!s.auto;
     lieManual.checked = !!s.running;
     const saveFramesLocked = !!s.debug_capture_lock;
@@ -4666,6 +4733,24 @@
     } catch (e) { toast("设置失败: " + e, true); }
     finally { lieAlarm.disabled = false; }
   });
+  lieModelSel.addEventListener("change", async () => {
+    const key = lieModelSel.value;
+    lieModelSel.disabled = true;
+    try {
+      const s = await postJSON("/api/lie/set", { model_mode: key });
+      paintLie(s);
+      if (s.model_mode !== key) {
+        toast(s.error || "测谎运行中不能切换模型", true);
+      } else {
+        toast("测谎模型已切换：" + lieModelSel.selectedOptions[0].textContent);
+      }
+    } catch (e) {
+      toast("切换失败: " + e, true);
+      await pollLie();
+    } finally {
+      lieModelSel.disabled = !!(lieState && lieState.running);
+    }
+  });
   lieLogBtn.addEventListener("click", () => {
     lieLogPanel.hidden = !lieLogPanel.hidden;
     if (!lieLogPanel.hidden) lieLogPanel.open = true;
@@ -4674,6 +4759,173 @@
   });
   lieLogPanel.addEventListener("toggle", () => {
     if (!lieLogPanel.hidden) lieLogBtn.textContent = lieLogPanel.open ? "收起日志" : "测谎日志";
+  });
+
+  /* ================= 测谎验证集回放 ================= */
+  const lieValidateBtn = $("lieValidateBtn");
+  const lieValidatePanel = $("lieValidatePanel");
+  const lieValidateRoot = $("lieValidateRoot"), lieValidateModel = $("lieValidateModel");
+  const lieValidateRefresh = $("lieValidateRefresh"), lieValidateAll = $("lieValidateAll");
+  const lieValidateRun = $("lieValidateRun"), lieValidateStat = $("lieValidateStat");
+  const lieValidateProgress = $("lieValidateProgress");
+  const lieValidateSessions = $("lieValidateSessions"), lieValidateResults = $("lieValidateResults");
+  let lieValidateLoaded = false, lieValidateTimer = null;
+
+  function paintValidationStatus(s) {
+    if (!s) return;
+    const label = s.stage === "done" ? "完成" : (s.stage === "error" ? "失败" : (s.label || "待机"));
+    lieValidateStat.textContent = s.running
+      ? `${label} ${s.done || 0}/${s.total || 0}${s.current ? " · " + s.current : ""}`
+      : label;
+    lieValidateProgress.value = Math.max(0, Math.min(100, Number(s.pct || 0)));
+    lieValidateRun.disabled = !!s.running;
+    lieValidateRefresh.disabled = !!s.running;
+  }
+
+  async function pollValidation() {
+    try {
+      const s = await (await fetch("/api/lie/validation/status", { cache: "no-store" })).json();
+      paintValidationStatus(s);
+      if (!s.running && lieValidateTimer) {
+        clearInterval(lieValidateTimer);
+        lieValidateTimer = null;
+        await loadValidationReport();
+      }
+    } catch (e) {
+      lieValidateStat.textContent = "状态读取失败";
+    }
+  }
+
+  async function loadValidationConfig() {
+    const cfg = await (await fetch("/api/lie/validation/config", { cache: "no-store" })).json();
+    lieValidateRoot.value = cfg.root || "";
+    lieValidateModel.replaceChildren();
+    for (const name of cfg.models || []) {
+      const opt = document.createElement("option");
+      opt.value = name;
+      opt.textContent = name;
+      opt.selected = name === (cfg.weights || "").split(/[\\/]/).pop();
+      lieValidateModel.appendChild(opt);
+    }
+    await loadValidationSessions();
+    await loadValidationReport();
+    paintValidationStatus(cfg);
+    lieValidateLoaded = true;
+  }
+
+  async function loadValidationSessions() {
+    lieValidateSessions.replaceChildren();
+    lieValidateStat.textContent = "读取验证集…";
+    const url = "/api/lie/validation/sessions?root=" + encodeURIComponent(lieValidateRoot.value)
+      + "&weights=" + encodeURIComponent(lieValidateModel.value);
+    const data = await (await fetch(url, { cache: "no-store" })).json();
+    if (!data.ok) throw new Error(data.msg || "读取失败");
+    for (const session of data.sessions || []) {
+      const row = document.createElement("label");
+      row.className = "lie-val-row";
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.checked = true;
+      box.dataset.session = session.folder;
+      const name = document.createElement("span");
+      name.className = "name";
+      name.textContent = session.folder;
+      const meta = document.createElement("span");
+      meta.className = "meta";
+      meta.textContent = `${session.frames} 帧${session.cached ? " · 已缓存" : ""}${session.cropped ? " · 裁剪 750×500" : ""}`;
+      row.append(box, name, meta);
+      lieValidateSessions.appendChild(row);
+    }
+    if (!data.sessions || !data.sessions.length) {
+      const empty = document.createElement("div");
+      empty.className = "lie-val-row";
+      empty.textContent = "目录里没有找到 manual_annotations.json + jpg 的验证集";
+      lieValidateSessions.appendChild(empty);
+    }
+    lieValidateStat.textContent = `找到 ${(data.sessions || []).length} 个验证集`;
+  }
+
+  async function loadValidationReport() {
+    const data = await (await fetch("/api/lie/validation/report", { cache: "no-store" })).json();
+    const report = data.report;
+    lieValidateResults.replaceChildren();
+    if (!report || !report.sessions) return;
+    for (const row of report.sessions) {
+      const card = document.createElement("div");
+      card.className = "lie-val-card";
+      const title = document.createElement("b");
+      title.textContent = row.folder;
+      const stat = document.createElement("span");
+      stat.textContent = `命中 ≤40px ${((row.hit40 || 0) * 100).toFixed(2)}% · 平均 ${(row.mean_error || 0).toFixed(1)}px · ${row.readback || 0} 帧`;
+      const link = document.createElement("a");
+      link.href = "/api/lie/validation/video/" + encodeURIComponent(row.video || "");
+      link.target = "_blank";
+      link.rel = "noopener";
+      link.textContent = "查看标注视频";
+      card.append(title, stat, link);
+      lieValidateResults.appendChild(card);
+    }
+    if (report.overall) {
+      const card = document.createElement("div");
+      card.className = "lie-val-card";
+      const title = document.createElement("b");
+      title.textContent = "全部验证集";
+      const stat = document.createElement("span");
+      stat.textContent = `${report.overall.frames} 帧 · 命中 ≤40px ${((report.overall.hit40 || 0) * 100).toFixed(2)}% · 鼠标平均偏差 ${(report.overall.mouse_mean_error || 0).toFixed(1)}px`;
+      card.append(title, stat);
+      lieValidateResults.appendChild(card);
+    }
+  }
+
+  async function openValidationPanel() {
+    if (lieValidateLoaded) {
+      pollValidation();
+      return;
+    }
+    try {
+      await loadValidationConfig();
+    } catch (e) {
+      lieValidateStat.textContent = "初始化失败：" + e.message;
+      toast("测谎验证初始化失败：" + e.message, true);
+    }
+  }
+
+  lieValidateBtn.addEventListener("click", () => {
+    lieValidatePanel.hidden = !lieValidatePanel.hidden;
+    lieValidateBtn.textContent = lieValidatePanel.hidden ? "测谎验证" : "收起验证";
+    if (!lieValidatePanel.hidden) {
+      lieValidatePanel.open = true;
+      openValidationPanel();
+    }
+  });
+  lieValidateRefresh.addEventListener("click", async () => {
+    lieValidateRefresh.disabled = true;
+    try { await loadValidationSessions(); }
+    catch (e) { toast("读取验证集失败：" + e.message, true); }
+    finally { lieValidateRefresh.disabled = false; }
+  });
+  lieValidateAll.addEventListener("click", () => {
+    for (const box of lieValidateSessions.querySelectorAll('input[data-session]')) box.checked = true;
+  });
+  lieValidateRun.addEventListener("click", async () => {
+    const folders = Array.from(lieValidateSessions.querySelectorAll('input[data-session]:checked'))
+      .map((box) => box.dataset.session);
+    if (!folders.length) { toast("请先选择验证集", true); return; }
+    lieValidateRun.disabled = true;
+    try {
+      const r = await postJSON("/api/lie/validation/run", {
+        root: lieValidateRoot.value,
+        weights: lieValidateModel.value,
+        folders: folders,
+      });
+      if (!r.ok) throw new Error(r.msg || "启动失败");
+      paintValidationStatus(r);
+      if (lieValidateTimer) clearInterval(lieValidateTimer);
+      lieValidateTimer = setInterval(pollValidation, 1000);
+    } catch (e) {
+      lieValidateRun.disabled = false;
+      toast("验证启动失败：" + e.message, true);
+    }
   });
   pollLie();
   setInterval(pollLie, 1000);

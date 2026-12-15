@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "webui"))
-sys.path.insert(0, str(ROOT / "packaging"))
+sys.path.insert(0, str(ROOT / "scripts" / "packaging"))
 
 DATA_TMP = tempfile.TemporaryDirectory()
 os.environ["MAPLE_DATA_DIR"] = DATA_TMP.name
@@ -24,16 +24,25 @@ import build_resources
 class ResourcePackTest(unittest.TestCase):
     def _fake_project(self, root):
         models = root / "models"
-        int8 = models / "best_int8_openvino_model"
-        fp16 = models / "best_fp16_openvino_model"
-        int8.mkdir(parents=True)
-        fp16.mkdir(parents=True)
-        (models / "best.pt").write_bytes(b"pt")
-        (models / "best_ft3.pt").write_bytes(b"lie")
-        (int8 / "best.xml").write_text("int8", encoding="utf-8")
-        (fp16 / "best.xml").write_text("fp16", encoding="utf-8")
+        gpu = models / "monster_detector" / "amd_nvidia_gpu"
+        cpu = models / "monster_detector" / "cpu_int8"
+        intel = models / "monster_detector" / "intel_gpu_fp16"
+        lie_gpu = models / "lie_detector" / "amd_nvidia_gpu"
+        lie_cpu = models / "lie_detector" / "cpu_int8"
+        lie_intel = models / "lie_detector" / "intel_gpu_fp16"
+        for directory in (gpu, cpu, intel, lie_gpu, lie_cpu, lie_intel,
+                          models / "monster_species"):
+            directory.mkdir(parents=True)
+        (gpu / "best.pt").write_bytes(b"pt")
+        for directory, tag in ((cpu, "int8"), (intel, "fp16"),
+                               (lie_cpu, "lie-cpu"), (lie_intel, "lie-intel")):
+            ov = directory / "best_openvino_model"
+            ov.mkdir(parents=True)
+            (ov / "best.xml").write_text(tag, encoding="utf-8")
+            (ov / "best.bin").write_bytes(b"bin")
+            (ov / "metadata.yaml").write_text("task: detect", encoding="utf-8")
+        (lie_gpu / "best.pt").write_bytes(b"lie")
         species = models / "monster_species"
-        species.mkdir(parents=True)
         (species / "catalog.json").write_text("{}", encoding="utf-8")
         (species / "prototypes.npy").write_bytes(b"npy")
         mapdir = root / "mapdata" / "001000000"
@@ -50,10 +59,12 @@ class ResourcePackTest(unittest.TestCase):
             with zipfile.ZipFile(output) as archive:
                 names = set(archive.namelist())
             self.assertIn("manifest.json", names)
-            self.assertIn("models/best.pt", names)
-            self.assertIn("models/best_ft3.pt", names)
-            self.assertIn("models/best_int8_openvino_model/best.xml", names)
-            self.assertIn("models/best_fp16_openvino_model/best.xml", names)
+            self.assertIn("models/monster_detector/amd_nvidia_gpu/best.pt", names)
+            self.assertIn("models/monster_detector/cpu_int8/best_openvino_model/best.xml", names)
+            self.assertIn("models/monster_detector/intel_gpu_fp16/best_openvino_model/best.xml", names)
+            self.assertIn("models/lie_detector/amd_nvidia_gpu/best.pt", names)
+            self.assertIn("models/lie_detector/cpu_int8/best_openvino_model/best.xml", names)
+            self.assertIn("models/lie_detector/intel_gpu_fp16/best_openvino_model/best.xml", names)
             self.assertIn("mapdata/001000000/annotations.json", names)
             self.assertNotIn("mapdata/other.txt", names)
 
@@ -65,38 +76,55 @@ class ResourcePackTest(unittest.TestCase):
                 archive.writestr("manifest.json", "{}")
                 archive.writestr("models/", b"")
                 archive.writestr("mapdata/", b"")
-                archive.writestr("models/best.pt", b"new-pt")
-                archive.writestr("models/best_int8_openvino_model/best.xml", "new")
+                archive.writestr(
+                    "models/monster_detector/amd_nvidia_gpu/best.pt", b"new-pt"
+                )
+                archive.writestr(
+                    "models/monster_detector/cpu_int8/best_openvino_model/best.xml", "new"
+                )
                 archive.writestr("mapdata/001000000/annotations.json", "{}")
             buf.seek(0)
             with patch.object(apppaths, "RESOURCE_ROOT", target):
                 installed = resources.import_zip(buf)
-                self.assertEqual(installed["models"], ["best.pt", "best_int8_openvino_model/"])
+                self.assertEqual(installed["models"], ["monster_detector/"])
                 self.assertEqual(installed["mapdata"], ["001000000/"])
-                self.assertEqual((target / "models" / "best.pt").read_bytes(), b"new-pt")
-                self.assertTrue((target / "mapdata" / "001000000" / "annotations.json").is_file())
-                self.assertEqual(apppaths.model_dir("best.pt"),
-                                 str((target / "models" / "best.pt").resolve()))
-                self.assertEqual(apppaths.model_dir("models/best.pt"),
-                                 str((target / "models" / "best.pt").resolve()))
                 self.assertEqual(
-                    apppaths.model_dir("models/best_int8_openvino_model"),
-                    str((target / "models" / "best_int8_openvino_model").resolve()),
+                    (target / "models" / "monster_detector" / "amd_nvidia_gpu" / "best.pt").read_bytes(),
+                    b"new-pt",
+                )
+                self.assertTrue((target / "mapdata" / "001000000" / "annotations.json").is_file())
+                self.assertEqual(
+                    apppaths.model_dir("monster_detector/amd_nvidia_gpu/best.pt"),
+                    str((target / "models" / "monster_detector" / "amd_nvidia_gpu" / "best.pt").resolve()),
+                )
+                self.assertEqual(
+                    apppaths.model_dir("models/monster_detector/cpu_int8"),
+                    str((target / "models" / "monster_detector" / "cpu_int8").resolve()),
                 )
 
-    def test_import_zip_accepts_resources_folder_layout_and_extra_models(self):
+    def test_import_zip_accepts_resources_folder_layout_and_nested_models(self):
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "resources"
             buf = io.BytesIO()
             with zipfile.ZipFile(buf, "w") as archive:
                 archive.writestr("resources/", b"")
                 archive.writestr("resources/models/", b"")
-                archive.writestr("resources/models/best.pt", b"pt")
                 archive.writestr(
-                    "resources/models/best_fp32_openvino_model/best.xml",
-                    "fp32",
+                    "resources/models/monster_detector/amd_nvidia_gpu/best.pt", b"pt"
                 )
-                archive.writestr("resources/models/best_ft31.pt", b"lie31")
+                archive.writestr(
+                    "resources/models/monster_detector/intel_gpu_fp16/best_openvino_model/best.xml",
+                    "fp16",
+                )
+                archive.writestr(
+                    "resources/models/lie_detector/amd_nvidia_gpu/best.pt", b"lie"
+                )
+                archive.writestr(
+                    "resources/models/lie_detector/cpu_int8/best_openvino_model/best.xml", "lie-cpu"
+                )
+                archive.writestr(
+                    "resources/models/lie_detector/intel_gpu_fp16/best_openvino_model/best.xml", "lie-intel"
+                )
                 archive.writestr(
                     "resources/mapdata/001000000/annotations.json",
                     "{}",
@@ -107,12 +135,15 @@ class ResourcePackTest(unittest.TestCase):
                 installed = resources.import_zip(buf, lambda *event: events.append(event))
                 self.assertEqual(
                     installed["models"],
-                    ["best.pt", "best_fp32_openvino_model/", "best_ft31.pt"],
+                    ["lie_detector/", "monster_detector/"],
+                )
+                self.assertTrue(
+                    (target / "models" / "lie_detector" / "amd_nvidia_gpu" / "best.pt").is_file()
                 )
                 self.assertEqual(installed["mapdata"], ["001000000/"])
                 self.assertEqual(
-                    (target / "models" / "best_fp32_openvino_model" / "best.xml").read_text(),
-                    "fp32",
+                    (target / "models" / "monster_detector" / "intel_gpu_fp16" / "best_openvino_model" / "best.xml").read_text(),
+                    "fp16",
                 )
                 self.assertTrue(
                     (target / "mapdata" / "001000000" / "annotations.json").is_file()
@@ -135,7 +166,9 @@ class ResourcePackTest(unittest.TestCase):
             target = Path(tmp) / "resources"
             buf = io.BytesIO()
             with zipfile.ZipFile(buf, "w") as archive:
-                archive.writestr("resources/models/best.pt", b"pt")
+                archive.writestr(
+                    "resources/models/monster_detector/amd_nvidia_gpu/best.pt", b"pt"
+                )
                 archive.writestr(
                     "resources/mapdata/001000000/annotations.json",
                     "{}",
@@ -178,11 +211,15 @@ class ResourcePackTest(unittest.TestCase):
             target = Path(tmp)
             legacy = target / "resources" / "models"
             legacy.mkdir(parents=True)
-            old = legacy / "best.pt"
+            old = legacy / "monster_detector" / "amd_nvidia_gpu" / "best.pt"
+            old.parent.mkdir(parents=True)
             old.write_bytes(b"old")
             with patch.object(apppaths, "RESOURCE_ROOT", target), \
                  patch.object(apppaths, "LEGACY_RESOURCE_ROOT", target / "resources"):
-                self.assertEqual(apppaths.model_dir("best.pt"), str(old.resolve()))
+                self.assertEqual(
+                    apppaths.model_dir("monster_detector/amd_nvidia_gpu/best.pt"),
+                    str(old.resolve()),
+                )
 
     def _complete_resource_root(self, root):
         for relative, _label in resources.REQUIRED_FILES:
@@ -212,8 +249,8 @@ class ResourcePackTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             target = self._complete_resource_root(Path(tmp) / "resources")
             legacy = Path(tmp) / "legacy"
-            (target / "models" / "best_ft3.pt").unlink()
-            (target / "models" / "best_int8_openvino_model" / "best.bin").unlink()
+            (target / "models" / "lie_detector" / "amd_nvidia_gpu" / "best.pt").unlink()
+            (target / "models" / "monster_detector" / "cpu_int8" / "best_openvino_model" / "best.bin").unlink()
             for path in (target / "mapdata").iterdir():
                 if path.is_dir():
                     (path / "annotations.json").unlink()
@@ -221,8 +258,11 @@ class ResourcePackTest(unittest.TestCase):
                  patch.object(apppaths, "LEGACY_RESOURCE_ROOT", legacy):
                 result = resources.validate()
                 self.assertFalse(result["ready"])
-                self.assertIn("models/best_ft3.pt", result["missing"])
-                self.assertIn("models/best_int8_openvino_model/best.bin", result["missing"])
+                self.assertIn(
+                    "models/lie_detector/amd_nvidia_gpu/best.pt",
+                    result["missing"],
+                )
+                self.assertIn("models/monster_detector/cpu_int8/best_openvino_model/best.bin", result["missing"])
                 self.assertTrue(any(item.startswith("mapdata/") for item in result["missing"]))
 
     def test_import_zip_rejects_traversal_and_unknown_entries(self):

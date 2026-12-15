@@ -9,7 +9,7 @@ import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "webui"))
 
 from infra import paths as apppaths
@@ -17,10 +17,12 @@ from infra import paths as apppaths
 OUTPUT = ROOT / "dist" / "MapleStoryFarm-resources.zip"
 SOURCE_ROOT = None
 MODEL_ENTRIES = (
-    "best.pt",
-    "best_int8_openvino_model",
-    "best_fp16_openvino_model",
-    "best_ft3.pt",
+    "monster_detector/amd_nvidia_gpu",
+    "monster_detector/cpu_int8",
+    "monster_detector/intel_gpu_fp16",
+    "lie_detector/amd_nvidia_gpu",
+    "lie_detector/cpu_int8",
+    "lie_detector/intel_gpu_fp16",
     "monster_species",
 )
 SKIP_NAMES = {"__pycache__", ".DS_Store", "Thumbs.db"}

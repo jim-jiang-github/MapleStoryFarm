@@ -1,4 +1,5 @@
 """DPI-independent frame capture for lie-detector tracking."""
+import ast
 import sys
 import threading
 import unittest
@@ -12,6 +13,24 @@ sys.path.insert(0, str(ROOT / "webui"))
 
 from runtime import lie
 from infra.profile_service import ProfileSwitchBusy
+
+
+class _FakeSender:
+    def __init__(self):
+        self.mode = "soft"
+        self.calls = []
+
+    def active_route(self):
+        return "soft"
+
+    def mouse_move_abs(self, x, y, width, height):
+        self.calls.append((x, y, width, height))
+
+
+class _FakePoint:
+    def __init__(self, x, y):
+        self.x = x
+        self.y = y
 
 
 class LieCaptureTest(unittest.TestCase):
@@ -86,6 +105,30 @@ class LieCaptureTest(unittest.TestCase):
             mover.stop()
             self.assertIn(mover, lie._movers)
 
+    def test_start_box_snaps_cursor_before_tracking(self):
+        sender = _FakeSender()
+        thread = Mock()
+        thread.is_alive.return_value = False
+        with (
+            patch.object(lie, "_input_sender", return_value=sender),
+            patch.object(lie, "_hardware_mouse", return_value=None),
+            patch.object(lie, "_primary_screen_size", return_value=(1920, 1080)),
+            patch.object(lie._SmoothMouse, "_read_cursor",
+                         return_value=_FakePoint(0, 0)),
+            patch.object(lie, "_mouse_release_was_requested", return_value=False),
+            patch.object(lie, "_log"),
+            patch.object(lie.threading, "Thread", return_value=thread),
+            patch.object(lie, "_movers", set()),
+        ):
+            mover = lie._SmoothMouse(100, 50, 1.5, 1.5,
+                                     initial_target=(200, 100))
+            mover.stop()
+        self.assertEqual(sender.calls, [(400, 200, 1920, 1080)])
+        self.assertEqual(mover.start_pos, (0, 0))
+        self.assertEqual(mover.last_set, (400, 200))
+        self.assertTrue(mover._initial_snap)
+        thread.start.assert_called_once_with()
+
     def test_native_preview_frame_maps_roi_to_physical_screen(self):
         source = np.zeros((768, 1366, 3), dtype=np.uint8)
         region = {"left": 100, "top": 200, "width": 2049, "height": 1152}
@@ -136,6 +179,43 @@ class LieCaptureTest(unittest.TestCase):
 
         grab.assert_called_once_with(123, frame_roi)
         self.assertEqual(frame.shape, (500, 750, 3))
+
+    def test_start_box_maps_to_initial_track_target(self):
+        target = lie._track_target_from_frame_box(
+            [400, 200, 100, 100], (300, 100, 750, 500))
+        self.assertEqual(target, (150.0, 150.0))
+
+    def test_start_box_target_is_clamped_to_track_roi(self):
+        target = lie._track_target_from_frame_box(
+            [2000, -500, 100, 100], (300, 100, 750, 500))
+        self.assertEqual(target, (float(lie.TRACK_W), 0.0))
+
+    def test_track_loop_keeps_live_selector_initialized(self):
+        source = Path(lie.__file__).read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        loop = next(node for node in tree.body
+                    if isinstance(node, ast.FunctionDef)
+                    and node.name == "_track_loop")
+        assignments = [
+            node for node in ast.walk(loop)
+            if isinstance(node, ast.Assign)
+            and any(isinstance(t, ast.Name) and t.id == "selector"
+                    for t in node.targets)
+        ]
+        self.assertTrue(assignments)
+        self.assertFalse([
+            node for node in assignments
+            if isinstance(node.value, ast.Constant) and node.value.value is None
+        ])
+
+    def test_shape_start_detector_only_needs_one_confirmation(self):
+        with patch.object(lie, "_start_detector", lambda frame: (0.9, [0, 0, 1, 1])):
+            self.assertEqual(lie._start_confirm_hits(), 1)
+        with (
+            patch.object(lie, "_start_detector", None),
+            patch.object(lie, "_debug_replay_active", return_value=False),
+        ):
+            self.assertEqual(lie._start_confirm_hits(), lie.CONFIRM_HITS)
 
     def test_record_crop_keeps_full_game_frame_at_1366x768(self):
         source = np.zeros((768, 1366, 3), dtype=np.uint8)

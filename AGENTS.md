@@ -12,7 +12,7 @@ MapleStoryFarm 是运行在 Windows 上的 FastAPI WebUI：抓取游戏或模拟
 
 | 路径 | 职责 |
 | --- | --- |
-| `启动.bat`、`scripts\` | 面向用户的启动、调试、环境安装和打包入口。 |
+| `start.bat`、`scripts\` | 根目录启动入口；`scripts\build.bat` 是打包入口，`scripts\packaging\` 放打包脚本，另有手动真机/校准脚本。 |
 | `webui\server.py` | 生产环境的应用装配、路由注册和启动顺序。 |
 | `webui\web\app.py`、`webui\web\routes\` | FastAPI 应用创建、访问控制和 HTTP 接口。 |
 | `webui\capture\` | Windows 窗口查找、抓屏及调试画面。 |
@@ -23,10 +23,10 @@ MapleStoryFarm 是运行在 Windows 上的 FastAPI WebUI：抓取游戏或模拟
 | `webui\navui\`、`nav\` | 导航调试界面、规划、定位和地图处理；地图数据缺失时导航可停用。 |
 | `webui\infra\` | 路径、角色配置、生命周期等基础设施。 |
 | `webui\index.html`、`webui\static\` | 主页及已提取的前端资源；`m.html` 是手机页。 |
-| `webui\runtime\lie_track_core.py`、`assets\lie_detector\` | WebUI 测谎共用的追踪器与模板音效；权重在 `models\`。 |
+| `webui\runtime\lie_track_core.py`、`assets\lie_detector\` | WebUI 测谎共用的追踪器与模板音效；权重在 `models\lie_detector\`。 |
 | `mapdata\` | 导航地图数据；新检出的仓库不一定包含本地地图。 |
 | `assets\`、`tools\`、`test\` | 共用资源、本地工具与自动化测试；单元测试在 `test\unit_test\`，图片在 `test\unit_test\assets\`；手动调试脚本在 `test\manual\`。 |
-| `packaging\build_exe.py`、`packaging\build_resources.py`、`packaging\build_simulator.py`、两个 `.spec` | 服务、资源包、模拟器和工具的打包脚本与配置。 |
+| `scripts\packaging\build_exe.py`、`scripts\packaging\build_resources.py`、`scripts\packaging\build_simulator.py`、两个 `.spec` | 服务、资源包、模拟器和工具的打包脚本与配置。 |
 
 ## 设计思路与约束
 
@@ -46,8 +46,8 @@ MapleStoryFarm 是运行在 Windows 上的 FastAPI WebUI：抓取游戏或模拟
   替身。未获用户同意，不要在真实游戏或物理设备上执行操作。
 - `webui\defaults\` 是受版本管理的配置模板。角色运行数据位于数据根目录的
   %APPDATA%\MapleStoryFarm\profiles\<id>\，测谎取证在 `debug\`，导入的模型在 `models\`，地图数据在 `mapdata\`；旧版 `resources\` 子目录仍可读取。可用 `MAPLE_DATA_DIR` 隔离。未经明确要求，不改变现有数据、迁移、
-  API 响应或启动脚本的兼容行为。
-- 拆分前端资源时，同步维护资源路由、`/api/ver` 和 `packaging\build_exe.py` 的打包收集，并分别
+  API 响应或脚本入口的兼容行为。
+- 拆分前端资源时，同步维护资源路由、`/api/ver` 和 `scripts\packaging\build_exe.py` 的打包收集，并分别
   验证源码与打包路径。
 
 ## 验证方式

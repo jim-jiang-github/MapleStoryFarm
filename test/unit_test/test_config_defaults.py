@@ -14,7 +14,7 @@ TEST_DATA = tempfile.TemporaryDirectory()
 os.environ["MAPLE_DATA_DIR"] = TEST_DATA.name
 sys.path.insert(0, str(ROOT / "webui"))
 sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "packaging"))
+sys.path.insert(0, str(ROOT / "scripts" / "packaging"))
 
 from bot import config
 from infra import paths

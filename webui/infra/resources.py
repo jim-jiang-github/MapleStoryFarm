@@ -11,21 +11,36 @@ from pathlib import Path, PurePosixPath
 
 from infra import paths as apppaths
 
-MODEL_FILES = frozenset({"best.pt", "best_ft3.pt"})
-MODEL_DIRS = frozenset({"best_int8_openvino_model", "best_fp16_openvino_model", "monster_species"})
+MODEL_FILES = frozenset({
+    "monster_detector/amd_nvidia_gpu/best.pt",
+    "lie_detector/amd_nvidia_gpu/best.pt",
+})
+MODEL_DIRS = frozenset({
+    "monster_detector/cpu_int8",
+    "monster_detector/intel_gpu_fp16",
+    "lie_detector/cpu_int8",
+    "lie_detector/intel_gpu_fp16",
+    "monster_species",
+})
 MAPDATA_PREFIX = "mapdata/"
 MANIFEST = "manifest.json"
 
 # 这些文件分别由识别、测谎、怪物种类和不同推理设备直接读取。
 REQUIRED_FILES = (
-    ("models/best.pt", "YOLO 通用模型 best.pt"),
-    ("models/best_ft3.pt", "测谎模型 best_ft3.pt"),
-    ("models/best_int8_openvino_model/best.xml", "CPU 模型 best.xml"),
-    ("models/best_int8_openvino_model/best.bin", "CPU 模型 best.bin"),
-    ("models/best_int8_openvino_model/metadata.yaml", "CPU 模型 metadata.yaml"),
-    ("models/best_fp16_openvino_model/best.xml", "Intel GPU 模型 best.xml"),
-    ("models/best_fp16_openvino_model/best.bin", "Intel GPU 模型 best.bin"),
-    ("models/best_fp16_openvino_model/metadata.yaml", "Intel GPU 模型 metadata.yaml"),
+    ("models/monster_detector/amd_nvidia_gpu/best.pt", "AMD / NVIDIA 显卡怪物检测模型"),
+    ("models/monster_detector/cpu_int8/best_openvino_model/best.xml", "CPU 怪物检测模型 best.xml"),
+    ("models/monster_detector/cpu_int8/best_openvino_model/best.bin", "CPU 怪物检测模型 best.bin"),
+    ("models/monster_detector/cpu_int8/best_openvino_model/metadata.yaml", "CPU 怪物检测模型 metadata.yaml"),
+    ("models/monster_detector/intel_gpu_fp16/best_openvino_model/best.xml", "Intel 显卡怪物检测模型 best.xml"),
+    ("models/monster_detector/intel_gpu_fp16/best_openvino_model/best.bin", "Intel 显卡怪物检测模型 best.bin"),
+    ("models/monster_detector/intel_gpu_fp16/best_openvino_model/metadata.yaml", "Intel 显卡怪物检测模型 metadata.yaml"),
+    ("models/lie_detector/amd_nvidia_gpu/best.pt", "AMD / NVIDIA 显卡测谎模型 best.pt"),
+    ("models/lie_detector/cpu_int8/best_openvino_model/best.xml", "CPU 测谎模型 best.xml"),
+    ("models/lie_detector/cpu_int8/best_openvino_model/best.bin", "CPU 测谎模型 best.bin"),
+    ("models/lie_detector/cpu_int8/best_openvino_model/metadata.yaml", "CPU 测谎模型 metadata.yaml"),
+    ("models/lie_detector/intel_gpu_fp16/best_openvino_model/best.xml", "Intel 显卡测谎模型 best.xml"),
+    ("models/lie_detector/intel_gpu_fp16/best_openvino_model/best.bin", "Intel 显卡测谎模型 best.bin"),
+    ("models/lie_detector/intel_gpu_fp16/best_openvino_model/metadata.yaml", "Intel 显卡测谎模型 metadata.yaml"),
     ("models/monster_species/catalog.json", "怪物种类目录 catalog.json"),
     ("models/monster_species/prototypes.npy", "怪物种类特征 prototypes.npy"),
 )

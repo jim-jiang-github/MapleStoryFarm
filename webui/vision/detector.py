@@ -53,17 +53,17 @@ DISPLAY_MAX_MISS = 2
 DUP_TRACK_IOU = 0.55
 # 面板按硬件分四类，每类对应一份模型和推理设备。换权重时重新导入资源包即可，
 # 界面上的分类文字保持不变。
-#   best.pt                     PyTorch：AMD 用 DirectML，NVIDIA 用 CUDA
-#   best_int8_openvino_model    OpenVINO IR INT8：纯 CPU
-#   best_fp16_openvino_model    OpenVINO IR FP16：Intel 核显 / Arc
+#   monster_detector/amd_nvidia_gpu/best.pt  PyTorch：AMD 用 DirectML，NVIDIA 用 CUDA
+#   monster_detector/cpu_int8/best_openvino_model  OpenVINO IR：纯 CPU
+#   monster_detector/intel_gpu_fp16/best_openvino_model  OpenVINO IR：Intel 核显 / Arc
 MODES = {
-    "amd_gpu": {"dir": "models/best.pt", "imgsz": (736, 736),
+    "amd_gpu": {"dir": "models/monster_detector/amd_nvidia_gpu/best.pt", "imgsz": (736, 736),
                 "conf": DETECT_CONF, "label": "AMD 显卡", "device": "dml"},
-    "nvidia_gpu": {"dir": "models/best.pt", "imgsz": (736, 736),
+    "nvidia_gpu": {"dir": "models/monster_detector/amd_nvidia_gpu/best.pt", "imgsz": (736, 736),
                    "conf": DETECT_CONF, "label": "英伟达显卡", "device": "0"},
-    "cpu": {"dir": "models/best_int8_openvino_model", "imgsz": (736, 736),
+    "cpu": {"dir": "models/monster_detector/cpu_int8/best_openvino_model", "imgsz": (736, 736),
             "conf": DETECT_CONF, "label": "纯 CPU", "device": "cpu"},
-    "intel_gpu": {"dir": "models/best_fp16_openvino_model", "imgsz": (736, 736),
+    "intel_gpu": {"dir": "models/monster_detector/intel_gpu_fp16/best_openvino_model", "imgsz": (736, 736),
                   "conf": DETECT_CONF, "label": "英特尔 GPU", "device": "xpu"},
 }
 DEFAULT_MODE = "cpu"

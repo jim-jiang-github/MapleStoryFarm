@@ -3,7 +3,7 @@
 用法：
     python tools/lie_survey.py --n 20            # 巡检前 20 条
     python tools/lie_survey.py --n 531 --json out.json
-    python tools/lie_survey.py --root videos     # 指定录像目录
+    python tools/lie_survey.py --root .tmp/videos # 指定录像目录
 
 输出：每条 cycle 的可见段起止帧、星形面积/中心轨迹、淡完后残余亮斑情况。
 """
@@ -15,7 +15,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-ROOT = Path(__file__).parent.parent / "videos"
+ROOT = Path(__file__).parent.parent / ".tmp" / "videos"
 # 倒计时数字在顶部，星形在中间区域；整块 ROI 高 500
 CROP_TOP = 60     # 跳过顶部倒计时数字
 BRIGHT = 190      # 星形是接近纯白
@@ -86,7 +86,7 @@ def main():
     ap.add_argument("--offset", type=int, default=0)
     ap.add_argument("--json", default="")
     ap.add_argument("--root", type=Path, default=ROOT,
-                    help="Input videos directory (default: project videos/).")
+                    help="Input videos directory (default: project .tmp/videos/).")
     a = ap.parse_args()
 
     if not a.root.is_dir():

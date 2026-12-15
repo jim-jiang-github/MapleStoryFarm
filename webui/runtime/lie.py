@@ -2,9 +2,10 @@
 """测谎仪自动接管：进入测谎模式 -> 等白色图形 -> 跟踪 + 鼠标跟随。
 
 start.png 命中就进入测谎模式并立即开始逐帧取证；白色图形出现才是真正开始跟踪、
-接管鼠标的时间点。debug 模式检测到开始信号时同样立即开录。追踪复用
-webui/runtime/lie_track_core.py 的 YoloTracker（白团/漩涡匀速跟踪），识别中心来自
-检测框中心（权重带掩码时用 float32 轮廓矩质心），鼠标用 150Hz 临界阻尼弹簧平滑跟随目标。
+接管鼠标的时间点。debug 模式检测到开始信号时同样立即开录。目标选择使用
+webui/runtime/lie_viterbi.py 的在线 Viterbi 多候选连续轨迹，与 12 个验证视频共用同一套
+代价规则；鼠标用 150Hz 拟人响应模型跟随目标。
+webui/runtime/lie_track_core.py 的 YoloTracker 只保留旋转和分割掩码辅助元数据。
 调试模式和真实模式使用同一条鼠标控制线程；Esc 单向释放鼠标，跟踪和取证继续。
 调试模式用同一份权重直接检测高置信 white_shape，作为真正开始条件。
 """
@@ -27,11 +28,33 @@ from capture import screen, window
 from infra import jsonstore
 from infra import paths as apppaths
 from runtime import botrun
+from runtime.lie_mouse import HumanMouseController, TargetInterpolator
+from runtime.lie_viterbi import START as VITERBI_START, StreamViterbiSelector
 from vision import detector
 
 
 ROOT = apppaths.RES_DIR.parent
-WEIGHTS = Path(apppaths.model_dir("best_ft3.pt"))
+# 测谎模型按硬件分四类，路径和推理设备集中在这里，和怪物检测面板保持一致。
+# AMD / NVIDIA 共用 PyTorch 权重，分别走 DirectML / CUDA；
+# 纯 CPU / Intel GPU 共用 OpenVINO IR，分别走 CPU / XPU。
+# 运行中不允许切模型，避免跟踪途中把权重换掉。
+LIE_MODES = {
+    "amd_gpu": {"dir": "lie_detector/amd_nvidia_gpu/best.pt", "device": "dml",
+                "label": "AMD 显卡", "runtime": "pytorch"},
+    "nvidia_gpu": {"dir": "lie_detector/amd_nvidia_gpu/best.pt", "device": "0",
+                   "label": "英伟达显卡", "runtime": "pytorch"},
+    "cpu": {"dir": "lie_detector/cpu_int8/best_openvino_model", "device": "cpu",
+            "label": "纯 CPU", "runtime": "openvino"},
+    "intel_gpu": {"dir": "lie_detector/intel_gpu_fp16/best_openvino_model", "device": "xpu",
+                  "label": "英特尔 GPU", "runtime": "openvino"},
+}
+DEFAULT_LIE_MODE = "cpu"
+WEIGHTS = Path(apppaths.model_dir(LIE_MODES[DEFAULT_LIE_MODE]["dir"]))
+
+
+def _normalise_lie_mode(value):
+    value = str(value or "").strip()
+    return value if value in LIE_MODES else DEFAULT_LIE_MODE
 TRACK_CORE = apppaths.RES_DIR / "runtime" / "lie_track_core.py"
 END_TEMPLATE = ROOT / "assets" / "lie_detector" / "end.png"
 TEMPLATE = ROOT / "assets" / "lie_detector" / "start.png"
@@ -43,6 +66,7 @@ CONF_FILE = apppaths.data_file("lieconf.json")
 DET_THRESH = 0.82
 DET_SCALES = (0.65, 0.80, 1.00, 1.25, 1.50, 1.75, 2.00, 2.25, 2.50, 2.75, 3.00)
 SHAPE_START_CONF = 0.75           # debug 模式：高置信 white_shape 才算测谎框弹出
+LIVE_DET_CONF = 0.005            # 实时多候选推理与验证视频保持一致
 SHAPE_START_AREA_MIN = 2500.0
 SHAPE_START_AREA_MAX = 120000.0
 START_CLEAR_THRESH = 0.70       # 低于这个分才算开始对话框真的消失
@@ -81,7 +105,8 @@ def _load_cfg():
     return {"auto": bool(raw.get("auto", False)),
             "save_frames": bool(raw.get("save_frames", True)),
             "stop_bot_on_fail": bool(raw.get("stop_bot_on_fail", True)),
-            "alarm": bool(raw.get("alarm", True))}
+            "alarm": bool(raw.get("alarm", True)),
+            "model_mode": _normalise_lie_mode(raw.get("model_mode"))}
 
 
 def _debug_replay_active():
@@ -176,6 +201,7 @@ _state = {
     "save_frames": True,
     "stop_bot_on_fail": True,
     "alarm": True,
+    "model_mode": DEFAULT_LIE_MODE,
     "running": False,
     "stage": "idle",
     "error": "",
@@ -218,15 +244,19 @@ _escape_watch_thread = None
 _escape_watch_stop = threading.Event()
 _start_lock = threading.Lock()
 _model = None
+_models = {}
+_model_devices = {}
 _model_lock = threading.Lock()
 
 
 def invalidate_model():
-    """Drop cached lie detector and refresh the weight path after import."""
+    """Drop cached lie detectors and refresh the active model path after import."""
     global _model, WEIGHTS
     with _model_lock:
         _model = None
-        WEIGHTS = Path(apppaths.model_dir("best_ft3.pt"))
+        _models.clear()
+        _model_devices.clear()
+        WEIGHTS = _model_path()
 _tpl = None
 _start_detector = None           # 由启动层注入；默认走 start.png 模板
 _frame_lock = threading.Lock()
@@ -422,7 +452,8 @@ def save_cfg():
             "auto": _state["auto"],
             "save_frames": _state["save_frames"],
             "stop_bot_on_fail": _state["stop_bot_on_fail"],
-            "alarm": _state["alarm"]}, indent=None)
+            "alarm": _state["alarm"],
+            "model_mode": _state["model_mode"]}, indent=None)
     except Exception:
         pass
 
@@ -430,6 +461,24 @@ def save_cfg():
 def set_config(patch):
     disable_auto = False
     save_locked = _debug_replay_active()
+    if "model_mode" in patch:
+        requested = _normalise_lie_mode(patch.get("model_mode"))
+        if str(patch.get("model_mode") or "").strip() not in LIE_MODES:
+            return {**status(), "error": "未知的测谎模型模式"}
+        with _state_lock:
+            blocked = _state["running"] and requested != _state["model_mode"]
+            changed = requested != _state["model_mode"]
+        if blocked:
+            result = status()
+            result["error"] = "测谎运行中不能切换模型"
+            return result
+        if changed:
+            with _model_lock:
+                _model = None
+                _models.clear()
+                _model_devices.clear()
+            with _state_lock:
+                _state["model_mode"] = requested
     with _state_lock:
         for key in ("auto", "save_frames", "stop_bot_on_fail", "alarm"):
             if key == "save_frames" and save_locked:
@@ -449,7 +498,8 @@ def set_config(patch):
     save_note = "（调试回放已锁定关闭）" if save_locked else ""
     _log("配置更新 auto=" + str(auto) + " save_frames=" + str(save) + save_note
          + " stop_bot_on_fail=" + str(stop_bot)
-         + " alarm=" + str(_state["alarm"]))
+         + " alarm=" + str(_state["alarm"])
+         + " model_mode=" + str(_state["model_mode"]))
     if disable_auto:
         stop_tracker("自动监听已关闭")
     return status()
@@ -472,8 +522,14 @@ def status():
     d["save_frames_effective"] = bool(d.get("save_frames")) and not debug_replay
     d["log"] = recent_log()
     d["log_file"] = str(LOG_FILE)
-    d["weights_ok"] = WEIGHTS.exists()
-    d["weights"] = WEIGHTS.name
+    mode = _model_mode()
+    active_path = _model_path(mode)
+    d["model_mode"] = mode
+    d["model_modes"] = [{"key": key, "label": cfg["label"], "device": cfg["device"]}
+                        for key, cfg in LIE_MODES.items()]
+    d["model_path"] = str(active_path)
+    d["weights_ok"] = active_path.exists()
+    d["weights"] = active_path.name
     d["template_ok"] = TEMPLATE.exists()
     return d
 
@@ -484,6 +540,7 @@ def reload_profile():
     CONF_FILE = apppaths.data_file("lieconf.json")
     DEBUG_DIR = apppaths.debug_dir()
     cfg = _load_cfg()
+    invalidate_model()
     with _state_lock:
         _state.update(cfg)
         _state.update(
@@ -563,9 +620,7 @@ def _detect_lie_shape_start(frame):
     """在调试帧里找中央区域的高置信白色目标，避免依赖完整 start.png。"""
     core = _load_track_core()
     model = _load_model()
-    result = model.predict(frame, imgsz=core.MODEL_IMGSZ,
-                           conf=core.MODEL_CONF, verbose=False,
-                           device=core.MODEL_DEVICE)[0]
+    result = _predict_lie(core, frame, core.MODEL_CONF)
     height, width = frame.shape[:2]
     best_score, best_box = 0.0, None
     for det in core.detections_from_result(result):
@@ -588,6 +643,13 @@ def _detect_lie_shape_start(frame):
 
 def _detect_start(frame):
     return (_start_detector or _match_start)(frame)
+
+
+def _start_confirm_hits():
+    """调试用的高置信检测器首帧命中即可接管，实时模板仍用两帧确认。"""
+    if _start_detector is not None or _debug_replay_active():
+        return 1
+    return CONFIRM_HITS
 
 
 def _key_pressed(vk):
@@ -829,15 +891,13 @@ def _mouse_status_text(status):
 class _SmoothMouse:
     """150 Hz cursor controller. Esc and the WebUI release button pause it once."""
 
-    def __init__(self, ox, oy, sx, sy, hz=150.0, tau=0.07):
+    def __init__(self, ox, oy, sx, sy, hz=150.0, tau=0.07,
+                 initial_target=None):
         self.ox, self.oy = ox, oy
         self.sx, self.sy = sx, sy
         self._mapping_lock = threading.Lock()
         self._status_lock = threading.Lock()
         self.dt = 1.0 / hz
-        c = 2.0 / tau
-        self.k = (c / 2.0) ** 2
-        self.c = c
         self.sender = _input_sender()
         if self.sender is None or not hasattr(self.sender, "mouse_move_abs"):
             raise RuntimeError("全局键鼠出口尚未初始化")
@@ -850,14 +910,42 @@ class _SmoothMouse:
         self._user32.GetCursorPos.argtypes = [ctypes.POINTER(ctypes.wintypes.POINT)]
         self._user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
         self._user32.GetAsyncKeyState.restype = ctypes.c_short
+        released = _mouse_release_was_requested()
         pt = self._read_cursor() or ctypes.wintypes.POINT(0, 0)
+        self.start_pos = (pt.x, pt.y)
         self.x = (pt.x - ox) / max(sx, 1e-6)
         self.y = (pt.y - oy) / max(sy, 1e-6)
-        self.vx = self.vy = 0.0
-        self.tx, self.ty = self.x, self.y
+        if initial_target is None:
+            self.tx, self.ty = self.x, self.y
+        else:
+            self.tx, self.ty = float(initial_target[0]), float(initial_target[1])
+
+        self._initial_snap = False
+        if initial_target is not None and not released:
+            snap_x = int(round(ox + self.tx * sx))
+            snap_y = int(round(oy + self.ty * sy))
+            try:
+                self.sender.mouse_move_abs(
+                    snap_x, snap_y, self._screen_w, self._screen_h)
+            except Exception as e:  # noqa: BLE001
+                _log("启动初始落点失败：" + type(e).__name__ + ": " + str(e)
+                     + "；改为平滑移动到目标 " + _mouse_output_log(self.route))
+            else:
+                self._initial_snap = True
+                self.x, self.y = self.tx, self.ty
+                snap_pt = ctypes.wintypes.POINT()
+                snap_pt.x, snap_pt.y = snap_x, snap_y
+                pt = snap_pt
+                _log("启动初始落点已就绪 " + str((snap_x, snap_y))
+                     + " " + _mouse_output_log(self.route))
+
+        self._target = TargetInterpolator(self.tx, self.ty)
+        self._mouse = HumanMouseController(
+            self.x, self.y, TRACK_W, TRACK_H, hz=hz,
+            initial_target=(self.tx, self.ty),
+        )
         self.last_set = (pt.x, pt.y)
-        self.start_pos = (pt.x, pt.y)
-        self.enabled = not _mouse_release_was_requested()
+        self.enabled = not released
         self._set_calls = 0
         self._set_ok = 0
         self._resume_count = 0
@@ -881,9 +969,20 @@ class _SmoothMouse:
         self._thread.start()
         with _movers_lock:
             _movers.add(self)
+        if _mouse_release_was_requested():
+            self.enabled = False
+            self._set_status(state="paused", enabled=False)
+        initial_log = ""
+        if initial_target is not None:
+            initial_log = (" 开始检测框已作为初始跟随点 "
+                           + str(tuple(round(float(v), 1)
+                                       for v in initial_target)))
+            if self._initial_snap:
+                initial_log += " 启动已直接落点"
         _log("鼠标跟随线程启动 " + _mouse_output_log(self.route)
              + " start=" + str(self.start_pos)
-             + " roi_scale=" + str((round(sx, 4), round(sy, 4))))
+             + " roi_scale=" + str((round(sx, 4), round(sy, 4)))
+             + initial_log)
 
     def _read_cursor(self):
         pt = ctypes.wintypes.POINT()
@@ -901,6 +1000,7 @@ class _SmoothMouse:
 
     def set_target(self, x, y):
         self.tx, self.ty = float(x), float(y)
+        self._target.update(self.tx, self.ty)
 
     def set_mapping(self, ox, oy, sx, sy):
         with self._mapping_lock:
@@ -925,12 +1025,8 @@ class _SmoothMouse:
                 self._stop.wait(self.dt)
                 continue
 
-            ax = self.k * (self.tx - self.x) - self.c * self.vx
-            ay = self.k * (self.ty - self.y) - self.c * self.vy
-            self.vx += ax * self.dt
-            self.vy += ay * self.dt
-            self.x += self.vx * self.dt
-            self.y += self.vy * self.dt
+            target_x, target_y = self._target.value()
+            self.x, self.y = self._mouse.step(target_x, target_y)
             with self._mapping_lock:
                 ox, oy, sx, sy = self.ox, self.oy, self.sx, self.sy
             if self._stop.is_set():
@@ -1235,6 +1331,25 @@ def _screen_roi_from_frame(frame_roi, frame_shape, screen_region):
     }
 
 
+def _track_target_from_frame_box(box, frame_roi):
+    """把开始检测框中心映射为 750x500 跟踪坐标。"""
+    if not isinstance(box, (list, tuple)) or len(box) < 4:
+        return None
+    try:
+        bx, by, bw, bh = (float(part) for part in box[:4])
+        x, y, width, height = (float(part) for part in frame_roi)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if bw <= 0 or bh <= 0 or width <= 0 or height <= 0:
+        return None
+    cx = bx + bw / 2.0
+    cy = by + bh / 2.0
+    tx = (cx - x) * TRACK_W / width
+    ty = (cy - y) * TRACK_H / height
+    return (max(0.0, min(float(TRACK_W), tx)),
+            max(0.0, min(float(TRACK_H), ty)))
+
+
 def _tracking_capture(source_frame, abs_box, fallback_region):
     screen_region = _frame_screen_region(source_frame, fallback_region)
     if not screen_region:
@@ -1372,16 +1487,73 @@ def _load_track_core():
     return mod
 
 
+def _model_mode():
+    mode = _state.get("model_mode", DEFAULT_LIE_MODE)
+    return mode if mode in LIE_MODES else DEFAULT_LIE_MODE
+
+
+def _model_path(mode=None):
+    mode = mode or _model_mode()
+    return Path(apppaths.model_dir(LIE_MODES[mode]["dir"]))
+
+
+def resolve_model_device(mode=None):
+    """返回当前测谎模式可用的推理设备；缺依赖时给出可照做的报错。"""
+    mode = mode or _model_mode()
+    if mode in _model_devices:
+        return _model_devices[mode]
+    dev = LIE_MODES[mode]["device"]
+    if dev == "dml":
+        try:
+            import torch_directml
+            dev = torch_directml.device()
+        except Exception as e:  # noqa: BLE001  驱动/版本不兼容也要报清楚
+            raise RuntimeError("测谎 AMD 显卡模式需要 torch-directml，请安装后重启服务") from e
+    elif dev == "0":
+        import torch
+        if not torch.cuda.is_available():
+            raise RuntimeError("测谎英伟达显卡模式需要 CUDA 版 PyTorch 和 NVIDIA 显卡驱动")
+    elif dev == "xpu":
+        try:
+            import openvino as ov
+            if not any(name.startswith("GPU") for name in ov.Core().available_devices):
+                raise RuntimeError("没有可用的 Intel GPU")
+        except ImportError as e:
+            raise RuntimeError("测谎英特尔 GPU 模式需要 OpenVINO GPU 插件") from e
+        except RuntimeError:
+            raise
+        except Exception as e:  # noqa: BLE001
+            raise RuntimeError("测谎英特尔 GPU 模式初始化失败：" + str(e)) from e
+    _model_devices[mode] = dev
+    return dev
+
+
 def _load_model():
     global _model, WEIGHTS
+    mode = _model_mode()
     with _model_lock:
-        if _model is None:
-            WEIGHTS = Path(apppaths.model_dir("best_ft3.pt"))
-            if not WEIGHTS.exists():
-                raise RuntimeError("权重不存在 " + str(WEIGHTS))
+        if mode not in _models:
+            path = _model_path(mode)
+            WEIGHTS = path
+            if not path.exists():
+                raise RuntimeError("测谎模型不存在 " + str(path))
+            resolve_model_device(mode)
             from ultralytics import YOLO
-            _model = YOLO(str(WEIGHTS))
+            try:
+                _models[mode] = YOLO(str(path), task="detect")
+            except Exception as e:  # noqa: BLE001
+                raise RuntimeError(
+                    f"测谎模型加载失败（{LIE_MODES[mode]['label']}）："
+                    f"{type(e).__name__}: {e}"
+                ) from e
+        _model = _models[mode]
         return _model
+
+
+def _predict_lie(core, frame, conf):
+    model = _load_model()
+    return model.predict(frame, imgsz=core.MODEL_IMGSZ, conf=conf, verbose=False,
+                         device=resolve_model_device())[0]
 
 
 def _suspend_bot_and_detector():
@@ -1612,7 +1784,7 @@ def _click_confirm(x, y, frame_point=None, frame_size=None):
     sender.mouse_button(False)
 
 def _track_loop(abs_box, force=False, skip_start_wait=False,
-                wait_for_shape=False):
+                wait_for_shape=False, start_box=None):
     mover = None
     sct = None
     recorder = None
@@ -1722,14 +1894,20 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
         roi = _screen_roi_from_frame(frame_roi, source_shape, current_region)
         sx = roi["width"] / TRACK_W
         sy = roi["height"] / TRACK_H
-        mover = _SmoothMouse(roi["left"], roi["top"], sx, sy)
+        initial_target = None
+        if start_box is not None:
+            initial_target = _track_target_from_frame_box(start_box, frame_roi)
+        mover = _SmoothMouse(roi["left"], roi["top"], sx, sy,
+                             initial_target=initial_target)
         preview_fps = screen.grabber.capture_fps
         if preview_fps <= 0:
             preview_fps = 1.0 / max(screen.grabber.interval, 1e-3)
         # 推理循环的帧率由实际耗时估计，不拿预览抓屏帧率当推理帧率。
         fps = max(1.0, float(core.TRACK_FPS))
         trk = core.YoloTracker(fps=fps)
+        selector = StreamViterbiSelector(start=initial_target or VITERBI_START)
         contour_lock = _MaskContourLock()
+        _log("实时测谎目标选择：在线 Viterbi 多候选连续轨迹")
         _set_debug_session_info(track_fps=fps, preview_fps=preview_fps)
         with _state_lock:
             _state["stage"] = "tracking"
@@ -1744,6 +1922,9 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
         end_hits = 0
         fail_hits = 0
         lost_since = None
+        live_pos = None
+        live_vel = (0.0, 0.0)
+        last_select = time.monotonic()
         while not _stop_track.is_set():
             if _stop_hotkey_pressed():
                 _log("停止快捷键按下，停止测谎")
@@ -1795,54 +1976,60 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
                         break
                 else:
                     end_hits = 0
-            res = model.predict(frame, imgsz=core.MODEL_IMGSZ,
-                                conf=core.MODEL_CONF, verbose=False,
-                                device=core.MODEL_DEVICE)[0]
+            res = _predict_lie(core, frame, LIVE_DET_CONF)
             dets = core.detections_from_result(res)
-            if not contour_lock.locked:
-                tracked_dets = dets
-            elif contour_lock.frames < 8 or trk.pos is None:
-                tracked_dets = dets
-            else:
-                predicted = (trk.pos[0] + trk.vel[0],
-                             trk.pos[1] + trk.vel[1])
+            if (contour_lock.locked and contour_lock.frames >= 8
+                    and live_pos is not None):
+                predicted = (live_pos[0] + live_vel[0],
+                             live_pos[1] + live_vel[1])
                 matched = contour_lock.match_candidate(
                     res, dets, predicted, frame)
-                if matched is None:
-                    st = _coast_locked(trk)
-                    tracked_dets = None
-                else:
-                    tracked_dets = [matched]
-            if tracked_dets is not None:
-                st = trk.update(tracked_dets)
+                viterbi_dets = [matched] if matched is not None else []
+            else:
+                viterbi_dets = dets
+            selected = selector.update(viterbi_dets)
+            trk.update(viterbi_dets)
             if contour_lock.locked:
                 contour_lock.frames += 1
             else:
-                contour_lock.capture(res, dets, trk.pos)
-            _publish_locked_contour(contour_lock, trk.pos, trk.angle,
+                contour_lock.capture(res, dets, live_pos)
+            _publish_locked_contour(contour_lock, live_pos, trk.angle,
                                     frame_roi, source_shape)
+            if selected is not None:
+                new_pos = (float(selected[0]), float(selected[1]))
+                last_select = time.monotonic()
+                st = "track"
+            else:
+                new_pos = (float(selector.target[0]),
+                           float(selector.target[1]))
+                st = "coast" if live_pos is not None else "init"
+            if live_pos is not None:
+                live_vel = (new_pos[0] - live_pos[0],
+                            new_pos[1] - live_pos[1])
+            live_pos = new_pos
+            if time.monotonic() - last_select > 3.0:
+                st = "lost"
+            mover.set_target(live_pos[0], live_pos[1])
             now = time.perf_counter()
             dt = max(1e-3, now - prev)
             prev = now
             fps = 0.9 * fps + 0.1 * (1.0 / dt)
             trk.set_fps(fps)
             _set_debug_session_info(track_fps=round(fps, 1))
-            if trk.pos is not None:
-                mover.set_target(trk.pos[0], trk.pos[1])
             mouse_status = mover.control_status()
-            pos_raw = ([roi["left"] + trk.pos[0] * roi["width"] / TRACK_W,
-                        roi["top"] + trk.pos[1] * roi["height"] / TRACK_H]
-                       if trk.pos is not None else None)
-            if trk.pos is not None and game_frame is not None:
-                frame_x = frame_roi[0] + trk.pos[0] * frame_roi[2] / TRACK_W
-                frame_y = frame_roi[1] + trk.pos[1] * frame_roi[3] / TRACK_H
+            pos_raw = ([roi["left"] + live_pos[0] * roi["width"] / TRACK_W,
+                        roi["top"] + live_pos[1] * roi["height"] / TRACK_H]
+                       if live_pos is not None else None)
+            if live_pos is not None and game_frame is not None:
+                frame_x = frame_roi[0] + live_pos[0] * frame_roi[2] / TRACK_W
+                frame_y = frame_roi[1] + live_pos[1] * frame_roi[3] / TRACK_H
                 _publish_mouse_point(frame_x, frame_y,
                                      game_frame.shape[1], game_frame.shape[0])
             with _state_lock:
                 _state["fps"] = round(fps, 1)
-                _state["pos"] = ([round(float(trk.pos[0]), 1),
-                                  round(float(trk.pos[1]), 1)]
-                                 if trk.pos is not None else None)
+                _state["pos"] = ([round(float(live_pos[0]), 1),
+                                  round(float(live_pos[1]), 1)]
+                                 if live_pos is not None else None)
                 _state["tracker_state"] = st
                 _state["roi"] = [round(roi["left"], 1), round(roi["top"], 1),
                                  round(roi["width"], 1), round(roi["height"], 1)]
@@ -1854,9 +2041,10 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
                 _state["mouse_error"] = mouse_status.get("last_error") or ""
             latest_meta.clear()
             latest_meta.update({
+                "method": "viterbi_stream",
                 "state": st,
-                "pos": ([round(float(trk.pos[0]), 1), round(float(trk.pos[1]), 1)]
-                        if trk.pos is not None else None),
+                "pos": ([round(float(live_pos[0]), 1), round(float(live_pos[1]), 1)]
+                        if live_pos is not None else None),
                 "pos_raw": ([round(float(v), 1) for v in pos_raw]
                             if pos_raw is not None else None),
                 "source_size": [game_frame.shape[1], game_frame.shape[0]],
@@ -1942,7 +2130,8 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
 
 
 def start_tracker(reason="手动启动", abs_box=None, force=False,
-                  skip_start_wait=False, wait_for_shape=False, alarm=False):
+                  skip_start_wait=False, wait_for_shape=False, alarm=False,
+                  start_box=None):
     global _track_thread, _mouse_release_requested
     with _start_lock:
         if apppaths.PROFILE_SWITCHING:
@@ -1973,7 +2162,7 @@ def start_tracker(reason="手动启动", abs_box=None, force=False,
             play_alarm()
         th = threading.Thread(target=_track_loop,
                               args=(abs_box, force, skip_start_wait,
-                                    wait_for_shape),
+                                    wait_for_shape, start_box),
                               daemon=True, name="lie-track")
         _track_thread = th
         try:
@@ -2050,15 +2239,20 @@ def _watch_loop():
             if score >= DET_THRESH:
                 hits += 1
                 _state["last_seen"] = time.time()
-                if hits >= CONFIRM_HITS:
+                need_hits = _start_confirm_hits()
+                if hits >= need_hits:
                     hits = 0
                     abs_box = _abs_box_from_client(box, frame.shape)
+                    source = "shape" if _start_detector is not None else "template"
                     _log("检测到测谎开始画面 score=" + format(score, ".3f")
-                         + " box=" + str(box))
+                         + " box=" + str(box) + " source=" + source
+                         + " confirm=" + str(need_hits))
+                    skip_start_wait = _start_detector is not None
                     start_tracker("自动触发", abs_box,
-                                  skip_start_wait=(_start_detector is not None),
-                                  wait_for_shape=(_start_detector is None),
-                                  alarm=True)
+                                  skip_start_wait=skip_start_wait,
+                                  wait_for_shape=not skip_start_wait,
+                                  alarm=True,
+                                  start_box=box if skip_start_wait else None)
             else:
                 hits = 0
             if last_err:

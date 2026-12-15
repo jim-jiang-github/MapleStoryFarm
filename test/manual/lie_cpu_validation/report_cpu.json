@@ -1,0 +1,182 @@
+{
+  "method": "YOLO OpenVINO CPU + 实时目标选择器回放；人工标注只计算误差",
+  "root": "C:\\Users\\JimJiang\\Downloads\\lie_debug",
+  "model": "C:\\Users\\JimJiang\\AppData\\Roaming\\MapleStoryFarm\\resources\\models\\lie_detector\\cpu_int8\\best_openvino_model",
+  "model_digest": "4c4477b3d795106a",
+  "roi": [
+    308,
+    116,
+    1058,
+    616
+  ],
+  "target_size": [
+    750,
+    500
+  ],
+  "inference": {
+    "imgsz": 640,
+    "conf": 0.005,
+    "device": "cpu",
+    "batch": 32
+  },
+  "success_definition": "验证集完成检测、轨迹求解，且轨迹帧数等于人工标注帧数",
+  "hit_definition": "轨迹点相对人工标注的欧氏误差不超过 25/40/60 像素的帧比例",
+  "sessions": [
+    {
+      "frames": 264,
+      "path_frames": 264,
+      "success": true,
+      "hit25": 0.9962121212121212,
+      "hit40": 1.0,
+      "hit60": 1.0,
+      "mean_error": 5.024152352026968,
+      "max_error": 32.06132434782462,
+      "max_jump": 27.117166488629053,
+      "folder": "20261209-235246-906"
+    },
+    {
+      "frames": 252,
+      "path_frames": 252,
+      "success": true,
+      "hit25": 0.9404761904761905,
+      "hit40": 1.0,
+      "hit60": 1.0,
+      "mean_error": 8.288727110085816,
+      "max_error": 37.913750642861565,
+      "max_jump": 35.76710526355804,
+      "folder": "20261210-002244-022"
+    },
+    {
+      "frames": 204,
+      "path_frames": 204,
+      "success": true,
+      "hit25": 0.9901960784313726,
+      "hit40": 1.0,
+      "hit60": 1.0,
+      "mean_error": 8.208275511211985,
+      "max_error": 29.857423554122406,
+      "max_jump": 19.890067835702116,
+      "folder": "20261210-005510-222"
+    },
+    {
+      "frames": 257,
+      "path_frames": 257,
+      "success": true,
+      "hit25": 1.0,
+      "hit40": 1.0,
+      "hit60": 1.0,
+      "mean_error": 5.852042926967211,
+      "max_error": 24.870732096384053,
+      "max_jump": 27.959958980411628,
+      "folder": "20261212-113558-786"
+    },
+    {
+      "frames": 297,
+      "path_frames": 297,
+      "success": true,
+      "hit25": 0.9932659932659933,
+      "hit40": 0.9966329966329966,
+      "hit60": 1.0,
+      "mean_error": 6.105872877324545,
+      "max_error": 50.322510558287625,
+      "max_jump": 54.80761722326088,
+      "folder": "20261212-160900-095"
+    },
+    {
+      "frames": 249,
+      "path_frames": 249,
+      "success": true,
+      "hit25": 0.9879518072289156,
+      "hit40": 1.0,
+      "hit60": 1.0,
+      "mean_error": 7.438542373893626,
+      "max_error": 28.823265547466573,
+      "max_jump": 26.959192660823962,
+      "folder": "20261212-165959-266"
+    },
+    {
+      "frames": 251,
+      "path_frames": 251,
+      "success": true,
+      "hit25": 0.9880478087649402,
+      "hit40": 1.0,
+      "hit60": 1.0,
+      "mean_error": 7.3774931704659625,
+      "max_error": 37.13786559356329,
+      "max_jump": 22.726251807696162,
+      "folder": "20261213-005602-365"
+    },
+    {
+      "frames": 253,
+      "path_frames": 253,
+      "success": true,
+      "hit25": 0.9802371541501976,
+      "hit40": 1.0,
+      "hit60": 1.0,
+      "mean_error": 7.181614266284966,
+      "max_error": 31.812873395424585,
+      "max_jump": 31.637120954810424,
+      "folder": "20261213-155206-649"
+    },
+    {
+      "frames": 262,
+      "path_frames": 262,
+      "success": true,
+      "hit25": 0.9961832061068703,
+      "hit40": 1.0,
+      "hit60": 1.0,
+      "mean_error": 6.3934284800870325,
+      "max_error": 33.54827053001231,
+      "max_jump": 21.535865240768203,
+      "folder": "20261213-170807-220"
+    },
+    {
+      "frames": 264,
+      "path_frames": 264,
+      "success": true,
+      "hit25": 1.0,
+      "hit40": 1.0,
+      "hit60": 1.0,
+      "mean_error": 6.245451627763501,
+      "max_error": 22.571808096234744,
+      "max_jump": 19.662897407765733,
+      "folder": "20261213-192207-709"
+    },
+    {
+      "frames": 212,
+      "path_frames": 212,
+      "success": true,
+      "hit25": 0.9433962264150944,
+      "hit40": 0.9905660377358491,
+      "hit60": 1.0,
+      "mean_error": 11.166859468065605,
+      "max_error": 54.307128577797,
+      "max_jump": 76.66052249716024,
+      "folder": "20261213-200507-620"
+    },
+    {
+      "frames": 210,
+      "path_frames": 210,
+      "success": true,
+      "hit25": 0.9047619047619048,
+      "hit40": 0.9904761904761905,
+      "hit60": 1.0,
+      "mean_error": 11.009180696678376,
+      "max_error": 49.64361712907704,
+      "max_jump": 37.269513089300865,
+      "folder": "20261213-204907-577"
+    }
+  ],
+  "overall": {
+    "sessions": 12,
+    "successful_sessions": 12,
+    "session_success_rate": 1.0,
+    "frames": 2975,
+    "hit25": 0.9784873949579832,
+    "hit40": 0.9983193277310924,
+    "hit60": 1.0,
+    "mean_error": 7.371804647079413,
+    "max_error": 54.307128577797,
+    "max_jump": 76.66052249716024
+  }
+}

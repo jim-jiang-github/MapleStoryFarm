@@ -1,8 +1,7 @@
 @echo off
 
-rem NOTE: This file MUST stay GBK(ANSI)-encoded with CRLF line endings.
-rem       cmd parses .bat in the system ANSI codepage - saving it as UTF-8
-rem       garbles the Chinese text below and the output breaks.
+rem NOTE: Keep this file ASCII/ANSI with CRLF line endings.
+rem cmd parses .bat in the system ANSI codepage; non-ASCII text can break.
 setlocal
 cd /d "%~dp0.."
 title Build MapleStoryFarm exe
@@ -26,7 +25,7 @@ echo Python : %PICKED%
 echo Building: takes several minutes ^(torch is big^). Keep this window open.
 echo.
 
-"%PICKED%" packaging\build_exe.py %*
+"%PICKED%" "scripts\packaging\build_exe.py" %*
 set "RC=%errorlevel%"
 
 echo.

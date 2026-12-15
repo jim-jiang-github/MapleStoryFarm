@@ -2,6 +2,7 @@
 """Monster species candidate classifier smoke tests."""
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -10,7 +11,20 @@ from unittest.mock import patch
 
 import numpy as np
 
-os.environ.setdefault("MAPLE_DATA_DIR", tempfile.mkdtemp(prefix="msf-species-"))
+def _isolated_data_dir_with_appdata_models():
+    """Copy the externally managed AppData models into a temporary data root."""
+    appdata = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
+    source = (Path(appdata) / "MapleStoryFarm" / "resources" / "models"
+              / "monster_species")
+    if not source.is_dir():
+        raise FileNotFoundError(f"AppData 模型目录不存在: {source}")
+    data_root = Path(tempfile.mkdtemp(prefix="msf-species-"))
+    shutil.copytree(source, data_root / "resources" / "models" / "monster_species")
+    return data_root
+
+
+TEST_DATA_ROOT = _isolated_data_dir_with_appdata_models()
+os.environ["MAPLE_DATA_DIR"] = str(TEST_DATA_ROOT)
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "webui"))
 
@@ -18,6 +32,16 @@ from vision import monster_species as ms
 
 
 class MonsterSpeciesTest(unittest.TestCase):
+    def setUp(self):
+        resource_patch = patch.object(
+            ms.apppaths, "RESOURCE_ROOT", TEST_DATA_ROOT / "resources")
+        legacy_patch = patch.object(
+            ms.apppaths, "LEGACY_RESOURCE_ROOT", TEST_DATA_ROOT / "empty-resources")
+        resource_patch.start()
+        legacy_patch.start()
+        self.addCleanup(resource_patch.stop)
+        self.addCleanup(legacy_patch.stop)
+
     def test_normalize_map_id(self):
         self.assertEqual(ms.normalize_map_id("50000"), "000050000")
         self.assertEqual(ms.normalize_map_id("102000000"), "102000000")
@@ -144,6 +168,11 @@ class MonsterSpeciesTest(unittest.TestCase):
         idx.set_map("100020000")
         self.assertGreater(len(idx.candidate_ids), 0)
         self.assertIn("1110100", [idx.order[row] for row in idx.candidate_ids])
+
+    def test_model_comes_from_isolated_appdata_copy(self):
+        expected = (TEST_DATA_ROOT / "resources" / "models" / "monster_species").resolve()
+        actual = Path(ms.apppaths.model_dir(ms.INDEX_NAME)).resolve()
+        self.assertEqual(actual, expected)
 
 
 if __name__ == "__main__":

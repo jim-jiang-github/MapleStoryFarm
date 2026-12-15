@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""在同一批真实帧上对比各模型版本的检出质量（以 best.pt @960 为参考基准）。
+"""在同一批真实帧上对比各模型版本的检出质量（以 GPU PyTorch 权重 @960 为参考基准）。
 
 指标:
   dets   : 每帧平均检出数（越高不一定越好，含误检）
@@ -47,7 +47,7 @@ def main():
     print(f"frames: {len(frames)}  size: {frames[0].shape[1]}x{frames[0].shape[0]}")
 
     # 参考基准: 原始训练权重 @ 960（用户说"正确率很高"的那个版本）
-    ref_model = YOLO("models/best.pt")
+    ref_model = YOLO("models/monster_detector/amd_nvidia_gpu/best.pt")
     refs = []
     t0 = time.perf_counter()
     for f in frames:
@@ -57,12 +57,8 @@ def main():
           f"{t_ref:.0f} ms/frame\n")
 
     variants = [
-        ("FP32 544x960", "model_544x960_openvino_model", (544, 960), 0.25),
-        ("FP32 384x672", "model_384x672_openvino_model", (384, 672), 0.25),
-        ("INT8 544x960", "models/model_int8_openvino_model", (544, 960), 0.25),
-        ("INT8 384x672", "models/model_int8_fast_openvino_model", (384, 672), 0.25),
-        ("INT8 384x672 conf.40", "models/model_int8_fast_openvino_model", (384, 672), 0.40),
-        ("INT8 384x672 conf.50", "models/model_int8_fast_openvino_model", (384, 672), 0.50),
+        ("CPU INT8 736", "models/monster_detector/cpu_int8/best_openvino_model", (736, 736), 0.25),
+        ("CPU INT8 conf.40", "models/monster_detector/cpu_int8/best_openvino_model", (736, 736), 0.40),
     ]
 
     print(f"{'variant':22s} {'dets':>5s} {'conf':>5s} {'recall':>7s} {'extra':>6s} {'ms':>6s}")

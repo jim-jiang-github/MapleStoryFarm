@@ -45,6 +45,89 @@ WEIGHT_EXTS = frozenset({".pt"})
 DET_CONF = 0.05
 DET_IMGSZ = 640
 DET_DEVICE = "cpu"
+TRACK_FRAME_SIZE = (750, 500)
+TRACK_FRAME_FALLBACK_ROI = (308, 138, 750, 500)
+
+
+def _frame_dimensions(value):
+    if not isinstance(value, (list, tuple)) or len(value) < 2:
+        return None
+    try:
+        width = int(round(float(value[0])))
+        height = int(round(float(value[1])))
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if width < 320 or height < 200:
+        return None
+    return width, height
+
+
+def _frame_roi(value, canvas_size):
+    if not isinstance(value, (list, tuple)) or len(value) != 4:
+        return None
+    try:
+        x, y, width, height = (int(round(float(part))) for part in value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    canvas_w, canvas_h = canvas_size
+    if x < 0 or y < 0 or width <= 0 or height <= 0:
+        return None
+    if x >= canvas_w or y >= canvas_h:
+        return None
+    width = min(width, canvas_w - x)
+    height = min(height, canvas_h - y)
+    return x, y, width, height
+
+
+def _compose_frame_canvas(image, meta, default_size=DEFAULT_CLIENT_SIZE):
+    """Place one evidence frame without changing frames that already show the game."""
+    if image is None:
+        return None
+    image_h, image_w = image.shape[:2]
+    meta = meta if isinstance(meta, dict) else {}
+    declared_size = _frame_dimensions(meta.get("source_size"))
+
+    # 1366x768 取证帧已经是完整游戏画面，不能再按旧版 750x500 ROI 缩放。
+    if ((image_w, image_h) == DEFAULT_CLIENT_SIZE
+            or ((image_w, image_h) != TRACK_FRAME_SIZE
+                and declared_size is not None
+                and (image_w, image_h) == declared_size)):
+        return image.copy()
+
+    canvas_size = declared_size or _frame_dimensions(default_size)
+    if canvas_size is None:
+        canvas_size = DEFAULT_CLIENT_SIZE
+    canvas_w, canvas_h = canvas_size
+    canvas = np.zeros((canvas_h, canvas_w, 3), dtype=np.uint8)
+    image_size = (image_w, image_h)
+    roi = _frame_roi(meta.get("source_roi"), canvas_size)
+
+    if image_size == TRACK_FRAME_SIZE:
+        if roi is None:
+            ref_w, ref_h = DEFAULT_CLIENT_SIZE
+            scale_x, scale_y = canvas_w / ref_w, canvas_h / ref_h
+            fallback_x, fallback_y, fallback_w, fallback_h = TRACK_FRAME_FALLBACK_ROI
+            roi = _frame_roi([
+                round(fallback_x * scale_x),
+                round(fallback_y * scale_y),
+                round(fallback_w * scale_x),
+                round(fallback_h * scale_y),
+            ], canvas_size)
+    elif roi is None:
+        roi = (0, 0, min(image_w, canvas_w), min(image_h, canvas_h))
+
+    if roi is None:
+        return canvas
+    x, y, target_w, target_h = roi
+    if (target_w, target_h) != image_size:
+        patch = cv2.resize(image, (target_w, target_h),
+                           interpolation=cv2.INTER_LINEAR)
+    else:
+        patch = image
+    canvas[y:y + target_h, x:x + target_w] = patch
+    return canvas
+
+
 DET_COLORS = (
     (60, 220, 60, 255), (60, 140, 255, 255), (255, 180, 40, 255),
     (220, 80, 220, 255), (40, 220, 220, 255), (255, 100, 100, 255),
@@ -186,7 +269,12 @@ def _discover_videos(explicit=(), extra_dirs=()):
         add(path)
 
     for root in _app_roots(extra_dirs):
-        for folder in (root, root / "videos", root / "sim_videos"):
+        folders = (
+            root,
+            root / ".tmp" / "videos",
+            root / ".tmp" / "sim_videos",
+        )
+        for folder in folders:
             if not folder.is_dir():
                 continue
             for path in sorted(folder.iterdir(), key=lambda p: p.name.casefold()):
@@ -598,24 +686,8 @@ class VideoSimulator:
             self.current_frame = None
             self.current_meta = meta
             return
-        source_size = meta.get("source_size") or [self.frame_size[0], self.frame_size[1]]
-        roi = meta.get("source_roi")
-        if not isinstance(roi, list) or len(roi) != 4:
-            roi = [0, 0, image.shape[1], image.shape[0]]
-        canvas_w, canvas_h = int(source_size[0]), int(source_size[1])
-        if canvas_w < 320 or canvas_h < 200:
-            canvas_w, canvas_h = self.frame_size
-        canvas = Image.new("RGB", (canvas_w, canvas_h), (0, 0, 0))
-        x, y, rw, rh = [int(round(float(v))) for v in roi]
-        x, y = max(0, x), max(0, y)
-        rw, rh = max(1, rw), max(1, rh)
-        rw = min(rw, canvas_w - x)
-        rh = min(rh, canvas_h - y)
-        if rw > 0 and rh > 0:
-            patch = cv2.resize(image, (rw, rh), interpolation=cv2.INTER_LINEAR)
-            rgb = cv2.cvtColor(patch, cv2.COLOR_BGR2RGB)
-            canvas.paste(Image.fromarray(rgb), (x, y))
-        self.current_frame = cv2.cvtColor(np.asarray(canvas), cv2.COLOR_RGB2BGR)
+        self.current_frame = _compose_frame_canvas(
+            image, meta, self.frame_size)
         self.current_meta = meta
 
     def _tick_timeline(self, now):
@@ -705,17 +777,22 @@ class VideoSimulator:
 
     def _draw_hint(self, draw, width, height):
         font = _font(max(18, width // 42))
-        text = "拖入取证文件夹或视频开始播放"
+        text = ("拖入取证文件夹或视频开始播放" if DND_FILES is not None
+                else "拖放功能未加载，请按 O 选择取证文件夹")
         box = draw.textbbox((0, 0), text, font=font)
         x = (width - (box[2] - box[0])) // 2
         y = (height - (box[3] - box[1])) // 2
         draw.text((x, y), text, font=font, fill=(190, 190, 190, 255))
-        sub = "空格 暂停 · 左右 单帧 · 上下 速度 · O 选择文件"
+        sub = ("空格 暂停 · 左右 单帧 · 上下 速度 · O 选择文件"
+               if DND_FILES is not None
+               else "请重新运行 start.bat 安装拖放依赖，再重新打开模拟器")
         font2 = _font(max(12, width // 80))
         box2 = draw.textbbox((0, 0), sub, font=font2)
         draw.text(((width - (box2[2] - box2[0])) // 2, y + 42), sub,
                   font=font2, fill=(130, 130, 130, 255))
-        sub2 = "拖入 YOLO .pt 权重即可在画面上标注"
+        sub2 = ("拖入 YOLO .pt 权重即可在画面上标注"
+                if DND_FILES is not None
+                else "O 键可选择视频或取证文件夹")
         draw.text(((width - draw.textlength(sub2, font=font2)) // 2, y + 70),
                   sub2, font=font2, fill=(130, 130, 130, 255))
 

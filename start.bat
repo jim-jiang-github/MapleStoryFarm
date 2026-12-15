@@ -1,10 +1,10 @@
 @echo off
 
-rem NOTE: This file MUST stay GBK(ANSI)-encoded with CRLF line endings.
-rem       cmd parses .bat in the system ANSI codepage - saving it as UTF-8
-rem       garbles the Chinese filename below and the call fails.
+rem NOTE: Keep this file ASCII/ANSI with CRLF line endings.
+rem Double-click starts the WebUI. Mode selection happens inside the page;
+rem optional CLI arguments are forwarded for diagnostics.
 setlocal
-cd /d "%~dp0.."
+cd /d "%~dp0"
 title Capture Preview
 
 set "PICKED="

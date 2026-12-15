@@ -5,25 +5,23 @@
 ## 本地预览
 
 ```
-启动.bat                # 选 1；或  python webui/server.py --open
+start.bat               # 双击启动 WebUI；或  python webui/server.py --open
 ```
 
 默认 http://127.0.0.1:8765 。本地直连走 MJPEG（最省 CPU），画面、检测框、状态条读数都在同一个页面里。
 
-根目录只有一个 `启动.bat`，双击后按数字键选择：
+根目录只放一个 `start.bat` 启动入口，双击直接启动 WebUI；CH9329F 硬件输入、软件模拟键鼠、调试三种模式在启动页里选择。打包请运行 `scripts\build.bat`。
 
-| 选项 | 用途 | 实际执行 |
-|---|---|---|
-| 1 普通权限启动 | 普通权限启动服务并打开页面（预览 / 识别 / 硬件按键挂机） | `scripts\start.bat` |
-| 2 管理员权限启动 | 软件注入按键、寻路调试需要（会弹 UAC） | `scripts\navdbg_admin.bat --open` |
-| 3 调试模式启动 | 启动「mdxs」视频模拟器和调试服务 | `启动.bat 3` |
-| 4 打包脚本 | 运行 PyInstaller 生成 exe | `packaging\build.bat` |
+| 入口 | 用途 |
+|---|---|
+| `start.bat` | 启动 WebUI 并打开页面 |
+| `scripts\build.bat` | 运行 PyInstaller 生成 exe |
 
-也可以带参数跳过菜单：`启动.bat 1`、`启动.bat 2`、`启动.bat 3` 或 `启动.bat 4`。寻路和校准脚本仍可从 `scripts\` 单独运行。
+`start.bat` 也接受 `webui/server.py` 的参数，例如 `start.bat --debug-frames`，用于手工诊断。寻路和校准脚本仍可从 `scripts\` 单独运行。
 
-选择「3 调试模式启动」不需要 PyInstaller，也不会强制打包模拟器。调试服务优先打开已有且最新的模拟器 exe，否则直接运行 `tools/input_simulator.py`；服务端会抓取这个窗体，WebUI 预览直接显示它的画面。把 mp4 / avi / mkv / mov / webm 等视频直接放在应用目录（或 videos / sim_videos 子目录）即可，播放器按文件名顺序循环播放，窗体客户区会自动变成视频原始尺寸。视频上叠加红色鼠标点和最近收到的按键名称；鼠标数据来自 `/api/input-test/events`，按键来自模拟窗体收到的键盘事件。播放器会自动连接调试服务，测试前请先停止挂机并让模拟窗体保持前台。普通模式不会抓取这个模拟窗体。
+在启动页选择「调试模式」不需要 PyInstaller，也不会强制打包模拟器。调试服务优先打开已有且最新的模拟器 exe，否则直接运行 `tools/input_simulator.py`；服务端会抓取这个窗体，WebUI 预览直接显示它的画面。把 mp4 / avi / mkv / mov / webm 等视频直接放在应用目录（或 `.tmp/videos` / `.tmp/sim_videos` 子目录）即可，播放器按文件名顺序循环播放，窗体客户区会自动变成视频原始尺寸。视频上叠加红色鼠标点和最近收到的按键名称；鼠标数据来自 `/api/input-test/events`，按键来自模拟窗体收到的键盘事件。播放器会自动连接调试服务，测试前请先停止挂机并让模拟窗体保持前台。选择「CH9329F 硬件输入」不会抓取这个模拟窗体。
 
-选择 1、2、3 或 4 时，会在当前 Windows 用户的 `%LOCALAPPDATA%\MapleStoryFarm\Environments\` 下检查此项目的虚拟环境；缺失时为该用户安装 Python 3.13.12 并创建环境，安装缺失的运行依赖。选择 4 时还会安装 PyInstaller 等打包依赖。不同 Windows 账户轮流使用同一份项目时，各自安装运行环境，但共享项目内的角色和配置；各账户需要有权读写项目目录。首次安装需要网络和磁盘空间；已有用户环境损坏时脚本会报错，不会覆盖。旧的项目目录 `.venv` 和 `.python` 不会自动删除或使用。
+启动或打包时，会在当前 Windows 用户的 `%LOCALAPPDATA%\MapleStoryFarm\Environments\` 下检查此项目的虚拟环境；缺失时为该用户安装 Python 3.13.12 并创建环境，安装缺失的运行依赖。打包时还会安装 PyInstaller 等依赖。不同 Windows 账户轮流使用同一份项目时，各自安装运行环境，但共享项目内的角色和配置；各账户需要有权读写项目目录。首次安装需要网络和磁盘空间；已有用户环境损坏时脚本会报错，不会覆盖。旧的项目目录 `.venv` 和 `.python` 不会自动删除或使用。
 
 每个角色的运行配置和相关资源集中在 `profiles\<角色ID>\` 文件夹；全局 `profiles.json` 只保存角色名称和当前选择。旧版默认角色根目录中的运行配置会在启动时迁移到 `profiles\default\`，冲突文件会保存在该目录的 `_legacy_root\` 下，不会覆盖。调试模式的截图放在当前角色文件夹的 `debug_frames\`：源码模式是 `webui\profiles\<角色ID>\debug_frames\`，打包版是 `data\profiles\<角色ID>\debug_frames\`。截图按文件名排序、每秒切换；目录为空时使用 1366×768 的黑色空白画面。
 
@@ -184,7 +182,7 @@ Web 服务通过应用生命周期启动抓屏、输入和识别线程，并在�
 - **端口是独占的。** 服务器一启动就占住 COM5，这时候再跑 `hidbot.exe`（那个 skill 的 CLI）会打不开串口。要手动用 hidbot 就先把挂机服务停掉。
 - **掉线回落。** 拔线/串口被抢时，`Sender` 关掉硬件、切到 `SendInput` 继续跑，并把原因挂在面板上（显示「软件·降级」，鼠标悬停看详情）。连不上硬件时 `describe()` 会写「软件注入（未检测到 CH9329）」，一眼能看出现在是哪条路。
 - **重连在后台做，不占按键路径。** 没小板时 `find_port()` 要挨个串口 probe（每个 0.25s 超时），以前是在每次按键里同步扫——按一下卡几百毫秒，走位一顿一顿，看着就像「软件注入没生效」。现在 `Sender` 起一个 `hid-retry` 守护线程，5 秒起试、连不上就退避到 60 秒；按键直接走软件，毫秒级返回。插上小板后后台自动接管，不用重启服务。
-- **软件注入要求同级权限。** 游戏以管理员身份运行时，低权限进程的 `SendInput` 会被 UIPI 丢掉——按键毫无反应。这种情况 `Sender` 会返回失败并把原因写进面板：「软件注入被系统拦下：游戏以管理员身份运行，请用管理员身份启动服务」。没有 CH9329 时请用根目录 `启动.bat` 选 2「管理员启动」（会自己弹 UAC 提权）。
+- **软件注入要求同级权限。** 游戏以管理员身份运行时，低权限进程的 `SendInput` 会被 UIPI 丢掉——按键毫无反应。这种情况 `Sender` 会返回失败并把原因写进面板：「软件注入被系统拦下：游戏以管理员身份运行，请用管理员身份启动服务」。没有 CH9329 时请在 WebUI 启动页选择「软件模拟键鼠」（会弹 UAC 提权）。
 - 自动找端口：`hidinput.find_port()` 跳过 ELTIMA/蓝牙虚拟串口，优先 CH343，逐个发 `0x01` 读芯片信息，回 `57 AB` 才算数——不会把别的串口设备当成小板。
 
 **硬件不改变"必须前台"这条。** 真键盘的报文一样进当前焦点窗口，所以闸门照旧。硬件解决的是"按键看起来像不像人按的"，不是"能不能投到后台"。
@@ -287,10 +285,10 @@ Web 服务通过应用生命周期启动抓屏、输入和识别线程，并在�
 目标机器不用装 Python，把整个文件夹拷过去双击就能跑：
 
 ```
-python packaging/build_exe.py            # 目录版，推荐
-python packaging/build_exe.py --clean    # 清 PyInstaller 缓存后重打（输出目录自动让路）
-python packaging/build_exe.py --onefile  # 单文件版（每次启动要解压运行时，慢）
-python packaging/build_exe.py --dry-run  # 只打印 PyInstaller 命令，不真的打包
+scripts\build.bat              # 目录版，推荐
+scripts\build.bat --clean      # 清 PyInstaller 缓存后重打（输出目录自动让路）
+scripts\build.bat --onefile    # 单文件版（每次启动要解压运行时，慢）
+scripts\build.bat --dry-run    # 只打印 PyInstaller 命令，不真的打包
 ```
 
 产物：
@@ -307,15 +305,15 @@ dist/MapleStoryFarm/
 框架包不带模型和 mapdata。单独生成资源包：
 
 ```bash
-python packaging/build_resources.py
+python scripts/packaging/build_resources.py
 ```
 
-产物是 `dist/MapleStoryFarm-resources.zip`，包含 `models/best.pt`、两份 OpenVINO IR、测谎权重 `best_ft3.pt` 和整个 `mapdata/`。框架包不带这些文件，WebUI 也不再提供选择文件入口；运行时默认从 `%APPDATA%\MapleStoryFarm\resources` 读取，将资源包里的 `models/` 和 `mapdata/` 放到该目录即可（设置 `MAPLE_DATA_DIR` 时，以该数据目录下的 `resources/` 为准）。
+产物是 `dist/MapleStoryFarm-resources.zip`，包含 `models/monster_detector/` 和 `models/lie_detector/`，其中 AMD / NVIDIA 共用 PyTorch 权重，CPU 与 Intel GPU 使用各自的 OpenVINO 模型，以及整个 `mapdata/`。框架包不带这些文件，WebUI 也不再提供选择文件入口；运行时默认从 `%APPDATA%\MapleStoryFarm\resources` 读取，将资源包里的 `models/` 和 `mapdata/` 放到该目录即可（设置 `MAPLE_DATA_DIR` 时，以该数据目录下的 `resources/` 为准）。
 
 几个刻意这么设计的地方：
 
 - **`data/` 必须在 exe 旁边，不能打进包里。** onefile 的 `_MEIPASS` 是每次启动新建的临时目录，配置写进去一关就没了。`webui/infra/paths.py` 统一处理：内置资源从包里读，`detconf.json`/`masks.json`/`bars.json`/`charconf.json`/`chartpl.png`/`botconf.json` 第一次运行时复制到 `data/`，之后都读写那一份——**换新 exe 不会冲掉已经标定好的血条和屏蔽区**。`data/` 不可写（比如装在 Program Files）会自动退到 `%LOCALAPPDATA%\MapleStoryFarm`，启动时有一行提示。
-- **模型目录按数据根拼绝对路径。** 导入的权重放在 `%APPDATA%\MapleStoryFarm\models`，地图放在同目录的 `mapdata/`，源码运行时才用仓库根目录 `models/` 和 `mapdata/` 兜底。
+- **模型目录按数据根拼绝对路径。** 导入的权重放在 `%APPDATA%\MapleStoryFarm\resources\models`，地图放在同级的 `mapdata/`，源码运行时才用仓库根目录 `models/` 和 `mapdata/` 兜底。
 - **必须 `--collect-all ultralytics` / `torchvision` / `openvino`。** 模型类和跟踪器是运行时按名字导入的，静态分析看不见；torchvision 0.29 把扩展改名成 `_C_stable.pyd`，PyInstaller 自带的 hook 还在找旧的 `tv._C`，漏收就是「exe 能启动、一点识别就 `RuntimeError: operator torchvision::nms does not exist`」。这个坑踩过一次，`/api/stats` 的 `detect_preload_error` 会直接写出来。
 - **保留控制台。** 端口、局域网手机地址、识别加载进度、报错都在里面，出问题能直接看。
 - **重复打包不删旧产物。** `dist/MapleStoryFarm-20261109-1732` 这种是上一次的备份（改名让路，不是删除）——几千个文件的批量删除容易被安全策略拦，改名还能留个回滚点。脚本只保留最近一个，更早的会尝试清掉，删不掉会提示你手动删。
@@ -354,7 +352,7 @@ webui/
   infra/           paths、jsonstore（配置原子读写）、netinfo、bootstrap（提权 / 端口 / 日志）
 nav/               寻路核心（定位、导航图、Pilot、AutoRunner），不依赖 webui
 tools/             命令行工具（真机寻路、标定、量化…）
-scripts/           启动脚本（由根目录 启动.bat 的菜单调用）
+scripts/           build.bat 打包入口、packaging/ 打包脚本，以及手动真机/校准脚本
 test/              自测脚本（unit_test/、manual/）
 ```
 
@@ -384,4 +382,5 @@ pip install mss opencv-python fastapi uvicorn pywin32 numpy scipy ultralytics op
 
 CH9329F 小板还需要装 CH343 串口驱动（设备管理器里出现 `USB-Enhanced-SERIAL CH343` 就是好了）。挂机服务会把 COM 口占住，这时 `hidbot.exe` 用不了同一个口。
 
-权重统一放在 `%APPDATA%\MapleStoryFarm\resources\models` 下（`best.pt`、两份 `*_openvino_model/`、测谎 `best_ft3.pt`），源码运行时根目录 `models/` 只作兜底。`mapdata/` 同样从 `resources/` 读取。面板「识别模式」按 AMD 显卡 / 英伟达显卡 / 纯 CPU / 英特尔 GPU 四类选择推理模式。
+权重统一放在 `%APPDATA%\MapleStoryFarm\resources\models` 下：怪物检测在 `monster_detector/`（`amd_nvidia_gpu/`、`cpu_int8/`、`intel_gpu_fp16/`），测谎在 `lie_detector/`，怪物种类在 `monster_species/`。源码运行时根目录 `models/` 仅作本机临时兜底，不入库。`mapdata/` 同样从 `resources/` 读取。面板「识别模式」按 AMD 显卡 / 英伟达显卡 / 纯 CPU / 英特尔 GPU 四类选择推理模式。
+本地跑 YOLO 验证时，输出统一放到 `.tmp/yolo/detect`，CLI 里传 `project=.tmp/yolo/detect`。

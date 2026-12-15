@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""WebUI 启动模式：普通 / 管理员 / 调试。
+"""WebUI 启动模式：CH9329F 硬件输入 / 软件模拟键鼠 / 调试。
 
 这里只负责把当前进程的启动模式解析出来，以及按模式启动接管端口的
 新服务进程。真正的端口接管仍由 webui/server.py 在启动时完成。
@@ -24,7 +24,7 @@ def launch_mode_from_argv(argv=None):
     """从启动参数判断页面是否已经选过模式。
 
     ``chooser`` 表示由启动脚本直接打开 WebUI，先由用户在页面里选择。
-    管理员/调试模式重启服务时会显式带上 ``--launch-mode``，重启后的
+    软件模拟键鼠/调试模式重启服务时会显式带上 ``--launch-mode``，重启后的
     页面据此直接进入对应功能。
     """
     args = list(sys.argv if argv is None else argv)
@@ -35,7 +35,7 @@ def launch_mode_from_argv(argv=None):
         if value == "--launch-mode" and index + 1 < len(args):
             mode = str(args[index + 1]).strip().lower()
             return mode if mode in MODES else CHOOSER
-    # 兼容旧的 scripts/debug.bat 和手工 --debug-frames 启动方式。
+    # 兼容手工 --debug-frames 启动方式。
     if "--debug-frames" in args:
         return "debug"
     return CHOOSER
@@ -87,7 +87,7 @@ def activate_mode(
     返回 ``{"ok": True, "mode": mode, "restart": bool, ...}``。
     ``restart=True`` 时当前服务会被新进程接管，前端继续等待新实例。
     ``force_restart`` 用于资源包是在本次打开页面后才导入的情况：重启一个
-    普通模式服务进程，让导航模块按新资源重新装配。
+    CH9329F 硬件输入服务进程，让导航模块按新资源重新装配。
     shell / popen 仅用于单元测试注入替身，避免真的弹 UAC 或启动进程。
     """
     mode = str(mode or "").strip().lower()
@@ -114,7 +114,7 @@ def activate_mode(
 
     if mode == "admin" and not current_admin:
         if not platform_name.startswith("win"):
-            raise LaunchError("管理员模式仅支持 Windows")
+            raise LaunchError("软件模拟键鼠仅支持 Windows")
         params = subprocess.list2cmdline(command[1:])
         shell_fn = shell or ctypes.windll.shell32.ShellExecuteW
         try:

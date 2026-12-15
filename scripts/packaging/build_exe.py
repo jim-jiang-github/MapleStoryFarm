@@ -3,9 +3,9 @@
 
 用法（在项目根目录执行）：
 
-    python packaging/build_exe.py               # 目录版，推荐：dist/MapleStoryFarm/
-    python packaging/build_exe.py --onefile     # 单文件版：只有一个 exe，但每次启动要解压
-    python packaging/build_exe.py --clean       # 先删掉 build/ 和 dist/ 再打
+    python scripts/packaging/build_exe.py       # 目录版，推荐：dist/MapleStoryFarm/
+    python scripts/packaging/build_exe.py --onefile     # 单文件版：只有一个 exe，但每次启动要解压
+    python scripts/packaging/build_exe.py --clean       # 先删掉 build/ 和 dist/ 再打
 
 产物：
 
@@ -31,7 +31,7 @@ import sys
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 WEBUI = ROOT / "webui"
 ASSETS = ROOT / "assets"
 BUILD = ROOT / "build"

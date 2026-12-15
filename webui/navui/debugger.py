@@ -665,7 +665,7 @@ class NavDebugger:
                 return False, "融合定位不可靠，不能开始标定"
             if self.cfg["input"] == "soft" and wincap.is_admin() is not True:
                 return False, ("软件注入需要管理员权限（UIPI 会拦普通进程的"
-                               "SendInput），请在 WebUI 启动页选择「管理员权限启动」重启服务")
+                               "SendInput），请在 WebUI 启动页选择「软件模拟键鼠」重启服务")
             if not wincap.is_foreground(self.hwnd):
                 if self._bring is not None:
                     try:
@@ -1355,7 +1355,7 @@ class NavDebugger:
             if wincap.is_admin() is not True:
                 raise RuntimeError(
                     "服务不是管理员：SendInput 会被 UIPI 丢弃，按键等于没按。"
-                    "请在 WebUI 启动页选择「管理员权限启动」（UAC 点「是」）重启服务")
+                    "请在 WebUI 启动页选择「软件模拟键鼠」（UAC 点「是」）重启服务")
             # Sender("soft") 不会扫串口/起 hid-retry，且会检查 SendInput 返回值
             # （被系统拒时把原因写进 .err），比裸 send_key 好。
             s = bot.Sender("soft")
@@ -1371,7 +1371,7 @@ class NavDebugger:
             s.close()
             raise RuntimeError(
                 "没连上 CH9329，auto 回落到软件注入，但服务不是管理员："
-                "SendInput 会被 UIPI 丢弃。请在 WebUI 启动页选择「管理员权限启动」重启服务")
+                "SendInput 会被 UIPI 丢弃。请在 WebUI 启动页选择「软件模拟键鼠」重启服务")
         self._owned_senders.append(s)
         return s, s.release_all, desc, None
 
@@ -1389,7 +1389,7 @@ class NavDebugger:
             # 提前拦，别让人白点一次还以为角色没动是规划器的问题。
             if self.cfg["input"] == "soft" and wincap.is_admin() is not True:
                 return False, ("服务不是管理员：软件注入会被 UIPI 丢弃，按键等于没按。"
-                               "请在 WebUI 启动页选择「管理员权限启动」（UAC 点「是」）重启服务")
+                               "请在 WebUI 启动页选择「软件模拟键鼠」（UAC 点「是」）重启服务")
             if not self.steps or self.step_i >= len(self.steps):
                 if not self.replan():
                     return False, self.err

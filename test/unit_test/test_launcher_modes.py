@@ -51,7 +51,8 @@ class LauncherModeTests(unittest.TestCase):
              patch.object(bootstrap, "port_busy", return_value=False), \
              patch.object(bootstrap, "_log"), \
              patch.object(bootstrap.sys, "platform", "win32"), \
-             patch.object(bootstrap.subprocess, "run", return_value=completed) as run:
+             patch.object(bootstrap.subprocess, "run", return_value=completed) as run, \
+             patch("builtins.print"):
             self.assertTrue(bootstrap.stop_port_occupiers(8765))
 
         command = run.call_args.args[0]
@@ -206,8 +207,11 @@ class LauncherModeTests(unittest.TestCase):
         app = FastAPI()
         app.state.services = services
         app.include_router(launcher_route.router)
-        missing = {"ready": False, "missing": ["models/best.pt"], "issues": [
-            {"path": "models/best.pt", "label": "YOLO 通用模型"},
+        missing = {"ready": False, "missing": [
+            "models/monster_detector/amd_nvidia_gpu/best.pt",
+        ], "issues": [
+            {"path": "models/monster_detector/amd_nvidia_gpu/best.pt",
+             "label": "AMD / NVIDIA 显卡怪物检测模型"},
         ]}
 
         with patch.object(launcher_route.resources, "validate", return_value=missing):
@@ -215,7 +219,10 @@ class LauncherModeTests(unittest.TestCase):
                 response = client.post("/api/launcher/start", json={"mode": "normal"})
         self.assertEqual(response.status_code, 409)
         self.assertFalse(response.json()["ok"])
-        self.assertEqual(response.json()["resources"]["missing"], ["models/best.pt"])
+        self.assertEqual(
+            response.json()["resources"]["missing"],
+            ["models/monster_detector/amd_nvidia_gpu/best.pt"],
+        )
         self.assertEqual(events, [])
 
     def test_normal_mode_restarts_after_resource_was_imported_at_runtime(self):

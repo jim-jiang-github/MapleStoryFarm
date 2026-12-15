@@ -81,6 +81,7 @@ try {
         serial = 'pyserial'
         ultralytics = 'ultralytics'
         openvino = 'openvino'
+        tkinterdnd2 = 'tkinterdnd2'
     }
     if ($Build) {
         $packages['PyInstaller'] = 'pyinstaller'

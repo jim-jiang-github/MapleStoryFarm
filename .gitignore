@@ -220,7 +220,8 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
-# ---- 本项目：模型权重只本地保留，不入库（约 190M） ----
+# ---- 本项目：模型资源由外部资源包管理，不入库（约 190M） ----
+/models/
 # 需要时用 tools/quantize_int8.py 从 best.pt 重新导出 OpenVINO IR
 *.pt
 *.onnx
@@ -262,8 +263,11 @@ data_sim/
 .tmp_frames/
 /mapdata
 /.tmp/
+# YOLO 验证输出统一放 .tmp/yolo，根目录 runs/ 不再入库
+/runs/
 # 旧目录保留忽略，运行时数据已迁到 AppData
 /webui/lie_debug/
 /deploy
 /.workbuddy/memory/
+# 视频素材统一放 .tmp/videos，根目录 videos/ 仅保留忽略
 /videos

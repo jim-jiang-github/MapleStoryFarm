@@ -13,7 +13,6 @@ import numpy as np
 # Baseline validated at 8fps (198/200); live web tracking follows preview cadence.
 MODEL_IMGSZ = 640
 MODEL_CONF = 0.05
-MODEL_DEVICE = "cpu"
 TRACK_FPS = 8.0
 ACQUIRE_CONF = 0.15
 CENTER_NEW_CONF = 0.25

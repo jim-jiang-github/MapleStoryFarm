@@ -12,7 +12,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 INSTALL_SCRIPT = ROOT / "scripts" / "install_python.ps1"
 ROUTE_DIR = ROOT / "webui" / "web" / "routes"
-BUILD_EXE = ROOT / "packaging" / "build_exe.py"
+BUILD_EXE = ROOT / "scripts" / "packaging" / "build_exe.py"
+BUILD_SIMULATOR = ROOT / "scripts" / "packaging" / "build_simulator.py"
 
 DRY_RUN = r'''
 import runpy
@@ -65,6 +66,15 @@ class StartupDependencyTest(unittest.TestCase):
         self.assertIn("UploadFile", route_sources)
         self.assertIn("multipart = 'python-multipart'", script)
         self.assertIn('"--collect-all", "multipart"', build_source)
+
+    def test_simulator_drag_drop_dependency_is_installed_and_bundled(self):
+        install_script = INSTALL_SCRIPT.read_text(encoding="utf-8")
+        simulator_source = (ROOT / "tools" / "input_simulator.py").read_text(encoding="utf-8")
+        build_script = BUILD_SIMULATOR.read_text(encoding="utf-8")
+
+        self.assertIn("tkinterdnd2 = 'tkinterdnd2'", install_script)
+        self.assertIn("from tkinterdnd2 import DND_FILES, TkinterDnD", simulator_source)
+        self.assertIn('"--hidden-import", "tkinterdnd2"', build_script)
 
     def test_debug_startup_imports_without_starting_service(self):
         with tempfile.TemporaryDirectory(prefix="msfarm-startup-") as tmp:

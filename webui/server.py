@@ -18,7 +18,6 @@ FastAPI 应用上、按顺序拉起后台线程。功能本身在各自的包里
 """
 import ctypes
 import os
-import subprocess
 import sys
 import threading
 import webbrowser
@@ -56,7 +55,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import settings  # noqa: E402
 from capture import screen, window  # noqa: E402
 from infra import bootstrap  # noqa: E402
-from infra import launcher, resources  # noqa: E402
+from infra import launcher, resources, simulator_launcher  # noqa: E402
 from infra.lifecycle import ApplicationServices  # noqa: E402
 from runtime import botrun, navbridge, partyinvite, uistate, upgrade  # noqa: E402,F401
 from runtime import lie  # noqa: E402,F401
@@ -134,7 +133,7 @@ def create_app(services, *, auto_start=True):
     # 用户在启动页选过模式后写回这里，页面刷新仍属于同一个服务进程，
     # 因此直接沿用已选模式；服务重启后会重新从启动参数解析。
     app.state.launch_mode = launcher.launch_mode_from_argv()
-    # 启动页选择普通模式时据此判断：若资源是本次页面导入的，需要新进程重新装配导航。
+    # 启动页选择 CH9329F 硬件输入时据此判断：若资源是本次页面导入的，需要新进程重新装配导航。
     app.state.resources_ready_at_boot = bool(resources.validate()["ready"])
     for router in navfeature.routers():
         app.include_router(router)
@@ -150,7 +149,7 @@ def create_app(services, *, auto_start=True):
 services = build_services(debug_frames="--debug-frames" in sys.argv)
 app = create_app(
     services,
-    # 双击启动时先只提供启动模式页；选完普通模式后再初始化抓屏、识别等后台资源。
+    # 双击启动时先只提供启动模式页；选完 CH9329F 硬件输入后再初始化抓屏、识别等后台资源。
     auto_start=not (__name__ == "__main__" and launcher.launch_mode_from_argv() == launcher.CHOOSER),
 )
 
@@ -163,8 +162,8 @@ if __name__ == "__main__":
     # 不自动开页面的话，双击只会看到一块黑框，还得自己去浏览器敲地址。
     want_open = ("--open" in sys.argv) or getattr(sys, "frozen", False)
 
-    # 走到这里才是真正要起服务。预览/识别调试默认普通权限启动，避免 UAC。
-    # 只有确实需要 SendInput 软件注入时，才在 WebUI 启动页选择管理员模式。
+    # 走到这里才是真正要起服务。CH9329F 硬件输入默认无需管理员权限，避免 UAC。
+    # 只有确实需要 SendInput 软件注入时，才在 WebUI 启动页选择软件模拟键鼠。
     try:
         _admin = bool(ctypes.windll.shell32.IsUserAnAdmin())
     except Exception:                          # noqa: BLE001
@@ -189,27 +188,10 @@ if __name__ == "__main__":
             print("手机(同 WiFi) -> 没找到可用地址（电脑没连 WiFi / 网线？）")
     if want_open:
         threading.Timer(1.2, lambda: webbrowser.open(open_url)).start()
-    if ("--debug-frames" in sys.argv
-            and not getattr(sys, "frozen", False)):
-        root = Path(__file__).resolve().parent.parent
-        simulator_source = root / "tools" / "input_simulator.py"
-        simulator_exe = (
-            root / "dist" / "MapleStoryFarmSimulator"
-            / "MapleStoryFarmSimulator.exe"
-        )
-        build_script = root / "packaging" / "build_simulator.py"
-        source_time = max(
-            path.stat().st_mtime
-            for path in (simulator_source, build_script)
-            if path.exists()
-        )
-        if simulator_exe.is_file() and simulator_exe.stat().st_mtime >= source_time:
-            simulator_cmd = [str(simulator_exe), local]
-        else:
-            simulator_cmd = [sys.executable, str(simulator_source), local]
+    if "--debug-frames" in sys.argv:
         try:
-            subprocess.Popen(simulator_cmd, cwd=str(root))
-        except OSError as e:
+            simulator_launcher.launch_simulator(local)
+        except simulator_launcher.SimulatorLaunchError as e:
             print(f"输入调试窗体启动失败: {e}")
     server = uvicorn.Server(
         uvicorn.Config(

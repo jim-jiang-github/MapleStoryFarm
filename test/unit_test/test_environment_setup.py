@@ -20,6 +20,7 @@ PACKAGES = {
     "serial": "pyserial",
     "ultralytics": "ultralytics",
     "openvino": "openvino",
+    "tkinterdnd2": "tkinterdnd2",
     "PyInstaller": "pyinstaller",
     "torchvision": "torchvision",
 }
@@ -33,13 +34,11 @@ class EnvironmentSetupTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         scripts = self.root / "scripts"
         scripts.mkdir()
-        packaging = self.root / "packaging"
+        packaging = scripts / "packaging"
         packaging.mkdir()
         shutil.copy(ROOT / "scripts" / "install_python.ps1", scripts)
-        shutil.copy(ROOT / "scripts" / "start.bat", scripts)
-        shutil.copy(ROOT / "scripts" / "debug.bat", scripts)
-        shutil.copy(ROOT / "packaging" / "build.bat", packaging)
-        shutil.copy(ROOT / "\u542f\u52a8.bat", self.root / "launcher.bat")
+        shutil.copy(ROOT / "start.bat", self.root)
+        shutil.copy(ROOT / "scripts" / "build.bat", scripts)
         webui = self.root / "webui"
         webui.mkdir()
         (webui / "server.py").write_text(
@@ -181,11 +180,11 @@ class EnvironmentSetupTests(unittest.TestCase):
         path = self.run_setup("-PathOnly")
         self.assertTrue(Path(path.stdout.strip()).is_file())
 
-    def test_double_click_launcher_opens_webui_without_terminal_menu(self):
+    def test_double_click_start_opens_webui_without_terminal_menu(self):
         import json
 
         result = subprocess.run(
-            ["cmd.exe", "/c", "launcher.bat"],
+            ["cmd.exe", "/c", "start.bat"],
             cwd=self.root,
             env=self.env,
             input="\n",
@@ -196,12 +195,12 @@ class EnvironmentSetupTests(unittest.TestCase):
         args = json.loads((self.root / "server-args.json").read_text())
         self.assertEqual(args, ["--open"])
         self.assertNotIn("== MapleStoryFarm ==", result.stdout)
-    def test_debug_launcher_runs_source_without_pyinstaller(self):
+    def test_start_forwards_debug_arguments_without_pyinstaller(self):
         import json
 
         (self.modules / "PyInstaller.py").unlink()
         result = subprocess.run(
-            ["cmd.exe", "/c", "launcher.bat", "3"],
+            ["cmd.exe", "/c", "start.bat", "--debug-frames"],
             cwd=self.root,
             env=self.env,
             input="\n",
@@ -213,10 +212,10 @@ class EnvironmentSetupTests(unittest.TestCase):
         self.assertEqual(args, ["--open", "--debug-frames"])
         self.assertFalse((self.modules / "pip-log.json").exists())
 
-    def test_normal_launcher_installs_missing_runtime_dependency(self):
+    def test_start_installs_missing_runtime_dependency(self):
         (self.modules / "serial.py").unlink()
         result = subprocess.run(
-            ["cmd.exe", "/c", "launcher.bat", "1"],
+            ["cmd.exe", "/c", "start.bat"],
             cwd=self.root,
             env=self.env,
             input="\n",
@@ -227,11 +226,11 @@ class EnvironmentSetupTests(unittest.TestCase):
         self.assertTrue((self.modules / "serial.py").exists())
         self.assertTrue((self.root / "server-args.json").exists())
 
-    def test_debug_launcher_stops_if_setup_fails(self):
+    def test_start_stops_if_setup_fails(self):
         (self.modules / "serial.py").unlink()
         self.env["FAKE_PIP_FAIL"] = "1"
         result = subprocess.run(
-            ["cmd.exe", "/c", "launcher.bat", "3"],
+            ["cmd.exe", "/c", "start.bat", "--debug-frames"],
             cwd=self.root,
             env=self.env,
             input="\n",
@@ -241,12 +240,12 @@ class EnvironmentSetupTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse((self.root / "server-args.json").exists())
 
-    def test_build_launcher_installs_pyinstaller_before_building(self):
+    def test_build_script_installs_pyinstaller_before_building(self):
         import json
 
         (self.modules / "PyInstaller.py").unlink()
         result = subprocess.run(
-            ["cmd.exe", "/c", "launcher.bat", "4"],
+            ["cmd.exe", "/c", "scripts\\build.bat"],
             cwd=self.root,
             env=self.env,
             input="\n",
@@ -258,11 +257,11 @@ class EnvironmentSetupTests(unittest.TestCase):
         self.assertEqual(installed, ["install", "pyinstaller"])
         self.assertTrue((self.root / "build-started").exists())
 
-    def test_build_launcher_stops_if_setup_fails(self):
+    def test_build_script_stops_if_setup_fails(self):
         (self.modules / "PyInstaller.py").unlink()
         self.env["FAKE_PIP_FAIL"] = "1"
         result = subprocess.run(
-            ["cmd.exe", "/c", "launcher.bat", "4"],
+            ["cmd.exe", "/c", "scripts\\build.bat"],
             cwd=self.root,
             env=self.env,
             input="\n",
