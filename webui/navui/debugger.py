@@ -3200,6 +3200,8 @@ async def navdbg_set_hud_box(request: Request):
         if box is None:
             dbg.cfg["hud_box_manual"] = None
             dbg.cfg["hud_box_frame"] = None
+            dbg.cfg["hud_seed_point"] = None
+            dbg.cfg["hud_seed_frame"] = None
             dbg.cfg["map_id"] = ""
             dbg.map_id = ""
             dbg._halt("删除小地图框选，等待重新匹配")

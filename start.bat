@@ -22,6 +22,10 @@ if not defined PICKED (
     exit /b 1
 )
 
+set "HANDOFF=%APPDATA%\MapleStoryFarm\launcher_handoff.json"
+if defined MAPLE_DATA_DIR set "HANDOFF=%MAPLE_DATA_DIR%\launcher_handoff.json"
+if exist "%HANDOFF%" del /f /q "%HANDOFF%"
+
 echo Python : %PICKED%
 echo Service: http://127.0.0.1:8765
 echo Close this window to stop the service.
@@ -29,6 +33,10 @@ echo.
 
 "%PICKED%" "webui\server.py" --open %*
 set "RC=%errorlevel%"
+
+rem A selected launch mode may retire this starter process on purpose.
+rem The launcher writes a handoff marker before starting the replacement.
+if exist "%HANDOFF%" goto :handoff
 
 rem ---- post-mortem: exact exit time + full process list at that moment ----
 rem python's own records in service.log stop at startup; how it died is not visible there.
@@ -39,3 +47,11 @@ echo.
 echo Service stopped. (exit code %RC% ^| see webui\service.log)
 pause
 exit /b %RC%
+
+:handoff
+if exist "%HANDOFF%" del /f /q "%HANDOFF%"
+echo.
+echo Mode switched. The new service takes over in the background.
+echo This console can be closed.
+pause
+exit /b 0

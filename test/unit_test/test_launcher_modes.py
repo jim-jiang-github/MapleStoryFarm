@@ -3,6 +3,7 @@
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -14,6 +15,11 @@ from infra import bootstrap, launcher  # noqa: E402
 
 
 class LauncherModeTests(unittest.TestCase):
+    def _handoff_path(self):
+        temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(temp_dir.cleanup)
+        return Path(temp_dir.name) / "launcher_handoff.json"
+
     def test_plain_webui_start_shows_mode_chooser(self):
         self.assertEqual(
             launcher.launch_mode_from_argv(["webui/server.py", "--open"]),
@@ -68,6 +74,7 @@ class LauncherModeTests(unittest.TestCase):
             calls["kwargs"] = kwargs
             return object()
 
+        handoff_path = self._handoff_path()
         result = launcher.activate_mode(
             "normal",
             frozen=False,
@@ -77,8 +84,10 @@ class LauncherModeTests(unittest.TestCase):
             popen=fake_popen,
             platform_name="win32",
             force_restart=True,
+            handoff_path=handoff_path,
         )
         self.assertTrue(result["restart"])
+        self.assertTrue(handoff_path.is_file())
         self.assertEqual(calls["command"], [
             "python.exe",
             str(Path("webui/server.py")),
@@ -99,6 +108,7 @@ class LauncherModeTests(unittest.TestCase):
             calls["args"] = args
             return 42
 
+        handoff_path = self._handoff_path()
         result = launcher.activate_mode(
             "admin",
             current_admin=False,
@@ -108,8 +118,10 @@ class LauncherModeTests(unittest.TestCase):
             cwd=Path("repo"),
             shell=fake_shell,
             platform_name="win32",
+            handoff_path=handoff_path,
         )
         self.assertTrue(result["restart"])
+        self.assertTrue(handoff_path.is_file())
         self.assertEqual(calls["args"][1], "runas")
         self.assertEqual(calls["args"][2], "python.exe")
         params = calls["args"][3]
@@ -135,6 +147,7 @@ class LauncherModeTests(unittest.TestCase):
             calls["command"] = command
             return object()
 
+        handoff_path = self._handoff_path()
         result = launcher.activate_mode(
             "admin",
             current_admin=True,
@@ -145,12 +158,15 @@ class LauncherModeTests(unittest.TestCase):
             popen=fake_popen,
             platform_name="win32",
             force_restart=True,
+            handoff_path=handoff_path,
         )
         self.assertTrue(result["restart"])
+        self.assertTrue(handoff_path.is_file())
         self.assertIn("--launch-mode=admin", calls["command"])
         self.assertIn("--elevated", calls["command"])
 
     def test_cancelled_uac_is_reported_without_restart(self):
+        handoff_path = self._handoff_path()
         with self.assertRaisesRegex(launcher.LaunchError, "UAC"):
             launcher.activate_mode(
                 "admin",
@@ -159,7 +175,9 @@ class LauncherModeTests(unittest.TestCase):
                 server_path=Path("webui/server.py"),
                 shell=lambda *args: 5,
                 platform_name="win32",
+                handoff_path=handoff_path,
             )
+        self.assertFalse(handoff_path.exists())
 
     def test_normal_selection_initializes_services_only_after_choice(self):
         from unittest.mock import patch
@@ -209,10 +227,10 @@ class LauncherModeTests(unittest.TestCase):
         app.state.services = services
         app.include_router(launcher_route.router)
         missing = {"ready": False, "missing": [
-            "models/monster_detector/amd_nvidia_gpu/best.pt",
+            "models/monster_detector/amd_gpu/best.pt",
         ], "issues": [
-            {"path": "models/monster_detector/amd_nvidia_gpu/best.pt",
-             "label": "AMD / NVIDIA 显卡怪物检测模型"},
+            {"path": "models/monster_detector/amd_gpu/best.pt",
+             "label": "AMD 显卡怪物检测模型"},
         ]}
 
         with patch.object(launcher_route.resources, "validate", return_value=missing):
@@ -222,7 +240,7 @@ class LauncherModeTests(unittest.TestCase):
         self.assertFalse(response.json()["ok"])
         self.assertEqual(
             response.json()["resources"]["missing"],
-            ["models/monster_detector/amd_nvidia_gpu/best.pt"],
+            ["models/monster_detector/amd_gpu/best.pt"],
         )
         self.assertEqual(events, [])
 
@@ -255,6 +273,7 @@ class LauncherModeTests(unittest.TestCase):
             calls["kwargs"] = kwargs
             return object()
 
+        handoff_path = self._handoff_path()
         result = launcher.activate_mode(
             "debug",
             frozen=False,
@@ -263,8 +282,10 @@ class LauncherModeTests(unittest.TestCase):
             cwd=Path("repo"),
             popen=fake_popen,
             platform_name="win32",
+            handoff_path=handoff_path,
         )
         self.assertTrue(result["restart"])
+        self.assertTrue(handoff_path.is_file())
         self.assertEqual(
             calls["command"],
             [
@@ -285,13 +306,16 @@ class LauncherModeTests(unittest.TestCase):
             calls["command"] = command
             return object()
 
+        handoff_path = self._handoff_path()
         launcher.activate_mode(
             "debug",
             frozen=True,
             executable=Path("MapleStoryFarm.exe"),
             popen=fake_popen,
             platform_name="win32",
+            handoff_path=handoff_path,
         )
+        self.assertTrue(handoff_path.is_file())
         self.assertEqual(
             calls["command"],
             [

@@ -17,13 +17,15 @@ sys.path.insert(0, str(ROOT / "webui"))
 from runtime import lie
 
 
-def descriptor(identifier, label, device, directory, order, path_name):
+def descriptor(identifier, label, device, directory, model_path, order):
+    directory_path = Path(DATA_TMP.name) / "models" / "lie_detector" / directory
+    target = directory_path / model_path if model_path else directory_path
     return {
         "id": identifier,
         "label": label,
         "description": label + " 描述",
-        "path": str(Path(DATA_TMP.name) / path_name),
-        "dir": "lie_detector/" + directory,
+        "path": str(target),
+        "dir": target.relative_to(Path(DATA_TMP.name) / "models").as_posix(),
         "runtime": "openvino" if device in ("cpu", "xpu") else "pytorch",
         "device": device,
         "imgsz": 640,
@@ -37,10 +39,10 @@ def descriptor(identifier, label, device, directory, order, path_name):
 
 
 MODELS = [
-    descriptor("amd_gpu", "AMD 显卡", "dml", "amd_nvidia_gpu/best.pt", 10, "amd.pt"),
-    descriptor("nvidia_gpu", "英伟达显卡", "0", "amd_nvidia_gpu/best.pt", 20, "nvidia.pt"),
-    descriptor("cpu", "纯 CPU", "cpu", "cpu_int8/best_openvino_model", 30, "cpu"),
-    descriptor("intel_gpu", "英特尔 GPU", "xpu", "intel_gpu_fp16/best_openvino_model", 40, "intel"),
+    descriptor("amd_gpu", "AMD 显卡", "dml", "amd_gpu", "best.pt", 10),
+    descriptor("nvidia_gpu", "英伟达显卡", "0", "nvidia_gpu", "best.pt", 20),
+    descriptor("cpu", "纯 CPU", "cpu", "cpu", "best.xml", 30),
+    descriptor("intel_gpu", "英特尔 GPU", "xpu", "intel_gpu", "best.xml", 40),
 ]
 
 
@@ -86,7 +88,7 @@ class LieModelModeTest(unittest.TestCase):
         )
         self.assertEqual(
             status["model_path"],
-            lie.apppaths.model_dir("lie_detector/intel_gpu_fp16/best_openvino_model"),
+            str(Path(lie.LIE_MODES["intel_gpu"]["path"])),
         )
 
     def test_unknown_mode_is_rejected(self):
@@ -102,19 +104,20 @@ class LieModelModeTest(unittest.TestCase):
         self.assertEqual(lie._state["model_mode"], "cpu")
         lie.save_cfg.assert_not_called()
 
-    def test_load_model_uses_selected_mode_path_and_task(self):
+    def test_load_model_uses_selected_openvino_xml_and_task(self):
         model = object()
         fake_yolo = Mock(return_value=model)
-        fake_path = Path(DATA_TMP.name) / "intel-model"
-        fake_path.mkdir(parents=True, exist_ok=True)
+        fake_path = Path(lie.LIE_MODES["intel_gpu"]["path"])
+        fake_path.parent.mkdir(parents=True, exist_ok=True)
+        fake_path.write_bytes(b"xml")
         with (
             patch.dict(lie._state, {"model_mode": "intel_gpu"}),
-            patch.object(lie, "_model_path", return_value=fake_path),
             patch.object(lie, "resolve_model_device", return_value="xpu"),
             patch("ultralytics.YOLO", fake_yolo),
         ):
             loaded = lie._load_model()
         self.assertIs(loaded, model)
+        self.assertEqual(fake_path.name, "best.xml")
         fake_yolo.assert_called_once_with(str(fake_path), task="detect")
 
     def test_predict_uses_resolved_device_instead_of_track_core_constant(self):

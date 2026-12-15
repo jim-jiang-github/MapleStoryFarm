@@ -10,7 +10,7 @@ import numpy as np
 
 from capture import screen
 from infra import jsonstore
-from infra import model_catalog
+from infra import model_catalog, yolo_compat
 from infra import paths as apppaths
 from vision import charfinder
 from vision import masks
@@ -603,8 +603,9 @@ def _ensure_model(mode):
     with _det_load_lock:
         if mode not in det_models:      # 双检：等锁期间可能已被别的线程装好
             cls = _yolo_cls()
+            yolo_compat.enable_xml_openvino_support()
             _det_stage("load")
-            det_models[mode] = cls(apppaths.model_dir(MODES[mode]["dir"]), task="detect")
+            det_models[mode] = cls(model_catalog.runtime_path(MODES[mode]), task="detect")
     return det_models[mode]
 
 

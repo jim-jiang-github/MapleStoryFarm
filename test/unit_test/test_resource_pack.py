@@ -31,31 +31,36 @@ def write_descriptor(directory, payload):
 class ResourcePackTest(unittest.TestCase):
     def _fake_project(self, root):
         models = root / "models"
-        gpu = models / "monster_detector" / "amd_nvidia_gpu"
-        cpu = models / "monster_detector" / "cpu_int8"
+        gpu = models / "monster_detector" / "amd_gpu"
+        nvidia = models / "monster_detector" / "nvidia_gpu"
+        cpu = models / "monster_detector" / "cpu"
         cpu_fast = models / "monster_detector" / "cpu_fast"
-        intel = models / "monster_detector" / "intel_gpu_fp16"
-        lie_gpu = models / "lie_detector" / "amd_nvidia_gpu"
-        lie_cpu = models / "lie_detector" / "cpu_int8"
-        lie_intel = models / "lie_detector" / "intel_gpu_fp16"
-        for directory in (gpu, cpu, cpu_fast, intel, lie_gpu, lie_cpu, lie_intel,
-                          models / "monster_species"):
+        intel = models / "monster_detector" / "intel_gpu"
+        lie_amd = models / "lie_detector" / "amd_gpu"
+        lie_nvidia = models / "lie_detector" / "nvidia_gpu"
+        lie_cpu = models / "lie_detector" / "cpu"
+        lie_intel = models / "lie_detector" / "intel_gpu"
+        for directory in (gpu, nvidia, cpu, cpu_fast, intel, lie_amd, lie_nvidia,
+                          lie_cpu, lie_intel, models / "monster_species"):
             directory.mkdir(parents=True)
         (gpu / "best.pt").write_bytes(b"pt")
-        for directory, tag in ((cpu, "int8"), (cpu_fast, "int8-fast"), (intel, "fp16"),
-                               (lie_cpu, "lie-cpu"), (lie_intel, "lie-intel")):
-            ov = directory / "best_openvino_model"
-            ov.mkdir(parents=True)
-            (ov / "best.xml").write_text(tag, encoding="utf-8")
-            (ov / "best.bin").write_bytes(b"bin")
-            (ov / "metadata.yaml").write_text("task: detect", encoding="utf-8")
-        (lie_gpu / "best.pt").write_bytes(b"lie")
+        (nvidia / "best.pt").write_bytes(b"pt")
+        for directory, tag in ((cpu, "int8"), (cpu_fast, "int8-fast"), (intel, "fp16")):
+            (directory / "best.xml").write_text(tag, encoding="utf-8")
+            (directory / "best.bin").write_bytes(b"bin")
+            (directory / "metadata.yaml").write_text("task: detect", encoding="utf-8")
+        for directory, tag in ((lie_cpu, "lie-cpu"), (lie_intel, "lie-intel")):
+            (directory / "best.xml").write_text(tag, encoding="utf-8")
+            (directory / "best.bin").write_bytes(b"bin")
+            (directory / "metadata.yaml").write_text("task: detect", encoding="utf-8")
+        (lie_amd / "best.pt").write_bytes(b"lie")
+        (lie_nvidia / "best.pt").write_bytes(b"lie")
         monster_descriptors = (
-            ("amd_gpu", "../amd_nvidia_gpu/best.pt", "dml"),
-            ("nvidia_gpu", "../amd_nvidia_gpu/best.pt", "0"),
-            ("cpu", "../cpu_int8/best_openvino_model", "cpu"),
-            ("cpu_fast", "../cpu_fast/best_openvino_model", "cpu"),
-            ("intel_gpu", "../intel_gpu_fp16/best_openvino_model", "xpu"),
+            ("amd_gpu", "best.pt", "dml"),
+            ("nvidia_gpu", "best.pt", "0"),
+            ("cpu", "best.xml", "cpu"),
+            ("cpu_fast", "best.xml", "cpu"),
+            ("intel_gpu", "best.xml", "xpu"),
         )
         for identifier, path, device in monster_descriptors:
             write_descriptor(models / "monster_detector" / identifier, {
@@ -63,10 +68,10 @@ class ResourcePackTest(unittest.TestCase):
                 "imgsz": [736, 736], "order": 10, "default": identifier == "cpu",
             })
         lie_descriptors = (
-            ("amd_gpu", "../amd_nvidia_gpu/best.pt", "dml"),
-            ("nvidia_gpu", "../amd_nvidia_gpu/best.pt", "0"),
-            ("cpu", "../cpu_int8/best_openvino_model", "cpu"),
-            ("intel_gpu", "../intel_gpu_fp16/best_openvino_model", "xpu"),
+            ("amd_gpu", "best.pt", "dml"),
+            ("nvidia_gpu", "best.pt", "0"),
+            ("cpu", "best.xml", "cpu"),
+            ("intel_gpu", "best.xml", "xpu"),
         )
         for identifier, path, device in lie_descriptors:
             write_descriptor(models / "lie_detector" / identifier, {
@@ -88,15 +93,17 @@ class ResourcePackTest(unittest.TestCase):
             with patch.object(build_resources, "ROOT", root):
                 build_resources.build(output)
             with zipfile.ZipFile(output) as archive:
-                names = set(archive.namelist())
+                archive_names = archive.namelist()
+                self.assertEqual(len(archive_names), len(set(archive_names)))
+                names = set(archive_names)
             self.assertIn("manifest.json", names)
-            self.assertIn("models/monster_detector/amd_nvidia_gpu/best.pt", names)
-            self.assertIn("models/monster_detector/cpu_int8/best_openvino_model/best.xml", names)
-            self.assertIn("models/monster_detector/cpu_fast/best_openvino_model/best.xml", names)
-            self.assertIn("models/monster_detector/intel_gpu_fp16/best_openvino_model/best.xml", names)
-            self.assertIn("models/lie_detector/amd_nvidia_gpu/best.pt", names)
-            self.assertIn("models/lie_detector/cpu_int8/best_openvino_model/best.xml", names)
-            self.assertIn("models/lie_detector/intel_gpu_fp16/best_openvino_model/best.xml", names)
+            self.assertIn("models/monster_detector/amd_gpu/best.pt", names)
+            self.assertIn("models/monster_detector/cpu/best.xml", names)
+            self.assertIn("models/monster_detector/cpu_fast/best.xml", names)
+            self.assertIn("models/monster_detector/intel_gpu/best.xml", names)
+            self.assertIn("models/lie_detector/amd_gpu/best.pt", names)
+            self.assertIn("models/lie_detector/cpu/best.xml", names)
+            self.assertIn("models/lie_detector/intel_gpu/best.xml", names)
             self.assertIn("mapdata/001000000/annotations.json", names)
             self.assertNotIn("mapdata/other.txt", names)
 
@@ -109,10 +116,10 @@ class ResourcePackTest(unittest.TestCase):
                 archive.writestr("models/", b"")
                 archive.writestr("mapdata/", b"")
                 archive.writestr(
-                    "models/monster_detector/amd_nvidia_gpu/best.pt", b"new-pt"
+                    "models/monster_detector/amd_gpu/best.pt", b"new-pt"
                 )
                 archive.writestr(
-                    "models/monster_detector/cpu_int8/best_openvino_model/best.xml", "new"
+                    "models/monster_detector/cpu/best.xml", "new"
                 )
                 archive.writestr("mapdata/001000000/annotations.json", "{}")
             buf.seek(0)
@@ -121,17 +128,17 @@ class ResourcePackTest(unittest.TestCase):
                 self.assertEqual(installed["models"], ["monster_detector/"])
                 self.assertEqual(installed["mapdata"], ["001000000/"])
                 self.assertEqual(
-                    (target / "models" / "monster_detector" / "amd_nvidia_gpu" / "best.pt").read_bytes(),
+                    (target / "models" / "monster_detector" / "amd_gpu" / "best.pt").read_bytes(),
                     b"new-pt",
                 )
                 self.assertTrue((target / "mapdata" / "001000000" / "annotations.json").is_file())
                 self.assertEqual(
-                    apppaths.model_dir("monster_detector/amd_nvidia_gpu/best.pt"),
-                    str((target / "models" / "monster_detector" / "amd_nvidia_gpu" / "best.pt").resolve()),
+                    apppaths.model_dir("monster_detector/amd_gpu/best.pt"),
+                    str((target / "models" / "monster_detector" / "amd_gpu" / "best.pt").resolve()),
                 )
                 self.assertEqual(
-                    apppaths.model_dir("models/monster_detector/cpu_int8"),
-                    str((target / "models" / "monster_detector" / "cpu_int8").resolve()),
+                    apppaths.model_dir("models/monster_detector/cpu"),
+                    str((target / "models" / "monster_detector" / "cpu").resolve()),
                 )
 
     def test_import_zip_accepts_resources_folder_layout_and_nested_models(self):
@@ -142,20 +149,20 @@ class ResourcePackTest(unittest.TestCase):
                 archive.writestr("resources/", b"")
                 archive.writestr("resources/models/", b"")
                 archive.writestr(
-                    "resources/models/monster_detector/amd_nvidia_gpu/best.pt", b"pt"
+                    "resources/models/monster_detector/amd_gpu/best.pt", b"pt"
                 )
                 archive.writestr(
-                    "resources/models/monster_detector/intel_gpu_fp16/best_openvino_model/best.xml",
+                    "resources/models/monster_detector/intel_gpu/best.xml",
                     "fp16",
                 )
                 archive.writestr(
-                    "resources/models/lie_detector/amd_nvidia_gpu/best.pt", b"lie"
+                    "resources/models/lie_detector/amd_gpu/best.pt", b"lie"
                 )
                 archive.writestr(
-                    "resources/models/lie_detector/cpu_int8/best_openvino_model/best.xml", "lie-cpu"
+                    "resources/models/lie_detector/cpu/best.xml", "lie-cpu"
                 )
                 archive.writestr(
-                    "resources/models/lie_detector/intel_gpu_fp16/best_openvino_model/best.xml", "lie-intel"
+                    "resources/models/lie_detector/intel_gpu/best.xml", "lie-intel"
                 )
                 archive.writestr(
                     "resources/mapdata/001000000/annotations.json",
@@ -170,11 +177,11 @@ class ResourcePackTest(unittest.TestCase):
                     ["lie_detector/", "monster_detector/"],
                 )
                 self.assertTrue(
-                    (target / "models" / "lie_detector" / "amd_nvidia_gpu" / "best.pt").is_file()
+                    (target / "models" / "lie_detector" / "amd_gpu" / "best.pt").is_file()
                 )
                 self.assertEqual(installed["mapdata"], ["001000000/"])
                 self.assertEqual(
-                    (target / "models" / "monster_detector" / "intel_gpu_fp16" / "best_openvino_model" / "best.xml").read_text(),
+                    (target / "models" / "monster_detector" / "intel_gpu" / "best.xml").read_text(),
                     "fp16",
                 )
                 self.assertTrue(
@@ -199,7 +206,7 @@ class ResourcePackTest(unittest.TestCase):
             buf = io.BytesIO()
             with zipfile.ZipFile(buf, "w") as archive:
                 archive.writestr(
-                    "resources/models/monster_detector/amd_nvidia_gpu/best.pt", b"pt"
+                    "resources/models/monster_detector/amd_gpu/best.pt", b"pt"
                 )
                 archive.writestr(
                     "resources/mapdata/001000000/annotations.json",
@@ -243,32 +250,32 @@ class ResourcePackTest(unittest.TestCase):
             target = Path(tmp)
             legacy = target / "resources" / "models"
             legacy.mkdir(parents=True)
-            old = legacy / "monster_detector" / "amd_nvidia_gpu" / "best.pt"
+            old = legacy / "monster_detector" / "amd_gpu" / "best.pt"
             old.parent.mkdir(parents=True)
             old.write_bytes(b"old")
             with patch.object(apppaths, "RESOURCE_ROOT", target), \
                  patch.object(apppaths, "LEGACY_RESOURCE_ROOT", target / "resources"):
                 self.assertEqual(
-                    apppaths.model_dir("monster_detector/amd_nvidia_gpu/best.pt"),
+                    apppaths.model_dir("monster_detector/amd_gpu/best.pt"),
                     str(old.resolve()),
                 )
 
     def _complete_resource_root(self, root):
         models = root / "models"
-        monster_model = models / "monster_detector" / "cpu" / "best_openvino_model"
+        monster_model = models / "monster_detector" / "cpu"
         monster_model.mkdir(parents=True)
         (monster_model / "best.xml").write_bytes(b"xml")
         (monster_model / "best.bin").write_bytes(b"bin")
         write_descriptor(models / "monster_detector" / "cpu", {
-            "id": "cpu", "label": "CPU", "path": "best_openvino_model",
+            "id": "cpu", "label": "CPU", "path": "best.xml",
             "device": "cpu", "imgsz": [736, 736], "default": True,
         })
-        lie_model = models / "lie_detector" / "cpu" / "best_openvino_model"
+        lie_model = models / "lie_detector" / "cpu"
         lie_model.mkdir(parents=True)
         (lie_model / "best.xml").write_bytes(b"xml")
         (lie_model / "best.bin").write_bytes(b"bin")
         write_descriptor(models / "lie_detector" / "cpu", {
-            "id": "cpu", "label": "CPU", "path": "best_openvino_model",
+            "id": "cpu", "label": "CPU", "path": "best.xml",
             "device": "cpu", "imgsz": 640, "default": True,
         })
         for relative, _label in resources.REQUIRED_FILES:
@@ -298,8 +305,8 @@ class ResourcePackTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             target = self._complete_resource_root(Path(tmp) / "resources")
             legacy = Path(tmp) / "legacy"
-            (target / "models" / "lie_detector" / "cpu" / "best_openvino_model" / "best.bin").unlink()
-            (target / "models" / "monster_detector" / "cpu" / "best_openvino_model" / "best.bin").unlink()
+            (target / "models" / "lie_detector" / "cpu" / "best.bin").unlink()
+            (target / "models" / "monster_detector" / "cpu" / "best.bin").unlink()
             for path in (target / "mapdata").iterdir():
                 if path.is_dir():
                     (path / "annotations.json").unlink()

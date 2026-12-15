@@ -308,7 +308,7 @@ dist/MapleStoryFarm/
 python scripts/packaging/build_resources.py
 ```
 
-产物是 `dist/MapleStoryFarm-resources.zip`，包含 `models/monster_detector/` 和 `models/lie_detector/`，其中 AMD / NVIDIA 共用 PyTorch 权重，CPU 与 Intel GPU 使用各自的 OpenVINO 模型，以及整个 `mapdata/`。框架包不带这些文件，WebUI 也不再提供选择文件入口；运行时默认从 `%APPDATA%\MapleStoryFarm\resources` 读取，将资源包里的 `models/` 和 `mapdata/` 放到该目录即可（设置 `MAPLE_DATA_DIR` 时，以该数据目录下的 `resources/` 为准）。
+产物是 `dist/MapleStoryFarm-resources.zip`，包含 `models/monster_detector/` 和 `models/lie_detector/`，其中测谎的每个模式目录自带 model.json 和本目录权重，AMD / NVIDIA 的 PyTorch 权重内容相同，CPU 与 Intel GPU 的 OpenVINO 文件相同，以及整个 `mapdata/`。框架包不带这些文件，WebUI 也不再提供选择文件入口；运行时默认从 `%APPDATA%\MapleStoryFarm\resources` 读取，将资源包里的 `models/` 和 `mapdata/` 放到该目录即可（设置 `MAPLE_DATA_DIR` 时，以该数据目录下的 `resources/` 为准）。
 
 几个刻意这么设计的地方：
 
@@ -382,5 +382,5 @@ pip install mss opencv-python fastapi uvicorn pywin32 numpy scipy ultralytics op
 
 CH9329F 小板还需要装 CH343 串口驱动（设备管理器里出现 `USB-Enhanced-SERIAL CH343` 就是好了）。挂机服务会把 COM 口占住，这时 `hidbot.exe` 用不了同一个口。
 
-权重统一放在 `%APPDATA%\MapleStoryFarm\resources\models` 下：怪物检测在 `monster_detector/`（`amd_nvidia_gpu/`、`cpu_int8/`、`intel_gpu_fp16/`），测谎在 `lie_detector/`，怪物种类在 `monster_species/`。源码运行时根目录 `models/` 仅作本机临时兜底，不入库。`mapdata/` 同样从 `resources/` 读取。面板「识别模式」按 AMD 显卡 / 英伟达显卡 / 纯 CPU / 英特尔 GPU 四类选择推理模式。
+权重统一放在 `%APPDATA%\MapleStoryFarm\resources\models` 下：怪物检测在 `monster_detector/`（`amd_gpu/`、`nvidia_gpu/`、`cpu/`、`cpu_fast/`、`intel_gpu/` 各自带模型文件），测谎在 `lie_detector/`（`amd_gpu/`、`nvidia_gpu/`、`cpu/`、`intel_gpu/` 各自带模型文件），怪物种类在 `monster_species/`。每个模式的 `model.json` 直接指向同目录的 `best.pt` 或 `best.xml`。源码运行时根目录 `models/` 仅作本机临时兜底，不入库。`mapdata/` 同样从 `resources/` 读取。面板「识别模式」按 AMD 显卡 / 英伟达显卡 / 纯 CPU / 英特尔 GPU 四类选择推理模式。
 本地跑 YOLO 验证时，输出统一放到 `.tmp/yolo/detect`，CLI 里传 `project=.tmp/yolo/detect`。

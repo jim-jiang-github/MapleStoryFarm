@@ -26,7 +26,7 @@ import numpy as np
 
 from capture import screen, window
 from infra import jsonstore
-from infra import model_catalog
+from infra import model_catalog, yolo_compat
 from infra import paths as apppaths
 from runtime import botrun
 from runtime.lie_mouse import HumanMouseController, TargetInterpolator
@@ -38,7 +38,7 @@ ROOT = apppaths.RES_DIR.parent
 # 测谎模型目录由 model.json 自动发现；运行中不允许切模型，避免跟踪途中换权重。
 LIE_MODES = {}
 DEFAULT_LIE_MODE = "cpu"
-WEIGHTS = Path(apppaths.model_dir("lie_detector/cpu_int8/best_openvino_model"))
+WEIGHTS = Path(apppaths.model_dir("lie_detector/cpu/best.xml"))
 
 
 def _normalise_lie_mode(value):
@@ -66,7 +66,7 @@ def refresh_models(force=False):
     if "_state" in globals() and LIE_MODES and _state.get("model_mode") not in LIE_MODES:
         _state["model_mode"] = DEFAULT_LIE_MODE
     if LIE_MODES:
-        WEIGHTS = Path(apppaths.model_dir(LIE_MODES[DEFAULT_LIE_MODE]["dir"]))
+        WEIGHTS = model_catalog.runtime_path(LIE_MODES[DEFAULT_LIE_MODE])
     return LIE_MODES
 
 
@@ -80,7 +80,8 @@ CONF_FILE = apppaths.data_file("lieconf.json")
 
 DET_THRESH = 0.82
 DET_SCALES = (0.65, 0.80, 1.00, 1.25, 1.50, 1.75, 2.00, 2.25, 2.50, 2.75, 3.00)
-SHAPE_START_CONF = 0.75           # debug 模式：高置信 white_shape 才算测谎框弹出
+SHAPE_START_CONF = 0.35           # white_shape 逐帧置信度会大幅波动；低阈值配合连续确认避免漏掉开始
+SHAPE_CONFIRM_HITS = 2            # 低阈值下要求连续两帧命中，避免单帧误检
 LIVE_DET_CONF = 0.005            # 实时多候选推理与验证视频保持一致
 SHAPE_START_AREA_MIN = 2500.0
 SHAPE_START_AREA_MAX = 120000.0
@@ -100,6 +101,17 @@ END_CONFIRM_HITS = 2           # 连续命中这么多次才点确认
 END_ORANGE_MIN = 40            # 没有橙色确认按钮就不算结束对话框
 END_CONFIRM_RETRY_S = 0.5       # 点确认后隔多久复查弹框是否真的消失
 FAIL_MATCH_THRESH = 0.90       # die_failed.png 匹配阈值
+FAIL_FULL_MIN_W = 1000         # 整屏失败模板的最小宽度
+FAIL_FULL_MIN_H = 600          # 整屏失败模板的最小高度
+FAIL_INFO_DIFF_MAX = 8.0       # 有效区域允许的平均像素误差
+# 游戏手型光标会随机移动；调试模拟器还会叠加红色准星和白色状态文字。
+# 这些亮色小图案不属于失败画面特征，匹配前从帧和模板中一起排除。
+FAIL_LIGHT_V_MIN = 150
+FAIL_LIGHT_S_MAX = 70
+FAIL_RED_S_MIN = 100
+FAIL_RED_V_MIN = 100
+FAIL_VOLATILE_DILATE = 15
+FAIL_MIN_VALID_RATIO = 0.50    # 排除动态图案后至少要保留一半模板像素
 FAIL_CONFIRM_HITS = 2          # 连续命中这么多次才判定失败
 FAIL_YELLOW_MIN = 80           # 失败图下半部的黄色名字最少像素数
 AUTO_STOP_LOST_S = 6.0
@@ -238,8 +250,22 @@ _state = {
     "pick_was_on": False,
     "detector_was_on": False,
     "forced": False,
+    "ui_notices": [],
 }
 _state.update(_load_cfg())
+
+
+def _push_ui_notice(text):
+    """给 WebUI 推送一次性提示，保留最近几条避免轮询间漏掉。"""
+    with _state_lock:
+        notices = list(_state.get("ui_notices") or [])
+        last_seq = int(notices[-1].get("seq") or 0) if notices else 0
+        notices.append({
+            "seq": max(time.time_ns(), last_seq + 1),
+            "text": str(text),
+            "time": time.time(),
+        })
+        _state["ui_notices"] = notices[-8:]
 refresh_models()
 
 _log_lock = threading.Lock()
@@ -682,12 +708,35 @@ def _detect_lie_shape_start(frame):
     return best_score, best_box
 
 
+def _detect_start_with_source(frame):
+    """返回 (score, box, source)；模型漏检时用完整开始对话框模板兜底。"""
+    shape_score, shape_box = 0.0, None
+    if _start_detector is not None:
+        shape_score, shape_box = _start_detector(frame)
+        if shape_score >= DET_THRESH:
+            return shape_score, shape_box, "shape"
+    try:
+        tpl_score, tpl_box = _match_start(frame)
+    except Exception:
+        tpl_score, tpl_box = 0.0, None
+    if tpl_score >= DET_THRESH:
+        return tpl_score, tpl_box, "template"
+    if shape_score >= tpl_score:
+        return shape_score, shape_box, "shape"
+    return tpl_score, tpl_box, "template"
+
+
 def _detect_start(frame):
-    return (_start_detector or _match_start)(frame)
+    score, box, _source = _detect_start_with_source(frame)
+    return score, box
 
 
-def _start_confirm_hits():
-    """调试用的高置信检测器首帧命中即可接管，实时模板仍用两帧确认。"""
+def _start_confirm_hits(source=None):
+    """模型/模板低阈值命中都要求连续确认，避免单帧误触发。"""
+    if source == "shape":
+        return SHAPE_CONFIRM_HITS
+    if source == "template":
+        return CONFIRM_HITS
     if _start_detector is not None or _debug_replay_active():
         return 1
     return CONFIRM_HITS
@@ -1480,9 +1529,10 @@ def _wait_start_dialog_gone(frame_roi, source_shape, fallback_region, sct):
     while not _stop_track.is_set():
         frame = _capture_tracking_frame(
             frame_roi, source_shape, fallback_region, sct)
+        full_frame = _as_bgr(screen.grabber.snapshot())
+        if full_frame is not None and _match_fail_screen_frame(full_frame):
+            return "fail"
         if frame is not None and min(frame.shape[:2]) >= 120:
-            if _match_fail_screen_frame(frame):
-                return "fail"
             score, _ = _match_start(frame)
             if score < START_CLEAR_THRESH:
                 return "gone"
@@ -1502,7 +1552,8 @@ def _wait_lie_shape(frame_roi, source_shape, fallback_region, sct):
         if score > 0:
             _log("白色图形出现 score=" + format(score, ".3f"))
             return "found"
-        if _match_fail_screen_frame(frame):
+        full_frame = _as_bgr(screen.grabber.snapshot())
+        if full_frame is not None and _match_fail_screen_frame(full_frame):
             return "fail"
         if time.time() - t0 >= SHAPE_WAIT_TIMEOUT_S:
             return "timeout"
@@ -1531,7 +1582,7 @@ def _model_path(mode=None):
     mode = mode or _model_mode()
     if mode not in LIE_MODES:
         refresh_models()
-    return Path(apppaths.model_dir(LIE_MODES[mode]["dir"]))
+    return model_catalog.runtime_path(LIE_MODES[mode])
 
 
 def resolve_model_device(mode=None):
@@ -1579,6 +1630,7 @@ def _load_model():
             if not path.exists():
                 raise RuntimeError("测谎模型不存在 " + str(path))
             resolve_model_device(mode)
+            yolo_compat.enable_xml_openvino_support()
             from ultralytics import YOLO
             try:
                 _models[mode] = YOLO(str(path), task="detect")
@@ -1768,51 +1820,138 @@ def _frame_to_screen_point(x, y, frame):
 _fail_tpl_cache = None
 
 
+def _as_bgr(img):
+    """统一成三通道 BGR，供失败模板匹配使用。"""
+    if img is None:
+        return None
+    arr = np.asarray(img)
+    if arr.ndim == 2:
+        return cv2.cvtColor(arr, cv2.COLOR_GRAY2BGR)
+    if arr.shape[2] == 4:
+        return cv2.cvtColor(arr, cv2.COLOR_BGRA2BGR)
+    return arr[:, :, :3]
+
+
+def _fail_volatile_mask(img):
+    """标记会移动或不固定的亮色图案，匹配时从帧和模板中一起排除。"""
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    light = ((hsv[:, :, 2] >= FAIL_LIGHT_V_MIN)
+             & (hsv[:, :, 1] <= FAIL_LIGHT_S_MAX))
+    red = (((hsv[:, :, 0] <= 12) | (hsv[:, :, 0] >= 170))
+           & (hsv[:, :, 1] >= FAIL_RED_S_MIN)
+           & (hsv[:, :, 2] >= FAIL_RED_V_MIN))
+    mask = (light | red).astype(np.uint8)
+    kernel = np.ones((FAIL_VOLATILE_DILATE, FAIL_VOLATILE_DILATE), np.uint8)
+    return cv2.dilate(mask, kernel)
+
+
 def _load_fail_template():
     global _fail_tpl_cache
     if _fail_tpl_cache is None:
-        tpl = cv2.imread(str(FAIL_TEMPLATE))
-        if tpl is None:
+        raw = cv2.imread(str(FAIL_TEMPLATE), cv2.IMREAD_UNCHANGED)
+        if raw is None:
             raise RuntimeError("读不到失败模板 " + str(FAIL_TEMPLATE))
-        _fail_tpl_cache = tpl
+        if raw.ndim == 2:
+            tpl = cv2.cvtColor(raw, cv2.COLOR_GRAY2BGR)
+            mask = np.full(raw.shape, 255, np.uint8)
+        else:
+            tpl = _as_bgr(raw).copy()
+            if raw.shape[2] == 4:
+                mask = raw[:, :, 3].copy()
+            else:
+                mask = np.full(raw.shape[:2], 255, np.uint8)
+        if int(mask.max()) <= 1:
+            mask = (mask * 255).astype(np.uint8)
+        _fail_tpl_cache = (tpl, mask, _fail_volatile_mask(tpl))
     return _fail_tpl_cache
 
 
+def _masked_fail_score(img, tpl, mask):
+    """同尺寸时直接算带遮罩归一化相关，避免整幅 matchTemplate 的开销。"""
+    valid = mask > 0
+    if int(valid.sum()) < int(mask.size * FAIL_MIN_VALID_RATIO):
+        return None
+    if img.shape[:2] == tpl.shape[:2]:
+        a = tpl[valid].astype(np.int64)
+        b = img[valid].astype(np.int64)
+        denom = math.sqrt(float((a * a).sum()) * float((b * b).sum()))
+        if denom <= 0:
+            return None
+        return float((a * b).sum()) / denom
+    res = cv2.matchTemplate(img, tpl, cv2.TM_CCORR_NORMED, mask=mask)
+    score = float(res.max())
+    return score if math.isfinite(score) else None
+
+
+def _match_full_fail_frame(img, tpl, mask, tpl_volatile):
+    """整屏模板：只比较 PNG alpha 标记为有效且不是动态亮色图案的像素。"""
+    h, w = img.shape[:2]
+    th, tw = tpl.shape[:2]
+    if abs(tw / float(th) - w / float(h)) > 0.06:
+        return None
+    if (tw, th) != (w, h):
+        interp = cv2.INTER_AREA if tw > w or th > h else cv2.INTER_LINEAR
+        tpl = cv2.resize(tpl, (w, h), interpolation=interp)
+        mask = cv2.resize(mask, (w, h), interpolation=cv2.INTER_NEAREST)
+        tpl_volatile = cv2.resize(tpl_volatile, (w, h),
+                                  interpolation=cv2.INTER_NEAREST)
+    img_volatile = _fail_volatile_mask(img)
+    effective = np.where((mask > 0) & (img_volatile == 0)
+                         & (tpl_volatile == 0), 255, 0).astype(np.uint8)
+    score = _masked_fail_score(img, tpl, effective)
+    if score is None or score < FAIL_MATCH_THRESH:
+        return None
+    # 大面积黑底本身容易得到高分，再用有效区域内的亮像素误差复核。
+    probe = (effective > 0) & (tpl.max(axis=2) > 18)
+    if bool(probe.any()):
+        mean_diff = float(cv2.absdiff(img, tpl).mean(axis=2)[probe].mean())
+        if mean_diff > FAIL_INFO_DIFF_MAX:
+            return None
+    return round(score, 3)
+
+
+def _match_small_fail_frame(img, tpl):
+    """兼容旧的小图模板，保留多尺度匹配和黄色文字检查。"""
+    g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    tg = cv2.cvtColor(tpl, cv2.COLOR_BGR2GRAY)
+    th0, tw0 = tg.shape
+    best = None
+    for scale in DET_SCALES:
+        th, tw = int(th0 * scale), int(tw0 * scale)
+        if th >= g.shape[0] or tw >= g.shape[1]:
+            continue
+        interp = cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR
+        t = cv2.resize(tg, (tw, th), interpolation=interp)
+        res = cv2.matchTemplate(g, t, cv2.TM_CCOEFF_NORMED)
+        _, score, _, loc = cv2.minMaxLoc(res)
+        if best is None or score > best[0]:
+            best = (float(score), loc, tw, th)
+    if best is None or best[0] < FAIL_MATCH_THRESH:
+        return None
+    score, (x, y), tw, th = best
+    sub = img[y:y + th, x:x + tw]
+    hsv = cv2.cvtColor(sub[int(th * 0.55):], cv2.COLOR_BGR2HSV)
+    yellow = ((hsv[:, :, 0] >= 20) & (hsv[:, :, 0] <= 36)
+              & (hsv[:, :, 1] > 120) & (hsv[:, :, 2] > 140))
+    need = max(FAIL_YELLOW_MIN, int(tw * th * 0.0012))
+    if int(yellow.sum()) < need:
+        return None
+    return round(score, 3)
+
+
 def _match_fail_screen_frame(img):
-    """当前帧是不是失败画面，返回匹配分，否则 None。"""
+    """当前完整游戏帧是不是失败画面，返回匹配分，否则 None。"""
     try:
+        img = _as_bgr(img)
         if img is None or min(img.shape[:2]) < 120:
             return None
-        tpl = _load_fail_template()
-        g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-        tg = cv2.cvtColor(tpl, cv2.COLOR_BGR2GRAY)
-        th0, tw0 = tg.shape
-        best = None
-        for scale in DET_SCALES:
-            th, tw = int(th0 * scale), int(tw0 * scale)
-            if th >= g.shape[0] or tw >= g.shape[1]:
-                continue
-            interp = cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR
-            t = cv2.resize(tg, (tw, th), interpolation=interp)
-            res = cv2.matchTemplate(g, t, cv2.TM_CCOEFF_NORMED)
-            _, score, _, loc = cv2.minMaxLoc(res)
-            if best is None or score > best[0]:
-                best = (float(score), loc, tw, th)
-        if best is None or best[0] < FAIL_MATCH_THRESH:
-            return None
-        score, (x, y), tw, th = best
-        # 下半部必须有黄色名字，避免纯黑底/暗色 UI 因为模板接近而误判。
-        sub = img[y:y + th, x:x + tw]
-        hsv = cv2.cvtColor(sub[int(th * 0.55):], cv2.COLOR_BGR2HSV)
-        yellow = ((hsv[:, :, 0] >= 20) & (hsv[:, :, 0] <= 36)
-                  & (hsv[:, :, 1] > 120) & (hsv[:, :, 2] > 140))
-        need = max(FAIL_YELLOW_MIN, int(tw * th * 0.0012))
-        if int(yellow.sum()) < need:
-            return None
-        return round(score, 3)
+        tpl, mask, tpl_volatile = _load_fail_template()
+        th, tw = tpl.shape[:2]
+        if tw >= FAIL_FULL_MIN_W and th >= FAIL_FULL_MIN_H:
+            return _match_full_fail_frame(img, tpl, mask, tpl_volatile)
+        return _match_small_fail_frame(img, tpl)
     except Exception:  # noqa: BLE001
         return None
-
 
 def _stop_movers_before_confirm(mover=None):
     """确认弹框点击前先释放鼠标控制，等跟随线程真正退出。"""
@@ -1939,9 +2078,8 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
                 frame_roi, source_shape, fallback_region, sct)
             if waited != "gone":
                 if waited == "fail":
-                    frame = _capture_tracking_frame(
-                        frame_roi, source_shape, fallback_region, sct)
-                    score = _match_fail_screen_frame(frame)
+                    score = _match_fail_screen_frame(
+                        screen.grabber.snapshot())
                     _debug_event(f"检测到失败画面 score={score}")
                     _log(f"检测到失败画面（score={score}），测谎失败")
                     finish = {"result": "fail", "reason": "检测到失败画面"}
@@ -2062,7 +2200,8 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
                     # 手动测试：跳过失败/结束画面自动停止，一直逐帧取证到手动停止。
                     fail_score = None
                 else:
-                    fail_score = _match_fail_screen_frame(frame)
+                    fail_score = _match_fail_screen_frame(
+                        screen.grabber.snapshot())
                 if fail_score is not None:
                     fail_hits += 1
                     if fail_hits >= FAIL_CONFIRM_HITS:
@@ -2210,6 +2349,7 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
         _log("测谎失败：" + msg)
     finally:
         stop_alarm()
+        _push_ui_notice("测谎结束")
         if recorder is not None:
             recorder_stop.set()
             recorder.join(timeout=1.0)
@@ -2272,6 +2412,7 @@ def start_tracker(reason="手动启动", abs_box=None, force=False,
             _state["stage"] = "loading"
             _state["error"] = ""
             _state["last_start"] = time.time()
+        _push_ui_notice("测谎开始")
         stop_alarm()
         _stop_track.clear()
         _begin_debug_session(reason)
@@ -2297,6 +2438,7 @@ def start_tracker(reason="手动启动", abs_box=None, force=False,
             with _state_lock:
                 _state["running"] = False
                 _state["stage"] = "idle"
+            _push_ui_notice("测谎结束")
             _restore_bot_and_detector()
             raise
         return {"ok": True, "running": True}
@@ -2320,8 +2462,10 @@ def stop_tracker(reason="前端停止"):
 
 def _watch_loop():
     hits = 0
+    hit_source = None
     last_err = ""
     last_cfg_sync = 0.0
+    last_near_log = 0.0
     while not _watch_thread.stopping.is_set():
         if apppaths.PROFILE_SWITCHING:
             time.sleep(0.05)
@@ -2350,28 +2494,37 @@ def _watch_loop():
                 cool = time.time() < _state["cooldown_until"]
             if not auto or running or cool:
                 hits = 0
+                hit_source = None
                 time.sleep(WATCH_INTERVAL)
                 continue
             if not screen.grabber.window_found:
                 time.sleep(WATCH_INTERVAL)
                 continue
             frame = screen.grabber.snapshot()
-            score, box = _detect_start(frame)
+            score, box, source = _detect_start_with_source(frame)
             with _state_lock:
                 _state["last_score"] = round(float(score), 3)
                 _state["last_box"] = box
+            if score < DET_THRESH and score >= 0.5 and time.time() - last_near_log >= 5.0:
+                last_near_log = time.time()
+                _log("开始检测接近阈值 score=" + format(score, ".3f")
+                     + " source=" + source + " box=" + str(box))
             if score >= DET_THRESH:
-                hits += 1
+                if source == hit_source:
+                    hits += 1
+                else:
+                    hits = 1
+                    hit_source = source
                 _state["last_seen"] = time.time()
-                need_hits = _start_confirm_hits()
+                need_hits = _start_confirm_hits(source)
                 if hits >= need_hits:
                     hits = 0
+                    hit_source = None
                     abs_box = _abs_box_from_client(box, frame.shape)
-                    source = "shape" if _start_detector is not None else "template"
                     _log("检测到测谎开始画面 score=" + format(score, ".3f")
                          + " box=" + str(box) + " source=" + source
                          + " confirm=" + str(need_hits))
-                    skip_start_wait = _start_detector is not None
+                    skip_start_wait = source == "shape" and _start_detector is not None
                     start_tracker("自动触发", abs_box,
                                   skip_start_wait=skip_start_wait,
                                   wait_for_shape=not skip_start_wait,
@@ -2379,6 +2532,7 @@ def _watch_loop():
                                   start_box=box if skip_start_wait else None)
             else:
                 hits = 0
+                hit_source = None
             if last_err:
                 last_err = ""
                 with _state_lock:
@@ -2391,6 +2545,7 @@ def _watch_loop():
                     _state["error"] = msg
                 _log("开始画面检测失败：" + msg)
             hits = 0
+            hit_source = None
             time.sleep(1.0)
 
 

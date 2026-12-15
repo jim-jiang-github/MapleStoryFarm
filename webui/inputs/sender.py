@@ -6,7 +6,12 @@ import threading
 import time
 
 from inputs import sendinput
-from inputs.screen_geometry import hid_mouse_coords
+from inputs.screen_geometry import (
+    hid_mouse_coords,
+    hid_mouse_delta,
+    point_in_rect,
+    primary_monitor_rect,
+)
 
 
 class Sender:
@@ -227,10 +232,17 @@ class Sender:
                     raise RuntimeError(message)
             else:
                 try:
-                    # 绝对坐标来自抓屏/窗口的虚拟桌面坐标。CH9329 必须按
-                    # 整个虚拟桌面归一化，否则第二个屏幕会被夹到主屏边缘。
-                    mx, my, mw, mh = hid_mouse_coords(x, y)
-                    k.move_mouse_abs(mx, my, mw, mh)
+                    primary = primary_monitor_rect()
+                    if primary is not None and not point_in_rect(x, y, primary):
+                        # CH9329 的绝对帧只映射到主显示器。第二屏必须用相对帧
+                        # 从当前光标推过去，否则坐标会被折回主屏。
+                        delta = hid_mouse_delta(x, y)
+                        if delta is None:
+                            raise RuntimeError("无法读取当前光标位置")
+                        k.move_mouse_rel(delta[0], delta[1])
+                    else:
+                        mx, my, mw, mh = hid_mouse_coords(x, y)
+                        k.move_mouse_abs(mx, my, mw, mh)
                     self.err = ""
                     return "hid"
                 except Exception as e:  # noqa: BLE001

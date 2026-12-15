@@ -40,6 +40,7 @@ HUD_REF_SIZE = (HUD_REF_BOX[2] - HUD_REF_BOX[0],
                 HUD_REF_BOX[3] - HUD_REF_BOX[1])
 HUD_BORDER_SCAN_X = HUD_REF_SIZE[0] + 32
 HUD_BORDER_SCAN_Y = HUD_REF_SIZE[1] + 32
+HUD_POINT_SEED_SIZE = 8
 
 
 def refine_hud_box(frame, box, ref_size=HUD_REF_SIZE,
@@ -186,6 +187,35 @@ def refine_hud_box(frame, box, ref_size=HUD_REF_SIZE,
     if ny1 <= ny0 or ny1 - ny0 > max_h:
         ny1 = int(round(ny0 + expected_h))
     return clip_box(nx0, ny0, nx1, ny1)
+
+
+def hud_seed_box_from_point(point, frame=None, size=HUD_POINT_SEED_SIZE):
+    """把点选位置转成很小的种子框，交给 refine_hud_box 向外找白边。"""
+    try:
+        x, y = [int(round(float(v))) for v in point]
+    except (TypeError, ValueError):
+        return None
+    half = max(2, int(size) // 2)
+    left, top = x - half, y - half
+    right, bottom = x + half, y + half
+    if frame is not None:
+        h, w = frame.shape[:2]
+        if w <= 0 or h <= 0:
+            return None
+        width, height = right - left, bottom - top
+        if width >= w or height >= h:
+            return [0, 0, w, h]
+        if left < 0:
+            left, right = 0, width
+        elif right > w:
+            right, left = w, w - width
+        if top < 0:
+            top, bottom = 0, height
+        elif bottom > h:
+            bottom, top = h, h - height
+    if right <= left or bottom <= top:
+        return None
+    return [left, top, right, bottom]
 
 
 class MinimapLocator:

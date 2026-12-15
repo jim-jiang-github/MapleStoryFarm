@@ -79,6 +79,33 @@ class ModelCatalogTest(unittest.TestCase):
             entries = model_catalog.discover("lie_detector", roots=(root,))
             self.assertTrue(entries[0]["available"])
             self.assertEqual(entries[0]["runtime"], "openvino")
+            mode = model_catalog.as_modes(entries)["cpu"]
+            self.assertEqual(
+                model_catalog.runtime_path(mode),
+                model_dir / "best.xml",
+            )
+
+    def test_openvino_xml_descriptor_requires_companion_bin(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            base = root / "models" / "lie_detector" / "cpu"
+            base.mkdir(parents=True)
+            xml = base / "best.xml"
+            xml.write_bytes(b"xml")
+            write_descriptor(base, {
+                "id": "cpu", "label": "CPU", "path": "best.xml",
+                "device": "cpu", "runtime": "openvino",
+            })
+            entries = model_catalog.discover("lie_detector", roots=(root,))
+            self.assertFalse(entries[0]["available"])
+            (base / "best.bin").write_bytes(b"bin")
+            model_catalog.refresh()
+            entries = model_catalog.discover("lie_detector", roots=(root,))
+            self.assertTrue(entries[0]["available"])
+            self.assertEqual(entries[0]["path"], str(xml))
+            self.assertEqual(entries[0]["dir"], "lie_detector/cpu/best.xml")
+            mode = model_catalog.as_modes(entries)["cpu"]
+            self.assertEqual(model_catalog.runtime_path(mode), xml)
 
 
 if __name__ == "__main__":

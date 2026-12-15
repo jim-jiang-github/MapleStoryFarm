@@ -5,7 +5,7 @@
 
 用法（在项目根目录执行）：
     python tools/raw_yolo_preview.py
-    python tools/raw_yolo_preview.py --weights models/monster_detector/amd_nvidia_gpu/best.pt --conf 0.25 --imgsz 736
+    python tools/raw_yolo_preview.py --weights models/monster_detector/nvidia_gpu/best.pt --conf 0.25 --imgsz 736
     python tools/raw_yolo_preview.py --source frame.png --once --out raw.jpg
 
 默认抓调试模式的 mdxs 模拟器窗口，默认权重是测谎的 detect 模型。
@@ -29,7 +29,7 @@ sys.path.insert(0, str(ROOT / "webui"))
 from capture import screen, window  # noqa: E402
 
 
-DEFAULT_WEIGHTS = (ROOT / "models" / "lie_detector" / "amd_nvidia_gpu"
+DEFAULT_WEIGHTS = (ROOT / "models" / "lie_detector" / "nvidia_gpu"
                    / "best.pt")
 WINDOW_TITLE = "raw YOLO | Esc/q quit"
 PALETTE = (
@@ -172,7 +172,7 @@ def infer(model, frame, args):
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--weights", default=str(DEFAULT_WEIGHTS),
-                    help="YOLO .pt 权重，默认 models/lie_detector/amd_nvidia_gpu/best.pt")
+                    help="YOLO .pt 权重，默认 models/lie_detector/nvidia_gpu/best.pt")
     ap.add_argument("--source", default="window",
                     help="window（默认，抓 mdxs 模拟器）或图片/视频路径")
     ap.add_argument("--title", default="",

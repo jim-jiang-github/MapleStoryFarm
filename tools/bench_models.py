@@ -19,6 +19,8 @@ import cv2  # noqa: E402
 
 from ultralytics import YOLO  # noqa: E402
 
+from infra import yolo_compat  # noqa: E402
+
 
 def iou(a, b):
     ax1, ay1, ax2, ay2 = a
@@ -40,6 +42,7 @@ def detect(model, frame, imgsz, conf):
 
 
 def main():
+    yolo_compat.enable_xml_openvino_support()
     files = sorted(glob.glob(".tmp/image/calib/*.jpg"))
     files = files[::2][:30]
     frames = [cv2.imread(f) for f in files]
@@ -47,7 +50,7 @@ def main():
     print(f"frames: {len(frames)}  size: {frames[0].shape[1]}x{frames[0].shape[0]}")
 
     # 参考基准: 原始训练权重 @ 960（用户说"正确率很高"的那个版本）
-    ref_model = YOLO("models/monster_detector/amd_nvidia_gpu/best.pt")
+    ref_model = YOLO("models/monster_detector/nvidia_gpu/best.pt")
     refs = []
     t0 = time.perf_counter()
     for f in frames:
@@ -57,8 +60,8 @@ def main():
           f"{t_ref:.0f} ms/frame\n")
 
     variants = [
-        ("CPU INT8 736", "models/monster_detector/cpu_int8/best_openvino_model", (736, 736), 0.25),
-        ("CPU INT8 conf.40", "models/monster_detector/cpu_int8/best_openvino_model", (736, 736), 0.40),
+        ("CPU INT8 736", "models/monster_detector/cpu/best.xml", (736, 736), 0.25),
+        ("CPU INT8 conf.40", "models/monster_detector/cpu/best.xml", (736, 736), 0.40),
     ]
 
     print(f"{'variant':22s} {'dets':>5s} {'conf':>5s} {'recall':>7s} {'extra':>6s} {'ms':>6s}")

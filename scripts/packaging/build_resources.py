@@ -46,6 +46,8 @@ def _model_entry_for_path(models_root, descriptor, raw_path):
     if resolved != root and root not in resolved.parents:
         raise SystemExit(f"模型路径超出 models 目录: {descriptor}")
     relative = resolved.relative_to(root)
+    if resolved.is_dir():
+        return relative.as_posix()
     return relative.parent.as_posix() if relative.parent.parts else relative.as_posix()
 
 
@@ -72,6 +74,7 @@ def discover_model_entries(root):
 def collect_files(root=None):
     root = source_root(root)
     files = []
+    seen = set()
     for name in discover_model_entries(root):
         src = root / "models" / name
         if not src.exists():
@@ -79,16 +82,25 @@ def collect_files(root=None):
         if src.is_dir():
             for child in sorted(src.rglob("*")):
                 if child.is_file() and not _skip(child):
-                    files.append((child, f"models/{name}/{child.relative_to(src).as_posix()}"))
+                    archive_name = f"models/{name}/{child.relative_to(src).as_posix()}"
+                    if archive_name not in seen:
+                        seen.add(archive_name)
+                        files.append((child, archive_name))
         else:
-            files.append((src, f"models/{name}"))
+            archive_name = f"models/{name}"
+            if archive_name not in seen:
+                seen.add(archive_name)
+                files.append((src, archive_name))
 
     map_root = root / "mapdata"
     if not map_root.is_dir():
         raise SystemExit(f"missing mapdata resource: {map_root}")
     for child in sorted(map_root.rglob("*")):
         if child.is_file() and not _skip(child):
-            files.append((child, f"mapdata/{child.relative_to(map_root).as_posix()}"))
+            archive_name = f"mapdata/{child.relative_to(map_root).as_posix()}"
+            if archive_name not in seen:
+                seen.add(archive_name)
+                files.append((child, archive_name))
     return files
 
 

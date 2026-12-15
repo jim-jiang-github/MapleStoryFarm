@@ -7,11 +7,14 @@
 from __future__ import annotations
 
 import ctypes
+import json
 import os
 import subprocess
 import sys
 import time
 from pathlib import Path
+
+from infra import paths as apppaths
 
 
 MODES = ("normal", "admin", "debug")
@@ -71,6 +74,17 @@ def _windows_detached_flags():
     return detached | new_group
 
 
+def _write_handoff_marker(mode, *, path=None):
+    """标记旧进程退出属于模式切换，避免 start.bat 误报异常。"""
+    marker = Path(path) if path is not None else apppaths.DATA_ROOT / "launcher_handoff.json"
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(json.dumps({
+        "pid": os.getpid(),
+        "mode": str(mode),
+        "time": time.time(),
+    }, ensure_ascii=False), encoding="utf-8")
+
+
 def activate_mode(
     mode,
     *,
@@ -83,6 +97,7 @@ def activate_mode(
     popen=None,
     platform_name=None,
     force_restart=False,
+    handoff_path=None,
 ):
     """启动用户选择的模式。
 
@@ -91,6 +106,7 @@ def activate_mode(
     ``force_restart`` 用于资源包是在本次打开页面后才导入的情况：重启一个
     CH9329F 硬件输入服务进程，让导航模块按新资源重新装配。
     shell / popen 仅用于单元测试注入替身，避免真的弹 UAC 或启动进程。
+    handoff_path 用于单元测试替换交接标记位置。
     """
     mode = str(mode or "").strip().lower()
     if mode not in MODES:
@@ -126,6 +142,7 @@ def activate_mode(
             raise LaunchError(f"请求管理员权限失败：{e}") from e
         if int(rc) <= 32:
             raise LaunchError("未获得管理员权限（UAC 已取消或被系统拒绝）")
+        _write_handoff_marker(mode, path=handoff_path)
         return {"ok": True, "mode": mode, "restart": True}
 
     popen_fn = popen or subprocess.Popen
@@ -138,8 +155,6 @@ def activate_mode(
     }
     if platform_name.startswith("win"):
         kwargs["creationflags"] = _windows_detached_flags()
-    from infra import paths as apppaths
-
     log_path = apppaths.LOG_ROOT / "launcher.log"
     try:
         log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -154,6 +169,7 @@ def activate_mode(
             kwargs["env"] = os.environ.copy()
             kwargs["env"]["PYTHONIOENCODING"] = "utf-8:replace"
             popen_fn(command, **kwargs)
+        _write_handoff_marker(mode, path=handoff_path)
     except OSError as e:
         raise LaunchError(f"{mode} 服务启动失败（日志：{log_path}）：{e}") from e
     return {"ok": True, "mode": mode, "restart": True}

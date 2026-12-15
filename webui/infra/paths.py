@@ -10,7 +10,7 @@
    导入资源和开发资源统一在 `resources/models/` 与 `resources/mapdata/`。
 2. **内置资源在 `_MEIPASS`。** html、默认配置、默认人物模板都打进去了，只读。
 3. **模型目录不能靠当前工作目录。** 快捷方式启动时 CWD 可能是 system32，
-   `YOLO("models/monster_detector/cpu_int8/best_openvino_model")` 会找不到 —— 必须基于资源根拼绝对路径。
+   `YOLO("models/monster_detector/cpu/best.xml")` 会找不到 —— 必须基于资源根拼绝对路径。
 
 `MAPLE_DATA_DIR` 优先级最高，用来把测试、临时运行的数据隔离到别的目录。
 """

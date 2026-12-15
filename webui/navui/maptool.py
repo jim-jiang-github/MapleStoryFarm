@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import sys
 import subprocess
 import threading
@@ -24,7 +25,8 @@ from infra import paths as apppaths                                          # n
 from nav.mapdata import fullmap_path                             # noqa: E402
 from nav.mapid import MapIdentifier                               # noqa: E402
 from capture import screen                                       # noqa: E402
-from nav.minilocator import HUD_REF_SIZE, refine_hud_box           # noqa: E402
+from nav.minilocator import (HUD_REF_SIZE, hud_seed_box_from_point,  # noqa: E402
+                             refine_hud_box)
 
 PAGE = _WEBUI / "maptool.html"
 CFG_FILE = apppaths.DATA_DIR / "navdbg.json"
@@ -68,6 +70,31 @@ def _as_box(value):
     return [x0, y0, x1, y1]
 
 
+def _as_point(value):
+    if not isinstance(value, (list, tuple)) or len(value) != 2:
+        return None
+    try:
+        x, y = [float(v) for v in value]
+    except (TypeError, ValueError):
+        return None
+    if not (math.isfinite(x) and math.isfinite(y)) or x < 0 or y < 0:
+        return None
+    return [x, y]
+
+
+def _scale_point(point, frame, src_size):
+    if not isinstance(src_size, (list, tuple)) or len(src_size) != 2:
+        return point
+    try:
+        rw, rh = float(src_size[0]), float(src_size[1])
+    except (TypeError, ValueError):
+        return point
+    h, w = frame.shape[:2]
+    if rw <= 0 or rh <= 0 or (abs(rw - w) < 1 and abs(rh - h) < 1):
+        return point
+    return [point[0] * w / rw, point[1] * h / rh]
+
+
 def _current_frame():
     """用 WebUI 当前帧，所有画面来源都走同一条链路。"""
     try:
@@ -99,12 +126,19 @@ def _scale_box(box, frame, cfg):
                     box[2] * w / rw, box[3] * h / rh]) or box
 
 
-def _sync_refined_box(box):
+def _sync_refined_box(box, *, seed_point=None, seed_frame=None, frame=None):
     box = [int(v) for v in box]
     cfg = _load_cfg()
     cfg["hud_box_manual"] = box
-    frame, err = _current_frame()
-    if not err:
+    if seed_point is not None:
+        cfg["hud_seed_point"] = [int(round(v)) for v in seed_point]
+        cfg["hud_seed_frame"] = ([int(v) for v in seed_frame]
+                                 if seed_frame is not None else None)
+    if frame is None:
+        frame, err = _current_frame()
+        if not err:
+            cfg["hud_box_frame"] = _frame_size(frame)
+    else:
         cfg["hud_box_frame"] = _frame_size(frame)
     _save_cfg(cfg)
     try:
@@ -113,6 +147,10 @@ def _sync_refined_box(box):
         if dbg is not None and getattr(dbg, "grabber", None) is not None:
             with dbg.lock:
                 dbg.cfg["hud_box_manual"] = box
+                if seed_point is not None:
+                    dbg.cfg["hud_seed_point"] = [int(round(v)) for v in seed_point]
+                    dbg.cfg["hud_seed_frame"] = ([int(v) for v in seed_frame]
+                                                 if seed_frame is not None else None)
                 if dbg.nav is not None:
                     dbg.nav.set_hud_box(box)
             return
@@ -157,6 +195,46 @@ async def frame():
     return Response(
         content=buf.tobytes(), media_type="image/jpeg",
         headers={"X-Frame-W": str(img.shape[1]), "X-Frame-H": str(img.shape[0])})
+
+
+@router.post("/api/maptool/detect_hud_box")
+async def detect_hud_box(request: Request):
+    d = await request.json()
+    if not isinstance(d, dict):
+        return JSONResponse({"ok": False, "msg": "请求格式不正确"}, status_code=400)
+    cfg = _load_cfg()
+    has_point = d.get("point") is not None
+    raw_point = d.get("point") if has_point else cfg.get("hud_seed_point")
+    point = _as_point(raw_point)
+    if point is None:
+        return JSONResponse(
+            {"ok": False, "msg": "请先在预览画面上点选小地图内部位置"}, status_code=400)
+    src_size = d.get("frame") if has_point else cfg.get("hud_seed_frame")
+    if not has_point and src_size is None:
+        src_size = cfg.get("hud_box_frame")
+    img, err = _current_frame()
+    if err:
+        return JSONResponse({"ok": False, "msg": err}, status_code=400)
+    current_point = _scale_point(point, img, src_size)
+    seed = hud_seed_box_from_point(current_point, frame=img)
+    if seed is None:
+        return JSONResponse({"ok": False, "msg": "点选位置不在当前画面内"}, status_code=400)
+    frame_size = _frame_size(img)
+    refined = _as_box(refine_hud_box(
+        img, seed,
+        scan_x=HUD_REF_SIZE[0] + 32,
+        scan_y=HUD_REF_SIZE[1] + 32))
+    if refined is None:
+        return JSONResponse(
+            {"ok": False, "msg": "没有找到小地图白色边框，请点在深色地图内容区"}, status_code=400)
+    if refined[2] - refined[0] < 80 or refined[3] - refined[1] < 40:
+        return JSONResponse(
+            {"ok": False, "msg": "识别出的区域太小，请点在深色地图内容区"}, status_code=400)
+    _sync_refined_box(refined, seed_point=current_point,
+                      seed_frame=frame_size, frame=img)
+    return JSONResponse({"ok": True, "box": refined, "source_box": seed,
+                         "point": [int(round(v)) for v in current_point],
+                         "frame": frame_size})
 
 
 @router.post("/api/maptool/match")
@@ -270,6 +348,9 @@ async def set_hud_box(request: Request):
             return JSONResponse({"ok": False, "msg": "box 需要 [x0,y0,x1,y1]"})
     cfg = _load_cfg()
     cfg["hud_box_manual"] = box
+    if box is None:
+        cfg["hud_seed_point"] = None
+        cfg["hud_seed_frame"] = None
     cfg["map_id"] = ""
     _save_cfg(cfg)
     try:
@@ -277,6 +358,9 @@ async def set_hud_box(request: Request):
         if getattr(navdbg_module.dbg, "grabber", None) is not None:
             with navdbg_module.dbg.lock:
                 navdbg_module.dbg.cfg["hud_box_manual"] = box
+                if box is None:
+                    navdbg_module.dbg.cfg["hud_seed_point"] = None
+                    navdbg_module.dbg.cfg["hud_seed_frame"] = None
                 navdbg_module.dbg.cfg["map_id"] = ""
                 navdbg_module.dbg._halt("重新框选小地图，等待重新匹配")
                 navdbg_module.dbg.nav = None

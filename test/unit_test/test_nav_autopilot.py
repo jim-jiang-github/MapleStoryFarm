@@ -496,7 +496,8 @@ check("手动框选稳态 < 5ms/帧", dt_ms < 5.0, f"{dt_ms:.2f}ms")
 
 # ---------------------------------------------------------------- [N8b]
 print("[N8b] 小框先吸附到完整 HUD 内容区，再用于地图匹配")
-from nav.minilocator import HUD_REF_SIZE, refine_hud_box       # noqa: E402
+from nav.minilocator import (HUD_REF_SIZE, hud_seed_box_from_point,  # noqa: E402
+                             refine_hud_box)
 border_frame = np.full((300, 360, 3), 40, np.uint8)
 content_x0, content_y0, content_x1, content_y1 = 50, 70, 258, 180
 border_frame[content_y0:content_y1, content_x0:content_x1] = \
@@ -531,6 +532,20 @@ check("小框扩到完整小地图内容区",
 check("扩框结果再次吸附保持不变",
       refine_hud_box(border_frame, expanded) == expanded,
       expanded)
+
+point_seed = hud_seed_box_from_point((170, 125))
+point_expanded = refine_hud_box(
+    border_frame, point_seed,
+    scan_x=HUD_REF_SIZE[0] + 32,
+    scan_y=HUD_REF_SIZE[1] + 32)
+check("单点种子框扩到完整小地图内容区",
+      point_seed is not None
+      and abs((point_seed[0] + point_seed[2]) / 2 - 170) <= 1
+      and abs((point_seed[1] + point_seed[3]) / 2 - 125) <= 1
+      and point_expanded is not None
+      and point_expanded[0] <= 52 and point_expanded[2] >= 256
+      and point_expanded[1] <= 72 and point_expanded[3] >= 178,
+      (point_seed, point_expanded))
 
 tall_frame = np.full((300, 360, 3), 40, np.uint8)
 tall_x0, tall_y0, tall_x1, tall_y1 = 50, 70, 238, 206

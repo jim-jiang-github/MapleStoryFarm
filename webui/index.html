@@ -128,23 +128,40 @@
   .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--hint); }
   .dot.on { background: #22c55e; box-shadow: 0 0 0 3px rgba(34,197,94,.22); }
   .dot.off { background: #ef4444; }
-  /* 识别设置入口：左上角一枚按钮，点击/悬停展开完整识别设置 */
-  #detDock { position:absolute; left:8px; top:34px; z-index:46; }
+  /* 识别设置入口：快捷键左边的小按钮，点击固定或收起识别与测谎设置 */
+  #detDock { position:absolute; right:180px; bottom:8px; z-index:46; font-size:12px; color:#1c1917; }
   #detDockBtn {
-    border:0; border-radius:999px; padding:5px 12px; cursor:pointer;
-    background:rgba(12,10,9,.72); color:#f5f5f4; font-size:12px; font-weight:700;
-    backdrop-filter:blur(2px); box-shadow:0 2px 10px rgba(0,0,0,.25);
+    width:58px; height:42px; padding:0; border:1px solid rgba(255,255,255,.85);
+    border-radius:12px; background:rgba(239,246,255,.92); color:#2563eb;
+    box-shadow:0 6px 18px rgba(0,0,0,.18); backdrop-filter:blur(6px);
+    font-size:13px; font-weight:800; cursor:default; position:relative;
   }
-  #detDockBtn:hover { background:rgba(30,25,22,.85); }
+  #detDockBtn:hover { background:rgba(219,234,254,.96); }
+  #detDock.open::before {
+    content:""; position:absolute; left:0; right:0; bottom:100%; height:8px;
+  }
   #detDockPanel {
-    display:none; margin-top:6px; width:320px; padding:10px 12px;
-    background:rgba(255,255,255,.92); border-radius:12px;
-    box-shadow:0 8px 24px rgba(0,0,0,.18); backdrop-filter:blur(6px);
+    display:none; position:absolute; right:0; bottom:calc(100% + 8px);
+    width:320px; max-height:min(70vh, 520px); overflow:auto; padding:8px 10px;
+    border:1px solid rgba(231,229,228,.95); border-radius:12px;
+    background:rgba(255,255,255,.96); box-shadow:0 10px 30px rgba(0,0,0,.18);
+    backdrop-filter:blur(8px);
   }
   #detDock.open #detDockPanel { display:block; }
   #detDockPanel details.group { border:0; margin:0; }
   #detDockPanel details.group > summary { display:none; }
   #detDockPanel .gbody { padding:0; }
+  .lie-section { margin-top:8px; padding-top:8px; border-top:1px solid #f1f0ef; }
+  .lie-section-title { margin-bottom:3px; color:#57534e; font-size:11px; font-weight:700; }
+  .lie-section label.check {
+    display:inline-flex; align-items:center; gap:0; white-space:nowrap; cursor:pointer;
+  }
+  .lie-section .row.conf { min-height:22px; }
+  .lie-section #lieModelSel { width:100%; min-width:0; font-family:inherit; }
+  .lie-section #lieDebug {
+    display:block; max-width:190px; white-space:normal; word-break:break-all;
+    text-align:right; color:var(--hint); font-size:10.5px;
+  }
   .vmcap { margin:3px 0 2px; padding:6px 8px; border-radius:8px; background:rgba(28,25,23,.05); color:var(--muted); font-size:10.5px; line-height:1.45; }
   .vmcap .capline { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .vmcap .coords { display:flex; align-items:center; gap:5px; margin-top:4px; }
@@ -2284,7 +2301,7 @@
           <div class="chstat" id="charStat" hidden></div>
         </div>
         <div id="detDock">
-          <button id="detDockBtn" type="button" title="点击或悬停展开识别设置">⚙ 识别</button>
+          <button id="detDockBtn" type="button" title="点击固定或收起识别设置（含测谎）">识别</button>
           <div id="detDockPanel">
             <details class="group" data-cap="识别" open>
               <summary><b>识别</b><span class="gsum" id="sumDet">—</span></summary>
@@ -2346,6 +2363,48 @@
                 <span class="k">识别模式</span>
                 <span class="v"><select id="modelSel" title="模型列表来自资源目录中的 model.json；切换后首次加载会显示进度"></select></span>
               </div>
+              <div class="lie-section">
+                <div class="lie-section-title">测谎</div>
+                <div class="row conf">
+                  <span class="k">启用测谎</span>
+                  <span class="v"><label class="check" title="自动监听测谎开始画面"><input id="lieEnable" type="checkbox"></label></span>
+                </div>
+                <div class="row conf">
+                  <span class="k">手动开启</span>
+                  <span class="v">
+                    <label class="switch" title="手动启动/停止测谎；Esc 或“释放鼠标”按钮让出鼠标控制，F12 或 Ctrl+Alt+S 停止测谎"><input id="lieManual" type="checkbox"><span class="knob"></span></label>
+                    <b class="sub" title="测谎接管鼠标时按 ESC 释放；下一次取证会重新接管。F12 会停止整个脚本">按 ESC 释放鼠标</b>
+                  </span>
+                </div>
+                <div class="row conf">
+                  <span class="k">过程截图</span>
+                  <span class="v"><label class="check" id="lieSaveFramesLabel" title="需要测试时开启，测谎过程截图和帧时间会保存到 debug 目录"><input id="lieSaveFrames" type="checkbox"></label></span>
+                </div>
+                <div class="row conf">
+                  <span class="k">失败停挂机</span>
+                  <span class="v"><label class="check" title="启用后，测谎失败时自动停止自动打怪和自动寻路，并释放所有按键"><input id="lieStopBotOnFail" type="checkbox" checked></label></span>
+                </div>
+                <div class="row conf">
+                  <span class="k">报警音</span>
+                  <span class="v"><label class="check" title="自动检测到测谎开始画面时播放提示音"><input id="lieAlarm" type="checkbox" checked></label></span>
+                </div>
+                <div class="row conf">
+                  <span class="k">测谎模型</span>
+                  <span class="v"><select id="lieModelSel" title="模型列表来自资源目录中的 model.json；测谎运行中不可切换"></select></span>
+                </div>
+                <div class="row conf">
+                  <span class="k">状态</span>
+                  <span class="v"><b class="sub" id="lieStat">待机</b></span>
+                </div>
+                <div class="row conf">
+                  <span class="k">取证</span>
+                  <span class="v" id="lieDebug" title="测谎取证保存位置和已保存帧数">取证：无</span>
+                </div>
+                <details id="lieLogPanel" hidden>
+                  <summary id="lieLogBtn" title="查看/收起测谎日志">测谎日志</summary>
+                  <pre id="lieLog"></pre>
+                </details>
+              </div>
               <div class="row conf nav-only" hidden>
                 <span class="k">寻路 / 地形标注</span>
                 <span class="v"><label class="switch" title="关掉寻路执行和地形线标注；小地图定位圈/视窗框、画面里的十字标注都保留。原地打怪不需要寻路时可以关"><input id="navSwitch" type="checkbox" checked><span class="knob"></span></label></span>
@@ -2383,9 +2442,9 @@
           <div class="ng-card">
             <img class="ng-arrow" src="/nav-arrow.png" alt="">
             <h3>🎯 先完成小地图设置</h3>
-            <div class="ng-step" id="ngStepClick"><span class="ng-dot">1</span><span>在游戏画面上 <b>点击右键</b>，选择「框选小地图区域」。</span></div>
-            <div class="ng-step" id="ngStepBox"><span class="ng-dot">2</span><span>拖拽圈出小地图深色内容区。</span></div>
-            <div class="ng-step" id="ngStepMap"><span class="ng-dot">3</span><span>框选完成后会自动匹配并应用大地图。</span></div>
+            <div class="ng-step" id="ngStepClick"><span class="ng-dot">1</span><span>在游戏画面上 <b>点击右键</b>，选择「点选小地图位置」。</span></div>
+            <div class="ng-step" id="ngStepBox"><span class="ng-dot">2</span><span>在小地图内部任意位置点一下，自动识别整块地图区域。</span></div>
+            <div class="ng-step" id="ngStepMap"><span class="ng-dot">3</span><span>识别完成后会自动匹配并应用大地图。</span></div>
             <div class="ng-foot" id="ngStatus">正在检查准备状态…</div>
           </div>
         </div>
@@ -2547,7 +2606,6 @@
             <label class="switch"><input id="botToggle" type="checkbox"><span class="knob"></span></label>
             <span>挂机</span>
           </div>
-          <button id="lieLogBtn" title="查看/收起测谎日志">测谎日志</button>
           <input type="file" id="charFile" accept="image/*" hidden>
           <!-- 标定/自动定位平时用不上：auto 定位在后台自己跑，坐标存在 webui/bars.json。
                真要手动框的时候在地址后面加 ?cal=1 把这两个按钮放出来。 -->
@@ -2556,26 +2614,6 @@
             <button id="autoBtn" title="在画面底部自动找三条血/蓝/经验条；自动模式下换客户端、换分辨率会自己重新定位">自动定位</button>
           </span>
         </div>
-        <div class="lierow">
-          <label class="check" title="自动监听测谎开始画面"><input id="lieEnable" type="checkbox">启用测谎</label>
-          <label class="switch" title="手动启动/停止测谎；Esc 或“释放鼠标”按钮让出鼠标控制，F12 或 Ctrl+Alt+S 停止测谎">
-            <input id="lieManual" type="checkbox">
-            <span class="knob"></span>
-          </label>
-          <span>手动开启</span>
-          <b class="sub" title="测谎接管鼠标时按 ESC 释放；下一次取证会重新接管。F12 会停止整个脚本">按 ESC 释放鼠标</b>
-          <label class="check" id="lieSaveFramesLabel" title="需要测试时开启，测谎过程截图和帧时间会保存到 debug 目录"><input id="lieSaveFrames" type="checkbox">测谎过程截图保存</label>
-          <label class="check" title="启用后，测谎失败时自动停止自动打怪和自动寻路，并释放所有按键"><input id="lieStopBotOnFail" type="checkbox" checked>测谎失败停挂机</label>
-          <label class="check" title="自动检测到测谎开始画面时播放提示音"><input id="lieAlarm" type="checkbox" checked>报警音</label>
-          <span class="sub">测谎模型</span>
-          <span class="v"><select id="lieModelSel" title="模型列表来自资源目录中的 model.json；测谎运行中不可切换"></select></span>
-          <span id="lieStat">待机</span>
-          <span id="lieDebug" title="测谎取证保存位置和已保存帧数" style="color:#94a3b8;font-size:12px;word-break:break-all">取证：无</span>
-        </div>
-        <details id="lieLogPanel" hidden>
-          <summary>测谎日志</summary>
-          <pre id="lieLog"></pre>
-        </details>
         <div class="lierow" id="partyRow">
           <label class="check" title="自动识别组队邀请并点击加入；开启后手动按钮会置灰"><input id="partyAuto" type="checkbox" checked>自动加入组队</label>
           <button id="partyJoinBtn" class="mini" title="识别当前画面中的组队邀请并点击一次加入按钮">加入组队</button>
@@ -2592,7 +2630,10 @@
   <div style="background:#111827;border:1px solid #334155;border-radius:12px;overflow:hidden">
     <div style="display:flex;align-items:center;justify-content:space-between;padding:10px 14px;border-bottom:1px solid #334155">
       <b style="color:#dbe6f0">自动寻路 · 已整合</b>
-      <button id="navClose" type="button" style="background:#243141;border:1px solid #37506b;color:#dbe6f0;border-radius:7px;padding:6px 10px;cursor:pointer">收起</button>
+      <div style="display:flex;align-items:center;gap:8px">
+        <button id="hudRefreshBtn" type="button" title="按已点选的小地图位置重新识别区域并匹配大地图" style="background:#243141;border:1px solid #37506b;color:#dbe6f0;border-radius:7px;padding:6px 10px;cursor:pointer">刷新小地图区域</button>
+        <button id="navClose" type="button" style="background:#243141;border:1px solid #37506b;color:#dbe6f0;border-radius:7px;padding:6px 10px;cursor:pointer">收起</button>
+      </div>
     </div>
     <iframe id="navFrame" title="自动寻路" style="display:block;width:100%;height:min(78vh,900px);border:0"></iframe>
   </div>
@@ -2609,7 +2650,7 @@
     <div class="body">
       <div>
         <canvas id="mmatchCanvas" width="640" height="360"></canvas>
-        <div class="hint">绿色框就是主页右键保存的小地图区域。确认地图名后点候选右侧「应用」。</div>
+        <div class="hint">绿色框是自动识别的小地图内容区。确认地图名后点候选右侧「应用」。</div>
       </div>
       <div class="side">
         <div class="btns">
@@ -3341,14 +3382,10 @@
     document.getElementById("maskGuide").classList.remove("mg-show");
   });
 
-  /* 识别设置入口：悬停展开，点击固定/收起 */
+  /* 识别设置入口：默认收在小按钮里，悬停预览，点击固定/收起 */
   const detDock = document.getElementById("detDock");
-  const DET_DOCK_PIN_KEY = "detDockPinned";
-  let detDockPinned = null;
-  try { detDockPinned = localStorage.getItem(DET_DOCK_PIN_KEY); } catch (e) { /* 隐私模式 */ }
-  if (detDockPinned === null || detDockPinned === "1") {
-    detDock.classList.add("open", "pinned");
-  }
+  detDock.classList.remove("open", "pinned");
+  try { localStorage.removeItem("detDockPinned"); } catch (e) { /* 隐私模式 */ }
   detDock.addEventListener("mouseenter", () => detDock.classList.add("open"));
   detDock.addEventListener("mouseleave", () => {
     if (!detDock.classList.contains("pinned")) detDock.classList.remove("open");
@@ -3357,7 +3394,6 @@
     const pinned = detDock.classList.toggle("pinned");
     if (pinned) detDock.classList.add("open");
     else detDock.classList.remove("open");
-    try { localStorage.setItem(DET_DOCK_PIN_KEY, pinned ? "1" : "0"); } catch (e) { /* 隐私模式 */ }
   });
 
   async function setMaskOn(on) {
@@ -4023,10 +4059,11 @@
       && lastCtxPoint.x >= window.navHudBoxNorm[0] && lastCtxPoint.x <= window.navHudBoxNorm[2]
       && lastCtxPoint.y >= window.navHudBoxNorm[1] && lastCtxPoint.y <= window.navHudBoxNorm[3];
     const items = overHud && window.navHudHasBox
-      ? [{ act: "navdel", label: "删除小地图匹配和框选", danger: true }]
+      ? [{ act: "navhud", label: "重新点选小地图位置" },
+         { act: "navdel", label: "删除小地图匹配和点选", danger: true }]
       : [
-          ...(window.navHudHasBox || window.navAvailable === false
-              ? [] : [{ act: "navhud", label: "框选小地图区域" }]),
+          ...(window.navAvailable === false
+              ? [] : [{ act: "navhud", label: window.navHudHasBox ? "重新点选小地图位置" : "点选小地图位置" }]),
           { act: "add", label: "添加排除区域" },
           ...(hitId ? [
             { act: "edit", label: "编辑此选区" },
@@ -4050,7 +4087,7 @@
     closeCtx();
     if (act === "navhud") {
       window.dispatchEvent(new Event("nav-guide-step1"));
-      startMmCal("navbox");
+      startMmCal("navpoint");
     } else if (act === "navdel") {
       window.dispatchEvent(new Event("nav-del-map"));
     } else if (act === "add") {
@@ -4659,13 +4696,44 @@
 
     /* ================= 测谎仪 ================= */
   const lieLogBtn = $("lieLogBtn");
-    const lieEnable = $("lieEnable"), lieManual = $("lieManual");
+  const lieEnable = $("lieEnable"), lieManual = $("lieManual");
   const lieSaveFrames = $("lieSaveFrames"), lieStopBotOnFail = $("lieStopBotOnFail");
   const lieAlarm = $("lieAlarm");
   const lieModelSel = $("lieModelSel");
   const lieStat = $("lieStat"), lieDebug = $("lieDebug");
   const lieLogPanel = $("lieLogPanel"), lieLog = $("lieLog");
   let lieState = null;
+  let lieNoticeSeq = null;
+  let lieNoticeQueue = [];
+  let lieNoticeTimer = null;
+  function showLieNotice(text, bad) {
+    lieNoticeQueue.push({ text: text, bad: !!bad });
+    if (lieNoticeTimer) return;
+    const next = () => {
+      const item = lieNoticeQueue.shift();
+      if (!item) { lieNoticeTimer = null; return; }
+      toast(item.text, item.bad);
+      lieNoticeTimer = setTimeout(next, 2100);
+    };
+    next();
+  }
+  function paintLieNotices(s) {
+    const list = Array.isArray(s.ui_notices) ? s.ui_notices : [];
+    let maxSeq = 0;
+    for (const n of list) {
+      const seq = Number(n && n.seq || 0);
+      if (seq > maxSeq) maxSeq = seq;
+    }
+    if (lieNoticeSeq === null) { lieNoticeSeq = maxSeq; return; }
+    for (const n of list) {
+      const seq = Number(n && n.seq || 0);
+      const text = n && n.text ? String(n.text) : "";
+      if (seq > lieNoticeSeq && text) {
+        showLieNotice(text, text.indexOf("开始") >= 0);
+      }
+    }
+    if (maxSeq > lieNoticeSeq) lieNoticeSeq = maxSeq;
+  }
   let lieModelSig = "";
   function paintLieModels(s) {
     const list = Array.isArray(s.model_modes) ? s.model_modes : [];
@@ -4689,6 +4757,7 @@
   function paintLie(s) {
     if (!s) return;
     lieState = s;
+    paintLieNotices(s);
     paintLieModels(s);
     lieEnable.checked = !!s.auto;
     lieManual.checked = !!s.running;
@@ -4755,10 +4824,8 @@
       if (lieManual.checked) {
         const r = await postJSON("/api/lie/start", {});
         if (!r.ok) throw new Error(r.msg || "启动失败");
-        toast("测谎已手动开启");
       } else {
         await postJSON("/api/lie/stop", {});
-        toast("测谎已关闭");
       }
       await pollLie();
     } catch (e) {
@@ -6805,6 +6872,20 @@
     $("mmBtn").classList.toggle("on", mmCal === "zone");
   }
 
+  async function locateHudFromPoint(point) {
+    const size = window.lastFrameSize ? window.lastFrameSize() : [lastNW, lastNH];
+    const fw = size[0], fh = size[1];
+    if (!fw || !fh) throw new Error("画面尺寸还没准备好");
+    const d = await postJSON("/api/maptool/detect_hud_box", {
+      point: [point[0] * fw, point[1] * fh],
+      frame: [fw, fh]
+    });
+    if (!d || !Array.isArray(d.box)) throw new Error("没有返回小地图区域");
+    if (window.mmAutoMatch) await window.mmAutoMatch();
+    if (window.refreshNavSetup) window.refreshNavSetup();
+    return d;
+  }
+
   function startMmCal(mode) {
     if (mode === "zone" && !mmMapBox()) {
       toast("还没识别到小地图，等导航定位出来再拖范围", true);
@@ -6814,19 +6895,21 @@
     mmCal = mode;
     window.mmCalOn = true;
     if (!showGame) refresh();
-    mmRectNorm = mode === "navbox" ? null
+    mmRectNorm = (mode === "navbox" || mode === "navpoint") ? null
       : ((mmCfgNow && mmCfgNow.zone && mmCfgNow.zone.length === 4) ? mmFrameOfZone(mmCfgNow.zone) : null);
     maskLayer.style.pointerEvents = "none";    // 屏蔽区不接收事件也不再显示
     syncMmOutAlert();
     drawMasks();                               // mmCal 早退 → 叠加全清掉
     mmLayer.style.display = "block";
-    if (mode === "navbox") $("navHudMask").classList.remove("ng-on");
+    if (mode === "navbox" || mode === "navpoint") $("navHudMask").classList.remove("ng-on");
     mmBtnPaint();
     syncNavStream();
     paintMmSel();
-    toast(mode === "navbox"
-      ? "在预览上拖一个框，只圈小地图深色内容区；松手后自动保存"
-      : "在小地图里按下并左右拖动，松手即用左右位置作为范围；只限制左右，Esc 取消");
+    toast(mode === "navpoint"
+      ? "在小地图内部任意位置点一下，自动向外识别整块地图区域"
+      : (mode === "navbox"
+        ? "在预览上拖一个框，只圈小地图深色内容区；松手后自动保存"
+        : "在小地图里按下并左右拖动，松手即用左右位置作为范围；只限制左右，Esc 取消"));
     if (mode === "zone") showRangeGuide();
   }
 
@@ -6909,6 +6992,11 @@
       mmDragFrom = [x, box[1]];
       mmRectNorm = [x, box[1], x, box[3]];
       paintMmSel();
+      return;
+    }
+    if (mmCal === "navpoint") {
+      stopMmCal(false);
+      locateHudFromPoint(p).catch((e) => toast((e && e.message) || "识别失败", true));
       return;
     }
     mmDragFrom = p;
@@ -7269,7 +7357,7 @@
     const box = Array.isArray(cfg.hud_box_refined)
       ? cfg.hud_box_refined
       : (Array.isArray(cfg.hud_box_manual) ? cfg.hud_box_manual : null);
-    const editing = typeof mmCal !== "undefined" && mmCal === "navbox";
+    const editing = typeof mmCal !== "undefined" && (mmCal === "navbox" || mmCal === "navpoint");
     if (!box || box.length !== 4 || editing) {
       window.navHudBoxNorm = null;
       hudMask.classList.remove("ng-on");
@@ -7387,7 +7475,7 @@
       if (!b) continue;
       b.disabled = locked;
       b.classList.toggle("navlocked", locked);
-      b.title = locked ? "先右键框选小地图区域并匹配大地图" : b.dataset.title || "";
+      b.title = locked ? "先右键点选小地图位置并匹配大地图" : b.dataset.title || "";
     }
   }
   /* 服务端没有地图数据：寻路整块停用。入口全部收起，其它按钮不再等「小地图就绪」。 */
@@ -7424,10 +7512,10 @@
     setStep("ngStepBox", hasBox, 2);
     setStep("ngStepMap", hasMap, 3);
     document.getElementById("ngStatus").textContent = !step1
-      ? "右键打开菜单；选择「框选小地图区域」。"
+      ? "右键打开菜单；选择「点选小地图位置」。"
       : (ready ? "三项都已完成，小地图设置已就绪。"
-               : (hasBox ? "小地图框选已完成；正在自动匹配大地图。"
-                         : "已选择框选；拖拽圈出小地图深色内容区。"));
+               : (hasBox ? "小地图区域已识别；正在自动匹配大地图。"
+                         : "已选择点选；在小地图内部任意位置点一下。"));
     guide.classList.toggle("ng-show", !ready);
     paintHudMask(cfg, d?.info || {});
     setLocked(!ready);
@@ -7445,6 +7533,24 @@
   }
   toggle.addEventListener("click", () => { if (!toggle.disabled) show(panel.hidden); });
   close.addEventListener("click", () => show(false));
+  const hudRefresh = document.getElementById("hudRefreshBtn");
+  hudRefresh.addEventListener("click", async () => {
+    const oldText = hudRefresh.textContent;
+    hudRefresh.disabled = true;
+    hudRefresh.textContent = "刷新中…";
+    try {
+      const d = await postJSON("/api/maptool/detect_hud_box", {});
+      if (!d || !Array.isArray(d.box)) throw new Error("没有返回小地图区域");
+      if (window.mmAutoMatch) await window.mmAutoMatch();
+      await refreshSetup();
+      if (window.toast) window.toast("小地图区域和地图匹配已刷新");
+    } catch (e) {
+      if (window.toast) window.toast((e && e.message) || "刷新失败，请先点选小地图位置", true);
+    } finally {
+      hudRefresh.disabled = false;
+      hudRefresh.textContent = oldText;
+    }
+  });
   window.addEventListener("nav-guide-step1", () => {
     guideRightClicked = true;
     refreshSetup();
@@ -7525,7 +7631,7 @@
     const d = await (await fetch("/api/navdbg/state", { cache: "no-store" })).json();
     const b = d?.cfg?.hud_box_manual;
     hudBox = Array.isArray(b) && b.length === 4 ? b.slice() : null;
-    if (!hudBox) say("还没有保存小地图框选；请先在主页预览上右键框选。", true);
+    if (!hudBox) say("还没有识别小地图区域；请先在主页预览上右键点选小地图位置。", true);
   }
 
   async function loadFrame() {
@@ -7545,7 +7651,7 @@
   }
 
   async function match() {
-    if (!hudBox) { say("请先框选小地图区域。", true); return; }
+    if (!hudBox) { say("请先点选小地图位置。", true); return; }
     setBusy(true);
     cands.innerHTML = '<div class="hint">正在比对 mapdata 指纹…</div>';
     say("正在比对地图指纹…");
@@ -7597,7 +7703,7 @@
 
   window.mmAutoMatch = async () => {
     await loadState();
-    if (!hudBox) throw new Error("小地图框选丢失");
+    if (!hudBox) throw new Error("小地图区域丢失");
     await loadFrame();
     const r = await fetch("/api/maptool/match", {
       method: "POST", headers: { "Content-Type": "application/json" },
@@ -7608,7 +7714,7 @@
     if (!r.ok || !d.ok) throw new Error(d.msg || d.result?.msg || "匹配失败");
     const cs = (d.result?.candidates || []).slice()
       .sort((a, b) => (b.conf || 0) - (a.conf || 0));
-    if (!cs.length) throw new Error("没有匹配到候选地图，请重新框选");
+    if (!cs.length) throw new Error("没有匹配到候选地图，请重新点选小地图位置");
     const best = cs[0];
     await apply(best);
     if (window.toast) window.toast(`已自动匹配：${best.name || best.map_id}`);
@@ -7620,7 +7726,7 @@
     cands.innerHTML = '<div class="hint">点击「开始匹配」后显示候选地图。</div>';
     try {
       await Promise.all([loadState(), loadFrame()]);
-      if (hudBox) say("画面和框选区域已加载，点「开始匹配」。");
+      if (hudBox) say("画面和小地图区域已加载，点「开始匹配」。");
     } catch (e) {
       say(e.message || String(e), true);
     }

@@ -105,26 +105,36 @@ class AutoClickSafetyTest(unittest.TestCase):
         self.assertEqual(move.call_args_list[0][0], ((3222, 798),))
         self.assertEqual(move.call_args_list[1][0], ((3838, 1),))
 
-    def test_hid_second_monitor_point_uses_virtual_desktop(self):
+    def test_hid_second_monitor_point_uses_relative_frames(self):
         class FakeHid:
             alive = True
 
             def __init__(self):
-                self.calls = []
+                self.absolute = []
+                self.relative = []
 
             def move_mouse_abs(self, x, y, width, height):
-                self.calls.append((x, y, width, height))
+                self.absolute.append((x, y, width, height))
+
+            def move_mouse_rel(self, dx, dy):
+                self.relative.append((dx, dy))
 
         fake_hid = FakeHid()
         sender = sender_mod.Sender(mode="hid", defer_start=True)
         sender._started = True
         sender.hid = fake_hid
-        with patch.object(sender_mod, "hid_mouse_coords",
-                          return_value=(1302, 798, 3839, 1079)):
+        with (
+            patch.object(sender_mod, "primary_monitor_rect",
+                         return_value=(0, 0, 1920, 1080)),
+            patch.object(sender_mod, "hid_mouse_delta", return_value=(1302, 798)),
+            patch.object(sender_mod, "hid_mouse_coords") as coords,
+        ):
             route = sender.mouse_move_abs(3222, 798, 1920, 1080)
 
         self.assertEqual(route, "hid")
-        self.assertEqual(fake_hid.calls, [(1302, 798, 3839, 1079)])
+        self.assertEqual(fake_hid.absolute, [])
+        self.assertEqual(fake_hid.relative, [(1302, 798)])
+        coords.assert_not_called()
 
     def test_failed_party_click_is_not_retried_until_dialog_disappears(self):
         worker = _fake_worker(False, False, True)

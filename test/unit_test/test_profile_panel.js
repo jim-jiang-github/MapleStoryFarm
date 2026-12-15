@@ -427,3 +427,12 @@ test("shortcut dock is left of Buff and owns the action key settings", () => {
   assert.match(keyDock, /id="jumpKey"/);
   assert.match(keyDock, /拾取间隔固定 200ms/);
 });
+
+test("minimap setup uses one point and exposes a refresh button", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "index.html"), "utf8");
+  assert.match(html, /id="hudRefreshBtn"/);
+  assert.match(html, /startMmCal\("navpoint"\)/);
+  assert.match(html, /\/api\/maptool\/detect_hud_box/);
+  assert.match(html, /点选小地图位置/);
+  assert.doesNotMatch(html, /选择「框选小地图区域」/);
+});

@@ -208,7 +208,7 @@ class LieCaptureTest(unittest.TestCase):
             if isinstance(node.value, ast.Constant) and node.value.value is None
         ])
 
-    def test_shape_start_detector_only_needs_one_confirmation(self):
+    def test_default_confirm_hits_keeps_no_argument_behavior(self):
         with patch.object(lie, "_start_detector", lambda frame: (0.9, [0, 0, 1, 1])):
             self.assertEqual(lie._start_confirm_hits(), 1)
         with (
@@ -216,6 +216,35 @@ class LieCaptureTest(unittest.TestCase):
             patch.object(lie, "_debug_replay_active", return_value=False),
         ):
             self.assertEqual(lie._start_confirm_hits(), lie.CONFIRM_HITS)
+
+    def test_shape_source_requires_two_confirmations(self):
+        self.assertEqual(lie._start_confirm_hits("shape"), lie.SHAPE_CONFIRM_HITS)
+        self.assertEqual(lie._start_confirm_hits("template"), lie.CONFIRM_HITS)
+
+    def test_start_detector_falls_back_to_template_when_shape_confidence_is_low(self):
+        frame = object()
+        with (
+            patch.object(lie, "_start_detector", lambda f: (0.41, [1, 2, 3, 4])),
+            patch.object(lie, "_match_start", return_value=(0.88, [5, 6, 7, 8])) as match,
+        ):
+            score, box, source = lie._detect_start_with_source(frame)
+        match.assert_called_once_with(frame)
+        self.assertEqual((score, box, source), (0.88, [5, 6, 7, 8], "template"))
+
+    def test_start_detector_prefers_high_confidence_shape(self):
+        frame = object()
+        with (
+            patch.object(lie, "_start_detector", lambda f: (0.91, [1, 2, 3, 4])),
+            patch.object(lie, "_match_start") as match,
+        ):
+            score, box, source = lie._detect_start_with_source(frame)
+        match.assert_not_called()
+        self.assertEqual((score, box, source), (0.91, [1, 2, 3, 4], "shape"))
+
+    def test_detect_start_keeps_two_value_api(self):
+        with patch.object(lie, "_detect_start_with_source",
+                          return_value=(0.9, [1, 2, 3, 4], "shape")):
+            self.assertEqual(lie._detect_start(object()), (0.9, [1, 2, 3, 4]))
 
     def test_record_crop_keeps_full_game_frame_at_1366x768(self):
         source = np.zeros((768, 1366, 3), dtype=np.uint8)

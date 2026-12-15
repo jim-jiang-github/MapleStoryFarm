@@ -42,8 +42,13 @@ class EnvironmentSetupTests(unittest.TestCase):
         webui = self.root / "webui"
         webui.mkdir()
         (webui / "server.py").write_text(
-            "import json, pathlib, sys\n"
-            "pathlib.Path('server-args.json').write_text(json.dumps(sys.argv[1:]))\n",
+            "import json, os, pathlib, sys\n"
+            "pathlib.Path('server-args.json').write_text(json.dumps(sys.argv[1:]))\n"
+            "handoff = os.environ.get('FAKE_HANDOFF')\n"
+            "if handoff:\n"
+            "    marker = pathlib.Path(handoff)\n"
+            "    marker.parent.mkdir(parents=True, exist_ok=True)\n"
+            "    marker.write_text('{}', encoding='utf-8')\n",
             encoding="utf-8",
         )
         (packaging / "build_exe.py").write_text(
@@ -72,9 +77,11 @@ class EnvironmentSetupTests(unittest.TestCase):
         )
         self.env = os.environ.copy()
         self.env["LOCALAPPDATA"] = str(self.root / "user A! 用户")
+        self.env["APPDATA"] = str(self.root / "appdata")
         self.env["PYTHONPATH"] = str(self.modules)
         self.env["FAKE_MODULES"] = str(self.modules)
         self.env.pop("FAKE_PIP_FAIL", None)
+        self.env.pop("FAKE_HANDOFF", None)
         self.venv = self.create_user_venv()
 
     def create_user_venv(self):
@@ -195,6 +202,22 @@ class EnvironmentSetupTests(unittest.TestCase):
         args = json.loads((self.root / "server-args.json").read_text())
         self.assertEqual(args, ["--open"])
         self.assertNotIn("== MapleStoryFarm ==", result.stdout)
+    def test_start_treats_mode_handoff_as_expected_exit(self):
+        handoff = Path(self.env["APPDATA"]) / "MapleStoryFarm" / "launcher_handoff.json"
+        self.env["FAKE_HANDOFF"] = str(handoff)
+        result = subprocess.run(
+            ["cmd.exe", "/c", "start.bat"],
+            cwd=self.root,
+            env=self.env,
+            input="\n",
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Mode switched", result.stdout)
+        self.assertNotIn("Service stopped", result.stdout)
+        self.assertFalse(handoff.exists())
+
     def test_start_forwards_debug_arguments_without_pyinstaller(self):
         import json
 

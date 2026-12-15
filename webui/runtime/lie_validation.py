@@ -18,7 +18,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from infra import model_catalog
+from infra import model_catalog, yolo_compat
 from infra import paths as apppaths
 from runtime.lie_mouse import DEFAULTS as MOUSE_DEFAULTS, simulate_mouse_path
 from runtime.lie_viterbi import track_session
@@ -100,7 +100,8 @@ def _find_model(name):
         if path.is_file() and wanted in (path.name, entry["id"], entry["label"]):
             return str(path.resolve())
     for root in _model_roots():
-        for candidate in (Path(wanted), Path("amd_nvidia_gpu") / wanted):
+        for folder in ("", "amd_nvidia_gpu", "amd_gpu", "nvidia_gpu", "cpu", "intel_gpu"):
+            candidate = Path(wanted) if not folder else Path(folder) / wanted
             path = root / candidate
             if path.is_file():
                 return str(path.resolve())
@@ -111,11 +112,11 @@ def list_models():
     names = set()
     for entry in _catalog_entries():
         path = Path(entry["path"])
-        if path.is_file():
+        if path.is_file() and path.suffix.lower() in {".pt", ".xml"}:
             names.add(path.name)
     for root in _model_roots():
-        names.update(p.name for p in root.glob("*.pt"))
-        names.update(p.name for p in (root / "amd_nvidia_gpu").glob("*.pt"))
+        for folder in ("", "amd_nvidia_gpu", "amd_gpu", "nvidia_gpu", "cpu", "intel_gpu"):
+            names.update(p.name for p in (root / folder).glob("*.pt"))
     return sorted(names)
 
 
@@ -290,6 +291,7 @@ def build_detections(root, folders, weights, progress=None):
         if model is None:
             report("detect", "加载 YOLO 模型", round((index - 1) * 100 / max(1, len(folders))),
                    "", index - 1, len(folders))
+            yolo_compat.enable_xml_openvino_support()
             from ultralytics import YOLO  # noqa: PLC0415  延迟导入，避免拖慢服务启动
             model = YOLO(str(weights))
         if images:

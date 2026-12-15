@@ -87,9 +87,17 @@ def _resolve_model_path(descriptor, raw_path, models_root):
 def _is_available(path):
     try:
         if path.is_dir():
-            return (path / "best.xml").is_file() and (path / "best.bin").is_file()
+            xml = path / "best.xml"
+            weights = path / "best.bin"
+            return (xml.is_file() and xml.stat().st_size > 0
+                    and weights.is_file() and weights.stat().st_size > 0)
         if path.is_file():
-            return path.stat().st_size > 0
+            if path.stat().st_size <= 0:
+                return False
+            if path.suffix.lower() == ".xml":
+                weights = path.with_suffix(".bin")
+                return weights.is_file() and weights.stat().st_size > 0
+            return True
     except OSError:
         return False
     return False
@@ -200,6 +208,23 @@ def as_modes(entries, conf_default=None):
             "default": entry["default"],
         }
     return modes
+
+
+def runtime_path(mode):
+    """Return the concrete model file passed to Ultralytics.
+
+    New descriptors point directly at ``best.xml``. Directory descriptors from
+    older resource packs remain readable and resolve to their ``best.xml``.
+    """
+    configured = mode.get("path") or mode.get("dir") or ""
+    path = Path(configured)
+    if not path.is_absolute():
+        path = Path(apppaths.model_dir(configured))
+    if path.is_dir():
+        xml = path / "best.xml"
+        if xml.is_file():
+            return xml
+    return path
 
 
 def refresh(kind=None):

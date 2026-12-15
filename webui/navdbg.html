@@ -341,7 +341,7 @@
           </label>
           <button class="full" id="btnMap">切换到所选地图</button>
           <div class="note" style="font-size:11px;color:#8fa3b8;margin-top:4px">
-            启动定位前必须完成两步：先在主页预览画面上右键「框选小地图区域」，框完会自动匹配并应用大地图。
+            启动定位前必须完成两步：先在主页预览画面上右键「点选小地图位置」，点完会自动识别区域并匹配大地图。
             匹配成功后这里才会解锁「启动 / 重新初始化定位」。
           </div>
           <div class="note" style="font-size:11px;color:#8fa3b8;margin-top:4px">
@@ -443,7 +443,7 @@ function esc(s) {
 const GUARD_IDS = ["btnAuto", "btnStep", "btnReplan", "btnTop", "btnSkip", "btnInit"];
 function setupGuard(s) {
   const ready = s?.ready === true;
-  const msg = ready ? "" : (s?.msg || "请先手动框选小地图并匹配大地图");
+  const msg = ready ? "" : (s?.msg || "请先点选小地图位置并匹配大地图");
   for (const id of GUARD_IDS) {
     const b = $(id);
     if (b) {

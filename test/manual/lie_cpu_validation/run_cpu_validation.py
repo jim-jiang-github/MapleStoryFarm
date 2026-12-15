@@ -43,7 +43,7 @@ def default_root() -> Path:
 def default_model() -> Path:
     appdata = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
     return (Path(appdata) / "MapleStoryFarm" / "resources" / "models"
-            / "lie_detector" / "cpu_int8" / "best_openvino_model")
+            / "lie_detector" / "cpu")
 
 
 def parse_args():
@@ -196,6 +196,9 @@ def main():
         raise SystemExit(f"验证集目录不存在：{root}")
     if not model_path.is_dir():
         raise SystemExit(f"CPU OpenVINO 模型目录不存在：{model_path}")
+    model_file = model_path / "best.xml"
+    if not model_file.is_file():
+        raise SystemExit(f"CPU OpenVINO 模型文件不存在：{model_file}")
     digest = model_digest(model_path)
     cache_path = args.cache_dir.resolve() / f"detections_{digest}.json"
     cache = load_cache(cache_path) if not args.no_cache else None
@@ -206,7 +209,7 @@ def main():
 
     print(f"验证集：{root}")
     print(f"CPU 模型：{model_path}")
-    model = YOLO(str(model_path), task="detect")
+    model = YOLO(str(model_file), task="detect")
     rows = []
     for index, name in enumerate(SESSIONS, 1):
         folder = root / name

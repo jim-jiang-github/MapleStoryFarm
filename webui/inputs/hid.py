@@ -237,6 +237,17 @@ class HidKeyboard:
         with self._lock:
             self._write(absolute_mouse_frame(x, y, width, height))
 
+    def move_mouse_rel(self, dx=0, dy=0):
+        """按相对帧移动硬件鼠标；相对帧可以跨到第二个显示器。"""
+        dx, dy = int(dx), int(dy)
+        with self._lock:
+            while dx or dy:
+                step_x = max(-127, min(127, dx))
+                step_y = max(-127, min(127, dy))
+                self._write(relative_mouse_frame(step_x, step_y))
+                dx -= step_x
+                dy -= step_y
+
     def send_mouse_button(self, down=True):
         """按下或松开硬件鼠标左键，不改变坐标。"""
         buttons = MOUSE_BTN_LEFT if down else 0
