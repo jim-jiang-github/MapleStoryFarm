@@ -9,7 +9,7 @@
   config/        配置文件与人物模板
   mapdata/       当前地图的标注、全景图、小地图和掩码（如存在）
   mapdata.json   地图文件导出结果、缺失和错误
-  logs/          service.log 末尾 + 寻路调试器日志
+  logs/          service.log / lie.log 末尾 + 寻路调试器日志
   env.json       代码版本、Python 与依赖版本、系统信息
 
 截图里有角色名，发出去前自己掂量。
@@ -35,6 +35,7 @@ from infra import bootstrap
 from infra import paths as apppaths
 from navui import feature as navfeature
 from runtime import botrun
+from runtime import lie
 from vision import charfinder
 from vision import detector
 from vision import minimap
@@ -366,6 +367,13 @@ def _build(frames, timeline, states):
             if p.is_file():
                 z.write(p, f"config/{name}")
         z.writestr("logs/service.log", _log_tail())
+        try:
+            lie_log = Path(lie.LOG_FILE)
+            if lie_log.is_file():
+                with lie_log.open("rb") as f:
+                    z.writestr("logs/lie.log", f.read()[-LOG_TAIL:])
+        except OSError:
+            pass
         dbg = _nav_dbg()
         if dbg is not None:
             z.writestr("logs/navdbg.log", "\n".join(str(x) for x in list(dbg.log)))

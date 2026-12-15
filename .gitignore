@@ -271,3 +271,4 @@ data_sim/
 /.workbuddy/memory/
 # 视频素材统一放 .tmp/videos，根目录 videos/ 仅保留忽略
 /videos
+/dist_fixed

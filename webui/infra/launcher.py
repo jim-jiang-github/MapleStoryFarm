@@ -139,7 +139,7 @@ def activate_mode(
         kwargs["creationflags"] = _windows_detached_flags()
     from infra import paths as apppaths
 
-    log_path = apppaths.DEBUG_ROOT / "launcher.log"
+    log_path = apppaths.LOG_ROOT / "launcher.log"
     try:
         log_path.parent.mkdir(parents=True, exist_ok=True)
         with log_path.open("a", encoding="utf-8", errors="replace") as log_file:

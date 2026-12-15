@@ -2542,7 +2542,7 @@
           </label>
           <span>手动开启</span>
           <b class="sub" title="测谎接管鼠标时按 ESC 释放；下一次取证会重新接管。F12 会停止整个脚本">按 ESC 释放鼠标</b>
-          <label class="check" id="lieSaveFramesLabel" title="测谎过程中保存逐帧截图和帧时间；调试回放模式会强制关闭"><input id="lieSaveFrames" type="checkbox" checked>测谎过程截图保存</label>
+          <label class="check" id="lieSaveFramesLabel" title="需要测试时开启，测谎过程截图和帧时间会保存到 debug 目录"><input id="lieSaveFrames" type="checkbox">测谎过程截图保存</label>
           <label class="check" title="启用后，测谎失败时自动停止自动打怪和自动寻路，并释放所有按键"><input id="lieStopBotOnFail" type="checkbox" checked>测谎失败停挂机</label>
           <label class="check" title="自动检测到测谎开始画面时播放提示音"><input id="lieAlarm" type="checkbox" checked>报警音</label>
           <span class="sub">测谎模型</span>
@@ -4621,17 +4621,12 @@
     paintLieModels(s);
     lieEnable.checked = !!s.auto;
     lieManual.checked = !!s.running;
-    const saveFramesLocked = !!s.debug_capture_lock;
-    lieSaveFrames.checked = s.save_frames_effective !== false;
-    lieSaveFrames.disabled = saveFramesLocked;
+    lieSaveFrames.checked = s.save_frames_effective === true;
     lieStopBotOnFail.checked = s.stop_bot_on_fail !== false;
     lieAlarm.checked = s.alarm !== false;
     const saveFramesLabel = document.getElementById("lieSaveFramesLabel");
     if (saveFramesLabel) {
-      saveFramesLabel.classList.toggle("option-disabled", saveFramesLocked);
-      saveFramesLabel.title = saveFramesLocked
-        ? "调试回放的画面已经来自图片帧，本模式固定不保存过程截图"
-        : "测谎过程中保存逐帧截图和帧时间，设置会写入角色配置";
+      saveFramesLabel.title = "需要测试时开启，测谎过程截图和帧时间会保存到 debug 目录";
     }
     let statusText = s.running
       ? (s.stage === "loading" ? "加载模型"
@@ -4701,10 +4696,6 @@
     } finally { lieManual.disabled = false; }
   });
   lieSaveFrames.addEventListener("change", async () => {
-    if (lieState && lieState.debug_capture_lock) {
-      paintLie(lieState);
-      return;
-    }
     lieSaveFrames.disabled = true;
     try {
       const s = await postJSON("/api/lie/set", { save_frames: lieSaveFrames.checked });
@@ -4712,7 +4703,7 @@
       toast(lieSaveFrames.checked ? "测谎过程截图已开启" : "测谎过程截图已关闭");
     } catch (e) { toast("设置失败: " + e, true); }
     finally {
-      lieSaveFrames.disabled = !!(lieState && lieState.debug_capture_lock);
+      lieSaveFrames.disabled = false;
     }
   });
   lieStopBotOnFail.addEventListener("change", async () => {

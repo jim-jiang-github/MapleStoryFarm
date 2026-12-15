@@ -11,12 +11,12 @@ webui/runtime/lie_track_core.py 的 YoloTracker 只保留旋转和分割掩码�
 """
 import ctypes
 import ctypes.wintypes
-import importlib.util
 import json
 import math
 import os
 import threading
 import time
+import types
 from collections import deque
 from pathlib import Path
 
@@ -60,7 +60,7 @@ END_TEMPLATE = ROOT / "assets" / "lie_detector" / "end.png"
 TEMPLATE = ROOT / "assets" / "lie_detector" / "start.png"
 FAIL_TEMPLATE = ROOT / "assets" / "lie_detector" / "die_failed.png"
 ALARM_FILE = ROOT / "assets" / "lie_detector" / "alarm.wav"
-LOG_FILE = apppaths.DATA_DIR / "lie.log"
+LOG_FILE = apppaths.lie_log_file()
 CONF_FILE = apppaths.data_file("lieconf.json")
 
 DET_THRESH = 0.82
@@ -104,7 +104,7 @@ def _load_cfg():
     except Exception:
         raw = {}
     return {"auto": bool(raw.get("auto", False)),
-            "save_frames": bool(raw.get("save_frames", True)),
+            "save_frames": bool(raw.get("save_frames", False)),
             "stop_bot_on_fail": bool(raw.get("stop_bot_on_fail", True)),
             "alarm": bool(raw.get("alarm", True)),
             "model_mode": _normalise_lie_mode(raw.get("model_mode"))}
@@ -116,7 +116,7 @@ def _debug_replay_active():
 
 
 def _save_frames_allowed():
-    return bool(_state.get("save_frames", True)) and not _debug_replay_active()
+    return bool(_state.get("save_frames", False))
 
 
 _alarm_lock = threading.Lock()
@@ -199,7 +199,7 @@ _state_lock = threading.Lock()
 _restore_lock = threading.Lock()
 _state = {
     "auto": False,
-    "save_frames": True,
+    "save_frames": False,
     "stop_bot_on_fail": True,
     "alarm": True,
     "model_mode": DEFAULT_LIE_MODE,
@@ -232,6 +232,7 @@ _state.update(_load_cfg())
 
 _log_lock = threading.Lock()
 _log_lines = deque(maxlen=80)
+_SESSION_LOG_FILE = None
 from infra.worker import Worker
 
 _watch_thread = Worker("lie-watch")
@@ -275,17 +276,34 @@ def _log(msg):
     line = "[" + time.strftime("%Y-%m-%d %H:%M:%S") + "] " + str(msg)
     with _log_lock:
         _log_lines.append(line)
-        try:
-            if LOG_FILE.exists() and LOG_FILE.stat().st_size > 1_000_000:
-                LOG_FILE.replace(LOG_FILE.with_suffix(".old.log"))
-            with open(LOG_FILE, "a", encoding="utf-8", errors="replace") as f:
-                f.write(line + "\n")
-        except Exception:
-            pass
+        targets = [Path(LOG_FILE)]
+        if _SESSION_LOG_FILE is not None and Path(_SESSION_LOG_FILE) != targets[0]:
+            targets.append(Path(_SESSION_LOG_FILE))
+        for target in targets:
+            try:
+                if target == Path(LOG_FILE) and target.exists() \
+                        and target.stat().st_size > 1_000_000:
+                    target.replace(target.with_suffix(".old.log"))
+                with open(target, "a", encoding="utf-8", errors="replace") as f:
+                    f.write(line + "\n")
+            except Exception:
+                pass
     try:
         print("[lie] " + str(msg), flush=True)
     except Exception:
         pass
+
+
+def active_log_file():
+    """当前日志文件：测谎进行中返回本局取证目录里的日志。"""
+    with _log_lock:
+        return _SESSION_LOG_FILE or LOG_FILE
+
+
+def _close_session_log():
+    global _SESSION_LOG_FILE
+    with _log_lock:
+        _SESSION_LOG_FILE = None
 
 
 def recent_log():
@@ -297,22 +315,25 @@ def clear_log():
     with _log_lock:
         _log_lines.clear()
     try:
-        LOG_FILE.write_text("", encoding="utf-8")
+        Path(LOG_FILE).write_text("", encoding="utf-8")
     except Exception:
         pass
 
 
 def _begin_debug_session(reason):
     """一局测谎开始：清空上一局缓冲，并立即建好本局的取证目录。"""
+    global _SESSION_LOG_FILE
     save_frames = _save_frames_allowed()
     sid = time.strftime("%Y%m%d-%H%M%S") + f"-{int(time.time() * 1000) % 1000:03d}"
     out = DEBUG_DIR / sid
-    if save_frames:
-        try:
-            out.mkdir(parents=True, exist_ok=True)
+    session_log = None
+    try:
+        out.mkdir(parents=True, exist_ok=True)
+        session_log = out / "lie.log"
+        if save_frames:
             (out / "frames.jsonl").write_text("", encoding="utf-8")
-        except Exception as e:  # noqa: BLE001
-            _log(f"创建取证目录失败：{type(e).__name__}: {e}")
+    except Exception as e:  # noqa: BLE001
+        _log(f"创建取证目录失败：{type(e).__name__}: {e}")
     with _frame_lock:
         _debug_frames.clear()
         _debug_meta.clear()
@@ -320,9 +341,12 @@ def _begin_debug_session(reason):
         _last_frame_wall[0] = 0.0
         _debug_session.update(id=sid, start=time.time(),
                               start_reason=str(reason), result="running",
-                              dir=str(out) if save_frames else "",
+                              dir=str(out) if session_log is not None else "",
+                              log_file=str(session_log) if session_log is not None else "",
                               live=True, saved_frames=0,
                               save_frames=save_frames)
+    with _log_lock:
+        _SESSION_LOG_FILE = session_log
 
 
 def _set_debug_session_info(**kw):
@@ -403,7 +427,7 @@ def _flush_debug_session(result, reason):
             _debug_frames.clear()
             _debug_meta.clear()
             _debug_events.clear()
-        if not session.get("save_frames", True):
+        if not session.get("save_frames", False):
             return
         if not live and not frames:
             return
@@ -431,6 +455,7 @@ def _flush_debug_session(result, reason):
             except (TypeError, ValueError):
                 duration = 0.0
         summary.update(result=str(result), reason=str(reason), frames=len(metas),
+                       log_file=str(session.get("log_file") or ""),
                        events=events,
                        duration=round(duration, 3),
                        avg_record_fps=(round((len(metas) - 1) / duration, 2)
@@ -461,7 +486,6 @@ def save_cfg():
 
 def set_config(patch):
     disable_auto = False
-    save_locked = _debug_replay_active()
     if "model_mode" in patch:
         requested = _normalise_lie_mode(patch.get("model_mode"))
         if str(patch.get("model_mode") or "").strip() not in LIE_MODES:
@@ -482,8 +506,6 @@ def set_config(patch):
                 _state["model_mode"] = requested
     with _state_lock:
         for key in ("auto", "save_frames", "stop_bot_on_fail", "alarm"):
-            if key == "save_frames" and save_locked:
-                continue
             if key in patch:
                 _state[key] = bool(patch[key])
         disable_auto = "auto" in patch and not bool(patch["auto"])
@@ -496,8 +518,7 @@ def set_config(patch):
             _state["error"] = ""
             _state["stage"] = "watching" if auto else "idle"
     save_cfg()
-    save_note = "（调试回放已锁定关闭）" if save_locked else ""
-    _log("配置更新 auto=" + str(auto) + " save_frames=" + str(save) + save_note
+    _log("配置更新 auto=" + str(auto) + " save_frames=" + str(save)
          + " stop_bot_on_fail=" + str(stop_bot)
          + " alarm=" + str(_state["alarm"])
          + " model_mode=" + str(_state["model_mode"]))
@@ -518,9 +539,8 @@ def status():
                              if _debug_session.get("live")
                              else int(_debug_session.get("saved_frames") or 0))
         d["debug_live"] = bool(_debug_session.get("live"))
-    debug_replay = _debug_replay_active()
-    d["debug_capture_lock"] = debug_replay
-    d["save_frames_effective"] = bool(d.get("save_frames")) and not debug_replay
+        d["session_log_file"] = str(_debug_session.get("log_file") or "")
+    d["save_frames_effective"] = bool(d.get("save_frames"))
     d["log"] = recent_log()
     d["log_file"] = str(LOG_FILE)
     mode = _model_mode()
@@ -537,7 +557,8 @@ def status():
 
 def reload_profile():
     global LOG_FILE, CONF_FILE, DEBUG_DIR
-    LOG_FILE = apppaths.DATA_DIR / "lie.log"
+    LOG_FILE = apppaths.lie_log_file()
+    _close_session_log()
     CONF_FILE = apppaths.data_file("lieconf.json")
     DEBUG_DIR = apppaths.debug_dir()
     cfg = _load_cfg()
@@ -575,7 +596,7 @@ def reload_profile():
         _debug_meta.clear()
         _debug_events.clear()
         _debug_session.update(id="", start=0.0, start_reason="", result="",
-                              dir="", live=False, saved_frames=0)
+                              dir="", log_file="", live=False, saved_frames=0)
 
 
 def _load_template():
@@ -1482,9 +1503,12 @@ def _wait_lie_shape(frame_roi, source_shape, fallback_region, sct):
 
 
 def _load_track_core():
-    spec = importlib.util.spec_from_file_location("lie_track_core", str(TRACK_CORE))
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+    """直接执行打包内的追踪源码，避免在只读资源目录写 __pycache__。"""
+    source = Path(TRACK_CORE).read_text(encoding="utf-8")
+    mod = types.ModuleType("lie_track_core")
+    mod.__file__ = str(TRACK_CORE)
+    mod.__spec__ = None
+    exec(compile(source, str(TRACK_CORE), "exec"), mod.__dict__)
     return mod
 
 
@@ -1840,10 +1864,7 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
     try:
         with _state_lock:
             _state["stage"] = "loading"
-        core = _load_track_core()
-        model = _load_model()
         sct = mss.mss()
-        _log("测谎模型已加载 " + WEIGHTS.name)
         game_frame = screen.grabber.snapshot()
         _, frame_roi, roi = _tracking_capture(
             game_frame, abs_box, window.screen_region())
@@ -1875,11 +1896,15 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
             recorder = _FrameRecorder(latest_meta, recorder_roi,
                                       source_shape, recorder_stop)
             recorder.start()
-            _log(f"取证录制已启动：目标 {DEBUG_RECORD_FPS} FPS（进入测谎模式即开始）")
-        elif _debug_replay_active():
-            _log("调试回放模式不保存过程截图：输入帧只用于本次识别")
+            _log(f"取证录制已启动：目标 {DEBUG_RECORD_FPS} FPS（模型加载前开始）")
         else:
             _log("测谎过程截图保存已关闭：本局不写取证帧")
+
+        # 取证必须从测谎启动瞬间开始。模型/core 加载失败也要留下失败前的过程帧，
+        # 所以录制线程先启动，再做可能失败或耗时的加载。
+        core = _load_track_core()
+        model = _load_model()
+        _log("测谎模型已加载 " + WEIGHTS.name)
 
         if force or skip_start_wait:
             # 跳过 start.png 等待，直接进入测谎跟踪/逐帧取证。
@@ -2206,13 +2231,16 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
                 _state["bot_was_on"] = False
                 _state["auto_supply_was_on"] = False
                 _state["pick_was_on"] = False
-        if stop_farm:
-            _stop_farm_scripts()
-            _restore_bot_and_detector(restore_bot=False)
-            _log("测谎失败：挂机脚本已停止")
-        else:
-            _restore_bot_and_detector()
-            _log("测谎已停止（挂机已恢复到测谎前的状态）")
+        try:
+            if stop_farm:
+                _stop_farm_scripts()
+                _restore_bot_and_detector(restore_bot=False)
+                _log("测谎失败：挂机脚本已停止")
+            else:
+                _restore_bot_and_detector()
+                _log("测谎已停止（挂机已恢复到测谎前的状态）")
+        finally:
+            _close_session_log()
 
 
 def start_tracker(reason="手动启动", abs_box=None, force=False,
@@ -2236,8 +2264,8 @@ def start_tracker(reason="手动启动", abs_box=None, force=False,
             _state["last_start"] = time.time()
         stop_alarm()
         _stop_track.clear()
-        _log(reason + "：启动测谎 box=" + str(abs_box))
         _begin_debug_session(reason)
+        _log(reason + "：启动测谎 box=" + str(abs_box))
         _suspend_bot_and_detector()
         with _state_lock:
             _state["forced"] = bool(force)

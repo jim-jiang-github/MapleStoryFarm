@@ -42,7 +42,7 @@ async def lie_log(clear: int = 0):
     lines = lie.recent_log()
     if clear:
         lie.clear_log()
-    return JSONResponse({"lines": lines, "file": str(lie.LOG_FILE), "cleared": bool(clear)})
+    return JSONResponse({"lines": lines, "file": str(lie.active_log_file()), "cleared": bool(clear)})
 
 @router.get("/api/lie/validation/config")
 async def lie_validation_config():

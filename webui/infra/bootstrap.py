@@ -157,11 +157,11 @@ def lan_ipv4():
     return netinfo.lan_ipv4()
 
 
-LOG_FILE = apppaths.DATA_DIR / "service.log"
+LOG_FILE = apppaths.LOG_ROOT / "service.log"
 
 
 def _log(msg):
-    """带时间戳追加一行到 data/service.log——排查「用着用着就没了」的唯一线索。"""
+    """带时间戳追加一行到 logs/service.log——排查「用着用着就没了」的唯一线索。"""
     try:
         line = f"[{time.strftime('%m-%d %H:%M:%S')}] {msg}"
         with open(LOG_FILE, "a", encoding="utf-8", errors="replace") as f:

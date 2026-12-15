@@ -127,7 +127,10 @@ def lie_flags():
         if not src.exists():
             log(f"缺少测谎资源（跳过）：{src}")
             continue
-        flags += ["--add-data", f"{src}{os.pathsep}{rel.replace('/', os.sep)}"]
+        # PyInstaller 的 --add-data 目标始终是目录。把完整文件路径写在目标里，
+        # 会变成 runtime/lie_track_core.py/lie_track_core.py，运行时找不到源码。
+        dest = str(Path(rel).parent).replace("/", os.sep)
+        flags += ["--add-data", f"{src}{os.pathsep}{dest}"]
     return flags
 
 

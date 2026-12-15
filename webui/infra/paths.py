@@ -6,8 +6,8 @@
 1. **可写文件不能放 `_MEIPASS`。** onefile 模式下那是每次启动新建的临时目录，
    往里写标定/配置 = 关掉程序就没了；onedir 下也在 `_internal` 里，升级解压
    覆盖就丢。可写的一律放 `%APPDATA%/MapleStoryFarm/`，其中角色配置在
-   `profiles/<id>/`，测谎取证在 `debug/`，导入资源和开发资源统一在
-   `resources/models/` 与 `resources/mapdata/`。
+   `profiles/<id>/`，运行日志在 `logs/`，测谎日志和取证在 `debug/`，
+   导入资源和开发资源统一在 `resources/models/` 与 `resources/mapdata/`。
 2. **内置资源在 `_MEIPASS`。** html、默认配置、默认人物模板都打进去了，只读。
 3. **模型目录不能靠当前工作目录。** 快捷方式启动时 CWD 可能是 system32，
    `YOLO("models/monster_detector/cpu_int8/best_openvino_model")` 会找不到 —— 必须基于资源根拼绝对路径。
@@ -139,12 +139,32 @@ LEGACY_RESOURCE_ROOT = DATA_ROOT
 RESOURCE_ROOT.mkdir(parents=True, exist_ok=True)
 DEBUG_ROOT = DATA_ROOT / "debug"
 DEBUG_ROOT.mkdir(parents=True, exist_ok=True)
+LOG_ROOT = DATA_ROOT / "logs"
+LOG_ROOT.mkdir(parents=True, exist_ok=True)
 ACTIVE_PROFILE = profiles.read(DATA_ROOT)["selected"]
 profiles.ensure_default_directory(DATA_ROOT)
 DATA_DIR = profiles.directory(DATA_ROOT, ACTIVE_PROFILE)
 if not DATA_DIR.is_dir():
     raise FileNotFoundError(f"角色配置目录不存在: {DATA_DIR}")
 PROFILE_SWITCHING = False
+
+
+def _copy_if_missing(src, dst):
+    src = Path(src)
+    dst = Path(dst)
+    if not src.is_file() or dst.exists():
+        return
+    try:
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src, dst)
+    except OSError:
+        pass
+
+
+# 旧版本把日志放在角色目录或 debug 根目录；新位置只在首次运行时接手旧数据。
+_copy_if_missing(DATA_DIR / "service.log", LOG_ROOT / "service.log")
+_copy_if_missing(DATA_DIR / "service.old.log", LOG_ROOT / "service.old.log")
+_copy_if_missing(DEBUG_ROOT / "launcher.log", LOG_ROOT / "launcher.log")
 
 DEFAULT_CONFIGS = frozenset({"bars.json", "masks.json", "botconf.json", "detconf.json", "speciesconf.json"})
 GLOBAL_CONFIGS = frozenset({"bars.json"})
@@ -155,6 +175,18 @@ def debug_dir(name=""):
     p = DEBUG_ROOT / name if name else DEBUG_ROOT
     p.mkdir(parents=True, exist_ok=True)
     return p
+
+
+def lie_log_file():
+    """测谎总日志，和每局取证目录一起放在 debug 下。"""
+    dst = DEBUG_ROOT / "lie.log"
+    if not dst.exists():
+        for src in (DATA_DIR / "lie.log",
+                    profiles.directory(DATA_ROOT, "default") / "lie.log"):
+            _copy_if_missing(src, dst)
+            if dst.exists():
+                break
+    return dst
 
 
 def set_profile_switching(value):
