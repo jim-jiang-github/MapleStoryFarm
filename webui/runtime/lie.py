@@ -26,6 +26,7 @@ import numpy as np
 
 from capture import screen, window
 from infra import jsonstore
+from infra import model_catalog
 from infra import paths as apppaths
 from runtime import botrun
 from runtime.lie_mouse import HumanMouseController, TargetInterpolator
@@ -34,27 +35,41 @@ from vision import detector
 
 
 ROOT = apppaths.RES_DIR.parent
-# 测谎模型按硬件分四类，路径和推理设备集中在这里，和怪物检测面板保持一致。
-# AMD / NVIDIA 共用 PyTorch 权重，分别走 DirectML / CUDA；
-# 纯 CPU / Intel GPU 共用 OpenVINO IR，分别走 CPU / XPU。
-# 运行中不允许切模型，避免跟踪途中把权重换掉。
-LIE_MODES = {
-    "amd_gpu": {"dir": "lie_detector/amd_nvidia_gpu/best.pt", "device": "dml",
-                "label": "AMD 显卡", "runtime": "pytorch"},
-    "nvidia_gpu": {"dir": "lie_detector/amd_nvidia_gpu/best.pt", "device": "0",
-                   "label": "英伟达显卡", "runtime": "pytorch"},
-    "cpu": {"dir": "lie_detector/cpu_int8/best_openvino_model", "device": "cpu",
-            "label": "纯 CPU", "runtime": "openvino"},
-    "intel_gpu": {"dir": "lie_detector/intel_gpu_fp16/best_openvino_model", "device": "xpu",
-                  "label": "英特尔 GPU", "runtime": "openvino"},
-}
+# 测谎模型目录由 model.json 自动发现；运行中不允许切模型，避免跟踪途中换权重。
+LIE_MODES = {}
 DEFAULT_LIE_MODE = "cpu"
-WEIGHTS = Path(apppaths.model_dir(LIE_MODES[DEFAULT_LIE_MODE]["dir"]))
+WEIGHTS = Path(apppaths.model_dir("lie_detector/cpu_int8/best_openvino_model"))
 
 
 def _normalise_lie_mode(value):
     value = str(value or "").strip()
     return value if value in LIE_MODES else DEFAULT_LIE_MODE
+
+
+def refresh_models(force=False):
+    """从测谎模型描述文件重建模式表，并同步当前选中的模型。"""
+    global LIE_MODES, DEFAULT_LIE_MODE, WEIGHTS
+    entries = model_catalog.discover("lie_detector", refresh=force)
+    modes = model_catalog.as_modes(entries)
+    for cfg in modes.values():
+        if cfg["imgsz"] is None:
+            cfg["imgsz"] = 640
+    if modes:
+        preferred = _state.get("model_mode") if "_state" in globals() else None
+        default = model_catalog.default_id(entries, preferred=preferred or "cpu")
+        if default not in modes:
+            default = next(iter(modes))
+        DEFAULT_LIE_MODE = default
+    else:
+        DEFAULT_LIE_MODE = "cpu"
+    LIE_MODES = modes
+    if "_state" in globals() and LIE_MODES and _state.get("model_mode") not in LIE_MODES:
+        _state["model_mode"] = DEFAULT_LIE_MODE
+    if LIE_MODES:
+        WEIGHTS = Path(apppaths.model_dir(LIE_MODES[DEFAULT_LIE_MODE]["dir"]))
+    return LIE_MODES
+
+
 TRACK_CORE = apppaths.RES_DIR / "runtime" / "lie_track_core.py"
 END_TEMPLATE = ROOT / "assets" / "lie_detector" / "end.png"
 TEMPLATE = ROOT / "assets" / "lie_detector" / "start.png"
@@ -225,6 +240,7 @@ _state = {
     "forced": False,
 }
 _state.update(_load_cfg())
+refresh_models()
 
 _log_lock = threading.Lock()
 _log_lines = deque(maxlen=80)
@@ -250,6 +266,7 @@ _model_lock = threading.Lock()
 def invalidate_model():
     """Drop cached lie detectors and refresh the active model path after import."""
     global _model, WEIGHTS
+    refresh_models(force=True)
     with _model_lock:
         _model = None
         _models.clear()
@@ -483,6 +500,7 @@ def save_cfg():
 def set_config(patch):
     disable_auto = False
     if "model_mode" in patch:
+        refresh_models()
         requested = _normalise_lie_mode(patch.get("model_mode"))
         if str(patch.get("model_mode") or "").strip() not in LIE_MODES:
             return {**status(), "error": "未知的测谎模型模式"}
@@ -524,6 +542,7 @@ def set_config(patch):
 
 
 def status():
+    refresh_models()
     with _state_lock:
         d = {k: v for k, v in _state.items()
              if k not in ("bot_was_on", "auto_supply_was_on", "pick_was_on",
@@ -542,8 +561,12 @@ def status():
     mode = _model_mode()
     active_path = _model_path(mode)
     d["model_mode"] = mode
-    d["model_modes"] = [{"key": key, "label": cfg["label"], "device": cfg["device"]}
-                        for key, cfg in LIE_MODES.items()]
+    d["model_modes"] = [
+        {"key": key, "label": cfg["label"], "device": cfg["device"],
+         "description": cfg.get("description", ""), "runtime": cfg["runtime"],
+         "imgsz": cfg.get("imgsz")}
+        for key, cfg in LIE_MODES.items()
+    ]
     d["model_path"] = str(active_path)
     d["weights_ok"] = active_path.exists()
     d["weights"] = active_path.name
@@ -1499,11 +1522,15 @@ def _load_track_core():
 
 def _model_mode():
     mode = _state.get("model_mode", DEFAULT_LIE_MODE)
+    if mode not in LIE_MODES:
+        refresh_models()
     return mode if mode in LIE_MODES else DEFAULT_LIE_MODE
 
 
 def _model_path(mode=None):
     mode = mode or _model_mode()
+    if mode not in LIE_MODES:
+        refresh_models()
     return Path(apppaths.model_dir(LIE_MODES[mode]["dir"]))
 
 
@@ -1512,6 +1539,8 @@ def resolve_model_device(mode=None):
     mode = mode or _model_mode()
     if mode in _model_devices:
         return _model_devices[mode]
+    if mode not in LIE_MODES:
+        refresh_models()
     dev = LIE_MODES[mode]["device"]
     if dev == "dml":
         try:
@@ -1541,6 +1570,8 @@ def resolve_model_device(mode=None):
 def _load_model():
     global _model, WEIGHTS
     mode = _model_mode()
+    if mode not in LIE_MODES:
+        refresh_models()
     with _model_lock:
         if mode not in _models:
             path = _model_path(mode)
@@ -1562,7 +1593,9 @@ def _load_model():
 
 def _predict_lie(core, frame, conf):
     model = _load_model()
-    return model.predict(frame, imgsz=core.MODEL_IMGSZ, conf=conf, verbose=False,
+    cfg = LIE_MODES.get(_model_mode(), {})
+    imgsz = cfg.get("imgsz") or core.MODEL_IMGSZ
+    return model.predict(frame, imgsz=imgsz, conf=conf, verbose=False,
                          device=resolve_model_device())[0]
 
 

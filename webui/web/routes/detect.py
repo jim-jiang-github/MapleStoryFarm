@@ -6,7 +6,7 @@ from fastapi.responses import JSONResponse
 from fastapi import APIRouter
 
 from capture import screen
-from vision import detector
+from vision import detector, monster_species
 
 router = APIRouter()
 
@@ -82,13 +82,15 @@ async def detect_fps(v: int = -1):
 
 @router.get("/api/detect/models")
 async def detect_models(select: str = ""):
-    """列出可选模型并（可选）切换。
-
-    面板固定按硬件分四类：AMD 显卡 / 英伟达显卡 / 纯 CPU / 英特尔 GPU，
-    具体模型路径和推理设备写在 detector.MODES。select 传要切换到的 key。
-    """
+    """列出 model.json 自动发现的模型，并（可选）按 ID 切换。"""
     detector.refresh_models()
-    if select and select in detector.MODES:
+    if select and select not in detector.MODES:
+        return JSONResponse({
+            "mode": detector.det_state["mode"],
+            "models": [{"key": k, "label": v["label"]} for k, v in detector.MODES.items()],
+            "error": "未知的检测模型",
+        }, status_code=400)
+    if select:
         detector.det_state["mode"] = select
         detector._save_det_conf()
         # 切到没加载过的模式要现编译模型（十几秒），此时也得让进度条出现；
@@ -101,15 +103,21 @@ async def detect_models(select: str = ""):
     cur = detector.det_state["mode"]
     return JSONResponse({
         "mode": cur,
-        "models": [{"key": k, "label": v["label"], "dir": v["dir"]}
+        "models": [{"key": k, "label": v["label"], "description": v.get("description", ""),
+                    "device": v["device"], "runtime": v["runtime"],
+                    "imgsz": v.get("imgsz"), "dir": v["dir"]}
                    for k, v in detector.MODES.items()],
     })
 
 
 @router.get("/api/detect/mode")
 async def detect_mode(m: str = "cpu"):
-    """旧接口：切换部署配置。按 MODES 的 key 切模型。"""
+    """旧接口：按模型 ID 切换部署配置。"""
     detector.refresh_models()
+    if not detector.MODES:
+        return JSONResponse({"mode": "", "error": "未发现检测模型描述文件"}, status_code=503)
+    if m not in detector.MODES:
+        m = detector.det_state["mode"]
     if m in detector.MODES:
         detector.det_state["mode"] = m
         detector._save_det_conf()
@@ -120,7 +128,19 @@ async def detect_mode(m: str = "cpu"):
             detector.det_state["ready"] = False
             detector.det_state["det_t0"] = time.perf_counter()
             detector.det_state["stage"] = "load"
-    return JSONResponse({"mode": detector.det_state["mode"], **detector.MODES[detector.det_state["mode"]]})
+    cur = detector.det_state["mode"]
+    if cur not in detector.MODES:
+        cur = detector.DEFAULT_MODE
+        detector.det_state["mode"] = cur
+    return JSONResponse({"mode": cur, **detector.MODES[cur]})
+
+
+@router.get("/api/detect/species")
+async def detect_species(on: int = -1):
+    """怪物种类识别开关；on=1 开启，on=0 关闭，不传只读取状态。"""
+    if on >= 0:
+        monster_species.set_enabled(bool(on))
+    return JSONResponse(monster_species.status())
 
 
 @router.get("/api/detect/toggle")

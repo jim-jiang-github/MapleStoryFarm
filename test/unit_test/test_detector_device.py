@@ -1,3 +1,4 @@
+"""detect.resolve_device 的设备解析测试。"""
 import ast
 import sys
 import types
@@ -9,34 +10,40 @@ TEXT = SRC.read_text(encoding="utf-8")
 TREE = ast.parse(TEXT)
 
 
-def load_definitions():
-    modes_src = None
+def load_resolve_device(modes):
     resolve_src = None
     for node in TREE.body:
-        if isinstance(node, ast.Assign):
-            for target in node.targets:
-                if isinstance(target, ast.Name) and target.id == "MODES":
-                    modes_src = ast.get_source_segment(TEXT, node)
-        elif isinstance(node, ast.FunctionDef) and node.name == "resolve_device":
+        if isinstance(node, ast.FunctionDef) and node.name == "resolve_device":
             resolve_src = ast.get_source_segment(TEXT, node)
-    if modes_src is None or resolve_src is None:
-        raise AssertionError("detector.py 缺少 MODES 或 resolve_device")
-    namespace = {"DETECT_CONF": 0.85}
-    exec(compile(modes_src, str(SRC), "exec"), namespace)
-    modes = namespace["MODES"]
+            break
+    if resolve_src is None:
+        raise AssertionError("detector.py 缺少 resolve_device")
+    namespace = {"MODES": modes, "refresh_models": lambda: None}
     exec(compile(resolve_src, str(SRC), "exec"), namespace)
-    return modes, namespace["resolve_device"]
+    return namespace["resolve_device"]
 
 
 class DetectorDeviceTests(unittest.TestCase):
+    def setUp(self):
+        self.modes = {
+            "cpu": {"device": "cpu"},
+            "cpu_fast": {"device": "cpu"},
+            "intel_gpu": {"device": "xpu"},
+            "amd_gpu": {"device": "dml"},
+        }
+
     def test_openvino_modes_use_current_device_names(self):
-        modes, resolve_device = load_definitions()
-        self.assertEqual(modes["cpu"]["device"], "cpu")
-        self.assertEqual(modes["intel_gpu"]["device"], "xpu")
+        resolve_device = load_resolve_device(self.modes)
         self.assertEqual(resolve_device("cpu"), "cpu")
+        self.assertEqual(resolve_device("cpu_fast"), "cpu")
+
+    def test_unknown_mode_has_clear_error(self):
+        resolve_device = load_resolve_device(self.modes)
+        with self.assertRaisesRegex(RuntimeError, "未找到模型配置"):
+            resolve_device("missing")
 
     def test_intel_gpu_validation_still_rejects_missing_gpu(self):
-        _, resolve_device = load_definitions()
+        resolve_device = load_resolve_device(self.modes)
         old = sys.modules.get("openvino")
         sys.modules["openvino"] = types.SimpleNamespace(
             Core=lambda: types.SimpleNamespace(available_devices=["CPU"])

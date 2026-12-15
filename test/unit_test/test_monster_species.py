@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """Monster species candidate classifier smoke tests."""
+import asyncio
 import json
 import os
 import shutil
@@ -149,6 +150,40 @@ class MonsterSpeciesTest(unittest.TestCase):
             }, ensure_ascii=False), encoding="utf-8")
             margins = ms._Index._load_min_margins(path)
         self.assertAlmostEqual(margins["3230300"], 0.08)
+
+    def test_set_enabled_persists_global_switch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            conf = Path(tmp) / "speciesconf.json"
+            conf.write_text(json.dumps({
+                "version": 2,
+                "enabled": True,
+                "min_score": 0.42,
+                "min_margin": 0.005,
+            }, ensure_ascii=False), encoding="utf-8")
+            with patch.object(ms, "CONF_FILE", conf):
+                self.assertFalse(ms.set_enabled(False))
+                self.assertFalse(json.loads(conf.read_text(encoding="utf-8"))["enabled"])
+                self.assertTrue(ms.set_enabled(True))
+                self.assertTrue(json.loads(conf.read_text(encoding="utf-8"))["enabled"])
+
+    def test_toggle_route_updates_species_switch(self):
+        from web.routes import detect as detect_route
+
+        with (
+            patch.object(detect_route.monster_species, "set_enabled", return_value=False) as setter,
+            patch.object(detect_route.monster_species, "status", return_value={
+                "enabled": False, "configured": False, "available": True,
+            }),
+        ):
+            response = asyncio.run(detect_route.detect_species(on=0))
+        setter.assert_called_once_with(False)
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(json.loads(response.body)["configured"])
+
+    def test_webui_exposes_species_switch(self):
+        source = (ROOT / "webui" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('id="speciesSwitch"', source)
+        self.assertIn('/api/detect/species?on=', source)
 
     def test_legacy_margin_default_is_migrated(self):
         with tempfile.TemporaryDirectory() as tmp:

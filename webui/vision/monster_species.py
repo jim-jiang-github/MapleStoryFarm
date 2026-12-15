@@ -75,6 +75,14 @@ def _load_conf() -> dict:
     }
 
 
+def set_enabled(enabled: bool) -> bool:
+    """保存用户开关；检测线程每帧读取配置，无需重启或重载模型。"""
+    conf = _load_conf()
+    conf["enabled"] = bool(enabled)
+    jsonstore.write_json(CONF_FILE, conf)
+    return conf["enabled"]
+
+
 def normalize_map_id(value) -> str:
     text = str(value or "").strip()
     if not text:
@@ -458,6 +466,7 @@ def status() -> dict:
     idx = _index()
     data = {
         "enabled": conf["enabled"] and idx is not None,
+        "configured": conf["enabled"],
         "available": idx is not None,
         "map_id": normalize_map_id(current_map_id()),
         "candidates": len(idx.candidate_ids) if idx else 0,

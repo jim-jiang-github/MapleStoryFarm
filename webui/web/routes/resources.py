@@ -9,6 +9,7 @@ from fastapi import APIRouter, File, UploadFile
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
+from infra import model_catalog
 from infra import resources
 from vision import detector
 
@@ -138,6 +139,7 @@ async def resource_import(file: UploadFile = File(...)):
         installed = await run_in_threadpool(resources.import_zip, file.file, report)
         _set_import_progress("validate", 0, 1)
 
+        model_catalog.refresh()
         detector.invalidate_models()
         try:
             from runtime import lie

@@ -153,8 +153,8 @@ async def stats():
         "filter": "",  # 保留旧客户端响应字段；名称筛选已停用
         "lock": detector.det_state["lock"],
         "mode": detector.det_state["mode"],
-        "mode_label": detector.MODES.get(detector.det_state["mode"],
-                                         detector.MODES[detector.DEFAULT_MODE])["label"],
+        "mode_label": (detector.MODES.get(detector.det_state["mode"])
+                       or detector.MODES.get(detector.DEFAULT_MODE) or {}).get("label", ""),
         "mask": detector.det_state["mask"],
         "only_mob": detector.det_state["only_mob"],
         "species": dict(detector.det_state.get("species") or {}),

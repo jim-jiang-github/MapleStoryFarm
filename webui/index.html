@@ -727,6 +727,35 @@
   .paste-hint { margin-top: 9px; font-size: 11px; color: var(--hint); line-height: 1.6; }
   .paste-btns { margin-top: 12px; display: flex; justify-content: flex-end; gap: 8px; }
   .paste-btns button { flex: none; padding: 6px 14px; }
+  .paste-btns button:disabled { opacity: .5; cursor: default; }
+  .paste-progress {
+    margin-top: 2px; padding: 13px 14px 14px; border-radius: 10px;
+    background: #f5f5f4; border: 1px solid #e7e5e4;
+  }
+  .paste-progress[hidden] { display: none; }
+  .paste-card.processing .paste-zone,
+  .paste-card.processing .paste-hint { display: none; }
+  .paste-progress-head { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text); }
+  .paste-progress-spin {
+    width: 14px; height: 14px; flex: none; border-radius: 50%;
+    border: 2px solid #d6d3d1; border-top-color: #57534e;
+    animation: paste-spin .7s linear infinite;
+  }
+  .paste-progress-track {
+    position: relative; margin-top: 10px; height: 7px;
+    border-radius: 99px; background: #e7e5e4; overflow: hidden;
+  }
+  .paste-progress-fill {
+    position: absolute; top: 0; bottom: 0; width: 38%; left: -40%;
+    border-radius: 99px; background: linear-gradient(90deg, #a8a29e, #57534e, #a8a29e);
+    animation: paste-indeterminate 1.15s ease-in-out infinite;
+  }
+  @keyframes paste-spin { to { transform: rotate(360deg); } }
+  @keyframes paste-indeterminate {
+    0% { left: -40%; }
+    50% { left: 30%; }
+    100% { left: 102%; }
+  }
   /* 小地图限位：范围模式只拖左右两条竖线；小地图框/导航框仍是矩形。
      编辑期间 drawMasks 见 mmCal 早退 → 屏蔽区/标定条全隐藏，画面保持干净 */
   #mmLayer { position: absolute; inset: 0; display: none; cursor: crosshair; }
@@ -2265,6 +2294,10 @@
                 <span class="v"><label class="switch" title="开关 YOLO 怪物检测。第一次打开要加载模型，加载进度显示在下方 YOLO实际帧率 和检测耗时里"><input id="yoloDetectSwitch" type="checkbox"><span class="knob"></span></label></span>
               </div>
               <div class="row conf">
+                <span class="k">怪物种类识别</span>
+                <span class="v"><label class="switch" title="在 YOLO 框上继续识别具体怪物名称。关闭后只保留 mob/boss 标注，并省掉这部分额外计算"><input id="speciesSwitch" type="checkbox"><span class="knob"></span></label></span>
+              </div>
+              <div class="row conf">
                 <span class="k">YOLO实际帧率</span>
                 <span class="v"><b class="sub" id="detFpsActual">—</b></span>
               </div>
@@ -2311,7 +2344,7 @@
               </div>
               <div class="row conf">
                 <span class="k">识别模式</span>
-                <span class="v"><select id="modelSel" title="按显卡类型选择推理模式：AMD 显卡用 PyTorch + DirectML，英伟达显卡用 PyTorch + CUDA，纯 CPU 用 INT8 OpenVINO，英特尔 GPU 用 FP16 OpenVINO。切换后首次加载会显示进度"><option value="amd_gpu">AMD 显卡</option><option value="nvidia_gpu">英伟达显卡</option><option value="cpu" selected>纯 CPU</option><option value="intel_gpu">英特尔 GPU</option></select></span>
+                <span class="v"><select id="modelSel" title="模型列表来自资源目录中的 model.json；切换后首次加载会显示进度"></select></span>
               </div>
               <div class="row conf nav-only" hidden>
                 <span class="k">寻路 / 地形标注</span>
@@ -2535,7 +2568,7 @@
           <label class="check" title="启用后，测谎失败时自动停止自动打怪和自动寻路，并释放所有按键"><input id="lieStopBotOnFail" type="checkbox" checked>测谎失败停挂机</label>
           <label class="check" title="自动检测到测谎开始画面时播放提示音"><input id="lieAlarm" type="checkbox" checked>报警音</label>
           <span class="sub">测谎模型</span>
-          <span class="v"><select id="lieModelSel" title="按硬件选择测谎模型，和怪物识别模式一致；测谎运行中不可切换"><option value="amd_gpu">AMD 显卡</option><option value="nvidia_gpu">英伟达显卡</option><option value="cpu" selected>纯 CPU</option><option value="intel_gpu">英特尔 GPU</option></select></span>
+          <span class="v"><select id="lieModelSel" title="模型列表来自资源目录中的 model.json；测谎运行中不可切换"></select></span>
           <span id="lieStat">待机</span>
           <span id="lieDebug" title="测谎取证保存位置和已保存帧数" style="color:#94a3b8;font-size:12px;word-break:break-all">取证：无</span>
         </div>
@@ -2650,11 +2683,15 @@
 </div>
 
 <div class="pastebox" id="pasteBox">
-  <div class="paste-card">
+  <div class="paste-card" id="pasteCard">
     <div class="paste-t" id="pasteTitle">截图找人物：用名字牌的小图当模板</div>
     <div class="paste-zone" id="pasteZone" tabindex="0" role="button">
       <div class="l1">点这里然后 <b>Ctrl+V</b> 粘贴截图</div>
       <div class="l2">或把图片拖进来 / 点击选择文件</div>
+    </div>
+    <div class="paste-progress" id="pasteProgress" hidden role="status" aria-live="polite" aria-busy="true">
+      <div class="paste-progress-head"><span class="paste-progress-spin"></span><span id="pasteProgressText">正在处理截图…</span></div>
+      <div class="paste-progress-track"><div class="paste-progress-fill"></div></div>
     </div>
     <div class="paste-hint">只截「人物名字」那一小块最准（长条形，几厘米宽就够）；整张游戏截图会被拒。图也可以直接拖到页面任意位置。</div>
     <div class="paste-btns"><button id="pasteDelete" hidden>删除名字牌</button><button id="pasteCancel">取消</button></div>
@@ -3514,9 +3551,16 @@
     if (!f || charBusy) return;
     if (f.type && !/^image\//.test(f.type)) { toast("只支持图片文件", true); return; }
     charBusy = true;
+    if (!pasteBox.classList.contains("open")) {
+      $("pasteTitle").textContent = "截图找人物：正在处理…";
+      $("pasteDelete").hidden = true;
+      pasteBox.classList.add("open");
+    }
+    showCharProgress("正在读取截图…");
     const target = profileTemplateTarget;
     try {
       const dataUrl = await fileToDataURL(f, 600);
+      showCharProgress("正在识别并保存模板…");
       const url = target ? "/api/profiles/" + encodeURIComponent(target.id) + "/template" : "/api/char/upload";
       let res;
       try {
@@ -3546,6 +3590,7 @@
     } catch (err) {
       toast(err.message || "上传失败", true);
     } finally {
+      hideCharProgress();
       charBusy = false;
     }
   }
@@ -3553,8 +3598,24 @@
   /* 点「上传人物图」先弹一个落点面板：一个虚线框同时支持 粘贴 / 拖入 / 点选文件。
      直接把文件对话框弹出来太硬——大部分人手里已经是剪贴板里的一张截图了。 */
   const pasteBox = $("pasteBox"), pasteZone = $("pasteZone");
+  function showCharProgress(message) {
+    const card = $("pasteCard");
+    $("pasteProgressText").textContent = message;
+    $("pasteProgress").hidden = false;
+    card.classList.add("processing");
+    pasteZone.classList.remove("over");
+    $("pasteCancel").disabled = true;
+    $("pasteDelete").disabled = true;
+  }
+  function hideCharProgress() {
+    $("pasteProgress").hidden = true;
+    $("pasteCard").classList.remove("processing");
+    $("pasteCancel").disabled = false;
+    $("pasteDelete").disabled = false;
+  }
   function openProfileTemplate(id, name) {
     profileTemplateTarget = { id, name };
+    hideCharProgress();
     $("pasteTitle").textContent = "管理角色「" + name + "」的名字牌";
     $("pasteDelete").hidden = false;
     pasteBox.classList.add("open");
@@ -3562,14 +3623,16 @@
   }
   function closePaste() {
     profileTemplateTarget = null;
+    hideCharProgress();
     pasteBox.classList.remove("open");
     pasteZone.classList.remove("over");
   }
-  $("pasteCancel").addEventListener("click", closePaste);
+  $("pasteCancel").addEventListener("click", () => { if (!charBusy) closePaste(); });
   $("pasteDelete").addEventListener("click", async () => {
     const target = profileTemplateTarget;
     if (!target || charBusy || !confirm("删除角色「" + target.name + "」的名字牌图片？")) return;
     charBusy = true;
+    showCharProgress("正在删除名字牌…");
     try {
       const response = await fetch("/api/profiles/" + encodeURIComponent(target.id) + "/template",
                                    { method: "DELETE", cache: "no-store" });
@@ -3583,10 +3646,11 @@
     } catch (err) {
       toast("删除失败：" + err.message, true);
     } finally {
+      hideCharProgress();
       charBusy = false;
     }
   });
-  pasteBox.addEventListener("mousedown", (e) => { if (e.target === pasteBox) closePaste(); });
+  pasteBox.addEventListener("mousedown", (e) => { if (e.target === pasteBox && !charBusy) closePaste(); });
   pasteZone.addEventListener("click", () => $("charFile").click());
   pasteZone.addEventListener("keydown", (e) => {
     if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("charFile").click(); }
@@ -4167,7 +4231,7 @@
 
   document.addEventListener("keydown", (e) => {
     if ($("pasteBox").classList.contains("open")) {
-      if (e.key === "Escape") { closePaste(); return; }
+      if (e.key === "Escape") { if (!charBusy) closePaste(); return; }
     }
     if ($("confirmBox").classList.contains("open")) {
       if (e.key === "Escape") closeConfirm();
@@ -4328,16 +4392,57 @@
   }
   $("yoloDetectSwitch").addEventListener("change", toggleDetect);
 
-  /* 识别模式：固定按硬件分类，选项来自后端 MODES，选择即切换模型。 */
+  /* 怪物种类识别独立于 YOLO：关掉后不额外算图像特征，YOLO 框和挂机目标筛选照常。 */
+  const SPECIES_ENABLED_KEY = "speciesDetectEnabled";
+  try {
+    const savedSpecies = localStorage.getItem(SPECIES_ENABLED_KEY);
+    const speciesSwitch = $("speciesSwitch");
+    if (savedSpecies !== null && speciesSwitch) speciesSwitch.checked = savedSpecies === "1";
+  } catch (e) { /* 隐私模式 */ }
+
+  function paintSpecies(p) {
+    const el = $("speciesSwitch");
+    if (!el || !p) return;
+    const configured = typeof p.configured === "boolean" ? p.configured : !!p.enabled;
+    el.checked = configured;
+    try { localStorage.setItem(SPECIES_ENABLED_KEY, configured ? "1" : "0"); } catch (e) { /* 隐私模式 */ }
+    if (!configured) {
+      el.title = "怪物种类识别已关闭；只保留 YOLO 的 mob/boss 标注";
+    } else if (p.enabled) {
+      el.title = "怪物种类识别已开启";
+    } else {
+      el.title = "怪物种类识别配置已开启，但当前不可用：" + (p.reason || "资源未就绪");
+    }
+  }
+
+  async function toggleSpecies() {
+    const el = $("speciesSwitch");
+    if (!el || el.disabled) return;
+    el.disabled = true;
+    try {
+      const r = await (await fetch("/api/detect/species?on=" + (el.checked ? "1" : "0"), { cache: "no-store" })).json();
+      paintSpecies(r);
+    } catch (e) {
+      el.checked = !el.checked;
+    } finally {
+      el.disabled = false;
+    }
+  }
+
+  $("speciesSwitch").addEventListener("change", toggleSpecies);
+  (async () => {
+    try {
+      paintSpecies(await (await fetch("/api/detect/species", { cache: "no-store" })).json());
+    } catch (e) { /* 服务重启中，保留本地显示 */ }
+  })();
+
+  /* 识别模型：选项完全来自 model.json 自动发现的模型清单。 */
   const modelSel = $("modelSel");
-  const BUILTIN_MODELS = [{ key: "amd_gpu", label: "AMD 显卡" },
-                         { key: "nvidia_gpu", label: "英伟达显卡" },
-                         { key: "cpu", label: "纯 CPU" },
-                         { key: "intel_gpu", label: "英特尔 GPU" }];
   function fillModels(list, mode) {
     modelSel.replaceChildren(...list.map((m) => {
       const o = document.createElement("option");
       o.value = m.key; o.textContent = m.label;
+      o.title = m.description || "";
       return o;
     }));
     if (list.some((m) => m.key === mode)) modelSel.value = mode;
@@ -4347,10 +4452,10 @@
       const resp = await fetch("/api/detect/models", { cache: "no-store" });
       if (!resp.ok) throw new Error(String(resp.status));
       const r = await resp.json();
-      fillModels(r.models && r.models.length ? r.models : BUILTIN_MODELS, r.mode);
+      fillModels(Array.isArray(r.models) ? r.models : [], r.mode);
     } catch (e) {
-      // 服务是旧代码（没有模型清单接口）时，至少保留这四类可选的列表框
-      fillModels(BUILTIN_MODELS, "cpu");
+      fillModels([], "");
+      modelSel.title = "模型清单加载失败，请检查资源包";
     }
   }
   loadModels();
@@ -4560,29 +4665,26 @@
   const lieModelSel = $("lieModelSel");
   const lieStat = $("lieStat"), lieDebug = $("lieDebug");
   const lieLogPanel = $("lieLogPanel"), lieLog = $("lieLog");
-  const LIE_MODEL_MODES = [{ key: "amd_gpu", label: "AMD 显卡" },
-                           { key: "nvidia_gpu", label: "英伟达显卡" },
-                           { key: "cpu", label: "纯 CPU" },
-                           { key: "intel_gpu", label: "英特尔 GPU" }];
   let lieState = null;
   let lieModelSig = "";
   function paintLieModels(s) {
-    const list = Array.isArray(s.model_modes) && s.model_modes.length
-      ? s.model_modes : LIE_MODEL_MODES;
-    const sig = list.map((m) => m.key + ":" + m.label).join("|");
+    const list = Array.isArray(s.model_modes) ? s.model_modes : [];
+    const sig = list.map((m) => [m.key, m.label, m.description, m.device].join(":")).join("|");
     if (sig !== lieModelSig) {
       lieModelSel.replaceChildren(...list.map((m) => {
         const o = document.createElement("option");
         o.value = m.key; o.textContent = m.label;
+        o.title = m.description || "";
         return o;
       }));
       lieModelSig = sig;
     }
     if (list.some((m) => m.key === s.model_mode)) lieModelSel.value = s.model_mode;
     lieModelSel.disabled = !!s.running;
+    const active = list.find((m) => m.key === s.model_mode);
     lieModelSel.title = s.weights_ok === false
       ? "当前测谎模型文件缺失，请导入完整资源包"
-      : "按硬件选择测谎模型，和怪物识别模式一致；测谎运行中不可切换";
+      : (active && active.description) || "模型列表来自资源目录中的 model.json";
   }
   function paintLie(s) {
     if (!s) return;

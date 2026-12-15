@@ -162,6 +162,52 @@ def optional_psutil():
     return ["--hidden-import", "psutil"]
 
 
+def _running_processes_under(directory):
+    """找出从产物目录启动的进程，用于解释 Windows 的目录占用。"""
+    try:
+        import psutil
+    except ImportError:
+        return []
+
+    root = directory.resolve()
+    found = []
+    for proc in psutil.process_iter(["pid", "name", "exe", "cmdline"]):
+        try:
+            info = proc.info
+            exe = info.get("exe")
+            if not exe:
+                continue
+            executable = Path(exe).resolve()
+            if executable == root or root in executable.parents:
+                command = info.get("cmdline") or [exe]
+                found.append((
+                    int(info["pid"]),
+                    str(info.get("name") or executable.name),
+                    subprocess.list2cmdline(command),
+                ))
+        except (OSError, psutil.Error):
+            continue
+    return sorted(found)
+
+
+def _fail_dist_in_use(target, running, exc=None):
+    if running:
+        details = "\n".join(
+            f"  PID {pid}: {command}" for pid, _name, command in running
+        )
+        sys.exit(
+            f"无法打包：检测到旧版本仍在运行 -> {target}\n"
+            f"{details}\n"
+            "WebUI 切换启动模式后会以无窗口后台进程继续运行，关闭浏览器页面不会结束它。\n"
+            "请先结束上面的进程，再重新执行打包。"
+        )
+    detail = f"（{exc}）" if exc else ""
+    sys.exit(
+        f"无法打包：旧产物目录正在被其他程序占用 -> {target}{detail}\n"
+        "请关闭占用该目录的窗口、终端、预览程序或安全扫描后重试。"
+    )
+
+
 def prepare_dist():
     """上一次的产物目录先改名让路，**不删**。
 
@@ -172,9 +218,17 @@ def prepare_dist():
     target = DIST / APP_NAME
     if not target.exists():
         return
+    running = _running_processes_under(target)
+    if running:
+        _fail_dist_in_use(target, running)
     bak = DIST / f"{APP_NAME}-{time.strftime('%Y%m%d-%H%M%S')}"
     log(f"旧产物改名备份 -> dist/{bak.name}（占空间，确认新版没问题后可手动删）")
-    target.rename(bak)
+    try:
+        target.rename(bak)
+    except OSError as exc:
+        if getattr(exc, "winerror", None) not in {5, 32} and exc.errno not in {13, 16}:
+            raise
+        _fail_dist_in_use(target, _running_processes_under(target), exc)
 
 
 def prune_backups(keep=1):

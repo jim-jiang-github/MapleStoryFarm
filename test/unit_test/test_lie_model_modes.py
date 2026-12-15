@@ -1,4 +1,4 @@
-"""测谎模型硬件模式选择的单元测试。"""
+"""测谎模型自动发现的单元测试。"""
 import os
 import sys
 import tempfile
@@ -17,22 +17,53 @@ sys.path.insert(0, str(ROOT / "webui"))
 from runtime import lie
 
 
+def descriptor(identifier, label, device, directory, order, path_name):
+    return {
+        "id": identifier,
+        "label": label,
+        "description": label + " 描述",
+        "path": str(Path(DATA_TMP.name) / path_name),
+        "dir": "lie_detector/" + directory,
+        "runtime": "openvino" if device in ("cpu", "xpu") else "pytorch",
+        "device": device,
+        "imgsz": 640,
+        "conf": None,
+        "order": order,
+        "default": identifier == "cpu",
+        "available": True,
+        "descriptor": "models/lie_detector/" + identifier + "/model.json",
+        "source": DATA_TMP.name,
+    }
+
+
+MODELS = [
+    descriptor("amd_gpu", "AMD 显卡", "dml", "amd_nvidia_gpu/best.pt", 10, "amd.pt"),
+    descriptor("nvidia_gpu", "英伟达显卡", "0", "amd_nvidia_gpu/best.pt", 20, "nvidia.pt"),
+    descriptor("cpu", "纯 CPU", "cpu", "cpu_int8/best_openvino_model", 30, "cpu"),
+    descriptor("intel_gpu", "英特尔 GPU", "xpu", "intel_gpu_fp16/best_openvino_model", 40, "intel"),
+]
+
+
 class LieModelModeTest(unittest.TestCase):
     def setUp(self):
-        patcher = patch.dict(lie._state, {
+        discover = patch.object(lie.model_catalog, "discover", return_value=list(MODELS))
+        discover.start()
+        self.addCleanup(discover.stop)
+        state = patch.dict(lie._state, {
             "model_mode": "cpu",
             "running": False,
             "error": "",
         })
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        state.start()
+        self.addCleanup(state.stop)
         save = patch.object(lie, "save_cfg")
         save.start()
         self.addCleanup(save.stop)
+        lie.refresh_models(force=True)
         lie._models.clear()
         lie._model_devices.clear()
 
-    def test_four_modes_match_monster_detector_hardware_classes(self):
+    def test_discovered_modes_are_exposed_in_order(self):
         self.assertEqual(
             list(lie.LIE_MODES),
             ["amd_gpu", "nvidia_gpu", "cpu", "intel_gpu"],

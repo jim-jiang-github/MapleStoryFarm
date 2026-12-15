@@ -18,6 +18,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+from infra import model_catalog
 from infra import paths as apppaths
 from runtime.lie_mouse import DEFAULTS as MOUSE_DEFAULTS, simulate_mouse_path
 from runtime.lie_viterbi import track_session
@@ -85,9 +86,21 @@ def _model_roots():
     return [root for root in roots if root.is_dir()]
 
 
+def _catalog_entries():
+    try:
+        return model_catalog.discover("lie_detector")
+    except Exception:  # noqa: BLE001  验证工具不应因模型目录问题崩溃
+        return []
+
+
 def _find_model(name):
+    wanted = str(name or "").strip()
+    for entry in _catalog_entries():
+        path = Path(entry["path"])
+        if path.is_file() and wanted in (path.name, entry["id"], entry["label"]):
+            return str(path.resolve())
     for root in _model_roots():
-        for candidate in (Path(name), Path("amd_nvidia_gpu") / name):
+        for candidate in (Path(wanted), Path("amd_nvidia_gpu") / wanted):
             path = root / candidate
             if path.is_file():
                 return str(path.resolve())
@@ -96,6 +109,10 @@ def _find_model(name):
 
 def list_models():
     names = set()
+    for entry in _catalog_entries():
+        path = Path(entry["path"])
+        if path.is_file():
+            names.add(path.name)
     for root in _model_roots():
         names.update(p.name for p in root.glob("*.pt"))
         names.update(p.name for p in (root / "amd_nvidia_gpu").glob("*.pt"))

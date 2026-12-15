@@ -10,6 +10,7 @@ import numpy as np
 
 from capture import screen
 from infra import jsonstore
+from infra import model_catalog
 from infra import paths as apppaths
 from vision import charfinder
 from vision import masks
@@ -51,34 +52,48 @@ MOB_CLASS_NAMES = {"mob", "boss"}
 DISPLAY_MAX_MISS = 2
 # 两条轨迹框到同一只怪（检测偶尔分裂 / 类别名不一致）时，IoU 超过它就只留一条
 DUP_TRACK_IOU = 0.55
-# 面板按硬件分四类，每类对应一份模型和推理设备。换权重时重新导入资源包即可，
-# 界面上的分类文字保持不变。
-#   monster_detector/amd_nvidia_gpu/best.pt  PyTorch：AMD 用 DirectML，NVIDIA 用 CUDA
-#   monster_detector/cpu_int8/best_openvino_model  OpenVINO IR：纯 CPU
-#   monster_detector/intel_gpu_fp16/best_openvino_model  OpenVINO IR：Intel 核显 / Arc
-MODES = {
-    "amd_gpu": {"dir": "models/monster_detector/amd_nvidia_gpu/best.pt", "imgsz": (736, 736),
-                "conf": DETECT_CONF, "label": "AMD 显卡", "device": "dml"},
-    "nvidia_gpu": {"dir": "models/monster_detector/amd_nvidia_gpu/best.pt", "imgsz": (736, 736),
-                   "conf": DETECT_CONF, "label": "英伟达显卡", "device": "0"},
-    "cpu": {"dir": "models/monster_detector/cpu_int8/best_openvino_model", "imgsz": (736, 736),
-            "conf": DETECT_CONF, "label": "纯 CPU", "device": "cpu"},
-    "intel_gpu": {"dir": "models/monster_detector/intel_gpu_fp16/best_openvino_model", "imgsz": (736, 736),
-                  "conf": DETECT_CONF, "label": "英特尔 GPU", "device": "xpu"},
-}
+# 模型清单来自 resources/models/<kind>/**/model.json；这里只保留运行时缓存。
+MODES = {}
 DEFAULT_MODE = "cpu"
-OV_MODEL_DIR = MODES[DEFAULT_MODE]["dir"]
-DETECT_IMGSZ = MODES[DEFAULT_MODE]["imgsz"]
+OV_MODEL_DIR = ""
+DETECT_IMGSZ = (736, 736)
 
 
-def refresh_models() -> None:
-    """面板固定四类，路径集中在 MODES；保留此函数供旧接口调用。"""
-    return
+def refresh_models(force=False):
+    """从描述文件重建模型模式表，并同步当前选中的模型。"""
+    global MODES, DEFAULT_MODE, OV_MODEL_DIR, DETECT_IMGSZ
+    entries = model_catalog.discover("monster_detector", refresh=force)
+    modes = model_catalog.as_modes(entries, DETECT_CONF)
+    for cfg in modes.values():
+        if cfg["imgsz"] is None:
+            cfg["imgsz"] = (736, 736)
+    if not modes:
+        MODES = {}
+        OV_MODEL_DIR = ""
+        DETECT_IMGSZ = (736, 736)
+        return MODES
+    current = det_state.get("mode") if "det_state" in globals() else ""
+    default = model_catalog.default_id(entries, preferred=current or "cpu")
+    if default not in modes:
+        default = next(iter(modes))
+    MODES = modes
+    DEFAULT_MODE = default
+    OV_MODEL_DIR = MODES[default]["dir"]
+    DETECT_IMGSZ = MODES[default]["imgsz"] or (736, 736)
+    if "det_state" in globals() and det_state.get("mode") not in MODES:
+        det_state["mode"] = DEFAULT_MODE
+    return MODES
 
 
 def resolve_device(mode):
-    """把模式里的设备写法转成 predict 能用的值；缺依赖时给出可直接照做的报错。"""
-    dev = MODES[mode]["device"]
+    """把描述文件里的设备写法转成 predict 能用的值；缺依赖时给出可直接照做的报错。"""
+    cfg = MODES.get(mode)
+    if cfg is None:
+        refresh_models()
+        cfg = MODES.get(mode)
+    if cfg is None:
+        raise RuntimeError("未找到模型配置：" + str(mode))
+    dev = cfg["device"]
     if dev == "dml":
         try:
             import torch_directml
@@ -136,6 +151,7 @@ det_state = {
     # 打包成 exe 后最容易缺的就是动态库，没有这条只能靠猜。
     "preload_error": "",
 }
+refresh_models()
 det_lock = threading.Lock()
 _profile_generation = 0
 # 已加载的模型：mode -> YOLO。放到模块级而不是循环里的局部变量——线程崩了重拉、
@@ -553,6 +569,7 @@ _det_load_lock = threading.Lock()   # 预加载线程和检测线程可能同时
 def invalidate_models():
     """Drop cached detectors so imported models are used without a restart."""
     global det_models
+    refresh_models(force=True)
     with _det_load_lock:
         det_models.clear()
     det_state["preloaded"] = False
@@ -577,6 +594,10 @@ def _yolo_cls():
 
 def _ensure_model(mode):
     """取（必要时加载）某个模式的模型，模块级缓存，多线程共用一把锁。"""
+    if mode not in MODES:
+        refresh_models()
+    if mode not in MODES:
+        raise RuntimeError("未找到模型配置：" + str(mode))
     if mode in det_models:
         return det_models[mode]
     with _det_load_lock:
@@ -597,10 +618,10 @@ def preload_det():
     try:
         mode = det_state["mode"]
         model = _ensure_model(mode)
+        cfg = MODES[mode]
         if det_state["enabled"]:
             return                      # 用户已经点开了，让检测线程自己去跑首帧
         _det_stage("warmup")
-        cfg = MODES[mode]
         # 尺寸无所谓：predict 会按 imgsz 缩放，这里只要把推理引擎建起来
         model.predict(np.zeros((768, 1366, 3), np.uint8), imgsz=cfg["imgsz"],
                       conf=min(cfg["conf"], LOW_DETECT_CONF),
@@ -631,7 +652,7 @@ def detect_loop():
     # 模型装好了，但 ready 要等第一帧真的跑出结果——那一步也可能要一两秒，
     # 提前置 ready 会让面板显示「0 ms · 0 帧/秒」，看着像坏了。
     _det_stage("warmup")
-    print(f"detector loaded ({MODES[det_state['mode']]['dir']})")
+    print(f"detector loaded ({MODES.get(det_state['mode'], {}).get('dir', '?')})")
 
     n, t0 = 0, time.perf_counter()
     prev_small = None   # 相机补偿用：上一帧缩略灰度图

@@ -9,42 +9,20 @@ import tempfile
 import zipfile
 from pathlib import Path, PurePosixPath
 
+from infra import model_catalog
 from infra import paths as apppaths
 
-MODEL_FILES = frozenset({
-    "monster_detector/amd_nvidia_gpu/best.pt",
-    "lie_detector/amd_nvidia_gpu/best.pt",
-})
-MODEL_DIRS = frozenset({
-    "monster_detector/cpu_int8",
-    "monster_detector/intel_gpu_fp16",
-    "lie_detector/cpu_int8",
-    "lie_detector/intel_gpu_fp16",
-    "monster_species",
-})
+# 模型清单由 model.json 自动发现，这里只保留非模型类的必选资源。
+MODEL_FILES = frozenset()
+MODEL_DIRS = frozenset()
 MAPDATA_PREFIX = "mapdata/"
 MANIFEST = "manifest.json"
 
-# 这些文件分别由识别、测谎、怪物种类和不同推理设备直接读取。
+# 怪物种类识别仍使用固定索引文件；检测模型按描述文件逐个校验。
 REQUIRED_FILES = (
-    ("models/monster_detector/amd_nvidia_gpu/best.pt", "AMD / NVIDIA 显卡怪物检测模型"),
-    ("models/monster_detector/cpu_int8/best_openvino_model/best.xml", "CPU 怪物检测模型 best.xml"),
-    ("models/monster_detector/cpu_int8/best_openvino_model/best.bin", "CPU 怪物检测模型 best.bin"),
-    ("models/monster_detector/cpu_int8/best_openvino_model/metadata.yaml", "CPU 怪物检测模型 metadata.yaml"),
-    ("models/monster_detector/intel_gpu_fp16/best_openvino_model/best.xml", "Intel 显卡怪物检测模型 best.xml"),
-    ("models/monster_detector/intel_gpu_fp16/best_openvino_model/best.bin", "Intel 显卡怪物检测模型 best.bin"),
-    ("models/monster_detector/intel_gpu_fp16/best_openvino_model/metadata.yaml", "Intel 显卡怪物检测模型 metadata.yaml"),
-    ("models/lie_detector/amd_nvidia_gpu/best.pt", "AMD / NVIDIA 显卡测谎模型 best.pt"),
-    ("models/lie_detector/cpu_int8/best_openvino_model/best.xml", "CPU 测谎模型 best.xml"),
-    ("models/lie_detector/cpu_int8/best_openvino_model/best.bin", "CPU 测谎模型 best.bin"),
-    ("models/lie_detector/cpu_int8/best_openvino_model/metadata.yaml", "CPU 测谎模型 metadata.yaml"),
-    ("models/lie_detector/intel_gpu_fp16/best_openvino_model/best.xml", "Intel 显卡测谎模型 best.xml"),
-    ("models/lie_detector/intel_gpu_fp16/best_openvino_model/best.bin", "Intel 显卡测谎模型 best.bin"),
-    ("models/lie_detector/intel_gpu_fp16/best_openvino_model/metadata.yaml", "Intel 显卡测谎模型 metadata.yaml"),
     ("models/monster_species/catalog.json", "怪物种类目录 catalog.json"),
     ("models/monster_species/prototypes.npy", "怪物种类特征 prototypes.npy"),
 )
-
 
 def resource_root():
     return apppaths.resource_root()
@@ -234,17 +212,23 @@ def _usable_file(path):
         return False
 
 
+def _model_roots():
+    return (resource_root(), apppaths.legacy_resource_root())
+
+
 def _model_status():
     result = {}
-    for name in sorted(MODEL_FILES | MODEL_DIRS):
-        target = models_root() / name
-        legacy = apppaths.legacy_resource_root() / "models" / name
-        result[name] = {
-            "installed": target.exists() or legacy.exists(),
-            "target_installed": target.exists(),
-            "path": str(target),
-            "active": apppaths.model_dir(name),
-        }
+    for kind in ("monster_detector", "lie_detector"):
+        for entry in model_catalog.discover(kind, roots=_model_roots()):
+            target = resource_root() / "models" / entry["dir"]
+            result[f'{kind}:{entry["id"]}'] = {
+                "installed": bool(entry["available"]),
+                "target_installed": target.exists(),
+                "path": entry["path"],
+                "descriptor": entry["descriptor"],
+                "kind": kind,
+                "active": apppaths.model_dir(entry["dir"]),
+            }
     return result
 
 
@@ -286,6 +270,33 @@ def validate():
     issues = []
     references = {"models": {}, "mapdata": {}}
 
+    for kind in ("monster_detector", "lie_detector"):
+        entries = model_catalog.discover(kind, roots=_model_roots(), refresh=True)
+        if not entries:
+            missing.append(f"models/{kind}/model.json")
+            issues.append({
+                "path": f"models/{kind}/model.json",
+                "label": f"{kind} 模型描述文件",
+                "reason": "missing_model_descriptor",
+            })
+            continue
+        for entry in entries:
+            active = Path(apppaths.model_dir(entry["dir"]))
+            try:
+                references_ok = (bool(entry["available"])
+                                 and active.resolve() == Path(entry["path"]).resolve())
+            except OSError:
+                references_ok = False
+            references["models"][f'{kind}:{entry["id"]}'] = references_ok
+            if not references_ok:
+                missing.append(entry["descriptor"])
+                missing.append("models/" + entry["dir"])
+                issues.append({
+                    "path": entry["descriptor"],
+                    "label": entry["label"],
+                    "reason": "runtime_path_mismatch" if active.exists() else "missing_or_empty",
+                    "active": str(active),
+                })
     for relative, label in REQUIRED_FILES:
         target = root / Path(relative)
         ok = _usable_file(target)

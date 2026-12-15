@@ -16,15 +16,7 @@ from infra import paths as apppaths
 
 OUTPUT = ROOT / "dist" / "MapleStoryFarm-resources.zip"
 SOURCE_ROOT = None
-MODEL_ENTRIES = (
-    "monster_detector/amd_nvidia_gpu",
-    "monster_detector/cpu_int8",
-    "monster_detector/intel_gpu_fp16",
-    "lie_detector/amd_nvidia_gpu",
-    "lie_detector/cpu_int8",
-    "lie_detector/intel_gpu_fp16",
-    "monster_species",
-)
+# 模型目录由 model.json 决定，打包时自动收集描述文件及其指向的权重。
 SKIP_NAMES = {"__pycache__", ".DS_Store", "Thumbs.db"}
 
 
@@ -42,10 +34,45 @@ def source_root(path=None):
     return Path(apppaths.resource_root())
 
 
+def _model_entry_for_path(models_root, descriptor, raw_path):
+    text = str(raw_path or "").strip().replace("\\", "/")
+    if not text:
+        raise SystemExit(f"model.json 缺少 path: {descriptor}")
+    candidate = Path(text)
+    if candidate.is_absolute() or candidate.drive:
+        raise SystemExit(f"模型路径必须是相对路径: {descriptor}")
+    resolved = (descriptor.parent / candidate).resolve()
+    root = models_root.resolve()
+    if resolved != root and root not in resolved.parents:
+        raise SystemExit(f"模型路径超出 models 目录: {descriptor}")
+    relative = resolved.relative_to(root)
+    return relative.parent.as_posix() if relative.parent.parts else relative.as_posix()
+
+
+def discover_model_entries(root):
+    """返回描述文件目录、权重目录和怪物种类资源，全部相对于 models/。"""
+    models_root = root / "models"
+    entries = set()
+    if models_root.is_dir():
+        for descriptor in sorted(models_root.rglob("model.json")):
+            entries.add(descriptor.parent.relative_to(models_root).as_posix())
+            try:
+                data = json.loads(descriptor.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                raise SystemExit(f"无效的 model.json: {descriptor} ({exc})")
+            if not isinstance(data, dict):
+                raise SystemExit(f"无效的 model.json: {descriptor}")
+            entries.add(_model_entry_for_path(models_root, descriptor, data.get("path")))
+    species = models_root / "monster_species"
+    if species.is_dir():
+        entries.add("monster_species")
+    return sorted(entries)
+
+
 def collect_files(root=None):
     root = source_root(root)
     files = []
-    for name in MODEL_ENTRIES:
+    for name in discover_model_entries(root):
         src = root / "models" / name
         if not src.exists():
             raise SystemExit(f"missing model resource: {src}")
@@ -66,13 +93,14 @@ def collect_files(root=None):
 
 
 def build(output: Path, root=None):
+    root = source_root(root)
     files = collect_files(root)
     output = Path(output)
     output.parent.mkdir(parents=True, exist_ok=True)
     manifest = {
         "kind": "MapleStoryFarm resources",
         "created_at": datetime.now(timezone.utc).isoformat(),
-        "models": list(MODEL_ENTRIES),
+        "models": discover_model_entries(root),
         "mapdata_files": sum(1 for _, name in files if name.startswith("mapdata/")),
         "total_files": len(files),
     }
