@@ -83,6 +83,7 @@ GAME_LIE_ROI = (308, 116, 1058, 616)
 END_MATCH_THRESH = 0.86        # end.png 匹配阈值，低了会把开始对话框认成结束
 END_CONFIRM_HITS = 2           # 连续命中这么多次才点确认
 END_ORANGE_MIN = 40            # 没有橙色确认按钮就不算结束对话框
+END_CONFIRM_RETRY_S = 0.5       # 点确认后隔多久复查弹框是否真的消失
 FAIL_MATCH_THRESH = 0.90       # die_failed.png 匹配阈值
 FAIL_CONFIRM_HITS = 2          # 连续命中这么多次才判定失败
 FAIL_YELLOW_MIN = 80           # 失败图下半部的黄色名字最少像素数
@@ -1771,17 +1772,61 @@ def _match_fail_screen_frame(img):
         return None
 
 
+def _stop_movers_before_confirm(mover=None):
+    """确认弹框点击前先释放鼠标控制，等跟随线程真正退出。"""
+    if mover is not None:
+        try:
+            mover.pause()
+        except Exception as e:                              # noqa: BLE001
+            _log("确认点击前暂停鼠标跟随失败："
+                 + type(e).__name__ + ": " + str(e))
+        try:
+            mover.stop()
+        except Exception as e:                              # noqa: BLE001
+            _log("确认点击前停止鼠标跟随失败："
+                 + type(e).__name__ + ": " + str(e))
+    _stop_all_movers()
+    # CH9329 串口按帧发送，留出时间让跟随线程最后一帧排空。
+    time.sleep(0.1)
+
+
+def _confirm_click_cancelled():
+    """Esc 释放鼠标后，自动确认流程不能再发送任何鼠标输入。"""
+    if not _mouse_release_was_requested():
+        return False
+    _log("Esc 已释放鼠标，跳过结束对话框自动点击")
+    return True
+
+
 # 把鼠标移过去点一下左键，严格复用界面选中的全局出口。
 def _click_confirm(x, y, frame_point=None, frame_size=None):
     sender = _input_sender()
     if sender is None or not hasattr(sender, "mouse_button"):
         raise RuntimeError("全局键鼠出口尚未初始化")
     width, height = _primary_screen_size()
-    sender.mouse_move_abs(int(x), int(y), width, height)
-    time.sleep(0.05)
-    sender.mouse_button(True)
-    time.sleep(0.06)
-    sender.mouse_button(False)
+    route = sender.mouse_move_abs(int(x), int(y), width, height)
+    time.sleep(0.08)
+    pressed = False
+    try:
+        sender.mouse_button(True)
+        pressed = True
+        time.sleep(0.08)
+    finally:
+        if pressed:
+            sender.mouse_button(False)
+    frame_text = "frame=" + str(frame_point) + " frame_size=" + str(frame_size)
+    _log("结束对话框确认点击 screen=(" + str(int(x)) + "," + str(int(y)) + ") "
+         + frame_text + " " + _mouse_output_log(route))
+
+def _end_dialog_click_points(hit, roi, frame_roi):
+    """把结束对话框命中点换算成屏幕坐标和取证帧坐标。"""
+    (cx, cy), _score = hit
+    screen_point = (roi["left"] + cx * roi["width"] / TRACK_W,
+                    roi["top"] + cy * roi["height"] / TRACK_H)
+    frame_point = (frame_roi[0] + cx * frame_roi[2] / TRACK_W,
+                   frame_roi[1] + cy * frame_roi[3] / TRACK_H)
+    return screen_point, frame_point
+
 
 def _track_loop(abs_box, force=False, skip_start_wait=False,
                 wait_for_shape=False, start_box=None):
@@ -1921,6 +1966,10 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
         t_end_check = 0.0
         end_hits = 0
         fail_hits = 0
+        confirm_pending = False
+        confirm_cancelled = False
+        confirm_clicks = 0
+        last_confirm_click = 0.0
         lost_since = None
         live_pos = None
         live_vel = (0.0, 0.0)
@@ -1942,6 +1991,36 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
             mover.set_mapping(roi["left"], roi["top"],
                               roi["width"] / TRACK_W,
                               roi["height"] / TRACK_H)
+            if confirm_pending:
+                if not confirm_cancelled and _confirm_click_cancelled():
+                    confirm_cancelled = True
+                    _debug_event("Esc 取消自动确认")
+                confirm_now = time.monotonic()
+                if confirm_now - last_confirm_click < END_CONFIRM_RETRY_S:
+                    time.sleep(0.05)
+                    continue
+                still_visible = None if force else _match_end_dialog_frame(frame)
+                if still_visible is None:
+                    _debug_event("结束对话框已消失")
+                    _log("结束对话框已消失，确认点击共 " + str(confirm_clicks) + " 次")
+                    finish = {"result": "success",
+                              "reason": "检测到结束对话框并确认关闭"}
+                    break
+                if confirm_cancelled:
+                    last_confirm_click = confirm_now
+                    continue
+                (cx, cy), score = still_visible
+                (ax, ay), (fx, fy) = _end_dialog_click_points(
+                    still_visible, roi, frame_roi)
+                _log("结束对话框仍然存在，继续点击确认 第 "
+                     + str(confirm_clicks + 1) + " 次 score="
+                     + format(score, ".2f"))
+                _click_confirm(
+                    ax, ay, (fx, fy),
+                    (game_frame.shape[1], game_frame.shape[0]))
+                confirm_clicks += 1
+                last_confirm_click = confirm_now
+                continue
             if time.time() - t_end_check >= 0.5:
                 t_end_check = time.time()
                 if force:
@@ -1963,17 +2042,24 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
                     end_hits += 1
                     if end_hits >= END_CONFIRM_HITS:
                         (cx, cy), score = hit
-                        ax = roi["left"] + cx * roi["width"] / TRACK_W
-                        ay = roi["top"] + cy * roi["height"] / TRACK_H
+                        (ax, ay), (fx, fy) = _end_dialog_click_points(
+                            hit, roi, frame_roi)
                         _debug_event(f"结束对话框确认 score={score:.2f}")
-                        _log(f"检测到结束对话框（score={score:.2f}），点击确认后结束测谎")
-                        finish = {"result": "success", "reason": "检测到结束对话框"}
-                        fx = frame_roi[0] + cx * frame_roi[2] / TRACK_W
-                        fy = frame_roi[1] + cy * frame_roi[3] / TRACK_H
-                        _click_confirm(
-                            ax, ay, (fx, fy),
-                            (game_frame.shape[1], game_frame.shape[0]))
-                        break
+                        confirm_pending = True
+                        end_hits = 0
+                        if _confirm_click_cancelled():
+                            confirm_cancelled = True
+                            confirm_clicks = 0
+                            _debug_event("Esc 取消自动确认")
+                        else:
+                            _log(f"检测到结束对话框（score={score:.2f}），点击确认后复查")
+                            _stop_movers_before_confirm(mover)
+                            _click_confirm(
+                                ax, ay, (fx, fy),
+                                (game_frame.shape[1], game_frame.shape[0]))
+                            confirm_clicks = 1
+                        last_confirm_click = time.monotonic()
+                        continue
                 else:
                     end_hits = 0
             res = _predict_lie(core, frame, LIVE_DET_CONF)
