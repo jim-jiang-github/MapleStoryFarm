@@ -18,6 +18,7 @@ FastAPI 应用上、按顺序拉起后台线程。功能本身在各自的包里
 """
 import ctypes
 import os
+import socket
 import sys
 import threading
 import webbrowser
@@ -83,6 +84,23 @@ from web.routes import stream as r_stream  # noqa: E402
 # 寻路依赖 mapdata/ 地图数据，是可选功能：统一经 navfeature 加载，缺数据时
 # 拿到的是空实现（见 navui/feature.py），其余功能照常。
 from navui import feature as navfeature  # noqa: E402
+
+
+def _find_available_port(host, start_port):
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    if start_port == 0:
+        with socket.socket(family, socket.SOCK_STREAM) as sock:
+            sock.bind((host, 0))
+            return sock.getsockname()[1]
+    for port in range(start_port, 65536):
+        with socket.socket(family, socket.SOCK_STREAM) as sock:
+            try:
+                sock.bind((host, port))
+            except OSError:
+                continue
+            return port
+    raise OSError(f"从端口 {start_port} 开始没有可用端口")
+
 
 def build_services(debug_frames=False):
     def start_capture():
@@ -153,8 +171,14 @@ app = create_app(
     auto_start=not (__name__ == "__main__" and launcher.launch_mode_from_argv() == launcher.CHOOSER),
 )
 
-if __name__ == "__main__" and not bootstrap.stop_port_occupiers(settings.PORT):
-    raise SystemExit(1)
+if __name__ == "__main__":
+    mode_restart = any(arg.startswith("--launch-mode=") for arg in sys.argv)
+    if mode_restart and os.getppid() in bootstrap.listener_pids(settings.PORT):
+        if not bootstrap.stop_port_occupiers(settings.PORT):
+            settings.PORT = _find_available_port(settings.HOST, settings.PORT + 1)
+    else:
+        settings.PORT = _find_available_port(settings.HOST, settings.PORT)
+    os.environ["PREVIEW_PORT"] = str(settings.PORT)
 
 
 if __name__ == "__main__":

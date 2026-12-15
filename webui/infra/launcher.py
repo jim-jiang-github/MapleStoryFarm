@@ -7,8 +7,10 @@
 from __future__ import annotations
 
 import ctypes
+import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 
@@ -135,8 +137,22 @@ def activate_mode(
     }
     if platform_name.startswith("win"):
         kwargs["creationflags"] = _windows_detached_flags()
+    from infra import paths as apppaths
+
+    log_path = apppaths.DEBUG_ROOT / "launcher.log"
     try:
-        popen_fn(command, **kwargs)
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        with log_path.open("a", encoding="utf-8", errors="replace") as log_file:
+            log_file.write(
+                f"\n[{time.strftime('%Y-%m-%d %H:%M:%S')}] "
+                f"mode={mode} command={subprocess.list2cmdline(command)}\n"
+            )
+            log_file.flush()
+            kwargs["stdout"] = log_file
+            kwargs["stderr"] = subprocess.STDOUT
+            kwargs["env"] = os.environ.copy()
+            kwargs["env"]["PYTHONIOENCODING"] = "utf-8:replace"
+            popen_fn(command, **kwargs)
     except OSError as e:
-        raise LaunchError(f"{mode} 服务启动失败：{e}") from e
+        raise LaunchError(f"{mode} 服务启动失败（日志：{log_path}）：{e}") from e
     return {"ok": True, "mode": mode, "restart": True}
