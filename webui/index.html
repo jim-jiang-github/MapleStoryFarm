@@ -806,6 +806,76 @@
     from { opacity: .78; transform: scale(.98); }
     to { opacity: 1; transform: scale(1.04); }
   }
+  /* 测谎进行中：全屏红色泛光 + 渐变警示边框，只显示，不拦截鼠标操作。 */
+  #lieAlertScreenGlow {
+    position: fixed; inset: 0; z-index: 88; display: none;
+    pointer-events: none;
+    background:
+      radial-gradient(ellipse at center, rgba(255, 0, 0, 0) 22%, rgba(255, 24, 24, .16) 62%, rgba(255, 0, 0, .42) 100%),
+      linear-gradient(180deg, rgba(255, 0, 0, .14), rgba(120, 0, 0, .05) 45%, rgba(255, 0, 0, .18));
+    box-shadow: inset 0 0 200px 70px rgba(255, 0, 0, .34);
+    animation: lieAlertScreenGlowPulse .7s ease-in-out infinite alternate;
+  }
+  #lieAlertScreenGlow.show { display: block; }
+  #lieAlertLayer {
+    position: absolute; z-index: 90; display: none;
+    pointer-events: none;
+  }
+  #lieAlertLayer.show { display: block; }
+  #lieAlertLayer .lie-alert-box {
+    position: absolute; box-sizing: border-box;
+    border: 10px solid transparent; border-radius: 14px;
+    background:
+      linear-gradient(rgba(80, 0, 0, .14), rgba(80, 0, 0, .14)) padding-box,
+      linear-gradient(135deg, #fff1f2 0%, #ff2d2d 18%, #7f0000 38%, #ff4d4d 62%, #ffe4e6 82%, #ff0000 100%) border-box;
+    background-size: 100% 100%, 220% 100%;
+    box-shadow: 0 0 0 3px rgba(70, 0, 0, .55), 0 0 38px rgba(255, 0, 0, .72),
+                inset 0 0 34px rgba(255, 0, 0, .3);
+    animation: lieAlertBoxPulse .55s ease-in-out infinite alternate;
+  }
+  #lieAlertLayer .lie-alert-box::before {
+    content: ""; position: absolute; inset: -18px;
+    border: 12px solid transparent; border-radius: 22px;
+    background:
+      linear-gradient(transparent, transparent) padding-box,
+      conic-gradient(from 0deg, rgba(255, 255, 255, .95), rgba(255, 0, 0, .95),
+                     rgba(80, 0, 0, .25), rgba(255, 70, 70, .95), rgba(255, 255, 255, .95)) border-box;
+    filter: blur(6px); pointer-events: none;
+    animation: lieAlertOuterPulse .42s ease-in-out infinite alternate;
+  }
+  #lieAlertLayer .lie-alert-label {
+    position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
+    z-index: 2;
+    padding: 6px 18px; border-radius: 9px; white-space: nowrap;
+    color: #fff; background: rgba(127, 29, 29, .94);
+    border: 2px solid rgba(255, 160, 160, .95);
+    font-size: clamp(17px, 2vw, 27px); font-weight: 900; letter-spacing: .1em;
+    line-height: 1.25; text-shadow: 0 2px 8px rgba(0, 0, 0, .85);
+    box-shadow: 0 0 26px rgba(239, 68, 68, .82), inset 0 0 12px rgba(255, 255, 255, .18);
+    animation: lieAlertLabelPulse .55s ease-in-out infinite alternate;
+  }
+  @keyframes lieAlertScreenGlowPulse {
+    from { opacity: .52; }
+    to   { opacity: 1; }
+  }
+  @keyframes lieAlertBoxPulse {
+    from {
+      background-position: 0 0, 0% 0;
+      box-shadow: 0 0 0 3px rgba(70,0,0,.55), 0 0 18px rgba(239,68,68,.55), inset 0 0 18px rgba(239,68,68,.2);
+    }
+    to {
+      background-position: 0 0, 100% 0;
+      box-shadow: 0 0 0 3px rgba(70,0,0,.55), 0 0 46px rgba(255,0,0,.95), inset 0 0 40px rgba(239,68,68,.44);
+    }
+  }
+  @keyframes lieAlertLabelPulse {
+    from { transform: translateX(-50%) scale(.98); box-shadow: 0 0 16px rgba(239,68,68,.5); }
+    to   { transform: translateX(-50%) scale(1.04); box-shadow: 0 0 34px rgba(255,0,0,1); }
+  }
+  @keyframes lieAlertOuterPulse {
+    from { opacity: .22; filter: blur(9px); }
+    to   { opacity: .9; filter: blur(4px); }
+  }
   /* ---- 人物模板：有图显示缩略图（右上角红叉删），没图给一块显眼的虚线提示 ---- */
   /* 投放位放回文档流：血条列的第一行，血条组跟着往下排。
      原来是绝对定位按「三条血条」的高度估算上方余量，加了药水链格子后
@@ -1468,6 +1538,7 @@
 <link rel="stylesheet" href="/static/profiles.css">
 </head>
 <body class="app-loading">
+<div id="lieAlertScreenGlow" aria-hidden="true"></div>
 <div id="startupLoading" role="status" aria-live="polite" aria-busy="true">
   <div class="startup-card">
     <div class="startup-brand">
@@ -2460,7 +2531,7 @@
           </div>
         </div>
         <div id="skillDock" aria-label="技能配置">
-          <button id="skillDockTrigger" type="button" aria-label="悬停展开技能列表" aria-expanded="false" title="悬停展开技能列表">技<small id="skillDockCount">0</small></button>
+          <button id="skillDockTrigger" type="button" aria-label="悬停展开技能列表" aria-expanded="false" title="悬停展开技能列表">技能<small id="skillDockCount">0</small></button>
           <div id="skillPopover">
             <div id="skillQuickList"></div>
             <button id="skillAddButton" type="button" aria-label="添加技能" title="添加技能">＋</button>
@@ -2488,6 +2559,7 @@
           </div>
         </div>
         <div id="mmOutHint" aria-hidden="true"><span class="mm-out-label">超出范围</span></div>
+        <div id="lieAlertLayer" aria-hidden="true"><div id="lieAlertBox"><span class="lie-alert-label">⚠ 正在测谎 ⚠</span></div></div>
       </div>
       <!-- 遮罩层放在 tile 外面：tile 有 overflow:hidden 会把贴边的把手裁掉 -->
       <canvas id="maskLayer" class="masklay"></canvas>
@@ -2929,6 +3001,9 @@
   const X = (n) => L.ox + n * L.w;   // 归一化 x -> canvas 像素
   const Y = (n) => L.oy + n * L.h;   // 归一化 y -> canvas 像素
 
+  let lieAlertActive = false;
+  let lieAlertFrameRoi = null;
+
   const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
   const pct = (v) => Math.round(v * 100) + "%";
 
@@ -2975,6 +3050,41 @@
     }
     mctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     drawMasks();
+    layoutLieAlert();
+  }
+
+  function layoutLieAlert() {
+    const layer = $("lieAlertLayer"), box = $("lieAlertBox"), glow = $("lieAlertScreenGlow");
+    if (!layer || !box || !glow) return;
+    const tr = tile.getBoundingClientRect(), wr = tileWrap.getBoundingClientRect();
+    layer.style.left = (tr.left - wr.left - PAD) + "px";
+    layer.style.top = (tr.top - wr.top - PAD) + "px";
+    layer.style.width = (tile.clientWidth + 2 * PAD) + "px";
+    layer.style.height = (tile.clientHeight + 2 * PAD) + "px";
+    const active = !!(lieAlertActive && L.w && L.h);
+    layer.classList.toggle("show", active);
+    layer.setAttribute("aria-hidden", active ? "false" : "true");
+    glow.classList.toggle("show", active);
+    glow.setAttribute("aria-hidden", active ? "false" : "true");
+    if (!active) return;
+    let nx1 = 0, ny1 = 0, nx2 = 1, ny2 = 1;
+    const roi = lieAlertFrameRoi, [fw, fh] = frameSize();
+    if (Array.isArray(roi) && roi.length >= 4 && fw > 0 && fh > 0) {
+      const x = Number(roi[0]), y = Number(roi[1]);
+      const w = Number(roi[2]), h = Number(roi[3]);
+      if ([x, y, w, h].every(Number.isFinite) && w > 0 && h > 0) {
+        nx1 = Math.min(1, Math.max(0, x / fw));
+        ny1 = Math.min(1, Math.max(0, y / fh));
+        nx2 = Math.min(1, Math.max(0, (x + w) / fw));
+        ny2 = Math.min(1, Math.max(0, (y + h) / fh));
+        if (nx2 <= nx1) nx2 = Math.min(1, nx1 + 0.01);
+        if (ny2 <= ny1) ny2 = Math.min(1, ny1 + 0.01);
+      }
+    }
+    box.style.left = Math.round(X(nx1)) + "px";
+    box.style.top = Math.round(Y(ny1)) + "px";
+    box.style.width = Math.max(2, Math.round((nx2 - nx1) * L.w)) + "px";
+    box.style.height = Math.max(2, Math.round((ny2 - ny1) * L.h)) + "px";
   }
 
   function drawBarRects() {
@@ -4754,9 +4864,17 @@
       ? "当前测谎模型文件缺失，请导入完整资源包"
       : (active && active.description) || "模型列表来自资源目录中的 model.json";
   }
+  function paintLieAlert(s) {
+    const roi = s && s.roi_frame;
+    lieAlertFrameRoi = Array.isArray(roi) && roi.length >= 4
+      && Number(roi[2]) > 0 && Number(roi[3]) > 0 ? roi : null;
+    lieAlertActive = !!(s && s.running);
+    layoutLieAlert();
+  }
   function paintLie(s) {
     if (!s) return;
     lieState = s;
+    paintLieAlert(s);
     paintLieNotices(s);
     paintLieModels(s);
     lieEnable.checked = !!s.auto;

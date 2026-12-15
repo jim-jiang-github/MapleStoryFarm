@@ -239,6 +239,7 @@ _state = {
     "pos": None,
     "tracker_state": "",
     "roi": None,
+    "roi_frame": None,
     "mouse_control": "inactive",
     "mouse_enabled": False,
     "mouse_actual": None,
@@ -623,6 +624,7 @@ def reload_profile():
             pos=None,
             tracker_state="",
             roi=None,
+            roi_frame=None,
             mouse_control="inactive",
             mouse_enabled=False,
             mouse_actual=None,
@@ -2179,6 +2181,7 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
         with _state_lock:
             _state["stage"] = "tracking"
             _state["roi"] = [roi["left"], roi["top"], roi["width"], roi["height"]]
+            _state["roi_frame"] = [round(float(v), 1) for v in frame_roi]
         _log("测谎小游戏区域就绪，鼠标跟随开始 roi=" + str(roi["left"]) + ","
              + str(roi["top"]) + " " + str(roi["width"]) + "x" + str(roi["height"])
              + "（Esc 释放鼠标控制）")
@@ -2415,6 +2418,7 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
             _state["fps"] = 0.0
             _state["tracker_state"] = ""
             _state["roi"] = None
+            _state["roi_frame"] = None
             _state["mouse_control"] = "inactive"
             _state["mouse_enabled"] = False
             _state["mouse_actual"] = None
@@ -2460,6 +2464,8 @@ def start_tracker(reason="手动启动", abs_box=None, force=False,
             _state["running"] = True
             _state["stage"] = "loading"
             _state["error"] = ""
+            _state["roi"] = None
+            _state["roi_frame"] = None
             _state["last_start"] = time.time()
         _push_ui_notice("测谎开始")
         stop_alarm()

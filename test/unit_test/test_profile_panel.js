@@ -406,6 +406,12 @@ test("mode switch progress advances using its own recorded duration", () => {
   assert.match(html, /function paintSelectedModeProgress\(\)/);
 });
 
+test("skill dock spells out its label", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "index.html"), "utf8");
+  assert.match(html, />技能<small id="skillDockCount">/);
+  assert.doesNotMatch(html, />技<small id="skillDockCount">/);
+});
+
 test("buff dock uses the shared close button and spells out its label", () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "index.html"), "utf8");
   assert.match(html, /#skillModal \.sm-close,\r?\n\s*#buffModal \.sm-close/);

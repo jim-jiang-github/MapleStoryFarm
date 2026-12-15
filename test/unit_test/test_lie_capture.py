@@ -191,6 +191,15 @@ class LieCaptureTest(unittest.TestCase):
             for node in ast.walk(loop)
         ))
 
+    def test_status_exposes_frame_roi_for_webui_overlay(self):
+        with (
+            patch.object(lie, "refresh_models"),
+            patch.object(lie, "recent_log", return_value=[]),
+            patch.dict(lie._state, {"roi_frame": [308, 116, 750, 500]}),
+        ):
+            status = lie.status()
+        self.assertEqual(status["roi_frame"], [308, 116, 750, 500])
+
     def test_native_preview_frame_maps_roi_to_physical_screen(self):
         source = np.zeros((768, 1366, 3), dtype=np.uint8)
         region = {"left": 100, "top": 200, "width": 2049, "height": 1152}
