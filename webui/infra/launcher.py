@@ -55,7 +55,7 @@ def is_admin():
 
 def _service_command(mode, *, frozen, executable, server_path):
     """构造接管端口的新服务命令（参数列表）。"""
-    args = ["--open", "--launch-mode=" + mode]
+    args = ["--launch-mode=" + mode]
     if mode == "debug":
         args.append("--debug-frames")
     if mode == "admin":
@@ -112,6 +112,7 @@ def activate_mode(
         executable=executable,
         server_path=server_path,
     )
+    command.append("--retire-parent-pid=" + str(os.getpid()))
     platform_name = sys.platform if platform_name is None else platform_name
 
     if mode == "admin" and not current_admin:

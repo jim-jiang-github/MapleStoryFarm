@@ -22,7 +22,7 @@
   [S1] 静态页与只读 API
   [S2] 血条测量（合成画面 → /api/bars → EXP 记录）
   [S3] 人物模板上传 → 定位 → body_c
-  [S4] 检测全链路（假 YOLO → 计数/过滤/门限/稳定帧/屏蔽区）
+  [S4] 检测全链路（假 YOLO → 计数/门限/稳定帧/屏蔽区）
   [S5] 挂机端到端（真实线程 + 录音按键：技能/群攻偏好/跳放/走路/拾取/喝药链/喝蓝）
   [S6] 配置校验与持久化
   [S7] 真实 HTTP 冒烟（uvicorn 线程 + MJPEG 流）
@@ -595,12 +595,11 @@ check("检测框和合成位置对得上（第一只蜗牛 x≈BCX+80）",
       any(abs((b["box"][0] + b["box"][2]) / 2 - (BCX + 80)) < 6 for b in vis),
       vis)
 
-get("/api/detect/filter", params={"name": "Mushroom"})
-check("类别过滤：只剩蘑菇", wait_until(
-    lambda: det_counts() == {"Blue_Mushroom": 1}, timeout=6), str(det_counts()))
-get("/api/detect/filter", params={"name": ""})
-check("清空过滤：3 只全回来", wait_until(
-    lambda: sum(det_counts().values()) == 3, timeout=6), str(det_counts()))
+code, r = get("/api/detect/filter", params={"name": "Mushroom"})
+check("旧名称筛选接口已停用", code == 410 and r.get("ok") is False, r)
+time.sleep(0.5)
+check("旧接口不影响怪物识别", det_counts().get("Blue_Snail") == 2 and
+      det_counts().get("Blue_Mushroom") == 1, str(det_counts()))
 
 get("/api/detect/conf", params={"v": 0.95})    # 假模型 conf=0.92，门限抬高就没了
 check("显示门限 0.95 → 全部滤掉", wait_until(

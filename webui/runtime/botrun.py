@@ -102,8 +102,16 @@ game_bot = botmod.Bot(_bot_state, defer_sender=True)
 game_bot.update_cfg({"on": False, "auto_supplies": False}, save=False)
 minimap.set_config_source(lambda: game_bot.snapshot()[0])
 
+_launch_mode = None
+
+
+def set_launch_mode(mode):
+    global _launch_mode
+    _launch_mode = mode
+
 
 def start():
+    game_bot.set_input_override({"normal": "hid", "admin": "soft"}.get(_launch_mode))
     game_bot.sender.start()
 
 

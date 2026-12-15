@@ -106,7 +106,6 @@ det_state = {
     "infer_ms": 0.0,
     "det_fps": 0.0,
     "counts": {},
-    "filter": "",        # 类别过滤：空串=全部；非空=只画名字包含该词的目标
     "only_mob": False,   # 只识别怪物类（mob/boss）；掉落、玩家等不画、不锁定、不参与挂机
     "lock": None,        # 锁定目标 {"tid","name","conf"} 或 None
     "lock_box": None,    # 上次锁定的框：目标短暂丢失时用它就近接回，而不是跳去别的怪
@@ -496,7 +495,6 @@ def reload_profile():
             infer_ms=0.0,
             det_fps=0.0,
             counts={},
-            filter="",
             mask=True,
             lock=None,
             lock_box=None,
@@ -732,16 +730,12 @@ def detect_loop():
             print("detector ready")
 
         h, w = frame.shape[:2]
-        flt = det_state["filter"]
-        flt_l = flt.lower()
         names = res.names
         raw = []
         for xyxy, conf, cls in zip(res.boxes.xyxy.tolist(), res.boxes.conf.tolist(),
                                    res.boxes.cls.tolist()):
             name = names[int(cls)].split("_", 1)[-1]
             if det_state["only_mob"] and name not in MOB_CLASS_NAMES:
-                continue
-            if flt_l and flt_l not in name.lower():
                 continue
             box = xyxy
             if rects and masks.in_ui_mask(box, w, h, rects):          # 双保险

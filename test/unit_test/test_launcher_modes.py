@@ -1,5 +1,6 @@
 """WebUI 启动模式选择：参数解析与进程启动参数。"""
 
+import os
 import subprocess
 import sys
 import unittest
@@ -81,8 +82,8 @@ class LauncherModeTests(unittest.TestCase):
         self.assertEqual(calls["command"], [
             "python.exe",
             str(Path("webui/server.py")),
-            "--open",
             "--launch-mode=normal",
+            "--retire-parent-pid=" + str(os.getpid()),
         ])
         self.assertNotIn("--elevated", calls["command"])
         self.assertEqual(calls["kwargs"]["cwd"], "repo")
@@ -115,7 +116,7 @@ class LauncherModeTests(unittest.TestCase):
         self.assertIn(str(Path("webui/server.py")), params)
         self.assertIn("--launch-mode=admin", params)
         self.assertIn("--elevated", params)
-        self.assertIn("--open", params)
+        self.assertIn("--retire-parent-pid=" + str(os.getpid()), params)
         self.assertEqual(calls["args"][4], "repo")
 
     def test_admin_mode_skips_uac_when_already_elevated(self):
@@ -269,9 +270,9 @@ class LauncherModeTests(unittest.TestCase):
             [
                 "python.exe",
                 str(Path("webui/server.py")),
-                "--open",
                 "--launch-mode=debug",
                 "--debug-frames",
+                "--retire-parent-pid=" + str(os.getpid()),
             ],
         )
         self.assertEqual(calls["kwargs"]["cwd"], "repo")
@@ -295,9 +296,9 @@ class LauncherModeTests(unittest.TestCase):
             calls["command"],
             [
                 "MapleStoryFarm.exe",
-                "--open",
                 "--launch-mode=debug",
                 "--debug-frames",
+                "--retire-parent-pid=" + str(os.getpid()),
             ],
         )
 

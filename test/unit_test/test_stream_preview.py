@@ -51,6 +51,43 @@ class StreamPreviewTest(unittest.TestCase):
 
         asyncio.run(run())
 
+    def test_raw_preview_can_add_only_status_bar_annotations(self):
+        async def run():
+            with (
+                patch.object(stream_route.screen.grabber, "snapshot", return_value="raw"),
+                patch.object(stream_route.screen.grabber, "note_sent"),
+                patch.object(stream_route.render, "overlay_char", side_effect=AssertionError("character overlay")),
+                patch.object(stream_route.statusbars, "bars_overlay_frame", return_value="bars") as overlay,
+                patch.object(stream_route.render, "encode", return_value=b"image") as encode,
+            ):
+                response = await stream_route.stream(raw=1, raw_bars=1, bars=1)
+                await response.body_iterator.__anext__()
+                await response.body_iterator.aclose()
+                overlay.assert_called_once_with("raw")
+                encode.assert_called_once_with("bars", None, stream_route.settings.JPEG_STREAM_Q)
+
+        asyncio.run(run())
+
+    def test_hidden_preview_keeps_status_bar_annotations(self):
+        async def run():
+            frame = unittest.mock.Mock()
+            base = frame.copy.return_value
+            with (
+                patch.dict(stream_route.detector.det_state, {"enabled": False}),
+                patch.object(stream_route.screen.grabber, "snapshot", return_value=frame),
+                patch.object(stream_route.screen.grabber, "note_sent"),
+                patch.object(stream_route.render, "overlay_char", return_value=frame),
+                patch.object(stream_route.statusbars, "bars_overlay_frame", return_value="bars") as overlay,
+                patch.object(stream_route.render, "encode_annotations_only", return_value=b"image") as encode,
+            ):
+                response = await stream_route.stream(bg=0, bars=1)
+                await response.body_iterator.__anext__()
+                await response.body_iterator.aclose()
+                overlay.assert_called_once_with(frame)
+                encode.assert_called_once_with("bars", base, None, stream_route.settings.JPEG_STREAM_Q)
+
+        asyncio.run(run())
+
 
 if __name__ == "__main__":
     unittest.main()

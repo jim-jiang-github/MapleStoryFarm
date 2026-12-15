@@ -68,7 +68,7 @@ async def stream_fps_limit(v: int = -1):
 
 @router.get("/stream")
 async def stream(bars: int = 0, w: int = 0, q: int = 0, nav: int = 0,
-                bg: int = 1, fps: int = 0, raw: int = 0):
+                bg: int = 1, fps: int = 0, raw: int = 0, raw_bars: int = 0):
     """MJPEG 实时画面（本地 / 局域网用）。
 
     w / q 由前端按"实际显示尺寸"给：原始画面 1366x768 每帧 200KB 以上，
@@ -77,6 +77,7 @@ async def stream(bars: int = 0, w: int = 0, q: int = 0, nav: int = 0,
 
     bg=0：不显示游戏画面，黑底上只留标注（识别框 / 人物 / 状态条 / 地形线）。
     raw=1：只给当前客户端发送原始画面，不影响识别或其他客户端。
+    raw_bars=1：原始画面额外显示状态条标注，需同时传 bars=1。
     """
     async def gen():
         count, t0 = 0, time.perf_counter()
@@ -89,6 +90,8 @@ async def stream(bars: int = 0, w: int = 0, q: int = 0, nav: int = 0,
         while True:
             if raw:
                 src = screen.grabber.snapshot()
+                if raw_bars and bars:
+                    src = await asyncio.to_thread(statusbars.bars_overlay_frame, src)
                 jpg = await asyncio.to_thread(render.encode, src, width, quality)
             else:
                 with detector.det_lock:

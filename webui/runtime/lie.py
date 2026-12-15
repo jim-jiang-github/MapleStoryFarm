@@ -88,11 +88,7 @@ FAIL_MATCH_THRESH = 0.90       # die_failed.png 匹配阈值
 FAIL_CONFIRM_HITS = 2          # 连续命中这么多次才判定失败
 FAIL_YELLOW_MIN = 80           # 失败图下半部的黄色名字最少像素数
 AUTO_STOP_LOST_S = 6.0
-VK_F12 = 0x7B
 VK_ESCAPE = 0x1B
-VK_CONTROL = 0x11
-VK_MENU = 0x12
-VK_S = 0x53
 DEBUG_DIR = apppaths.debug_dir()
 DEBUG_JPEG_QUALITY = 92
 DEBUG_RECORD_FPS = 25       # 取证保存帧率上限；实际帧率按每帧真实写盘时间统计
@@ -676,13 +672,6 @@ def _start_confirm_hits():
 
 def _key_pressed(vk):
     return bool(ctypes.windll.user32.GetAsyncKeyState(vk) & 0x8000)
-
-
-def _stop_hotkey_pressed():
-    """F12 或 Ctrl+Alt+S，都能停测谎。鼠标被接管时键盘更可靠。"""
-    return (_key_pressed(VK_F12)
-            or (_key_pressed(VK_CONTROL) and _key_pressed(VK_MENU)
-                and _key_pressed(VK_S)))
 
 
 def _publish_mouse_point(x, y, width, height):
@@ -1466,8 +1455,6 @@ def _wait_start_dialog_gone(frame_roi, source_shape, fallback_region, sct):
     """等开始说明图消失，期间不创建鼠标跟随线程。"""
     t0 = time.time()
     while not _stop_track.is_set():
-        if _stop_hotkey_pressed():
-            return "manual"
         frame = _capture_tracking_frame(
             frame_roi, source_shape, fallback_region, sct)
         if frame is not None and min(frame.shape[:2]) >= 120:
@@ -1486,8 +1473,6 @@ def _wait_lie_shape(frame_roi, source_shape, fallback_region, sct):
     """进入测谎模式后等白色图形；它出现才是真正的开始时间点。"""
     t0 = time.time()
     while not _stop_track.is_set():
-        if _stop_hotkey_pressed():
-            return "manual"
         frame = _capture_tracking_frame(
             frame_roi, source_shape, fallback_region, sct)
         score, _box = _detect_lie_shape_start(frame)
@@ -1920,9 +1905,7 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
             waited = _wait_start_dialog_gone(
                 frame_roi, source_shape, fallback_region, sct)
             if waited != "gone":
-                if waited == "manual":
-                    finish = {"result": "manual", "reason": "F12 按下"}
-                elif waited == "fail":
+                if waited == "fail":
                     frame = _capture_tracking_frame(
                         frame_roi, source_shape, fallback_region, sct)
                     score = _match_fail_screen_frame(frame)
@@ -1946,9 +1929,7 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
             waited = _wait_lie_shape(
                 frame_roi, source_shape, fallback_region, sct)
             if waited != "found":
-                if waited == "manual":
-                    finish = {"result": "manual", "reason": "F12 按下"}
-                elif waited == "fail":
+                if waited == "fail":
                     finish = {"result": "fail", "reason": "等待图形时检测到失败画面"}
                 elif waited == "timeout":
                     finish = {"result": "fail", "reason": "白色图形一直没出现"}
@@ -1984,7 +1965,7 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
             _state["roi"] = [roi["left"], roi["top"], roi["width"], roi["height"]]
         _log("测谎小游戏区域就绪，鼠标跟随开始 roi=" + str(roi["left"]) + ","
              + str(roi["top"]) + " " + str(roi["width"]) + "x" + str(roi["height"])
-             + "（Esc 或面板“释放鼠标”让出控制，F12 或面板停止）")
+             + "（Esc 释放鼠标控制）")
         last_frame_ts = screen.grabber.stamp()
         prev = time.perf_counter()
         t_stat, n_frame, n_det = time.time(), 0, 0
@@ -2000,10 +1981,6 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
         live_vel = (0.0, 0.0)
         last_select = time.monotonic()
         while not _stop_track.is_set():
-            if _stop_hotkey_pressed():
-                _log("停止快捷键按下，停止测谎")
-                finish = {"result": "manual", "reason": "F12 按下"}
-                break
             if screen.grabber.mode == "debug_frames":
                 if not screen.grabber.wait_fresh(last_frame_ts, timeout=0.1):
                     continue

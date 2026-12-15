@@ -150,7 +150,7 @@ async def stats():
         "detect_error": detector.det_state["error"],
         "detect_preloaded": detector.det_state["preloaded"],
         "detect_preload_error": detector.det_state["preload_error"],
-        "filter": detector.det_state["filter"],
+        "filter": "",  # 保留旧客户端响应字段；名称筛选已停用
         "lock": detector.det_state["lock"],
         "mode": detector.det_state["mode"],
         "mode_label": detector.MODES.get(detector.det_state["mode"],

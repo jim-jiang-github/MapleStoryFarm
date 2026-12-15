@@ -77,8 +77,25 @@
     font-size: 11px; color: #f5f5f4;
     backdrop-filter: blur(2px);
   }
+  .preview-controls {
+    position: absolute; right: 8px; top: 8px; z-index: 60;
+    display: flex; align-items: flex-start; gap: 8px; pointer-events: none;
+  }
+  .preview-controls > button { flex: 0 0 auto; }
+  #bgBtn {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 6px 10px; border: 0; border-radius: 999px;
+    background: rgba(30, 30, 32, .82); color: #f5f5f4;
+    font-family: inherit; font-size: 12px; font-weight: 600; line-height: 1.3;
+    white-space: nowrap;
+    cursor: pointer; pointer-events: auto; backdrop-filter: blur(2px);
+  }
+  #bgBtn:hover { background: rgba(60, 60, 64, .95); }
+  #bgBtn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  #bgBtn svg { width: 16px; height: 16px; flex: none; }
+  #bgBtn[aria-pressed="true"] .eye-off { display: none; }
   .fpsbadge {
-    position: absolute; right: 8px; top: 8px; display: none;
+    position: static; display: none;
     padding: 3px 7px; border-radius: 0;
     border: 0; text-align: left; font-family: inherit;
     background: rgba(12,10,9,.62);
@@ -136,6 +153,13 @@
   .vmcap .state { margin-left:auto; white-space:nowrap; color:var(--hint); }
   .vmcap .state.warn { color:var(--bad); }
   #dbgDock { position:fixed; left:14px; bottom:14px; z-index:50; }
+  #exportBtn {
+    position: fixed; right: 14px; bottom: 14px; z-index: 50;
+    padding: 8px 13px; border: 0; border-radius: 99px;
+    background: #1c1917; color: #fff; font-size: 12px; font-weight: 600;
+    box-shadow: 0 4px 14px rgba(0,0,0,.22); cursor: pointer;
+  }
+  #exportBtn:disabled { opacity: .7; cursor: wait; }
   #dbgBtn {
     border:0; border-radius:999px; padding:8px 13px; cursor:pointer;
     background:#1c1917; color:#f5f5f4; font-size:12px; font-weight:600;
@@ -783,18 +807,6 @@
     color: #fff; background: #0ea5e9; border-color: #0ea5e9;
   }
   button.mini.on:hover { background: #0284c7; border-color: #0284c7; }
-  .filterrow { margin-top: 10px; }
-  .filterrow input {
-    width: 100%;
-    padding: 6px 9px;
-    font: inherit; font-size: 12px;
-    color: var(--text);
-    background: #fff;
-    border: 1px solid var(--border);
-    border-radius: 7px;
-    outline: none;
-  }
-  .filterrow input:focus { border-color: #a8a29e; }
   .lierow {
     margin-top: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
     font-size: 12px; color: var(--text);
@@ -816,33 +828,9 @@
     font: 11.5px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
     white-space: pre-wrap; color: var(--text);
   }
-  #lieValidatePanel {
-    margin-top: 8px; border: 1px solid var(--border); border-radius: 7px;
-    background: #fff; overflow: hidden;
-  }
-  #lieValidatePanel > summary {
-    padding: 6px 9px; font-size: 12px; cursor: pointer; user-select: none;
-  }
-  .lie-val-body { padding: 0 9px 9px; display: flex; flex-direction: column; gap: 8px; }
-  .lie-val-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; font-size: 12px; }
-  .lie-val-controls input[type="text"] { flex: 1 1 260px; min-width: 180px; }
-  .lie-val-controls select { max-width: 260px; }
-  .lie-val-controls button { padding: 5px 10px; font-size: 12px; }
-  .lie-val-rows { max-height: 180px; overflow: auto; border: 1px solid var(--border); border-radius: 7px; }
-  .lie-val-row { display: flex; align-items: center; gap: 7px; padding: 5px 8px; font-size: 12px; }
-  .lie-val-row + .lie-val-row { border-top: 1px solid var(--border); }
-  .lie-val-row .name { flex: 1; overflow-wrap: anywhere; }
-  .lie-val-row .meta { color: var(--hint); }
-  .lie-val-progress { width: 100%; height: 8px; }
-  .lie-val-results { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 7px; }
-  .lie-val-card { border: 1px solid var(--border); border-radius: 7px; padding: 7px 9px; font-size: 12px; }
-  .lie-val-card b { display: block; overflow-wrap: anywhere; }
-  .lie-val-card span { display: block; color: var(--hint); }
-  .lie-val-card a { font-size: 12px; }
   /* 宽屏时按钮/输入框别拉成一整条，贴着左边排成一行更清爽 */
   @media (min-width: 720px) {
     .actions button { flex: 0 0 auto; min-width: 104px; padding: 7px 16px; }
-    .filterrow { max-width: 420px; }
   }
   /* 窄屏：面板和按钮不再并排，面板铺满一行 */
   @media (max-width: 860px) {
@@ -2077,7 +2065,8 @@
           paint(switchValue, startingMessage, startingNote);
           timing.textContent = switchTiming;
         } else if (backend && backend.instance !== switchBaseline && launchMode === selectedMode) {
-          switching = false;
+          window.location.reload();
+          return;
         } else if (backend && backend.instance !== switchBaseline) {
           switching = false;
           selectedMode = null;
@@ -2161,13 +2150,13 @@
   poll();
 })();
 </script>
-<!-- 主页面按约定不设页头/导航，调试页入口用右下角一枚低调的悬浮按钮 -->
-<button id="navToggle" type="button"
+<button id="exportBtn" type="button" title="导出时记录约 10 秒坐标、YOLO 原始框、挂机决策状态和截图。使用 CH9329F 且挂机开启时，导出期间挂机会继续运行；软件注入时保持原样以免按键打进浏览器。截图可能包含角色名和聊天内容，请检查后再分享">导出调试包</button>
+<button id="navToggle" type="button" hidden
      title="展开/收起自动寻路控制面板"
      style="position:fixed;right:14px;bottom:14px;z-index:50;padding:8px 13px;border-radius:99px;
           background:#1c1917;color:#fff;border:0;text-decoration:none;font-size:12px;font-weight:600;
           box-shadow:0 4px 14px rgba(0,0,0,.22);opacity:.85;cursor:pointer">寻路控制</button>
-<div id="dbgDock">
+<div id="dbgDock" hidden>
   <button id="dbgBtn" type="button">定位调试</button>
   <div id="dbgPanel">
     <label class="dbgrow" title="开着 = 用人物名牌做精定位；关掉 = 只用小地图黄点定位">
@@ -2239,6 +2228,11 @@
       <div class="tile" id="tile">
         <img id="view" alt="游戏画面预览" />
         <div class="badge"><span class="dot" id="dot"></span><span id="badge">等待画面</span></div>
+        <div class="preview-controls">
+        <button id="bgBtn" type="button" aria-label="显示游戏画面" aria-pressed="false" title="切换游戏画面；关闭时只显示标注，不影响识别和挂机">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="eye-off" d="M4 4l16 16"/></svg>
+          <span id="bgBtnLabel">画面 关</span>
+        </button>
         <button type="button" class="fpsbadge" id="fpsBadge" title="YOLO实际帧率、截图帧率、推送帧率、帧延迟" aria-label="收起帧率信息" aria-expanded="true">
           <span class="fps-icon" aria-hidden="true">◉</span>
           <span class="fps-stats">
@@ -2248,6 +2242,7 @@
             <span class="r"><span class="k">帧延迟</span><span class="v" id="fpsAge">—</span></span>
           </span>
         </button>
+        </div>
         <div id="profileDock">
           <div class="profile-controls">
             <button id="profileSelect" class="profile-select" type="button" aria-label="角色配置" aria-expanded="false" aria-controls="profileMenu"><span class="profile-avatar" id="profileAvatar">角</span><span id="profileSelectedName">选择角色</span><span class="profile-caret" aria-hidden="true"></span></button>
@@ -2318,11 +2313,11 @@
                 <span class="k">识别模式</span>
                 <span class="v"><select id="modelSel" title="按显卡类型选择推理模式：AMD 显卡用 PyTorch + DirectML，英伟达显卡用 PyTorch + CUDA，纯 CPU 用 INT8 OpenVINO，英特尔 GPU 用 FP16 OpenVINO。切换后首次加载会显示进度"><option value="amd_gpu">AMD 显卡</option><option value="nvidia_gpu">英伟达显卡</option><option value="cpu" selected>纯 CPU</option><option value="intel_gpu">英特尔 GPU</option></select></span>
               </div>
-              <div class="row conf nav-only">
+              <div class="row conf nav-only" hidden>
                 <span class="k">寻路 / 地形标注</span>
                 <span class="v"><label class="switch" title="关掉寻路执行和地形线标注；小地图定位圈/视窗框、画面里的十字标注都保留。原地打怪不需要寻路时可以关"><input id="navSwitch" type="checkbox" checked><span class="knob"></span></label></span>
               </div>
-              <div class="row conf nav-only">
+              <div class="row conf nav-only" hidden>
                 <span class="k">标注校准</span>
                 <span class="v" style="display:flex;gap:4px;align-items:center">
                   <input id="calCamDx" type="number" step="1" min="-200" max="200" style="width:56px" title="标注整体横向偏移校正：标注偏右就调正数，偏左就调负数">
@@ -2469,7 +2464,7 @@
               <div class="gbody">
             <div class="row conf">
               <span class="k">按键出口</span>
-              <span class="v"><select id="inputSel" title="这是全局键鼠出口：挂机、测谎、组队、升级等所有自动化操作都会跟随这里的选择。CH9329F = 串口转 USB HID 硬件，不需要管理员；软件 = 本机软件模拟键鼠，启动时请选择「软件模拟键鼠」；自动 = 有 CH9329 时用硬件，没有时用软件"><option value="auto">自动</option><option value="hid">CH9329F（硬件）</option><option value="soft">软件（需管理员）</option></select><b class="sub" id="inputNow">—</b></span>
+              <span class="v"><b class="sub" id="inputNow" title="输入方式由启动页选择">—</b></span>
             </div>
             <!-- 血线/蓝线滑块不再显示：改用 HP/MP 条上的三角箭头直接拖动调（值照常落盘）。
                  input 必须留在 DOM 里（隐藏），条上拖动和 JS 回显都读写它。 -->
@@ -2520,9 +2515,6 @@
             <span>挂机</span>
           </div>
           <button id="lieLogBtn" title="查看/收起测谎日志">测谎日志</button>
-          <button id="lieValidateBtn" title="在测谎页面内回放验证集、生成 Viterbi 轨迹和拟人鼠标标注视频">测谎验证</button>
-          <button id="bgBtn" title="预览里要不要显示游戏画面。关 = 黑底上只留标注（识别框、人物标记、状态条框、地形线）；框选小地图 / 范围时会临时显示画面。只影响这个页面的预览，识别和挂机照常">画面: 关</button>
-          <button id="exportBtn" title="导出时记录约 10 秒坐标、YOLO 原始框、挂机决策状态和截图。使用 CH9329F 且挂机开启时，导出期间挂机会继续运行；软件注入时保持原样以免按键打进浏览器。截图可能包含角色名和聊天内容，请检查后再分享">导出调试包</button>
           <input type="file" id="charFile" accept="image/*" hidden>
           <!-- 标定/自动定位平时用不上：auto 定位在后台自己跑，坐标存在 webui/bars.json。
                真要手动框的时候在地址后面加 ?cal=1 把这两个按钮放出来。 -->
@@ -2530,9 +2522,6 @@
             <button id="calBtn" title="依次框出 HP / MP / EXP 条的位置（沿条拖一下就行，会自动补齐整条槽）">标定条</button>
             <button id="autoBtn" title="在画面底部自动找三条血/蓝/经验条；自动模式下换客户端、换分辨率会自己重新定位">自动定位</button>
           </span>
-        </div>
-        <div class="filterrow">
-          <input id="filter" placeholder="只识别某类，如 Stump（留空 = 全部）" spellcheck="false" />
         </div>
         <div class="lierow">
           <label class="check" title="自动监听测谎开始画面"><input id="lieEnable" type="checkbox">启用测谎</label>
@@ -2553,22 +2542,6 @@
         <details id="lieLogPanel" hidden>
           <summary>测谎日志</summary>
           <pre id="lieLog"></pre>
-        </details>
-        <details id="lieValidatePanel" hidden>
-          <summary>测谎验证 · Viterbi 轨迹 + 拟人鼠标</summary>
-          <div class="lie-val-body">
-            <div class="lie-val-controls">
-              <input id="lieValidateRoot" type="text" spellcheck="false" title="验证集目录，里面每个子目录包含 jpg 帧和 manual_annotations.json">
-              <select id="lieValidateModel" title="选择用于回放的权重；切换权重会生成独立缓存和视频"></select>
-              <button id="lieValidateRefresh" type="button">刷新列表</button>
-              <button id="lieValidateAll" type="button">全选</button>
-              <button id="lieValidateRun" type="button">生成验证视频</button>
-              <span id="lieValidateStat">待机</span>
-            </div>
-            <progress id="lieValidateProgress" class="lie-val-progress" max="100" value="0"></progress>
-            <div id="lieValidateSessions" class="lie-val-rows"></div>
-            <div id="lieValidateResults" class="lie-val-results"></div>
-          </div>
         </details>
         <div class="lierow" id="partyRow">
           <label class="check" title="自动识别组队邀请并点击加入；开启后手动按钮会置灰"><input id="partyAuto" type="checkbox" checked>自动加入组队</label>
@@ -2731,12 +2704,15 @@
   }
   let curStreamW = 0;
   window.navEnabled = true;
-  let showGame = false;           // 默认不显示游戏画面，只看标注
-  try { showGame = localStorage.getItem("showGame") === "1"; } catch (e) { /* 隐私模式 */ }
+  let showGame = mobilePreview.matches;
+  try {
+    const saved = localStorage.getItem("showGame");
+    if (saved !== null) showGame = saved === "1";
+  } catch (e) { /* 隐私模式 */ }
 
   function streamURL() {
     curStreamW = wantStreamW();
-    const hidden = !mobilePreview.matches && !showGame && !window.mmCalOn;
+    const hidden = !showGame && !window.mmCalOn;
     const quality = hidden ? 70 : 90;
     // 用 window.navAnnotReady 而不是 lastNavStreamReady：初始 refresh() 比导航
     // 区块的 let 声明先执行，直接引用局部变量会抛 TDZ 错误，整个流就没图了。
@@ -2745,7 +2721,7 @@
       && !(typeof mmCal !== "undefined" && Boolean(mmCal)) ? "&nav=1" : "");
     return "/stream?w=" + curStreamW + "&q=" + quality
       + "&bg=" + (hidden ? 0 : 1)
-      + (mobilePreview.matches ? "&raw=1" : "")
+      + (mobilePreview.matches && !hidden ? "&raw=1&raw_bars=1" : "")
       + "&t=" + Date.now() + (overlayOn ? "&bars=1" : "") + navQ;
   }
 
@@ -2753,6 +2729,7 @@
   document.getElementById("exportBtn").addEventListener("click", async (ev) => {
     const btn = ev.currentTarget;
     if (btn.disabled) return;
+    if (!window.confirm("是否确认导出调试数据？")) return;
     const label = btn.textContent;
     btn.disabled = true;
     btn.textContent = "记录中（约10秒）…";
@@ -2785,8 +2762,9 @@
   (() => {
     const btn = document.getElementById("bgBtn");
     const paint = () => {
-      btn.textContent = "画面: " + (showGame ? "开" : "关");
+      document.getElementById("bgBtnLabel").textContent = "画面 " + (showGame ? "开" : "关");
       btn.classList.toggle("on", showGame);
+      btn.setAttribute("aria-pressed", String(showGame));
     };
     paint();
     btn.addEventListener("click", () => {
@@ -4275,15 +4253,6 @@
     }
   });
 
-  let filterTimer = null;
-  $("filter").addEventListener("input", (e) => {
-    clearTimeout(filterTimer);
-    filterTimer = setTimeout(() => {
-      fetch("/api/detect/filter?name=" + encodeURIComponent(e.target.value.trim()),
-            { cache: "no-store" });
-    }, 250);
-  });
-
   /* ---------- YOLO 冷启动进度 ----------
      打开 YOLO 检测不等于马上有框：要先导入 ultralytics、加载/编译 OpenVINO 模型、
      再跑通第一帧，几秒到十几秒。这段进度显示在「YOLO实际帧率」和检测耗时里。 */
@@ -4585,7 +4554,7 @@
 
     /* ================= 测谎仪 ================= */
   const lieLogBtn = $("lieLogBtn");
-  const lieEnable = $("lieEnable"), lieManual = $("lieManual");
+    const lieEnable = $("lieEnable"), lieManual = $("lieManual");
   const lieSaveFrames = $("lieSaveFrames"), lieStopBotOnFail = $("lieStopBotOnFail");
   const lieAlarm = $("lieAlarm");
   const lieModelSel = $("lieModelSel");
@@ -4643,7 +4612,7 @@
         + "，成功移动 " + Number(s.mouse_set_ok || 0) + " 次";
     } else if (s.running && s.mouse_control === "paused") {
       statusText += " · 鼠标已释放（可手动操作）";
-      mouseTitle = "自动鼠标移动已停止；测谎跟踪和取证继续，F12 停止整局";
+      mouseTitle = "自动鼠标移动已停止；测谎跟踪和取证继续";
     } else if (s.running && s.mouse_control === "set_failed") {
       statusText += " · 鼠标移动失败";
       mouseTitle = s.mouse_error || "SetCursorPos 失败";
@@ -4752,172 +4721,6 @@
     if (!lieLogPanel.hidden) lieLogBtn.textContent = lieLogPanel.open ? "收起日志" : "测谎日志";
   });
 
-  /* ================= 测谎验证集回放 ================= */
-  const lieValidateBtn = $("lieValidateBtn");
-  const lieValidatePanel = $("lieValidatePanel");
-  const lieValidateRoot = $("lieValidateRoot"), lieValidateModel = $("lieValidateModel");
-  const lieValidateRefresh = $("lieValidateRefresh"), lieValidateAll = $("lieValidateAll");
-  const lieValidateRun = $("lieValidateRun"), lieValidateStat = $("lieValidateStat");
-  const lieValidateProgress = $("lieValidateProgress");
-  const lieValidateSessions = $("lieValidateSessions"), lieValidateResults = $("lieValidateResults");
-  let lieValidateLoaded = false, lieValidateTimer = null;
-
-  function paintValidationStatus(s) {
-    if (!s) return;
-    const label = s.stage === "done" ? "完成" : (s.stage === "error" ? "失败" : (s.label || "待机"));
-    lieValidateStat.textContent = s.running
-      ? `${label} ${s.done || 0}/${s.total || 0}${s.current ? " · " + s.current : ""}`
-      : label;
-    lieValidateProgress.value = Math.max(0, Math.min(100, Number(s.pct || 0)));
-    lieValidateRun.disabled = !!s.running;
-    lieValidateRefresh.disabled = !!s.running;
-  }
-
-  async function pollValidation() {
-    try {
-      const s = await (await fetch("/api/lie/validation/status", { cache: "no-store" })).json();
-      paintValidationStatus(s);
-      if (!s.running && lieValidateTimer) {
-        clearInterval(lieValidateTimer);
-        lieValidateTimer = null;
-        await loadValidationReport();
-      }
-    } catch (e) {
-      lieValidateStat.textContent = "状态读取失败";
-    }
-  }
-
-  async function loadValidationConfig() {
-    const cfg = await (await fetch("/api/lie/validation/config", { cache: "no-store" })).json();
-    lieValidateRoot.value = cfg.root || "";
-    lieValidateModel.replaceChildren();
-    for (const name of cfg.models || []) {
-      const opt = document.createElement("option");
-      opt.value = name;
-      opt.textContent = name;
-      opt.selected = name === (cfg.weights || "").split(/[\\/]/).pop();
-      lieValidateModel.appendChild(opt);
-    }
-    await loadValidationSessions();
-    await loadValidationReport();
-    paintValidationStatus(cfg);
-    lieValidateLoaded = true;
-  }
-
-  async function loadValidationSessions() {
-    lieValidateSessions.replaceChildren();
-    lieValidateStat.textContent = "读取验证集…";
-    const url = "/api/lie/validation/sessions?root=" + encodeURIComponent(lieValidateRoot.value)
-      + "&weights=" + encodeURIComponent(lieValidateModel.value);
-    const data = await (await fetch(url, { cache: "no-store" })).json();
-    if (!data.ok) throw new Error(data.msg || "读取失败");
-    for (const session of data.sessions || []) {
-      const row = document.createElement("label");
-      row.className = "lie-val-row";
-      const box = document.createElement("input");
-      box.type = "checkbox";
-      box.checked = true;
-      box.dataset.session = session.folder;
-      const name = document.createElement("span");
-      name.className = "name";
-      name.textContent = session.folder;
-      const meta = document.createElement("span");
-      meta.className = "meta";
-      meta.textContent = `${session.frames} 帧${session.cached ? " · 已缓存" : ""}${session.cropped ? " · 裁剪 750×500" : ""}`;
-      row.append(box, name, meta);
-      lieValidateSessions.appendChild(row);
-    }
-    if (!data.sessions || !data.sessions.length) {
-      const empty = document.createElement("div");
-      empty.className = "lie-val-row";
-      empty.textContent = "目录里没有找到 manual_annotations.json + jpg 的验证集";
-      lieValidateSessions.appendChild(empty);
-    }
-    lieValidateStat.textContent = `找到 ${(data.sessions || []).length} 个验证集`;
-  }
-
-  async function loadValidationReport() {
-    const data = await (await fetch("/api/lie/validation/report", { cache: "no-store" })).json();
-    const report = data.report;
-    lieValidateResults.replaceChildren();
-    if (!report || !report.sessions) return;
-    for (const row of report.sessions) {
-      const card = document.createElement("div");
-      card.className = "lie-val-card";
-      const title = document.createElement("b");
-      title.textContent = row.folder;
-      const stat = document.createElement("span");
-      stat.textContent = `命中 ≤40px ${((row.hit40 || 0) * 100).toFixed(2)}% · 平均 ${(row.mean_error || 0).toFixed(1)}px · ${row.readback || 0} 帧`;
-      const link = document.createElement("a");
-      link.href = "/api/lie/validation/video/" + encodeURIComponent(row.video || "");
-      link.target = "_blank";
-      link.rel = "noopener";
-      link.textContent = "查看标注视频";
-      card.append(title, stat, link);
-      lieValidateResults.appendChild(card);
-    }
-    if (report.overall) {
-      const card = document.createElement("div");
-      card.className = "lie-val-card";
-      const title = document.createElement("b");
-      title.textContent = "全部验证集";
-      const stat = document.createElement("span");
-      stat.textContent = `${report.overall.frames} 帧 · 命中 ≤40px ${((report.overall.hit40 || 0) * 100).toFixed(2)}% · 鼠标平均偏差 ${(report.overall.mouse_mean_error || 0).toFixed(1)}px`;
-      card.append(title, stat);
-      lieValidateResults.appendChild(card);
-    }
-  }
-
-  async function openValidationPanel() {
-    if (lieValidateLoaded) {
-      pollValidation();
-      return;
-    }
-    try {
-      await loadValidationConfig();
-    } catch (e) {
-      lieValidateStat.textContent = "初始化失败：" + e.message;
-      toast("测谎验证初始化失败：" + e.message, true);
-    }
-  }
-
-  lieValidateBtn.addEventListener("click", () => {
-    lieValidatePanel.hidden = !lieValidatePanel.hidden;
-    lieValidateBtn.textContent = lieValidatePanel.hidden ? "测谎验证" : "收起验证";
-    if (!lieValidatePanel.hidden) {
-      lieValidatePanel.open = true;
-      openValidationPanel();
-    }
-  });
-  lieValidateRefresh.addEventListener("click", async () => {
-    lieValidateRefresh.disabled = true;
-    try { await loadValidationSessions(); }
-    catch (e) { toast("读取验证集失败：" + e.message, true); }
-    finally { lieValidateRefresh.disabled = false; }
-  });
-  lieValidateAll.addEventListener("click", () => {
-    for (const box of lieValidateSessions.querySelectorAll('input[data-session]')) box.checked = true;
-  });
-  lieValidateRun.addEventListener("click", async () => {
-    const folders = Array.from(lieValidateSessions.querySelectorAll('input[data-session]:checked'))
-      .map((box) => box.dataset.session);
-    if (!folders.length) { toast("请先选择验证集", true); return; }
-    lieValidateRun.disabled = true;
-    try {
-      const r = await postJSON("/api/lie/validation/run", {
-        root: lieValidateRoot.value,
-        weights: lieValidateModel.value,
-        folders: folders,
-      });
-      if (!r.ok) throw new Error(r.msg || "启动失败");
-      paintValidationStatus(r);
-      if (lieValidateTimer) clearInterval(lieValidateTimer);
-      lieValidateTimer = setInterval(pollValidation, 1000);
-    } catch (e) {
-      lieValidateRun.disabled = false;
-      toast("验证启动失败：" + e.message, true);
-    }
-  });
   pollLie();
   setInterval(pollLie, 1000);
 
@@ -5317,10 +5120,6 @@
     slot.paint();
     slot.commit();
   });
-  $("inputSel").addEventListener("change", () => {
-    setBot({ input: $("inputSel").value }).catch(botFail);
-  });
-
   async function toggleBotFlag(key, btn) {
     btn.disabled = true;
     try {
@@ -5391,7 +5190,6 @@
   function paintBotCfg(cfg) {
     botCfgNow = cfg;
     if (Date.now() > botLockUntil) {        // 正在拖滑块的这一下不覆盖
-      $("inputSel").value = cfg.input;
       paintBotVals();
       paintChains(cfg);                   // 红/蓝药水键和 HP/MP 条上的 1~3 号触发线
       paintActionKeys();                  // 跳跃/拾取/红蓝药主键
@@ -7298,7 +7096,7 @@
   const frame = document.getElementById("navFrame");
   const toggle = document.getElementById("navToggle");
   const close = document.getElementById("navClose");
-  const lockIds = ["navToggle", "lieEnable", "lieManual",
+  const lockIds = ["navToggle", "lieEnable",
                    "botToggle", "supplyToggle"];
   function setStep(id, done, num) {
     const el = document.getElementById(id);

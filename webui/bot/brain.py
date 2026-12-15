@@ -37,6 +37,7 @@ class Bot:
         self.sender = sender or Sender(self.cfg["input"], self.cfg["hid_port"],
                                        defer_start=defer_sender)
         self._lock = threading.Lock()
+        self._input_override = None
         self._status = {"act": "空闲", "target": "", "hp": None, "face": 0,
                         "atk": 0, "pot": 0, "mpot": 0, "buff": 0,
                         "pick": 0, "jmp": 0, "err": ""}
@@ -128,6 +129,13 @@ class Bot:
         with self._lock:
             self._diag.update(kw)
 
+    def set_input_override(self, mode):
+        if mode not in (None, "hid", "soft"):
+            raise ValueError("未知的启动输入模式")
+        with self._lock:
+            self._input_override = mode
+        self.update_cfg({}, save=False)
+
     def update_cfg(self, patch, save=True):
         patch = dict(patch or {})
         with self._lock:
@@ -141,6 +149,7 @@ class Bot:
             merged.update(patch)
             self.cfg = config.clamp_cfg(merged)
             cfg = dict(self.cfg)
+            input_mode = self._input_override or cfg["input"]
         if save:
             config.save_cfg(cfg)
         # 换按键出口：先把手上的键松开（硬件那边关串口时会补一帧全零，
@@ -148,7 +157,7 @@ class Bot:
         if hasattr(self.sender, "configure"):
             self.release_all()
             try:
-                self.sender.configure(cfg["input"], cfg["hid_port"])
+                self.sender.configure(input_mode, cfg["hid_port"])
             except Exception as e:  # noqa: BLE001
                 self._set_status(err=f"切换输入方式失败: {e}")
             # 换出口后必须把本地「按住中」状态也清掉：否则 bot 以为方向键

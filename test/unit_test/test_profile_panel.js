@@ -202,6 +202,7 @@ test("normal startup waits for the initialization request before checking restar
     poll.indexOf("if (switchAwaitingResponse)") <
     poll.indexOf("backend.instance !== switchBaseline"),
   );
+  assert.match(poll, /window\.location\.reload\(\)/);
 });
 
 test("cancel deletion does not change any profile", async () => {

@@ -69,6 +69,9 @@ def start_launcher(request: Request, payload: dict = Body(...)):
         # CH9329F 硬件输入（以及本来就已经提权的软件模拟键鼠）在当前进程内进入功能。
         # 启动页阶段刻意没有初始化后台资源，这里选完模式后才统一启动。
         if not result.get("restart"):
+            set_launch_mode = getattr(request.app.state, "set_launch_mode", None)
+            if set_launch_mode is not None:
+                set_launch_mode(mode)
             services = getattr(request.app.state, "services", None)
             if services is not None:
                 if hasattr(services, "ensure_started"):

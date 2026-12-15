@@ -13,9 +13,7 @@ router = APIRouter()
 
 @router.get("/api/detect/filter")
 async def detect_filter(name: str = ""):
-    """设置类别过滤：name 为空显示全部，否则只画名字包含 name 的目标（不区分大小写）。"""
-    detector.det_state["filter"] = name.strip()
-    return JSONResponse({"filter": detector.det_state["filter"]})
+    return JSONResponse({"ok": False, "msg": "按名称筛选已停用"}, status_code=410)
 
 
 @router.get("/api/detect/conf")

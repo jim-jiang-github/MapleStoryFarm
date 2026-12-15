@@ -153,6 +153,8 @@ def create_app(services, *, auto_start=True):
     app.state.launch_mode = launcher.launch_mode_from_argv()
     # 启动页选择 CH9329F 硬件输入时据此判断：若资源是本次页面导入的，需要新进程重新装配导航。
     app.state.resources_ready_at_boot = bool(resources.validate()["ready"])
+    app.state.set_launch_mode = botrun.set_launch_mode
+    app.state.set_launch_mode(app.state.launch_mode)
     for router in navfeature.routers():
         app.include_router(router)
     for module in (
@@ -173,9 +175,21 @@ app = create_app(
 
 if __name__ == "__main__":
     mode_restart = any(arg.startswith("--launch-mode=") for arg in sys.argv)
-    if mode_restart and os.getppid() in bootstrap.listener_pids(settings.PORT):
-        if not bootstrap.stop_port_occupiers(settings.PORT):
-            settings.PORT = _find_available_port(settings.HOST, settings.PORT + 1)
+    if mode_restart:
+        parent_arg = next(
+            (arg for arg in sys.argv if arg.startswith("--retire-parent-pid=")),
+            "",
+        )
+        try:
+            parent_pid = int(parent_arg.split("=", 1)[1])
+        except (IndexError, ValueError):
+            parent_pid = os.getppid()
+        listeners = bootstrap.listener_pids(settings.PORT)
+        if parent_pid in listeners:
+            if not bootstrap.stop_port_occupiers(settings.PORT):
+                raise SystemExit(f"无法释放启动端口 {settings.PORT}")
+        elif bootstrap.port_busy(settings.HOST, settings.PORT):
+            raise SystemExit(f"启动端口 {settings.PORT} 被其他进程占用")
     else:
         settings.PORT = _find_available_port(settings.HOST, settings.PORT)
     os.environ["PREVIEW_PORT"] = str(settings.PORT)
@@ -184,7 +198,10 @@ if __name__ == "__main__":
 if __name__ == "__main__":
     # 打包成 exe 之后用户就是双击运行的，不会记得加 --open；
     # 不自动开页面的话，双击只会看到一块黑框，还得自己去浏览器敲地址。
-    want_open = ("--open" in sys.argv) or getattr(sys, "frozen", False)
+    mode_restart = any(arg.startswith("--launch-mode=") for arg in sys.argv)
+    want_open = ("--open" in sys.argv) or (
+        getattr(sys, "frozen", False) and not mode_restart
+    )
 
     # 走到这里才是真正要起服务。CH9329F 硬件输入默认无需管理员权限，避免 UAC。
     # 只有确实需要 SendInput 软件注入时，才在 WebUI 启动页选择软件模拟键鼠。
