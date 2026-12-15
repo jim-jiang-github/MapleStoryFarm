@@ -56,7 +56,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import settings  # noqa: E402
 from capture import screen, window  # noqa: E402
 from infra import bootstrap  # noqa: E402
-from infra import launcher, resources, simulator_launcher  # noqa: E402
+from infra import launcher, resources, simulator_launcher, tray as tray_ui  # noqa: E402
 from infra.lifecycle import ApplicationServices  # noqa: E402
 from runtime import botrun, navbridge, partyinvite, uistate, upgrade  # noqa: E402,F401
 from runtime import lie  # noqa: E402,F401
@@ -243,6 +243,12 @@ if __name__ == "__main__":
             timeout_graceful_shutdown=3,
         )
     )
+    tray_icon = None
+    if getattr(sys, "frozen", False):
+        tray_icon = tray_ui.start(
+            open_url,
+            lambda: setattr(server, "should_exit", True),
+        )
     try:
         server.run()
     except KeyboardInterrupt:
@@ -258,3 +264,6 @@ if __name__ == "__main__":
         # uvicorn 优雅返回 = 收到了 Ctrl+C / 关闭信号，或者有代码调了 sys.exit。
         # 前面没有异常记录的话，基本就是窗口里按过 Ctrl+C（或 Ctrl+Break）。
         bootstrap._log("uvicorn 正常返回（收到中断信号），进程结束")
+    finally:
+        if tray_icon is not None:
+            tray_icon.stop()

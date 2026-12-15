@@ -47,6 +47,7 @@ def build():
     PyInstaller.__main__.run([
         str(SOURCE),
         "--name", "MapleStoryFarmSimulator",
+        "--icon", str(ROOT / "assets" / "maplestoryfarm.ico"),
         "--onedir",
         "--windowed",
         "--noconfirm",

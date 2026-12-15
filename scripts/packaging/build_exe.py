@@ -4,13 +4,14 @@
 用法（在项目根目录执行）：
 
     python scripts/packaging/build_exe.py       # 目录版，推荐：dist/MapleStoryFarm/
-    python scripts/packaging/build_exe.py --onefile     # 单文件版：只有一个 exe，但每次启动要解压
+    python scripts/packaging/build_exe.py --onefile     # 主程序单文件；调试模拟器仍需单独分发
     python scripts/packaging/build_exe.py --clean       # 先删掉 build/ 和 dist/ 再打
 
 产物：
 
     dist/MapleStoryFarm/
         MapleStoryFarm.exe      <- 双击运行，浏览器开 http://127.0.0.1:8765
+        MapleStoryFarmSimulator/ <- 调试模式输入模拟器（独立 exe）
         _internal/              <- 运行时、torch、openvino（模型走独立资源包）
         data/                   <- 第一次运行自动生成：标定/配置/人物模板
 
@@ -38,6 +39,9 @@ BUILD = ROOT / "build"
 DIST = ROOT / "dist"
 STAGE = BUILD / "stage"
 APP_NAME = "MapleStoryFarm"
+SIMULATOR_NAME = "MapleStoryFarmSimulator"
+SIMULATOR_DIST = DIST / SIMULATOR_NAME
+SIMULATOR_BUILD_SCRIPT = ROOT / "scripts" / "packaging" / "build_simulator.py"
 
 # 打进 exe 的只读资源。配置 json 也带一份当默认值，第一次运行时由 infra/paths.py
 # 复制到 data/，之后用户改的都是 data/ 那份。
@@ -86,6 +90,10 @@ def check_env():
         import openvino  # noqa: F401
     except ImportError:
         sys.exit("没装 openvino（模型是 OpenVINO IR）。先执行： pip install openvino")
+    try:
+        import pystray  # noqa: F401
+    except ImportError:
+        sys.exit("没装 pystray（exe 托盘功能要用）。先执行： pip install pystray")
     log(f"python {sys.version.split()[0]}  pyinstaller {PyInstaller.__version__}")
 
 
@@ -177,6 +185,29 @@ def prepare_dist():
     target.rename(bak)
 
 
+def ensure_simulator(force=False):
+    """Build the standalone GUI simulator required by the debug launch mode."""
+    command = [sys.executable, str(SIMULATOR_BUILD_SCRIPT)]
+    if not force:
+        command.append("--if-needed")
+    result = subprocess.run(command, cwd=ROOT)
+    if result.returncode != 0:
+        sys.exit(f"输入模拟器打包失败，退出码 {result.returncode}")
+
+
+def package_simulator(app_dir, simulator_dir=SIMULATOR_DIST):
+    """Place the simulator beside the service exe in an onedir distribution."""
+    app_dir = Path(app_dir)
+    simulator_dir = Path(simulator_dir)
+    simulator_exe = simulator_dir / f"{SIMULATOR_NAME}.exe"
+    if not simulator_exe.is_file():
+        sys.exit(f"找不到已打包的输入模拟器：{simulator_exe}")
+    target = app_dir / SIMULATOR_NAME
+    shutil.copytree(simulator_dir, target, dirs_exist_ok=True)
+    log(f"输入模拟器 -> {target}")
+    return target
+
+
 def prune_backups(keep=1):
     """只留最近一个旧版本备份，别让 dist/ 无限长大（每次 1.2GB）。
 
@@ -237,6 +268,8 @@ def build(onefile, clean, dry_run=False):
     if clean and not dry_run:
         log("--clean：交给 PyInstaller 清理自身缓存")
 
+    if not dry_run:
+        ensure_simulator(force=clean)
     stage_assets()
     if not dry_run and not onefile:
         prepare_dist()
@@ -245,6 +278,7 @@ def build(onefile, clean, dry_run=False):
         sys.executable, "-m", "PyInstaller",
         "--noconfirm", "--clean",
         "--name", APP_NAME,
+        "--icon", str(ASSETS / "maplestoryfarm.ico"),
         "--onefile" if onefile else "--onedir",
         "--console",                      # 保留控制台：要看端口、局域网地址和报错
         "--paths", str(WEBUI),            # webui 下的各功能包（capture / vision / bot …）靠它
@@ -270,6 +304,7 @@ def build(onefile, clean, dry_run=False):
         # openvino：IR 推理 + 插件 dll
         "--collect-all", "openvino",
         "--collect-all", "multipart",
+        "--hidden-import", "pystray._win32",
         # uvicorn 的协议实现是字符串动态加载的，静态分析抓不到
         "--hidden-import", "uvicorn.logging",
         "--hidden-import", "uvicorn.loops.auto",
@@ -298,14 +333,17 @@ def build(onefile, clean, dry_run=False):
 
     if onefile:
         exe = DIST / f"{APP_NAME}.exe"
-        total = exe.stat().st_size if exe.exists() else 0
     else:
         out = DIST / APP_NAME
         exe = out / f"{APP_NAME}.exe"
         prune_openvino(out)
-        total = sum(f.stat().st_size for f in out.rglob("*") if f.is_file()) if out.exists() else 0
     if not exe.exists():
         sys.exit(f"没找到产物 {exe}")
+    if onefile:
+        total = exe.stat().st_size
+    else:
+        package_simulator(out)
+        total = sum(f.stat().st_size for f in out.rglob("*") if f.is_file())
     log(f"完成：{exe}")
     log(f"体积：{total / 1048576:.0f} MB")
     if not onefile:
@@ -313,6 +351,7 @@ def build(onefile, clean, dry_run=False):
     if onefile:
         log("单文件版每次启动都要把运行时解压到临时目录，第一次点开要等一会儿。")
         log("config/标定会写到 exe 旁边的 data/ 里。")
+        log("调试模式需要 dist/MapleStoryFarmSimulator/，发布时要与 exe 一起分发。")
     else:
         log("拷贝时把整个 dist/MapleStoryFarm 文件夹带走；data/ 会在第一次运行时生成。")
         prune_backups()
