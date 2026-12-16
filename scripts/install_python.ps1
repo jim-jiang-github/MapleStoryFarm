@@ -2,7 +2,8 @@ param(
     [switch]$Build,
     [switch]$PathOnly,
     [ValidateSet('cu128', 'cu130')]
-    [string]$Cuda = 'cu128'
+    [string]$Cuda = 'cu128',
+    [string]$TorchIndex = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -23,13 +24,23 @@ $venvPath = Join-Path $env:LOCALAPPDATA "MapleStoryFarm\Environments\$repoHash\.
 $venvPython = Join-Path $venvPath 'Scripts\python.exe'
 $installerPath = $null
 
-# Default PyPI wheels on Windows are CPU-only. Install torch/torchvision from the
+# Default PyPI wheels on Windows are CPU-only. Install torch/torchvision from a
 # PyTorch CUDA index explicitly so the packaged server can use NVIDIA GPUs.
+# The SJTU mirror serves the same wheels from mainland China. Override it with
+# -TorchIndex or MAPLE_TORCH_INDEX when needed.
 $cudaBuilds = @{
-    cu128 = @{ Torch = '2.11.0'; TorchVision = '0.26.0'; Index = 'https://download.pytorch.org/whl/cu128' }
-    cu130 = @{ Torch = '2.14.1'; TorchVision = '0.29.1'; Index = 'https://download.pytorch.org/whl/cu130' }
+    cu128 = @{ Torch = '2.11.0'; TorchVision = '0.26.0' }
+    cu130 = @{ Torch = '2.14.1'; TorchVision = '0.29.1' }
 }
 $cudaBuild = $cudaBuilds[$Cuda]
+
+if ([string]::IsNullOrWhiteSpace($TorchIndex)) {
+    $TorchIndex = $env:MAPLE_TORCH_INDEX
+}
+if ([string]::IsNullOrWhiteSpace($TorchIndex)) {
+    $TorchIndex = 'https://mirror.sjtu.edu.cn/pytorch-wheels'
+}
+$cudaIndex = "$($TorchIndex.TrimEnd('/'))/$Cuda"
 
 if ($PathOnly) {
     Write-Output $venvPython
@@ -87,10 +98,10 @@ try {
         $cudaReady = $false
     }
     if (-not $cudaReady) {
-        Write-Host "Installing CUDA PyTorch ($Cuda, torch $($cudaBuild.Torch), torchvision $($cudaBuild.TorchVision))..."
-        & $venvPython -m pip install --no-cache-dir --upgrade --index-url $cudaBuild.Index "torch==$($cudaBuild.Torch)" "torchvision==$($cudaBuild.TorchVision)"
+        Write-Host "Installing CUDA PyTorch ($Cuda, torch $($cudaBuild.Torch), torchvision $($cudaBuild.TorchVision)) from $cudaIndex..."
+        & $venvPython -m pip install --no-cache-dir --upgrade --index-url $cudaIndex "torch==$($cudaBuild.Torch)" "torchvision==$($cudaBuild.TorchVision)"
         if ($LASTEXITCODE -ne 0) {
-            throw "Installing CUDA PyTorch failed with code $LASTEXITCODE."
+            throw "Installing CUDA PyTorch failed with code $LASTEXITCODE. Set MAPLE_TORCH_INDEX to another PyTorch CUDA index and retry."
         }
     }
 
