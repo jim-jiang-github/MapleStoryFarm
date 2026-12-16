@@ -82,6 +82,12 @@ def refresh_models(force=False):
     DETECT_IMGSZ = MODES[default]["imgsz"] or (736, 736)
     if "det_state" in globals() and det_state.get("mode") not in MODES:
         det_state["mode"] = DEFAULT_MODE
+    if "det_models" in globals() and "_det_load_lock" in globals():
+        stale_modes = [key for key in det_models if key not in MODES]
+        if stale_modes:
+            with _det_load_lock:
+                for key in stale_modes:
+                    det_models.pop(key, None)
     return MODES
 
 

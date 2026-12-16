@@ -82,8 +82,8 @@ async def detect_fps(v: int = -1):
 
 @router.get("/api/detect/models")
 async def detect_models(select: str = ""):
-    """列出 model.json 自动发现的模型，并（可选）按 ID 切换。"""
-    detector.refresh_models()
+    """重新扫描 model.json 后列出模型，并（可选）按 ID 切换。"""
+    detector.refresh_models(force=True)
     if select and select not in detector.MODES:
         return JSONResponse({
             "mode": detector.det_state["mode"],

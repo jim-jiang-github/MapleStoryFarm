@@ -13,9 +13,10 @@ os.environ["MAPLE_DATA_DIR"] = TEST_DATA
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "webui"))
 
+import numpy as np
 from PIL import Image
 
-from runtime import lie_validation
+from runtime import lie_track_core, lie_validation
 from runtime.lie_viterbi import (
     StreamViterbiSelector, boxes_to_dets, solve_session, track_session,
 )
@@ -133,6 +134,72 @@ class LieValidationTest(unittest.TestCase):
         for x in range(100, 130, 5):
             selector.update([(x, 200, 10, 10, 0.9, 0, 0.0, 0.0, 0)])
         self.assertEqual(len(selector.frames), 6)
+
+    def test_stream_selector_ignores_far_detections_outside_selection_gate(self):
+        selector = StreamViterbiSelector(start=(100, 200))
+        near = (105, 200, 10, 10, 0.7, 0, 0.0, 0.0, 0)
+        first = selector.update([near])
+        self.assertAlmostEqual(float(first[0]), 105)
+        far = (260, 200, 10, 10, 0.99, 0, 0.0, 0.0, 0)
+        self.assertIsNone(selector.update([far]))
+        self.assertAlmostEqual(selector.target[0], 105)
+
+    def test_track_session_custom_persistence_penalizes_static_candidate(self):
+        params = {
+            "w_conf": 1.0,
+            "w_dist": 0.0,
+            "max_jump": 1000.0,
+            "start_w": 0.0,
+            "w_persist": 100.0,
+            "persist_radius": 5.0,
+            "persist_window": 2,
+        }
+        session = {"frames": [
+            {"boxes": [[0, 0.99, 295, 195, 305, 205]]},
+            {"boxes": [[0, 0.99, 295, 195, 305, 205],
+                       [0, 0.9, 95, 195, 105, 205]]},
+            {"boxes": [[0, 0.99, 295, 195, 305, 205],
+                       [0, 0.9, 95, 195, 105, 205]]},
+        ]}
+        path = track_session(session, start=(100, 200), params=params)
+        self.assertAlmostEqual(path[-1][0], 100)
+        self.assertAlmostEqual(path[-1][1], 200)
+
+    def test_background_grid_penalizes_fixed_false_target(self):
+        session = {"frames": [
+            {"boxes": [
+                [0, 0.8, 370, 225, 380, 235],
+                [2, 0.99, 425, 225, 435, 235],
+            ]},
+            {"boxes": [
+                [0, 0.5, 380, 225, 390, 235],
+                [0, 1.0, 425, 225, 435, 235],
+                [2, 1.0, 425, 225, 435, 235],
+            ]},
+        ]}
+        with_grid = track_session(session, start=(375, 230))
+        without_grid = track_session(session, start=(375, 230), params={"wbg": 0.0})
+        self.assertGreater(with_grid[-1][0], 375.0)
+        self.assertLess(with_grid[-1][0], 380.0)
+        self.assertGreater(without_grid[-1][0], with_grid[-1][0] + 3.0)
+
+    def test_runtime_detection_extraction_preserves_background_class(self):
+        class _Box:
+            def __init__(self, cls, conf, xyxy):
+                self.cls = [cls]
+                self.conf = [conf]
+                self.xyxy = np.asarray([xyxy], dtype=np.float32)
+
+        class _Result:
+            masks = None
+            boxes = [
+                _Box(0, 0.8, (10, 20, 30, 40)),
+                _Box(1, 0.7, (40, 50, 60, 70)),
+                _Box(2, 0.9, (70, 80, 90, 100)),
+            ]
+
+        dets = lie_track_core.detections_from_result(_Result())
+        self.assertEqual([int(det[5]) for det in dets], [0, 1, 2])
 
     def test_render_and_video_name_validation(self):
         image = Image.new("RGB", lie_validation.TARGET, (20, 30, 40))

@@ -91,6 +91,15 @@ class LieModelModeTest(unittest.TestCase):
             str(Path(lie.LIE_MODES["intel_gpu"]["path"])),
         )
 
+    def test_missing_models_do_not_break_profile_switch(self):
+        with patch.object(lie.model_catalog, "discover", return_value=[]):
+            lie.refresh_models(force=True)
+            lie.invalidate_model()
+            status = lie.status()
+        self.assertEqual(lie.LIE_MODES, {})
+        self.assertEqual(status["model_modes"], [])
+        self.assertFalse(status["weights_ok"])
+
     def test_unknown_mode_is_rejected(self):
         result = lie.set_config({"model_mode": "cpu_int8"})
         self.assertIn("未知", result["error"])

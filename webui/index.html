@@ -128,8 +128,9 @@
   .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--hint); }
   .dot.on { background: #22c55e; box-shadow: 0 0 0 3px rgba(34,197,94,.22); }
   .dot.off { background: #ef4444; }
-  /* 识别设置入口：快捷键左边的小按钮，点击固定或收起识别与测谎设置 */
-  #detDock { position:absolute; right:180px; bottom:8px; z-index:46; font-size:12px; color:#1c1917; }
+  /* 识别与测谎分开：识别在测谎左边，两个入口各自有独立面板。 */
+  #detDock { position:absolute; right:250px; bottom:8px; z-index:46; font-size:12px; color:#1c1917; }
+  #lieDock { position:absolute; right:180px; bottom:8px; z-index:46; font-size:12px; color:#1c1917; }
   #detDockBtn {
     width:58px; height:42px; padding:0; border:1px solid rgba(255,255,255,.85);
     border-radius:12px; background:rgba(239,246,255,.92); color:#2563eb;
@@ -137,17 +138,27 @@
     font-size:13px; font-weight:800; cursor:default; position:relative;
   }
   #detDockBtn:hover { background:rgba(219,234,254,.96); }
-  #detDock.open::before {
+  #lieDockBtn {
+    width:58px; height:42px; padding:0; border:1px solid rgba(255,255,255,.85);
+    border-radius:12px; background:rgba(254,242,242,.94); color:#dc2626;
+    box-shadow:0 6px 18px rgba(0,0,0,.18); backdrop-filter:blur(6px);
+    font-size:13px; font-weight:800; cursor:default; position:relative;
+  }
+  #lieDockBtn:hover { background:rgba(254,226,226,.98); }
+  #detDock.open::before,
+  #lieDock.open::before {
     content:""; position:absolute; left:0; right:0; bottom:100%; height:8px;
   }
-  #detDockPanel {
+  #detDockPanel,
+  #lieDockPanel {
     display:none; position:absolute; right:0; bottom:calc(100% + 8px);
     width:320px; max-height:min(70vh, 520px); overflow:auto; padding:8px 10px;
     border:1px solid rgba(231,229,228,.95); border-radius:12px;
     background:rgba(255,255,255,.96); box-shadow:0 10px 30px rgba(0,0,0,.18);
     backdrop-filter:blur(8px);
   }
-  #detDock.open #detDockPanel { display:block; }
+  #detDock.open #detDockPanel,
+  #lieDock.open #lieDockPanel { display:block; }
   #detDockPanel details.group { border:0; margin:0; }
   #detDockPanel details.group > summary { display:none; }
   #detDockPanel .gbody { padding:0; }
@@ -158,9 +169,17 @@
   }
   .lie-section .row.conf { min-height:22px; }
   .lie-section #lieModelSel { width:100%; min-width:0; font-family:inherit; }
-  .lie-section #lieDebug {
-    display:block; max-width:190px; white-space:normal; word-break:break-all;
-    text-align:right; color:var(--hint); font-size:10.5px;
+  #lieDockPanel .lie-section { margin:0; padding:0; border-top:0; }
+  #lieDockPanel .lie-head {
+    display:flex; align-items:center; justify-content:space-between; gap:6px;
+    margin-bottom:3px;
+  }
+  #lieDockPanel .lie-head .lie-section-title { margin-bottom:0; white-space:nowrap; }
+  #lieDockPanel .lie-state { display:inline-flex; align-items:center; gap:6px; margin-left:auto; }
+  #lieDockPanel .lie-counts { color:var(--muted); font-size:10px; white-space:nowrap; }
+  #lieDockPanel .lie-counts b { color:var(--text); font-variant-numeric:tabular-nums; }
+  #lieDockPanel .lie-release-hint {
+    color:#dc2626; font-weight:800;
   }
   .vmcap { margin:3px 0 2px; padding:6px 8px; border-radius:8px; background:rgba(28,25,23,.05); color:var(--muted); font-size:10.5px; line-height:1.45; }
   .vmcap .capline { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -516,6 +535,9 @@
     flex: 1 1 auto; min-width: 0;
   }
   #modelSel { width: 100%; min-width: 140px; text-align: left; }
+  #modelRefreshBtn {
+    flex:0 0 auto; padding:1px 7px; font-size:11px; line-height:18px;
+  }
   /* 识别阈值：滑块占满剩余宽度，右边跟一个当前值 */
   .row.conf { align-items: center; }
   .row.conf .v { display: flex; align-items: center; gap: 7px; flex: 1 1 auto; overflow: visible; }
@@ -1163,7 +1185,8 @@
     font-size:12px; color:#1c1917;
   }
   #skillDockTrigger {
-    width:42px; height:42px; border:1px solid rgba(255,255,255,.85);
+    width:48px; height:42px; padding:0; white-space:nowrap;
+    border:1px solid rgba(255,255,255,.85);
     border-radius:12px; background:rgba(255,255,255,.86); color:#15803d;
     box-shadow:0 6px 18px rgba(0,0,0,.18); backdrop-filter:blur(6px);
     font-size:15px; font-weight:800; cursor:default; position:relative;
@@ -1229,7 +1252,7 @@
 
   /* 快捷键入口：放在 Buff 左边，统一配置拾取键和跳跃键 */
   #keyDock {
-    position:absolute; right:114px; bottom:8px; z-index:45;
+    position:absolute; right:120px; bottom:8px; z-index:45;
     font-size:12px; color:#1c1917;
   }
   #keyDockTrigger {
@@ -1267,7 +1290,7 @@
   }
   /* Buff 入口：技能按钮左边的小按钮，悬停后同样向上展开竖向列表 */
   #buffDock {
-    position:absolute; right:58px; bottom:8px; z-index:45;
+    position:absolute; right:64px; bottom:8px; z-index:45;
     font-size:12px; color:#1c1917;
   }
   #buffDockTrigger {
@@ -2432,49 +2455,7 @@
               </div>
               <div class="row conf">
                 <span class="k">识别模式</span>
-                <span class="v"><select id="modelSel" title="模型列表来自资源目录中的 model.json；切换后首次加载会显示进度"></select></span>
-              </div>
-              <div class="lie-section">
-                <div class="lie-section-title">测谎</div>
-                <div class="row conf">
-                  <span class="k">启用测谎</span>
-                  <span class="v"><label class="check" title="自动监听测谎开始画面"><input id="lieEnable" type="checkbox"></label></span>
-                </div>
-                <div class="row conf">
-                  <span class="k">手动开启</span>
-                  <span class="v">
-                    <label class="switch" title="手动启动/停止测谎；Esc 或“释放鼠标”按钮让出鼠标控制，F12 或 Ctrl+Alt+S 停止测谎"><input id="lieManual" type="checkbox"><span class="knob"></span></label>
-                    <b class="sub" title="测谎接管鼠标时按 ESC 释放；下一次取证会重新接管。F12 会停止整个脚本">按 ESC 释放鼠标</b>
-                  </span>
-                </div>
-                <div class="row conf">
-                  <span class="k">过程截图</span>
-                  <span class="v"><label class="check" id="lieSaveFramesLabel" title="需要测试时开启，测谎过程截图和帧时间会保存到 debug 目录"><input id="lieSaveFrames" type="checkbox"></label></span>
-                </div>
-                <div class="row conf">
-                  <span class="k">失败停挂机</span>
-                  <span class="v"><label class="check" title="启用后，测谎失败时自动停止自动打怪和自动寻路，并释放所有按键"><input id="lieStopBotOnFail" type="checkbox" checked></label></span>
-                </div>
-                <div class="row conf">
-                  <span class="k">报警音</span>
-                  <span class="v"><label class="check" title="自动检测到测谎开始画面时播放提示音"><input id="lieAlarm" type="checkbox" checked></label></span>
-                </div>
-                <div class="row conf">
-                  <span class="k">测谎模型</span>
-                  <span class="v"><select id="lieModelSel" title="模型列表来自资源目录中的 model.json；测谎运行中不可切换"></select></span>
-                </div>
-                <div class="row conf">
-                  <span class="k">状态</span>
-                  <span class="v"><b class="sub" id="lieStat">待机</b></span>
-                </div>
-                <div class="row conf">
-                  <span class="k">取证</span>
-                  <span class="v" id="lieDebug" title="测谎取证保存位置和已保存帧数">取证：无</span>
-                </div>
-                <details id="lieLogPanel" hidden>
-                  <summary id="lieLogBtn" title="查看/收起测谎日志">测谎日志</summary>
-                  <pre id="lieLog"></pre>
-                </details>
+                <span class="v"><select id="modelSel" title="模型列表来自资源目录中的 model.json；切换后首次加载会显示进度"></select><button id="modelRefreshBtn" type="button" title="重新扫描资源目录中的 model.json，显示新增或删除的模型">刷新</button></span>
               </div>
               <div class="row conf nav-only" hidden>
                 <span class="k">寻路 / 地形标注</span>
@@ -2490,6 +2471,44 @@
               </div>
               </div>
             </details>
+          </div>
+        </div>
+        <div id="lieDock">
+          <button id="lieDockBtn" type="button" title="点击固定或收起测谎设置">测谎</button>
+          <div id="lieDockPanel">
+            <div class="lie-section">
+              <div class="lie-head">
+                <div class="lie-section-title">测谎 <b class="lie-release-hint" title="测谎接管鼠标时按 ESC 释放；下一次取证会重新接管。F12 会停止整个脚本">（按 ESC 释放鼠标）</b></div>
+                <span class="lie-state">
+                  <span id="lieRunDot" class="dot" title="未运行" aria-label="未运行"></span>
+                  <span class="lie-counts">成功 <b id="lieSuccessCount">0</b> · 失败 <b id="lieFailCount">0</b></span>
+                </span>
+              </div>
+              <div class="row conf">
+                <span class="k">启用测谎</span>
+                <span class="v"><label class="check" title="自动监听测谎开始画面"><input id="lieEnable" type="checkbox"></label></span>
+              </div>
+              <div class="row conf">
+                <span class="k">过程截图</span>
+                <span class="v"><label class="check" id="lieSaveFramesLabel" title="需要测试时开启，测谎过程截图和帧时间会保存到 debug 目录"><input id="lieSaveFrames" type="checkbox"></label></span>
+              </div>
+              <div class="row conf">
+                <span class="k">失败停挂机</span>
+                <span class="v"><label class="check" title="启用后，测谎失败时自动停止自动打怪和自动寻路，并释放所有按键"><input id="lieStopBotOnFail" type="checkbox" checked></label></span>
+              </div>
+              <div class="row conf">
+                <span class="k">报警音</span>
+                <span class="v"><label class="check" title="自动检测到测谎开始画面时播放提示音"><input id="lieAlarm" type="checkbox" checked></label></span>
+              </div>
+              <div class="row conf">
+                <span class="k">测谎模型</span>
+                <span class="v"><select id="lieModelSel" title="模型列表来自资源目录中的 model.json；测谎运行中不可切换"></select></span>
+              </div>
+              <details id="lieLogPanel" hidden>
+                <summary id="lieLogBtn" title="查看/收起测谎日志">测谎日志</summary>
+                <pre id="lieLog"></pre>
+              </details>
+            </div>
           </div>
         </div>
         <div class="hudstats">
@@ -3492,19 +3511,32 @@
     document.getElementById("maskGuide").classList.remove("mg-show");
   });
 
-  /* 识别设置入口：默认收在小按钮里，悬停预览，点击固定/收起 */
+  /* 识别与测谎各有独立入口：默认收起，悬停预览，点击固定/收起 */
   const detDock = document.getElementById("detDock");
+  const lieDock = document.getElementById("lieDock");
   detDock.classList.remove("open", "pinned");
+  lieDock.classList.remove("open", "pinned");
   try { localStorage.removeItem("detDockPinned"); } catch (e) { /* 隐私模式 */ }
-  detDock.addEventListener("mouseenter", () => detDock.classList.add("open"));
-  detDock.addEventListener("mouseleave", () => {
-    if (!detDock.classList.contains("pinned")) detDock.classList.remove("open");
-  });
-  document.getElementById("detDockBtn").addEventListener("click", () => {
-    const pinned = detDock.classList.toggle("pinned");
-    if (pinned) detDock.classList.add("open");
-    else detDock.classList.remove("open");
-  });
+  function closeDock(dock) {
+    dock.classList.remove("open", "pinned");
+  }
+  function setupDock(dock, buttonId) {
+    dock.addEventListener("mouseenter", () => dock.classList.add("open"));
+    dock.addEventListener("mouseleave", () => {
+      if (!dock.classList.contains("pinned")) dock.classList.remove("open");
+    });
+    document.getElementById(buttonId).addEventListener("click", () => {
+      const pinned = dock.classList.toggle("pinned");
+      if (pinned) {
+        closeDock(dock === detDock ? lieDock : detDock);
+        dock.classList.add("open");
+      } else {
+        dock.classList.remove("open");
+      }
+    });
+  }
+  setupDock(detDock, "detDockBtn");
+  setupDock(lieDock, "lieDockBtn");
 
   async function setMaskOn(on) {
     try {
@@ -4585,6 +4617,7 @@
 
   /* 识别模型：选项完全来自 model.json 自动发现的模型清单。 */
   const modelSel = $("modelSel");
+  const modelRefreshBtn = $("modelRefreshBtn");
   function fillModels(list, mode) {
     modelSel.replaceChildren(...list.map((m) => {
       const o = document.createElement("option");
@@ -4594,17 +4627,25 @@
     }));
     if (list.some((m) => m.key === mode)) modelSel.value = mode;
   }
-  async function loadModels() {
+  async function loadModels(announce = false) {
+    modelRefreshBtn.disabled = true;
     try {
       const resp = await fetch("/api/detect/models", { cache: "no-store" });
       if (!resp.ok) throw new Error(String(resp.status));
       const r = await resp.json();
-      fillModels(Array.isArray(r.models) ? r.models : [], r.mode);
+      const list = Array.isArray(r.models) ? r.models : [];
+      fillModels(list, r.mode);
+      modelSel.title = "模型列表来自资源目录中的 model.json；切换后首次加载会显示进度";
+      if (announce) toast("模型清单已刷新：" + list.length + " 个");
     } catch (e) {
       fillModels([], "");
       modelSel.title = "模型清单加载失败，请检查资源包";
+      if (announce) toast("模型清单刷新失败：" + e, true);
+    } finally {
+      modelRefreshBtn.disabled = false;
     }
   }
+  modelRefreshBtn.addEventListener("click", () => loadModels(true));
   loadModels();
   modelSel.addEventListener("change", async () => {
     modelSel.disabled = true;
@@ -4806,11 +4847,12 @@
 
     /* ================= 测谎仪 ================= */
   const lieLogBtn = $("lieLogBtn");
-  const lieEnable = $("lieEnable"), lieManual = $("lieManual");
+  const lieEnable = $("lieEnable");
   const lieSaveFrames = $("lieSaveFrames"), lieStopBotOnFail = $("lieStopBotOnFail");
   const lieAlarm = $("lieAlarm");
   const lieModelSel = $("lieModelSel");
-  const lieStat = $("lieStat"), lieDebug = $("lieDebug");
+  const lieRunDot = $("lieRunDot");
+  const lieSuccessCount = $("lieSuccessCount"), lieFailCount = $("lieFailCount");
   const lieLogPanel = $("lieLogPanel"), lieLog = $("lieLog");
   let lieState = null;
   let lieNoticeSeq = null;
@@ -4878,7 +4920,6 @@
     paintLieNotices(s);
     paintLieModels(s);
     lieEnable.checked = !!s.auto;
-    lieManual.checked = !!s.running;
     lieSaveFrames.checked = s.save_frames_effective === true;
     lieStopBotOnFail.checked = s.stop_bot_on_fail !== false;
     lieAlarm.checked = s.alarm !== false;
@@ -4906,17 +4947,15 @@
       statusText += " · 鼠标移动失败";
       mouseTitle = s.mouse_error || "SetCursorPos 失败";
     }
-    lieStat.textContent = statusText;
-    lieStat.title = mouseTitle;
-    if (s.debug_session_id || s.debug_frames > 0) {
-      const full = String(s.debug_dir || "");
-      const short = full.replace(/\\/g, "/").split("/").slice(-2).join("/");
-      lieDebug.textContent = "取证 " + Number(s.debug_frames || 0) + " 帧：" + (short || "-");
-      lieDebug.title = full;
-    } else {
-      lieDebug.textContent = "取证：无";
-      lieDebug.title = "";
-    }
+    const running = !!s.running;
+    lieRunDot.classList.toggle("on", running);
+    lieRunDot.classList.toggle("off", running && !!s.error);
+    const dotTitle = statusText + (mouseTitle ? " · " + mouseTitle : "");
+    lieRunDot.title = dotTitle;
+    lieRunDot.setAttribute("aria-label", dotTitle);
+    const stats = s.stats || {};
+    lieSuccessCount.textContent = String(Math.max(0, Number(stats.success) || 0));
+    lieFailCount.textContent = String(Math.max(0, Number(stats.failure) || 0));
     if (!lieLogPanel.hidden) {
       lieLog.textContent = (s.log || []).join("\n");
       lieLog.scrollTop = lieLog.scrollHeight;
@@ -4926,7 +4965,12 @@
     try {
       const s = await (await fetch("/api/lie/status", { cache: "no-store" })).json();
       paintLie(s);
-    } catch (e) { lieStat.textContent = "服务断开"; }
+    } catch (e) {
+      lieRunDot.classList.remove("on");
+      lieRunDot.classList.add("off");
+      lieRunDot.title = "服务断开";
+      lieRunDot.setAttribute("aria-label", "服务断开");
+    }
   }
   lieEnable.addEventListener("change", async () => {
     lieEnable.disabled = true;
@@ -4935,21 +4979,6 @@
       paintLie(s);
     } catch (e) { toast("设置失败: " + e, true); }
     finally { lieEnable.disabled = false; }
-  });
-  lieManual.addEventListener("change", async () => {
-    lieManual.disabled = true;
-    try {
-      if (lieManual.checked) {
-        const r = await postJSON("/api/lie/start", {});
-        if (!r.ok) throw new Error(r.msg || "启动失败");
-      } else {
-        await postJSON("/api/lie/stop", {});
-      }
-      await pollLie();
-    } catch (e) {
-      lieManual.checked = !!(lieState && lieState.running);
-      toast("测谎切换失败: " + e, true);
-    } finally { lieManual.disabled = false; }
   });
   lieSaveFrames.addEventListener("change", async () => {
     lieSaveFrames.disabled = true;

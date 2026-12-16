@@ -77,6 +77,8 @@ FAIL_TEMPLATE = ROOT / "assets" / "lie_detector" / "die_failed.png"
 ALARM_FILE = ROOT / "assets" / "lie_detector" / "alarm.wav"
 LOG_FILE = apppaths.lie_log_file()
 CONF_FILE = apppaths.data_file("lieconf.json")
+# 成功/失败次数按角色保存：换账号后看到的是自己的计数。
+STATS_FILE = apppaths.data_file("liestats.json")
 
 DET_THRESH = 0.82
 DET_SCALES = (0.65, 0.80, 1.00, 1.25, 1.50, 1.75, 2.00, 2.25, 2.50, 2.75, 3.00)
@@ -131,6 +133,43 @@ def _load_cfg():
             "stop_bot_on_fail": bool(raw.get("stop_bot_on_fail", True)),
             "alarm": bool(raw.get("alarm", True)),
             "model_mode": _normalise_lie_mode(raw.get("model_mode"))}
+
+
+_stats_lock = threading.Lock()
+
+
+def _load_stats():
+    raw = jsonstore.read_json(STATS_FILE, {}) or {}
+    if not isinstance(raw, dict):
+        raw = {}
+    result = {}
+    for key in ("success", "failure"):
+        try:
+            result[key] = max(0, int(raw.get(key, 0)))
+        except (TypeError, ValueError):
+            result[key] = 0
+    return result
+
+
+_stats = _load_stats()
+
+
+def _save_stats():
+    try:
+        jsonstore.write_json(STATS_FILE, dict(_stats), indent=None)
+    except OSError:
+        # 计数只是展示数据，写盘失败不能影响测谎主流程。
+        pass
+
+
+def _record_outcome(result):
+    """成功/失败各加一；手动停止和中途取消不计入。"""
+    if result not in ("success", "failure"):
+        return dict(_stats)
+    with _stats_lock:
+        _stats[result] = _stats.get(result, 0) + 1
+        _save_stats()
+    return dict(_stats)
 
 
 def _debug_replay_active():
@@ -598,16 +637,23 @@ def status():
     d["weights_ok"] = active_path.exists()
     d["weights"] = active_path.name
     d["template_ok"] = TEMPLATE.exists()
+    with _stats_lock:
+        d["stats"] = dict(_stats)
     return d
 
 
 def reload_profile():
-    global LOG_FILE, CONF_FILE, DEBUG_DIR
+    global LOG_FILE, CONF_FILE, DEBUG_DIR, STATS_FILE
     LOG_FILE = apppaths.lie_log_file()
     _close_session_log()
     CONF_FILE = apppaths.data_file("lieconf.json")
+    STATS_FILE = apppaths.data_file("liestats.json")
     DEBUG_DIR = apppaths.debug_dir()
     cfg = _load_cfg()
+    profile_stats = _load_stats()
+    with _stats_lock:
+        _stats.clear()
+        _stats.update(profile_stats)
     invalidate_model()
     with _state_lock:
         _state.update(cfg)
@@ -856,7 +902,7 @@ class _MaskContourLock:
             mask_index = int(det[8]) if len(det) > 8 else index
             if mask_index >= len(masks.xy):
                 continue
-            if det[4] < 0.40:
+            if int(det[5]) not in (0, 1) or det[4] < 0.40:
                 continue
             poly = np.asarray(masks.xy[mask_index]).reshape(-1, 2).astype(np.float32)
             area = cv2.contourArea(poly.reshape(-1, 1, 2))
@@ -1629,6 +1675,10 @@ def _model_path(mode=None):
     mode = mode or _model_mode()
     if mode not in LIE_MODES:
         refresh_models()
+    if not LIE_MODES:
+        return WEIGHTS
+    if mode not in LIE_MODES:
+        mode = DEFAULT_LIE_MODE
     return model_catalog.runtime_path(LIE_MODES[mode])
 
 
@@ -1639,6 +1689,10 @@ def resolve_model_device(mode=None):
         return _model_devices[mode]
     if mode not in LIE_MODES:
         refresh_models()
+    if not LIE_MODES:
+        raise RuntimeError("没有可用的测谎模型，请导入模型资源包")
+    if mode not in LIE_MODES:
+        mode = DEFAULT_LIE_MODE
     dev = LIE_MODES[mode]["device"]
     if dev == "dml":
         try:
@@ -2065,6 +2119,8 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
     latest_meta = {}
     recorder_roi = {"value": (0, 0, TRACK_W, TRACK_H)}
     finish = {"result": "stopped", "reason": "前端/服务停止"}
+    track_stats = {"frames": 0, "init": 0, "track": 0, "coast": 0, "lost": 0,
+                   "det": 0}
     try:
         with _state_lock:
             _state["stage"] = "loading"
@@ -2176,7 +2232,7 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
         trk = core.YoloTracker(fps=fps)
         selector = StreamViterbiSelector(start=initial_target or VITERBI_START)
         contour_lock = _MaskContourLock()
-        _log("实时测谎目标选择：在线 Viterbi 多候选连续轨迹")
+        _log("实时测谎目标选择：背景网格辅助的在线 beam 连续轨迹")
         _set_debug_session_info(track_fps=fps, preview_fps=preview_fps)
         with _state_lock:
             _state["stage"] = "tracking"
@@ -2287,30 +2343,33 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
                     end_hits = 0
             res = _predict_lie(core, frame, LIVE_DET_CONF)
             dets = core.detections_from_result(res)
+            background_dets = [det for det in dets if int(det[5]) == 2]
             if (contour_lock.locked and contour_lock.frames >= 8
                     and live_pos is not None):
                 predicted = (live_pos[0] + live_vel[0],
                              live_pos[1] + live_vel[1])
                 matched = contour_lock.match_candidate(
                     res, dets, predicted, frame)
-                viterbi_dets = [matched] if matched is not None else []
+                tracker_dets = [matched] if matched is not None else []
             else:
-                viterbi_dets = dets
-            selected = selector.update(viterbi_dets)
-            trk.update(viterbi_dets)
+                tracker_dets = [det for det in dets
+                                if int(det[5]) in (0, 1)]
+            # 背景类别只参与轨迹评分，不进入 YoloTracker 的旋转/掩码记忆。
+            selector_dets = tracker_dets + background_dets
+            selected = selector.update(selector_dets)
+            trk.update(tracker_dets)
             if contour_lock.locked:
                 contour_lock.frames += 1
             else:
                 contour_lock.capture(res, dets, live_pos)
             _publish_locked_contour(contour_lock, live_pos, trk.angle,
                                     frame_roi, source_shape)
+            new_pos = (float(selector.target[0]),
+                       float(selector.target[1]))
             if selected is not None:
-                new_pos = (float(selected[0]), float(selected[1]))
                 last_select = time.monotonic()
                 st = "track"
             else:
-                new_pos = (float(selector.target[0]),
-                           float(selector.target[1]))
                 st = "coast" if live_pos is not None else "init"
             if live_pos is not None:
                 live_vel = (new_pos[0] - live_pos[0],
@@ -2321,6 +2380,9 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
                 mover.snap_to(live_pos[0], live_pos[1])
             if time.monotonic() - last_select > 3.0:
                 st = "lost"
+            track_stats["frames"] += 1
+            track_stats[st] = track_stats.get(st, 0) + 1
+            track_stats["det"] += len(dets)
             mover.set_target(live_pos[0], live_pos[1])
             now = time.perf_counter()
             dt = max(1e-3, now - prev)
@@ -2400,11 +2462,32 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
             _state["stage"] = "error"
         _log("测谎失败：" + msg)
     finally:
+        outcome = finish.get("result")
+        if outcome in ("success", "fail", "error"):
+            _record_outcome("success" if outcome == "success" else "failure")
         stop_alarm()
         _push_ui_notice("测谎结束")
         if recorder is not None:
             recorder_stop.set()
             recorder.join(timeout=1.0)
+        frames = int(track_stats["frames"])
+        track_frames = int(track_stats.get("track", 0))
+        det_avg = track_stats["det"] / max(1, frames)
+        track_summary = {
+            "frames": frames,
+            "track": track_frames,
+            "coast": int(track_stats.get("coast", 0)),
+            "lost": int(track_stats.get("lost", 0)),
+            "init": int(track_stats.get("init", 0)),
+            "det_avg": round(det_avg, 2),
+            "track_rate": round(100.0 * track_frames / max(1, frames), 2),
+        }
+        _set_debug_session_info(track_summary=track_summary)
+        _log("调试跟踪汇总 有效跟踪 " + str(track_frames) + "/" + str(frames)
+             + " (" + format(track_summary["track_rate"], ".1f") + "%)"
+             + " 丢失=" + str(track_summary["lost"])
+             + " coast=" + str(track_summary["coast"])
+             + " 检测均值=" + format(det_avg, ".1f") + "/帧")
         _flush_debug_session(finish["result"], finish["reason"])
         if mover is not None:
             _log("鼠标跟随结束汇总 " + _mouse_status_text(mover.control_status()))

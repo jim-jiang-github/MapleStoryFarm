@@ -408,6 +408,7 @@ test("mode switch progress advances using its own recorded duration", () => {
 
 test("skill dock spells out its label", () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "index.html"), "utf8");
+  assert.match(html, /#skillDockTrigger \{\s*width:48px;[^}]*white-space:nowrap;/);
   assert.match(html, />技能<small id="skillDockCount">/);
   assert.doesNotMatch(html, />技<small id="skillDockCount">/);
 });
@@ -424,14 +425,39 @@ test("shortcut dock is left of Buff and owns the action key settings", () => {
   const keyDockAt = html.indexOf('<div id="keyDock"');
   const buffDockAt = html.indexOf('<div id="buffDock"');
   assert.ok(keyDockAt >= 0 && buffDockAt > keyDockAt, "shortcut dock should precede Buff");
-  assert.match(html, /#keyDock \{\s*position:absolute; right:114px; bottom:8px;/);
-  assert.match(html, /#buffDock \{\s*position:absolute; right:58px; bottom:8px;/);
+  assert.match(html, /#keyDock \{\s*position:absolute; right:120px; bottom:8px;/);
+  assert.match(html, /#buffDock \{\s*position:absolute; right:64px; bottom:8px;/);
   assert.equal((html.match(/id="pickKey"/g) || []).length, 1);
   assert.equal((html.match(/id="jumpKey"/g) || []).length, 1);
   const keyDock = html.slice(keyDockAt, buffDockAt);
   assert.match(keyDock, /id="pickKey"/);
   assert.match(keyDock, /id="jumpKey"/);
   assert.match(keyDock, /拾取间隔固定 200ms/);
+});
+
+test("model list can be refreshed after model folders change", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "index.html"), "utf8");
+  const detectRoute = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "web", "routes", "detect.py"), "utf8");
+  assert.match(html, /id="modelRefreshBtn"/);
+  assert.match(html, /modelRefreshBtn\.addEventListener\("click", \(\) => loadModels\(true\)\)/);
+  assert.match(detectRoute, /detector\.refresh_models\(force=True\)/);
+});
+
+test("lie settings are a separate dock with profile-scoped counters", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "index.html"), "utf8");
+  assert.match(html, /#detDock \{\s*position:absolute; right:250px; bottom:8px;/);
+  assert.match(html, /#lieDock \{\s*position:absolute; right:180px; bottom:8px;/);
+  assert.match(html, /<div id="lieDock">/);
+  assert.match(html, /id="lieRunDot"/);
+  assert.match(html, /id="lieSuccessCount"/);
+  assert.match(html, /id="lieFailCount"/);
+  assert.match(html, /class="lie-release-hint"[^>]*>（按 ESC 释放鼠标）/);
+  assert.match(html, /<div class="lie-head">[\s\S]*?id="lieRunDot"[\s\S]*?id="lieFailCount"[\s\S]*?<\/div>/);
+  assert.doesNotMatch(html, /lie-state-row/);
+  assert.doesNotMatch(html, /class="lie-hint"/);
+  assert.doesNotMatch(html, /id="lieManual"/);
+  assert.doesNotMatch(html, /id="lieStat"/);
+  assert.doesNotMatch(html, /id="lieDebug"/);
 });
 
 test("minimap setup uses one point and exposes a refresh button", () => {

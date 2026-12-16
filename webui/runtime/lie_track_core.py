@@ -60,7 +60,7 @@ def _polygon_axis(poly):
 
 
 def detections_from_result(result):
-    """Keep classes 0/1 and use mask centroid, falling back to box center."""
+    """Keep classes 0/1/2 and use mask centroid, falling back to box center."""
     boxes = getattr(result, "boxes", None)
     if boxes is None or len(boxes) == 0:
         return []
@@ -69,7 +69,7 @@ def detections_from_result(result):
     dets = []
     for i, box in enumerate(boxes):
         cls = int(box.cls[0])
-        if cls not in (0, 1):
+        if cls not in (0, 1, 2):
             continue
         conf = float(box.conf[0])
         poly = polygons[i] if polygons is not None and i < len(polygons) else None
