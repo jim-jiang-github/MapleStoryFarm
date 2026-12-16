@@ -56,11 +56,9 @@ async def detect_mask(on: int = 1):
 
 @router.get("/api/detect/onlymob")
 async def detect_only_mob(on: int = -1):
-    """只把 mob/boss 当可攻击目标；drop/player 等其它类别直接不进检测列表。"""
-    if on >= 0:
-        detector.det_state["only_mob"] = bool(on)
-        detector._save_det_conf()
-    return JSONResponse({"only_mob": detector.det_state["only_mob"]})
+    """旧接口的兼容层：只识别怪物已固定开启，on 参数被忽略。"""
+    detector.det_state["only_mob"] = True
+    return JSONResponse({"only_mob": True})
 
 
 @router.get("/api/detect/fps")

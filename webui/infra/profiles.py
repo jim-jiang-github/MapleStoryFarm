@@ -12,6 +12,13 @@ from infra import jsonstore
 
 _lock = threading.RLock()
 _ID = re.compile(r"^[0-9a-f]{32}$")
+_DEFAULT_LIE_CONF = {
+    "auto": True,
+    "save_frames": True,
+    "stop_bot_on_fail": True,
+    "alarm": True,
+}
+
 _DEFAULT_DATA_ITEMS = (
     "botconf.json",
     "botconf.json.tmp",
@@ -108,7 +115,9 @@ def create(root, name):
         if name in data["profiles"].values():
             raise ValueError("角色名称已存在")
         profile_id = uuid.uuid4().hex
-        directory(root, profile_id).mkdir(parents=True, exist_ok=False)
+        profile_dir = directory(root, profile_id)
+        profile_dir.mkdir(parents=True, exist_ok=False)
+        jsonstore.write_json(profile_dir / "lieconf.json", dict(_DEFAULT_LIE_CONF))
         data["profiles"][profile_id] = name
         jsonstore.write_json(Path(root) / "profiles.json", data)
         return profile_id

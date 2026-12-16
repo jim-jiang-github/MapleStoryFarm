@@ -445,14 +445,18 @@ test("model list can be refreshed after model folders change", () => {
 
 test("lie settings are a separate dock with profile-scoped counters", () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "index.html"), "utf8");
-  assert.match(html, /#detDock \{\s*position:absolute; right:250px; bottom:8px;/);
-  assert.match(html, /#lieDock \{\s*position:absolute; right:180px; bottom:8px;/);
+  assert.match(html, /#detDock \{\s*position:absolute; right:252px; bottom:8px;/);
+  assert.match(html, /#lieDock \{\s*position:absolute; right:186px; bottom:8px;/);
   assert.match(html, /<div id="lieDock">/);
   assert.match(html, /id="lieRunDot"/);
   assert.match(html, /id="lieSuccessCount"/);
   assert.match(html, /id="lieFailCount"/);
   assert.match(html, /class="lie-release-hint"[^>]*>（按 ESC 释放鼠标）/);
-  assert.match(html, /<div class="lie-head">[\s\S]*?id="lieRunDot"[\s\S]*?id="lieFailCount"[\s\S]*?<\/div>/);
+  assert.match(html, /<button id="lieDockBtn"[^>]*>测谎<small id="lieSuccessBadge"[\s\S]*?id="lieSuccessCount"[\s\S]*?<\/small><small id="lieFailBadge"[\s\S]*?id="lieFailCount"[\s\S]*?<\/small><\/button>/);
+  assert.match(html, /#lieSuccessBadge \{ left:-6px; background:#16a34a; \}/);
+  assert.match(html, /#lieFailBadge \{ right:-6px; background:#dc2626; \}/);
+  assert.match(html, /body\.phone-preview #tile #lieDock/);
+  assert.doesNotMatch(html, /class="lie-counts"/);
   assert.doesNotMatch(html, /lie-state-row/);
   assert.doesNotMatch(html, /class="lie-hint"/);
   assert.doesNotMatch(html, /id="lieManual"/);
@@ -467,4 +471,18 @@ test("minimap setup uses one point and exposes a refresh button", () => {
   assert.match(html, /\/api\/maptool\/detect_hud_box/);
   assert.match(html, /点选小地图位置/);
   assert.doesNotMatch(html, /选择「框选小地图区域」/);
+});
+
+test("only-monster filtering is fixed on and the duplicated FPS row is gone", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "index.html"), "utf8");
+  const detector = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "vision", "detector.py"), "utf8");
+  const route = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "web", "routes", "detect.py"), "utf8");
+  assert.doesNotMatch(html, /id="onlyMobSwitch"/);
+  assert.doesNotMatch(html, /只识别怪物/);
+  assert.doesNotMatch(html, /id="detFpsActual"/);
+  assert.doesNotMatch(html, /<span class="k">YOLO实际帧率<\/span>/);
+  assert.match(html, /<option value="15" selected>15 帧\/秒<\/option>/);
+  assert.match(detector, /"only_mob": True,/);
+  assert.match(detector, /"only_mob": True}/);
+  assert.match(route, /detector\.det_state\["only_mob"\] = True/);
 });

@@ -17,6 +17,17 @@ from runtime import lie
 
 
 class LieStatsTest(unittest.TestCase):
+    def test_new_profile_enables_all_lie_checks(self):
+        root = Path(DATA_TMP.name)
+        profile_id = profiles.create(root, "默认勾选角色")
+        cfg_path = profiles.directory(root, profile_id) / "lieconf.json"
+        self.assertEqual(jsonstore.read_json(cfg_path), {
+            "auto": True,
+            "save_frames": True,
+            "stop_bot_on_fail": True,
+            "alarm": True,
+        })
+
     def test_stats_follow_the_active_profile(self):
         root = Path(DATA_TMP.name)
         other_id = profiles.create(root, "二号角色")

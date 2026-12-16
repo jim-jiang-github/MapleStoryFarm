@@ -127,7 +127,7 @@ det_state = {
     "infer_ms": 0.0,
     "det_fps": 0.0,
     "counts": {},
-    "only_mob": False,   # 只识别怪物类（mob/boss）；掉落、玩家等不画、不锁定、不参与挂机
+    "only_mob": True,    # 恒开：只识别 mob/boss，掉落和玩家等不画、不锁定、不参与挂机
     "lock": None,        # 锁定目标 {"tid","name","conf"} 或 None
     "lock_box": None,    # 上次锁定的框：目标短暂丢失时用它就近接回，而不是跳去别的怪
     "lock_ts": 0.0,      # 最后一次锁上的时间（超过 3 秒就不再用 lock_box 找）
@@ -252,7 +252,7 @@ def _load_det_conf() -> dict:
             "show_conf": _clamp_conf(raw.get("show_conf", SHOW_CONF_DEFAULT)),
             "show_hits": _clamp_hits(raw.get("show_hits", SHOW_HITS_DEFAULT)),
             "max_fps": _clamp_fps(raw.get("max_fps", DET_FPS_DEFAULT)),
-            "only_mob": bool(raw.get("only_mob", False))}
+            "only_mob": True}
 
 
 def _save_det_conf() -> None:

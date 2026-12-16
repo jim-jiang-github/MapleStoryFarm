@@ -110,7 +110,7 @@
   .fpsbadge:hover, .fpsbadge:active { background: rgba(12,10,9,.82); }
   .fpsbadge .fps-icon { display: none; }
   @media (max-width: 720px) {
-    #tile #detDock, #tile #profileDock, #tile #skillDock, #tile #buffDock, #tile #keyDock, #tile #navGuide,
+    #tile #detDock, #tile #profileDock, #tile #skillDock, #tile #buffDock, #tile #keyDock, #tile #lieDock, #tile #navGuide,
     #tile #maskGuide, #tile #navHudMask, #tile #mmLayer, #tile .hudstats,
     #tileWrap #maskLayer, #rangeGuide { display: none; }
     #fpsBadge { z-index: 60; pointer-events: auto; cursor: pointer; border-radius: 6px; }
@@ -118,7 +118,7 @@
     #fpsBadge.collapsed .fps-icon { display: block; font-size: 16px; }
   }
   body.phone-preview #tile #detDock, body.phone-preview #tile #profileDock,
-  body.phone-preview #tile #skillDock, body.phone-preview #tile #buffDock, body.phone-preview #tile #keyDock, body.phone-preview #tile #navGuide,
+  body.phone-preview #tile #skillDock, body.phone-preview #tile #buffDock, body.phone-preview #tile #keyDock, body.phone-preview #tile #lieDock, body.phone-preview #tile #navGuide,
   body.phone-preview #tile #maskGuide, body.phone-preview #tile #navHudMask,
   body.phone-preview #tile #mmLayer, body.phone-preview #tile .hudstats,
   body.phone-preview #tileWrap #maskLayer, body.phone-preview #rangeGuide { display: none; }
@@ -129,8 +129,8 @@
   .dot.on { background: #22c55e; box-shadow: 0 0 0 3px rgba(34,197,94,.22); }
   .dot.off { background: #ef4444; }
   /* 识别与测谎分开：识别在测谎左边，两个入口各自有独立面板。 */
-  #detDock { position:absolute; right:250px; bottom:8px; z-index:46; font-size:12px; color:#1c1917; }
-  #lieDock { position:absolute; right:180px; bottom:8px; z-index:46; font-size:12px; color:#1c1917; }
+  #detDock { position:absolute; right:252px; bottom:8px; z-index:46; font-size:12px; color:#1c1917; }
+  #lieDock { position:absolute; right:186px; bottom:8px; z-index:46; font-size:12px; color:#1c1917; }
   #detDockBtn {
     width:58px; height:42px; padding:0; border:1px solid rgba(255,255,255,.85);
     border-radius:12px; background:rgba(239,246,255,.92); color:#2563eb;
@@ -176,8 +176,14 @@
   }
   #lieDockPanel .lie-head .lie-section-title { margin-bottom:0; white-space:nowrap; }
   #lieDockPanel .lie-state { display:inline-flex; align-items:center; gap:6px; margin-left:auto; }
-  #lieDockPanel .lie-counts { color:var(--muted); font-size:10px; white-space:nowrap; }
-  #lieDockPanel .lie-counts b { color:var(--text); font-variant-numeric:tabular-nums; }
+  #lieSuccessBadge, #lieFailBadge {
+    position:absolute; top:-5px; min-width:18px; height:18px; padding:0 5px;
+    border:1px solid rgba(255,255,255,.9); border-radius:999px; color:#fff;
+    font-size:10px; font-weight:800; line-height:16px; text-align:center;
+    box-shadow:0 2px 7px rgba(0,0,0,.25); font-variant-numeric:tabular-nums;
+  }
+  #lieSuccessBadge { left:-6px; background:#16a34a; }
+  #lieFailBadge { right:-6px; background:#dc2626; }
   #lieDockPanel .lie-release-hint {
     color:#dc2626; font-weight:800;
   }
@@ -2402,15 +2408,11 @@
               <div class="gbody">
               <div class="row conf">
                 <span class="k">YOLO检测</span>
-                <span class="v"><label class="switch" title="开关 YOLO 怪物检测。第一次打开要加载模型，加载进度显示在下方 YOLO实际帧率 和检测耗时里"><input id="yoloDetectSwitch" type="checkbox"><span class="knob"></span></label></span>
+                <span class="v"><label class="switch" title="开关 YOLO 怪物检测。第一次打开要加载模型，加载进度显示在识别按钮和检测耗时里"><input id="yoloDetectSwitch" type="checkbox"><span class="knob"></span></label></span>
               </div>
               <div class="row conf">
                 <span class="k">怪物种类识别</span>
                 <span class="v"><label class="switch" title="在 YOLO 框上继续识别具体怪物名称。关闭后只保留 mob/boss 标注，并省掉这部分额外计算"><input id="speciesSwitch" type="checkbox"><span class="knob"></span></label></span>
-              </div>
-              <div class="row conf">
-                <span class="k">YOLO实际帧率</span>
-                <span class="v"><b class="sub" id="detFpsActual">—</b></span>
               </div>
               <div class="row conf">
                 <span class="k">识别阈值</span>
@@ -2439,7 +2441,7 @@
               </div>
               <div class="row conf">
                 <span class="k">YOLO帧率</span>
-                <span class="v"><select id="fpsSel" title="YOLO 推理帧率上限。实际帧率还受模型单帧耗时限制，调低只省 CPU 占用"><option value="0">不限（跑满）</option><option value="30">30 帧/秒</option><option value="20">20 帧/秒</option><option value="15">15 帧/秒</option><option value="12">12 帧/秒</option><option value="10">10 帧/秒</option><option value="8">8 帧/秒</option><option value="5">5 帧/秒</option></select></span>
+                <span class="v"><select id="fpsSel" title="YOLO 推理帧率上限。实际帧率还受模型单帧耗时限制，调低只省 CPU 占用"><option value="0">不限（跑满）</option><option value="30">30 帧/秒</option><option value="20">20 帧/秒</option><option value="15" selected>15 帧/秒</option><option value="12">12 帧/秒</option><option value="10">10 帧/秒</option><option value="8">8 帧/秒</option><option value="5">5 帧/秒</option></select></span>
               </div>
               <div class="row conf">
                 <span class="k">截图帧率</span>
@@ -2448,10 +2450,6 @@
               <div class="row conf">
                 <span class="k">推送帧率</span>
                 <span class="v"><select id="streamFpsSel" title="限制浏览器预览每秒最多收到多少帧 MJPEG，立即生效并自动保存"><option value="60">60 帧/秒</option><option value="50">50 帧/秒</option><option value="40">40 帧/秒</option><option value="30">30 帧/秒</option><option value="25">25 帧/秒</option><option value="20">20 帧/秒</option><option value="15" selected>15 帧/秒</option><option value="12">12 帧/秒</option><option value="10">10 帧/秒</option><option value="8">8 帧/秒</option><option value="5">5 帧/秒</option></select></span>
-              </div>
-              <div class="row conf">
-                <span class="k">只识别怪物</span>
-                <span class="v"><label class="switch" title="只把 mob/boss 当可攻击目标；掉落、玩家等类别不画框、不计数、不参与挂机锁定"><input id="onlyMobSwitch" type="checkbox"><span class="knob"></span></label></span>
               </div>
               <div class="row conf">
                 <span class="k">识别模式</span>
@@ -2474,14 +2472,13 @@
           </div>
         </div>
         <div id="lieDock">
-          <button id="lieDockBtn" type="button" title="点击固定或收起测谎设置">测谎</button>
+          <button id="lieDockBtn" type="button" title="点击固定或收起测谎设置">测谎<small id="lieSuccessBadge" title="测谎成功次数" aria-label="测谎成功次数"><span id="lieSuccessCount">0</span></small><small id="lieFailBadge" title="测谎失败次数" aria-label="测谎失败次数"><span id="lieFailCount">0</span></small></button>
           <div id="lieDockPanel">
             <div class="lie-section">
               <div class="lie-head">
                 <div class="lie-section-title">测谎 <b class="lie-release-hint" title="测谎接管鼠标时按 ESC 释放；下一次取证会重新接管。F12 会停止整个脚本">（按 ESC 释放鼠标）</b></div>
                 <span class="lie-state">
                   <span id="lieRunDot" class="dot" title="未运行" aria-label="未运行"></span>
-                  <span class="lie-counts">成功 <b id="lieSuccessCount">0</b> · 失败 <b id="lieFailCount">0</b></span>
                 </span>
               </div>
               <div class="row conf">
@@ -4498,7 +4495,7 @@
 
   /* ---------- YOLO 冷启动进度 ----------
      打开 YOLO 检测不等于马上有框：要先导入 ultralytics、加载/编译 OpenVINO 模型、
-     再跑通第一帧，几秒到十几秒。这段进度显示在「YOLO实际帧率」和检测耗时里。 */
+     再跑通第一帧，几秒到十几秒。这段进度显示在识别按钮和检测耗时里。 */
   let detProgTimer = null;
   const YOLO_ENABLED_KEY = "yoloDetectEnabled";
   try {
@@ -4509,7 +4506,6 @@
 
   function paintDet(p) {
     const yoloSwitch = $("yoloDetectSwitch");
-    const actual = $("detFpsActual");
     if (!p) return;
     if (yoloSwitch && typeof p.enabled === "boolean") {
       yoloSwitch.checked = p.enabled;
@@ -4526,7 +4522,6 @@
           ? (p.waiting || "YOLO检测失败")
           : (p.waiting || ((p.label || "启动中") + "（" + pct + "%，估算）"));
       }
-      if (actual) actual.textContent = fail ? (p.waiting || "失败") : "加载中";
       $("dms").textContent = fail
         ? (p.waiting || "启动失败")
         : (waiting ? (p.waiting + " · " + secs + "s")
@@ -4536,7 +4531,6 @@
       if (yoloSwitch) {
         yoloSwitch.title = p.enabled ? "YOLO检测已开启" : "YOLO检测已关闭";
       }
-      if (actual && !p.enabled) actual.textContent = "—";
     }
   }
 
@@ -4672,18 +4666,6 @@
 
   /* 检测频率：给检测循环踩刹车。省的 CPU 占用，不是单帧耗时——单帧还是 66ms，
      只是不再一秒跑 15 次。刹车期间画面保持上一次的框，本来就只在推理后刷新。 */
-  const onlyMobSwitch = $("onlyMobSwitch");
-  onlyMobSwitch.addEventListener("change", async () => {
-    onlyMobSwitch.disabled = true;
-    try {
-      const r = await (await fetch("/api/detect/onlymob?on=" + (onlyMobSwitch.checked ? 1 : 0),
-                                   { cache: "no-store" })).json();
-      onlyMobSwitch.checked = r.only_mob;
-      toast(r.only_mob ? "只识别怪物（mob/boss）" : "识别全部类别");
-    } catch (e) { toast("设置失败: " + e, true); }
-    finally { onlyMobSwitch.disabled = false; }
-  });
-
   const captureSourceSel = $("captureSourceSel");
   let captureSourceSaving = false;
   const screenRegionRow = $("screenRegionRow");
@@ -6755,11 +6737,6 @@
                  stage: s.detect_stage, label: s.detect_stage_label,
                  pct: s.detect_progress, elapsed_ms: s.detect_elapsed_ms,
                  waiting: s.detect_waiting });
-      $("detFpsActual").textContent = !s.detect_enabled
-        ? "—"
-        : (s.detect_loading ? "加载中"
-          : (s.detect_stage === "error" ? "失败"
-             : Number(s.det_fps || 0).toFixed(1) + " 帧/秒"));
       paintGroupSums();   // 收起的分组标题摘要跟着轮询刷新
       if (s.detect_loading) startDetProg(); else stopDetProg();
       $("targets").textContent = s.detect_enabled ? s.targets : "—";
@@ -6796,9 +6773,6 @@
       if (typeof s.mode === "string" && Array.from(modelSel.options).some((o) => o.value === s.mode)
           && modelSel.value !== s.mode) modelSel.value = s.mode;
       if (maskOn !== s.mask) { maskOn = s.mask; updateMaskUI(); }   // 与后端保持一致
-      if (typeof s.only_mob === "boolean" && onlyMobSwitch.checked !== s.only_mob) {
-        onlyMobSwitch.checked = s.only_mob;
-      }
       if (s.screen_capture) paintScreenRegion(s.screen_capture);
       if (debugFrames) {
         if (captureSourceSel.value !== "simulator") captureSourceSel.value = "simulator";
