@@ -39,6 +39,24 @@ class ConfigDefaultsTest(unittest.TestCase):
             cfg = config.clamp_cfg({"pick_ms": requested})
             self.assertEqual(cfg["pick_ms"], 200)
 
+    def test_single_slow_is_a_skill_property_and_migrates_old_config(self):
+        cfg = config.clamp_cfg({
+            "single_slow": True, "single_slow_ms": 900,
+            "skills": [
+                {"key": "KeyA"},
+                {"key": "KeyB", "single_slow": False, "single_slow_ms": 400},
+                {"key": "KeyC", "single_slow_ms": 99999},
+            ],
+        })
+        self.assertNotIn("single_slow", cfg)
+        self.assertNotIn("single_slow_ms", cfg)
+        self.assertTrue(cfg["skills"][0]["single_slow"])
+        self.assertEqual(cfg["skills"][0]["single_slow_ms"], 900)
+        self.assertFalse(cfg["skills"][1]["single_slow"])
+        self.assertEqual(cfg["skills"][1]["single_slow_ms"], 400)
+        self.assertTrue(cfg["skills"][2]["single_slow"])
+        self.assertEqual(cfg["skills"][2]["single_slow_ms"], 2000)
+
     def test_skill_count_is_unbounded(self):
         keys = [f"Key{chr(ord('A') + index)}" for index in range(12)]
         cfg = config.clamp_cfg({"skills": [{"key": key} for key in keys]})

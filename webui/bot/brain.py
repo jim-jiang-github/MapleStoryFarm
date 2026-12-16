@@ -1040,8 +1040,8 @@ class Bot:
 
         def _eff_cd_ms(c):
             cd = float(c[0].get("cd_ms") or 0)
-            if cfg.get("single_slow") and _cand_targets(c) == 1:
-                cd = max(cd, float(cfg.get("single_slow_ms") or 0))
+            if c[0].get("single_slow") and _cand_targets(c) == 1:
+                cd = max(cd, float(c[0].get("single_slow_ms") or 0))
             return cd
 
         def _sk_ready(c):
@@ -1051,7 +1051,7 @@ class Bot:
         sel = (ready or cands)[0]
         sk, g, j, gm, jm = sel
         eff_cd_ms = _eff_cd_ms(sel)
-        single_slow_on = bool(cfg.get("single_slow")) and _cand_targets(sel) == 1
+        single_slow_on = bool(sk.get("single_slow")) and _cand_targets(sel) == 1
         self._set_diag(selected_key=sk.get("key"), selected_hits=self._diag_mobs(gm or jm))
 
         def _cd_left_s():

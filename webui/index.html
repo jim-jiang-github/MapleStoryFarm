@@ -176,14 +176,18 @@
   }
   #lieDockPanel .lie-head .lie-section-title { margin-bottom:0; white-space:nowrap; }
   #lieDockPanel .lie-state { display:inline-flex; align-items:center; gap:6px; margin-left:auto; }
+  #lieDockBadges {
+    position:absolute; right:-6px; top:-5px;
+    display:inline-flex; align-items:center; gap:3px;
+  }
   #lieSuccessBadge, #lieFailBadge {
-    position:absolute; top:-5px; min-width:18px; height:18px; padding:0 5px;
+    min-width:18px; height:18px; padding:0 5px;
     border:1px solid rgba(255,255,255,.9); border-radius:999px; color:#fff;
     font-size:10px; font-weight:800; line-height:16px; text-align:center;
     box-shadow:0 2px 7px rgba(0,0,0,.25); font-variant-numeric:tabular-nums;
   }
-  #lieSuccessBadge { left:-6px; background:#16a34a; }
-  #lieFailBadge { right:-6px; background:#dc2626; }
+  #lieSuccessBadge { background:#16a34a; }
+  #lieFailBadge { background:#dc2626; }
   #lieDockPanel .lie-release-hint {
     color:#dc2626; font-weight:800;
   }
@@ -469,19 +473,19 @@
             color: var(--muted); cursor: pointer; user-select: none; }
   .skjump input { margin: 0; }
   /* 技能自己的 CD：数字输入 + 单位，跟「可跳放」同一行风格 */
-  .skcd, .skdelay {
+  .skcd, .skdelay, .skslow {
     display: flex; align-items: center; gap: 5px; font-size: 11px;
     color: var(--muted); user-select: none;
   }
   .skdelay { margin-top: 6px; }
   .skjorder { min-width: 88px; white-space: nowrap; }
-  .skcd input {
+  .skcd input, .skslow input {
     width: 64px; margin: 0; padding: 2px 5px;
     font: inherit; font-size: 11.5px; color: var(--text);
     background: #fff; border: 1px solid var(--border); border-radius: 6px;
     outline: none;
   }
-  .skcd input:focus { border-color: #a8a29e; }
+  .skcd input:focus, .skslow input:focus { border-color: #a8a29e; }
   .skjbox { border: 1px dashed var(--border); border-radius: 6px; padding: 6px 8px;
             display: flex; flex-direction: column; gap: 6px; }
   .btrack i {
@@ -1401,7 +1405,12 @@
   #skillModal .skdel:hover { background:transparent; color:#dc2626; }
   #skillModal .slot.rec { background:#fff1f2; color:#b91c1c; border-color:#fca5a5; }
   #skillModal .skcard.on .skpick { background:#f0fdf4; color:#16a34a; border-color:#16a34a; }
+  #skillModal .skslowbtn { flex:0 0 34px; height:20px; padding:0; font-size:10.5px; }
+  #skillModal .skslowbtn.on, #skillModal .skslowbtn.on:hover {
+    background:#f0fdf4; color:#16a34a; border-color:#16a34a; font-weight:700;
+  }
   #skillModal .skcd input,
+  #skillModal .skslow input,
   #skillModal .skhead select,
   #skillModal input:not([type="range"]):not([type="checkbox"]),
   #skillModal select { background:#fff; color:var(--text); border-color:var(--border); }
@@ -2455,7 +2464,7 @@
                 <span class="k">识别模式</span>
                 <span class="v"><select id="modelSel" title="模型列表来自资源目录中的 model.json；切换后首次加载会显示进度"></select><button id="modelRefreshBtn" type="button" title="重新扫描资源目录中的 model.json，显示新增或删除的模型">刷新</button></span>
               </div>
-              <div class="row conf nav-only" hidden>
+              <div class="row conf nav-only">
                 <span class="k">寻路 / 地形标注</span>
                 <span class="v"><label class="switch" title="关掉寻路执行和地形线标注；小地图定位圈/视窗框、画面里的十字标注都保留。原地打怪不需要寻路时可以关"><input id="navSwitch" type="checkbox" checked><span class="knob"></span></label></span>
               </div>
@@ -2472,7 +2481,7 @@
           </div>
         </div>
         <div id="lieDock">
-          <button id="lieDockBtn" type="button" title="点击固定或收起测谎设置">测谎<small id="lieSuccessBadge" title="测谎成功次数" aria-label="测谎成功次数"><span id="lieSuccessCount">0</span></small><small id="lieFailBadge" title="测谎失败次数" aria-label="测谎失败次数"><span id="lieFailCount">0</span></small></button>
+          <button id="lieDockBtn" type="button" title="点击固定或收起测谎设置">测谎<span id="lieDockBadges"><small id="lieSuccessBadge" title="测谎成功次数" aria-label="测谎成功次数"><span id="lieSuccessCount">0</span></small><small id="lieFailBadge" title="测谎失败次数" aria-label="测谎失败次数"><span id="lieFailCount">0</span></small></span></button>
           <div id="lieDockPanel">
             <div class="lie-section">
               <div class="lie-head">
@@ -2661,10 +2670,6 @@
                   <button type="button" data-bot-mode="area" role="radio" aria-checked="false" title="在小地图两条蓝色竖线之间追怪；无怪时在左右范围内往返。两条线可以直接拖动。">范围</button>
                 </span>
               </span>
-            </div>
-            <div class="row conf">
-              <span class="k">单怪降频</span>
-              <span class="v"><button id="singleSlowBtn" class="mini" title="攻击范围内只有 1 只怪时，拉长出手间隔，等多留一点时间确认它真的死了，避免死怪瞬间浪费第二发">关</button><input id="singleSlowMs" type="number" min="200" max="2000" step="50" value="600" title="单怪时的最小出手间隔（毫秒），200~2000"><b class="sub" id="singleSlowMsVal">600ms</b></span>
             </div>
             <div id="mmRangeRow" class="row conf" style="display:none">
               <span class="k">范围</span>
@@ -5090,18 +5095,7 @@
      后端 /api/bot 拿参数和状态；滑块拖动只改显示，停手才发请求。
      状态行（挂机 · 攻击 Stump 140px）每 500ms 刷一次，节拍比 /api/stats 快一档，
      因为打怪动作变得比统计信息频繁得多。 */
-  const botUI = {
-    singleSlowMs: [$("singleSlowMs"), $("singleSlowMsVal"), "single_slow_ms",
-                   (v) => String(Math.round(Number(v) || 600)) + "ms"],
-  };
   let botLockUntil = 0;
-
-  function paintBotVals() {
-    for (const k in botUI) {
-      const [inp, out, , fmt] = botUI[k];
-      out.textContent = fmt(inp.value);
-    }
-  }
 
   /* ---- 可折叠分组：默认收起，哪个组被点开过记在 localStorage；
      收起时标题右侧的状态摘要压缩成一行，展开与否都扫一眼可知关键值 ---- */
@@ -5167,29 +5161,6 @@
     if (Date.now() - botErrAt < 4000) return;
     botErrAt = Date.now();
     toast("挂机设置失败：" + (e && e.message ? e.message : e));
-  }
-
-  for (const k in botUI) {
-    const [inp, , key] = botUI[k];
-    let pointerEditing = false;
-    const send = () => { setBot({ [key]: Number(inp.value) }).catch(botFail); };
-    const finishPointerEdit = () => {
-      if (!pointerEditing) return;
-      pointerEditing = false;
-      botLockUntil = Date.now() + 900;
-    };
-    inp.addEventListener("pointerdown", () => {
-      pointerEditing = true;
-      botLockUntil = Number.MAX_SAFE_INTEGER;   // 按住期间不让轮询回填旧值
-    });
-    inp.addEventListener("pointerup", finishPointerEdit);
-    inp.addEventListener("pointercancel", finishPointerEdit);
-    inp.addEventListener("blur", finishPointerEdit);
-    inp.addEventListener("input", () => {
-      paintBotVals();                           // 拖动中只更新界面，不发请求
-      if (!pointerEditing) botLockUntil = Date.now() + 900;
-    });
-    inp.addEventListener("change", send);       // 松开或提交后再保存
   }
 
   /* 键位录制：点格子 → 按一个键 → 存进对应配置。共用一套逻辑的有——
@@ -5468,7 +5439,6 @@
       }
     });
   });
-  $("singleSlowBtn").addEventListener("click", () => toggleBotFlag("single_slow", $("singleSlowBtn")));
   function paintSupplyToggle(cfg) {
     const toggle = $("supplyToggle");
     const wrap = $("supplyWrap");
@@ -5488,15 +5458,12 @@
   function paintBotCfg(cfg) {
     botCfgNow = cfg;
     if (Date.now() > botLockUntil) {        // 正在拖滑块的这一下不覆盖
-      paintBotVals();
       paintChains(cfg);                   // 红/蓝药水键和 HP/MP 条上的 1~3 号触发线
       paintActionKeys();                  // 跳跃/拾取/红蓝药主键
       syncSkills(cfg);                    // 技能卡片（没变不重画）
       syncBuffs(cfg);                     // Buff 列表（没变不重画）
     }
     paintBotMode(cfg);
-    $("singleSlowBtn").classList.toggle("on", !!cfg.single_slow);
-    $("singleSlowBtn").textContent = cfg.single_slow ? "开" : "关";
     paintSupplyToggle(cfg);
     paintBotToggle(cfg);
   }
@@ -5560,7 +5527,11 @@
   const skillList = $("skillList");
   const SK_DFLT = { key: "", type: "aoe", dir: "center", ground: [150, 150, 50, 40],
                     jump: false, jump_delay_ms: -100, jrect: [210, 210, 120, 40],
-                    cd_ms: 0, mp_min_pct: 0 };
+                    cd_ms: 0, single_slow: false, single_slow_ms: 600, mp_min_pct: 0 };
+  const clampSlowMs = (v) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.max(200, Math.min(2000, Math.round(n))) : 600;
+  };
   const clampJumpDelay = (v) => {
     const n = Number(v);
     return Number.isFinite(n) ? Math.max(-3000, Math.min(3000, Math.round(n))) : -100;
@@ -5642,6 +5613,8 @@
       if (x.key !== y.key || x.type !== y.type || (x.dir || "center") !== (y.dir || "center")
           || !!x.jump !== !!y.jump || clampJumpDelay(x.jump_delay_ms) !== clampJumpDelay(y.jump_delay_ms)
           || Number(x.cd_ms || 0) !== Number(y.cd_ms || 0)
+          || !!x.single_slow !== !!y.single_slow
+          || clampSlowMs(x.single_slow_ms) !== clampSlowMs(y.single_slow_ms)
           || Number(x.mp_min_pct || 0) !== Number(y.mp_min_pct || 0)) return false;
       if (!x.ground.every((v, j) => near(v, y.ground[j]))) return false;
       if (!!x.jump && !x.jrect.every((v, j) => near(v, y.jrect[j]))) return false;
@@ -5668,6 +5641,8 @@
         jump: !!s.jump, jump_delay_ms: clampJumpDelay(s.jump_delay_ms),
         jrect: sc(normSkillRect(s.jrect || SK_DFLT.jrect, dir)),
         cd_ms: Number(s.cd_ms) || 0,
+        single_slow: !!s.single_slow,
+        single_slow_ms: clampSlowMs(s.single_slow_ms),
         mp_min_pct: Math.max(0, Math.min(100, Number(s.mp_min_pct) || 0)),
       };
     });
@@ -5730,6 +5705,11 @@
           <label class="skjump"><input type="checkbox" class="skjp"> 可跳放（空中施放）</label>
           <label class="skcd" title="这个技能自己的冷却（毫秒），照游戏里的 CD 填。没转好就顺延到列表里的下一个技能。0 = 不单独限（只有 150ms 的按键防抖底线）">
             技能CD <input type="number" class="skcdv" min="0" max="30000" step="50"> ms
+          </label>
+          <label class="skcd skslow" title="攻击范围内只有 1 只怪时，拉长这个技能的最小出手间隔，等多留一点时间确认它真的死了。只对这一个技能生效，200~2000ms">
+            单怪降频 <button type="button" class="skslowbtn">关</button>
+            <input type="number" class="skslowv" min="200" max="2000" step="50">
+            <span class="skslowunit">600ms</span>
           </label>
           <label class="skaxis skmp" title="这个技能的最低魔法百分比。当前魔法值高于等于它才允许使用；0 = 不限制">
             <span>蓝</span>
@@ -5794,6 +5774,21 @@
       paintJumpDelay();
       const cdEl = card.querySelector(".skcdv");
       cdEl.value = s.cd_ms || 0;
+      const slowBtn = card.querySelector(".skslowbtn");
+      const slowEl = card.querySelector(".skslowv");
+      const slowUnit = card.querySelector(".skslowunit");
+      const paintSlow = () => {
+        const skill = at();
+        if (!skill) return;
+        const on = !!skill.single_slow;
+        const ms = clampSlowMs(skill.single_slow_ms);
+        slowBtn.textContent = on ? "开" : "关";
+        slowBtn.classList.toggle("on", on);
+        slowBtn.title = on ? "已开启单怪降频，点一下关闭" : "已关闭单怪降频，点一下开启";
+        slowEl.value = ms;
+        slowUnit.textContent = `${ms}ms`;
+      };
+      paintSlow();
       const mpEl = card.querySelector(".skmpv");
       const mpOut = mpEl.parentElement.querySelector("output");
       const paintMp = () => {
@@ -5857,6 +5852,7 @@
           + ` · 下 ${Math.round(Number(g[3]) || 0)}`
           + (t.jump ? ` · 跳放 ${jumpDelayLabel(t.jump_delay_ms)}` : "")
           + (t.cd_ms ? ` · CD ${t.cd_ms}ms` : "")
+          + (t.single_slow ? ` · 单怪降频 ${clampSlowMs(t.single_slow_ms)}ms` : "")
           + (Number(t.mp_min_pct) > 0 ? ` · 蓝≥${Math.round(Number(t.mp_min_pct))}%` : "");
       };
       paintBars(); paintHint(); paintSum();
@@ -5941,6 +5937,21 @@
         commitSkills();
       });
       cdEl.addEventListener("keydown", (e) => e.stopPropagation());
+      slowBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (!at()) return;
+        at().single_slow = !at().single_slow;
+        paintSlow(); paintSum(); commitSkills();
+      });
+      slowEl.addEventListener("input", () => {
+        slowUnit.textContent = `${clampSlowMs(slowEl.value)}ms`;
+      });
+      slowEl.addEventListener("change", () => {
+        if (!at()) return;
+        at().single_slow_ms = clampSlowMs(slowEl.value);
+        paintSlow(); paintSum(); commitSkills();
+      });
+      slowEl.addEventListener("keydown", (e) => e.stopPropagation());
       let mpPointerEditing = false;
       const finishMpEdit = () => {
         if (!mpPointerEditing) return;

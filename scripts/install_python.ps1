@@ -1,6 +1,8 @@
 param(
     [switch]$Build,
-    [switch]$PathOnly
+    [switch]$PathOnly,
+    [ValidateSet('cu128', 'cu130')]
+    [string]$Cuda = 'cu128'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -20,6 +22,14 @@ try {
 $venvPath = Join-Path $env:LOCALAPPDATA "MapleStoryFarm\Environments\$repoHash\.venv"
 $venvPython = Join-Path $venvPath 'Scripts\python.exe'
 $installerPath = $null
+
+# Default PyPI wheels on Windows are CPU-only. Install torch/torchvision from the
+# PyTorch CUDA index explicitly so the packaged server can use NVIDIA GPUs.
+$cudaBuilds = @{
+    cu128 = @{ Torch = '2.11.0'; TorchVision = '0.26.0'; Index = 'https://download.pytorch.org/whl/cu128' }
+    cu130 = @{ Torch = '2.14.1'; TorchVision = '0.29.1'; Index = 'https://download.pytorch.org/whl/cu130' }
+}
+$cudaBuild = $cudaBuilds[$Cuda]
 
 if ($PathOnly) {
     Write-Output $venvPython
@@ -69,6 +79,21 @@ try {
         throw "The existing virtual environment is not usable: $venvPath. Please repair it before continuing."
     }
 
+    $cudaReady = $false
+    try {
+        & $venvPython -c "import sys, torch, torchvision; sys.exit(0 if torch.__version__.endswith(sys.argv[1]) and torchvision.__version__.endswith(sys.argv[1]) and torch.version.cuda else 1)" $Cuda
+        $cudaReady = $LASTEXITCODE -eq 0
+    } catch {
+        $cudaReady = $false
+    }
+    if (-not $cudaReady) {
+        Write-Host "Installing CUDA PyTorch ($Cuda, torch $($cudaBuild.Torch), torchvision $($cudaBuild.TorchVision))..."
+        & $venvPython -m pip install --no-cache-dir --upgrade --index-url $cudaBuild.Index "torch==$($cudaBuild.Torch)" "torchvision==$($cudaBuild.TorchVision)"
+        if ($LASTEXITCODE -ne 0) {
+            throw "Installing CUDA PyTorch failed with code $LASTEXITCODE."
+        }
+    }
+
     $packages = [ordered]@{
         mss = 'mss'
         cv2 = 'opencv-python'
@@ -85,7 +110,6 @@ try {
     }
     if ($Build) {
         $packages['PyInstaller'] = 'pyinstaller'
-        $packages['torchvision'] = 'torchvision'
         $packages['pystray'] = 'pystray'
     }
 
@@ -104,11 +128,16 @@ try {
         }
     }
 
-    $modules = $packages.Keys -join ','
+    $modules = 'torch,torchvision,' + ($packages.Keys -join ',')
     & $venvPython -c "import sys; [__import__(name) for name in sys.argv[1].split(',')]" $modules
     if ($LASTEXITCODE -ne 0) {
         throw 'A required dependency failed to import. See the error above.'
     }
+    & $venvPython -c "import sys, torch; sys.exit(0 if torch.version.cuda else 1)"
+    if ($LASTEXITCODE -ne 0) {
+        throw 'PyTorch was installed without CUDA support.'
+    }
+    & $venvPython -c "import torch; print('CUDA PyTorch ready:', torch.__version__, torch.version.cuda)"
     Write-Host "Environment ready: $venvPath"
 } catch {
     Write-Host "[ERROR] $($_.Exception.Message)" -ForegroundColor Red

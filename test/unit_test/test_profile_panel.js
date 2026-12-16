@@ -413,6 +413,15 @@ test("skill dock spells out its label", () => {
   assert.doesNotMatch(html, />技<small id="skillDockCount">/);
 });
 
+test("single-monster slowdown belongs to each skill", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "index.html"), "utf8");
+  assert.doesNotMatch(html, /id="singleSlowBtn"/);
+  assert.doesNotMatch(html, /id="singleSlowMs"/);
+  assert.match(html, /class="skcd skslow"/);
+  assert.match(html, /single_slow: false, single_slow_ms: 600/);
+  assert.match(html, /at\(\)\.single_slow = !at\(\)\.single_slow/);
+});
+
 test("buff dock uses the shared close button and spells out its label", () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "index.html"), "utf8");
   assert.match(html, /#skillModal \.sm-close,\r?\n\s*#buffModal \.sm-close/);
@@ -435,6 +444,19 @@ test("shortcut dock is left of Buff and owns the action key settings", () => {
   assert.match(keyDock, /拾取间隔固定 200ms/);
 });
 
+test("terrain annotation switch is visible when navigation is available", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "index.html"), "utf8");
+  const at = html.indexOf('<span class="k">寻路 / 地形标注</span>');
+  assert.ok(at >= 0);
+  const rowStart = html.lastIndexOf("<div", at);
+  const rowEnd = html.indexOf("</div>", at);
+  const row = html.slice(rowStart, rowEnd);
+  assert.match(row, /class="row conf nav-only"/);
+  assert.doesNotMatch(row, /hidden/);
+  assert.match(row, /id="navSwitch"/);
+  assert.match(html, /body\.nav-off \.nav-only \{ display:none !important; \}/);
+});
+
 test("model list can be refreshed after model folders change", () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "index.html"), "utf8");
   const detectRoute = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "web", "routes", "detect.py"), "utf8");
@@ -452,9 +474,10 @@ test("lie settings are a separate dock with profile-scoped counters", () => {
   assert.match(html, /id="lieSuccessCount"/);
   assert.match(html, /id="lieFailCount"/);
   assert.match(html, /class="lie-release-hint"[^>]*>（按 ESC 释放鼠标）/);
-  assert.match(html, /<button id="lieDockBtn"[^>]*>测谎<small id="lieSuccessBadge"[\s\S]*?id="lieSuccessCount"[\s\S]*?<\/small><small id="lieFailBadge"[\s\S]*?id="lieFailCount"[\s\S]*?<\/small><\/button>/);
-  assert.match(html, /#lieSuccessBadge \{ left:-6px; background:#16a34a; \}/);
-  assert.match(html, /#lieFailBadge \{ right:-6px; background:#dc2626; \}/);
+  assert.match(html, /<button id="lieDockBtn"[^>]*>测谎<span id="lieDockBadges">[\s\S]*?id="lieSuccessCount"[\s\S]*?id="lieFailCount"[\s\S]*?<\/span><\/button>/);
+  assert.match(html, /#lieDockBadges \{[^}]*right:-6px[^}]*display:inline-flex[^}]*gap:3px[^}]*\}/);
+  assert.match(html, /#lieSuccessBadge \{ background:#16a34a; \}/);
+  assert.match(html, /#lieFailBadge \{ background:#dc2626; \}/);
   assert.match(html, /body\.phone-preview #tile #lieDock/);
   assert.doesNotMatch(html, /class="lie-counts"/);
   assert.doesNotMatch(html, /lie-state-row/);

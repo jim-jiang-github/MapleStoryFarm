@@ -94,7 +94,18 @@ def check_env():
         import pystray  # noqa: F401
     except ImportError:
         sys.exit("没装 pystray（exe 托盘功能要用）。先执行： pip install pystray")
+    try:
+        import torch
+    except ImportError:
+        sys.exit("没装 PyTorch。先执行： scripts/install_python.ps1 -Build")
+    cuda = getattr(torch.version, "cuda", None)
+    if not cuda:
+        sys.exit(
+            f"当前是 CPU 版 PyTorch（{torch.__version__}），打出的包无法使用英伟达显卡。"
+            "请先执行 scripts/install_python.ps1 -Build 安装 CUDA 版。"
+        )
     log(f"python {sys.version.split()[0]}  pyinstaller {PyInstaller.__version__}")
+    log(f"torch {torch.__version__}  cuda {cuda}")
 
 
 def stage_assets():
@@ -300,6 +311,14 @@ def prune_openvino(out_dir: Path):
         log(f"剔掉 openvino 的 NPU/GPU 插件：省 {freed / 1048576:.0f} MB")
 
 
+def verify_cuda_runtime(out_dir: Path):
+    """onedir 打包后确认 CUDA 运行库真的进了产物。"""
+    internal = out_dir / "_internal"
+    if any(internal.rglob("c10_cuda*.dll")):
+        return
+    sys.exit("打包结果缺少 CUDA 运行库（c10_cuda*.dll）。请确认使用 CUDA 版 PyTorch 重新打包。")
+
+
 def size_report(out_dir: Path, top=8):
     """打出体积构成，下次想知道"为啥这么大"直接看这里。"""
     items = []
@@ -347,6 +366,10 @@ def build(onefile, clean, dry_run=False):
     cmd += optional_pyserial()
     cmd += optional_psutil()
 
+    # CUDA 版 torch 的 c10_cuda / torch_cuda / cuDNN / cuBLAS DLL 是运行时按名字加载的，
+    # PyInstaller 默认 hook 只会带 CPU 运行库。整包收集才能保证英伟达模式在客户端可用。
+    cmd += ["--collect-all", "torch"]
+
     # ultralytics：模型/跟踪器运行时按名字导入，必须整包收
     cmd += [
         "--collect-all", "ultralytics",
@@ -391,6 +414,7 @@ def build(onefile, clean, dry_run=False):
         out = DIST / APP_NAME
         exe = out / f"{APP_NAME}.exe"
         prune_openvino(out)
+        verify_cuda_runtime(out)
     if not exe.exists():
         sys.exit(f"没找到产物 {exe}")
     if onefile:

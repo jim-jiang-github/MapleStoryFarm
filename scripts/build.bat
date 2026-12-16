@@ -7,7 +7,9 @@ cd /d "%~dp0.."
 title Build MapleStoryFarm exe
 
 set "PICKED="
-powershell -NoProfile -ExecutionPolicy Bypass -File "scripts\install_python.ps1" -Build
+set "CUDA=cu128"
+if defined MAPLE_CUDA set "CUDA=%MAPLE_CUDA%"
+powershell -NoProfile -ExecutionPolicy Bypass -File "scripts\install_python.ps1" -Build -Cuda %CUDA%
 if errorlevel 1 (
     echo [ERROR] Environment setup failed. Build was not started.
     echo.
@@ -22,6 +24,7 @@ if not defined PICKED (
 )
 
 echo Python : %PICKED%
+echo CUDA   : %CUDA%
 echo Building: takes several minutes ^(torch is big^). Keep this window open.
 echo.
 

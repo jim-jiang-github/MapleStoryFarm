@@ -386,7 +386,8 @@ check("旧配置（atk_key+距离/高度）自动换成第一个技能",
                      "jump_reach": 120})["skills"] ==
       [{"key": "KeyX", "type": "aoe", "dir": "center", "ground": [80.0, 80.0, 50.0, 50.0],
         "jump": True, "jump_delay_ms": -100, "jrect": [80.0, 80.0, 170.0, 50.0],
-        "cd_ms": 0, "mp_min_pct": 0}])
+        "cd_ms": 0, "single_slow": False, "single_slow_ms": 600,
+        "mp_min_pct": 0}])
 check("旧配置 range_side=front 带进 dir",
       bot.clamp_cfg({"atk_key": "KeyX", "range_side": "front"})["skills"][0]["dir"] == "front")
 check("乱写的 dir 退回 center",
@@ -396,10 +397,12 @@ check("旧值 left/right 迁移成 front（没有固定单边的技能）",
                                 {"key": "KeyB", "dir": "right"}]})["skills"]
       == [{"key": "KeyA", "type": "aoe", "dir": "front",
            "ground": [0.0, 100.0, 60.0, 60.0], "jump": False, "jump_delay_ms": -100,
-           "jrect": [0.0, 100.0, 200.0, 60.0], "cd_ms": 0, "mp_min_pct": 0},
+           "jrect": [0.0, 100.0, 200.0, 60.0], "cd_ms": 0,
+           "single_slow": False, "single_slow_ms": 600, "mp_min_pct": 0},
           {"key": "KeyB", "type": "aoe", "dir": "front",
            "ground": [0.0, 100.0, 60.0, 60.0], "jump": False, "jump_delay_ms": -100,
-           "jrect": [0.0, 100.0, 200.0, 60.0], "cd_ms": 0, "mp_min_pct": 0}])
+           "jrect": [0.0, 100.0, 200.0, 60.0], "cd_ms": 0,
+           "single_slow": False, "single_slow_ms": 600, "mp_min_pct": 0}])
 
 
 def _dir_of(ground, d):
@@ -412,7 +415,7 @@ check("旧 both + 左右不等（左0 右140）→ 归类成 front（只打身�
       _dir_of([0, 140, 55, 31], "both") ==
       {"key": "KeyA", "type": "aoe", "dir": "front", "ground": [0.0, 140.0, 55.0, 31.0],
        "jump": False, "jump_delay_ms": -100, "jrect": [0.0, 100.0, 200.0, 60.0],
-       "cd_ms": 0, "mp_min_pct": 0})
+       "cd_ms": 0, "single_slow": False, "single_slow_ms": 600, "mp_min_pct": 0})
 check("center 存成规范形态：左右相等（取大的一边）",
       _dir_of([20, 200, 55, 31], "center")["ground"] == [200.0, 200.0, 55.0, 31.0])
 check("front 存成规范形态：左恒为 0",
@@ -1140,11 +1143,11 @@ check("没圈范围：站住等怪，不乱走", b3._held == 0 and down_keys(c3)
 
 print("[单怪降频] 只有一只怪时拉长出手间隔")
 b = make()
-b.cfg["single_slow"] = True
-b.cfg["single_slow_ms"] = 600
 one = [{"name": "Stump", "box": [690, 300, 750, 360], "conf": 0.9}]
 sk = dict(b.cfg["skills"][0])
 sk["dir"] = "center"                  # 两侧技能：省掉转身等待，直接看出手节奏
+sk["single_slow"] = True
+sk["single_slow_ms"] = 600
 b.cfg["skills"] = [sk]
 b._face = 1                           # 目标在右，先记住朝向，跳过转身那一步
 b._was_fg = True                      # 别被「重新拿回焦点」逻辑清掉朝向
@@ -1158,12 +1161,12 @@ check("过了降频间隔再出手", ATK in down_keys(c), c)
 
 print("[单怪降频] 多只怪时不降频")
 b = make()
-b.cfg["single_slow"] = True
-b.cfg["single_slow_ms"] = 600
 two = [{"name": "Stump", "box": [690, 300, 750, 360], "conf": 0.9},
        {"name": "Snail", "box": [700, 300, 760, 360], "conf": 0.8}]
 sk = dict(b.cfg["skills"][0])
 sk["dir"] = "center"
+sk["single_slow"] = True
+sk["single_slow_ms"] = 600
 b.cfg["skills"] = [sk]
 b._face = 1
 b._was_fg = True

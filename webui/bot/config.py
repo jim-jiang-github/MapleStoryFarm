@@ -59,13 +59,16 @@ DEFAULTS = {
     #   cd_ms  这个技能自己的冷却（毫秒），照游戏里的技能 CD 填。0 = 不单独
     #          限（只吃 150ms 的按键防抖底线）。没转好的技能顺延到列表里
     #          下一个转好了的技能，不干站着挨打。
+    #   single_slow    攻击范围内只有 1 只怪时，是否拉长这个技能的出手间隔
+    #   single_slow_ms 上面的间隔（毫秒），200~2000；只对这一个技能生效
     #   mp_min_pct  这个技能的最低魔法百分比。当前蓝量 >= 它才允许放；
     #              0 = 不限制（老配置就是这个行为）。
     "skills": [
         {"key": "ControlLeft", "type": "aoe", "dir": "center",
          "ground": [100, 100, 60, 60],
          "jump": True, "jump_delay_ms": -100,
-         "jrect": [100, 100, 200, 60], "cd_ms": 0, "mp_min_pct": 0},
+         "jrect": [100, 100, 200, 60], "cd_ms": 0,
+         "single_slow": False, "single_slow_ms": 600, "mp_min_pct": 0},
     ],
     # Buff 列表：数量不限。每个只有 4 个参数，不需要坐标/范围/朝向。
     #   key          快捷键，空 = 不启用
@@ -75,8 +78,6 @@ DEFAULTS = {
     "buffs": [],
     "pick": True,        # 全程按 Z 拾取
     "pick_ms": PICK_INTERVAL_MS, # 拾取按键间隔（固定 200 毫秒）
-    "single_slow": False,      # 攻击范围内只有 1 只怪时降低出手频率，等确认它真的死了
-    "single_slow_ms": 600,     # 单怪降频时的最小出手间隔（毫秒）
     # 走位逻辑由 bot_mode 唯一控制：
     #   fixed = 原地不动，只对技能范围内的目标左右转向攻击
     #   area  = 范围：在 mm_zone 两条竖线之间追怪，无怪时左右往返
@@ -113,7 +114,6 @@ CLAMP = {
     "hp_pct": (10.0, 95.0),
     "mp_pct": (10.0, 95.0),
     "pot_sec": (0.5, 30.0),
-    "single_slow_ms": (200, 2000),
     "dy_tol": (40, 400),
     "base_w": (0, 8192),
 }
@@ -170,14 +170,23 @@ def _skill_dir(raw_dir, rect):
     return "center"
 
 
-def _clamp_skills(v, dflt):
-    """技能列表：逐项校验并按输入顺序保留，数量不设上限。"""
+def _clamp_skills(v, dflt, legacy_slow=False, legacy_slow_ms=600):
+    """技能列表：逐项校验并按输入顺序保留，数量不设上限。
+
+    单怪降频现在是每个技能自己的属性。老配置把它放在全局，这里只让旧技能
+    继承一次全局值；保存后的配置不再保留那两个全局字段。
+    """
     base = dflt[0]
     out = []
     if isinstance(v, list):
-        for s in v:
-            if not isinstance(s, dict):
+        for raw_skill in v:
+            if not isinstance(raw_skill, dict):
                 continue
+            s = dict(raw_skill)
+            if "single_slow" not in s:
+                s["single_slow"] = legacy_slow
+            if "single_slow_ms" not in s:
+                s["single_slow_ms"] = legacy_slow_ms
             key = s.get("key")
             g = _clamp_rect4(s.get("ground"), base["ground"])
             d = _skill_dir(s.get("dir"), g)
@@ -185,6 +194,11 @@ def _clamp_skills(v, dflt):
                 cd = int(min(30000, max(0, float(s.get("cd_ms") or 0))))
             except (TypeError, ValueError):
                 cd = 0
+            try:                              # 单怪降频：200~2000ms，非法退 600
+                slow_ms = int(round(min(2000.0, max(200.0,
+                    float(s.get("single_slow_ms", base["single_slow_ms"]))))))
+            except (TypeError, ValueError):
+                slow_ms = base["single_slow_ms"]
             try:                              # 最低蓝量：0~100%，非法退 0（不限制）
                 mp_min = round(min(100.0, max(0.0, float(s.get("mp_min_pct") or 0))), 1)
             except (TypeError, ValueError):
@@ -203,10 +217,11 @@ def _clamp_skills(v, dflt):
                 "jump_delay_ms": jump_delay,
                 "jrect": norm_skill_rect(_clamp_rect4(s.get("jrect"), base["jrect"]), d),
                 "cd_ms": cd,
+                "single_slow": bool(s.get("single_slow")),
+                "single_slow_ms": slow_ms,
                 "mp_min_pct": mp_min,
             })
     return out
-
 
 
 def _clamp_buffs(v, dflt):
@@ -273,6 +288,9 @@ def clamp_cfg(raw):
             "jrect": [rp, rp, rh / 2.0 + jr, rh / 2.0],
         }]
     raw = dict(raw or {})
+    # 升级兼容：全局单怪降频迁移到每张技能卡；新配置里不再有这两个全局键。
+    legacy_single_slow = bool(raw.get("single_slow", False))
+    legacy_single_slow_ms = raw.get("single_slow_ms", 600)
     missing_pot_thresholds = "pot_thresholds" not in raw
     missing_mp_thresholds = "mp_thresholds" not in raw
     missing_bot_mode = "bot_mode" not in raw
@@ -282,7 +300,8 @@ def clamp_cfg(raw):
             continue
         v = raw[k]
         if k == "skills":
-            out[k] = _clamp_skills(v, dv)
+            out[k] = _clamp_skills(v, dv,
+                                   legacy_single_slow, legacy_single_slow_ms)
             continue
         if k == "buffs":
             out[k] = _clamp_buffs(v, dv)
@@ -347,7 +366,7 @@ def clamp_cfg(raw):
         out["pot_thresholds"] = [out["hp_pct"]] * POT_SLOTS
     if missing_mp_thresholds:
         out["mp_thresholds"] = [out["mp_pct"]] * POT_SLOTS
-    for k in ("single_slow_ms", "dy_tol", "base_w"):   # 毫秒/像素：整数更好读
+    for k in ("dy_tol", "base_w"):   # 像素：整数更好读
         out[k] = int(out[k])
     out["pick_ms"] = PICK_INTERVAL_MS
     return out
