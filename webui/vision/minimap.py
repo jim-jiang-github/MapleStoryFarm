@@ -4,6 +4,7 @@ import threading
 import time
 
 import cv2
+import numpy as np
 
 import bot as botmod
 
@@ -16,11 +17,17 @@ mm_state = {"dot": None, "px": None, "view": None, "hud": None, "ts": 0.0}
 # 两者一起换算后才能判断怪物在不在范围线内。
 
 _cfg_source = [lambda: {}]
+_frame_source = [lambda: None]
 
 
 def set_config_source(fn):
     """注入「取当前 bot 配置」的函数；只用来判断范围是否启用。"""
     _cfg_source[0] = fn
+
+
+def set_frame_source(fn):
+    """注入「取最新游戏帧」的函数，供黄点兜底识别使用。"""
+    _frame_source[0] = fn
 
 
 def _bot_cfg():
@@ -62,6 +69,75 @@ def _nav_mini():
         return {"dot": None, "hud": None, "px": None, "view": None}
 
 
+# 小地图玩家黄点：颜色阈值与导航定位器保持一致。导航的模板匹配可能因为
+# 换地图、UI 缩放或地图资源差异而失败，但范围线只需要黄点在 HUD 里的位置，
+# 可以直接按颜色找点，不必依赖导航的世界坐标。
+_DOT_R_MIN = 230
+_DOT_G_MIN = 200
+_DOT_B_MAX = 110
+_DOT_AREA_MIN = 6
+_last_direct_dot = None
+
+
+def _direct_dot(hud_box):
+    """从 HUD 像素直接找玩家黄点，返回 (归一化坐标, 全屏像素坐标)。"""
+    global _last_direct_dot
+    try:
+        frame = _frame_source[0]()
+    except Exception:
+        return None
+    if frame is None or not hud_box or len(hud_box) < 4:
+        return None
+    try:
+        x0, y0, x1, y1 = [int(round(float(v))) for v in hud_box[:4]]
+    except (TypeError, ValueError):
+        return None
+    fh, fw = frame.shape[:2]
+    x0, y0 = max(0, x0), max(0, y0)
+    x1, y1 = min(fw, x1), min(fh, y1)
+    if x1 - x0 < 20 or y1 - y0 < 20:
+        return None
+    crop = frame[y0:y1, x0:x1]
+    try:
+        b, g, r = cv2.split(crop.astype(np.int16))
+        mask = ((r > _DOT_R_MIN) & (g > _DOT_G_MIN)
+                & (b < _DOT_B_MAX)).astype(np.uint8) * 255
+        count, _, stats, cents = cv2.connectedComponentsWithStats(mask, 8)
+    except Exception:
+        return None
+    cands = []
+    for i in range(1, count):
+        area, cw, ch = int(stats[i, 4]), int(stats[i, 2]), int(stats[i, 3])
+        if _DOT_AREA_MIN <= area <= 120 and cw <= 20 and ch <= 20:
+            cands.append((float(cents[i, 0]), float(cents[i, 1]), area))
+    if not cands:
+        return None
+    if _last_direct_dot is None:
+        cx, cy, _ = max(cands, key=lambda c: c[2])
+    else:
+        px, py = _last_direct_dot
+        near = min(cands, key=lambda c: (c[0] - px) ** 2 + (c[1] - py) ** 2)
+        if (near[0] - px) ** 2 + (near[1] - py) ** 2 <= 18.0 ** 2:
+            cx, cy, _ = near
+        else:
+            cx, cy, _ = max(cands, key=lambda c: c[2])
+    abs_x, abs_y = x0 + cx, y0 + cy
+    _last_direct_dot = (abs_x, abs_y)
+    dot = [(abs_x - x0) / float(x1 - x0), (abs_y - y0) / float(y1 - y0)]
+    return dot, [abs_x, abs_y]
+
+
+def _resolve_nav(nav):
+    """导航黄点优先；导航定位失败时用 HUD 像素兜底。"""
+    if nav.get("dot") and nav.get("hud"):
+        return nav
+    found = _direct_dot(nav.get("hud"))
+    if not found:
+        return nav
+    dot, px = found
+    return {"dot": dot, "hud": nav["hud"], "px": px, "view": None}
+
+
 from infra.worker import Worker
 
 _worker = Worker("mm")
@@ -82,7 +158,7 @@ def mm_loop():
                     mm_state["ts"] = 0.0
                 time.sleep(0.3)
                 continue
-            nav = _nav_mini()
+            nav = _resolve_nav(_nav_mini())
             if nav["dot"] and nav["hud"]:
                 with mm_lock:
                     mm_state["dot"] = nav["dot"]
@@ -115,7 +191,7 @@ def mm_info():
                    and zone[0] <= dot[0] <= zone[2])
     return {
         "zone": zone,
-        "hud": nav["hud"],
+        "hud": nav["hud"] or hud,
         "u": dot[0] if fresh else None,
         "v": dot[1] if fresh else None,
         "in_zone": in_zone if fresh and zone else None,

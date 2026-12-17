@@ -31,6 +31,7 @@ class Bot:
     CHASE_STALL_SEC = 1.2          # 追怪时目标距离多久没缩短就算卡住
     CHASE_STALL_PX = 4.0           # 距离至少缩短这么多像素才算有推进
     CHASE_RECOVER_COOLDOWN_SEC = 1.8  # 脱困动作之间的最短间隔
+    BUFF_SEND_RETRY_SEC = 0.5      # 按键发送失败后的重试间隔
 
     def __init__(self, get_state, sender=None, defer_sender=False):
         self.get_state = get_state
@@ -75,6 +76,7 @@ class Bot:
         self._chase_last_dist = None  # 上次追怪时的目标距离
         self._chase_stuck_since = None  # 目标距离停止缩短的起点
         self._chase_recover_at = 0.0  # 下次允许脱困的时刻
+        self._buff_retry_at = {}    # 每个 Buff 发送失败后的重试时刻
         self._jcast = None      # 跳放待续段：(待按动作, 按键, 到期时刻)。负数延迟先跳、
                                 # 后补技能；正数延迟先放技能、后补跳；到期后清空。
         self._patrol_dir = 1
@@ -257,21 +259,33 @@ class Bot:
             self.sender.close()
 
     # ---- 按键封装 ----
+    @staticmethod
+    def _send_ok(result):
+        # 测试替身沿用旧接口，返回 None 视为成功；真实 Sender 返回 (ok, route)。
+        if result is None:
+            return True
+        if isinstance(result, tuple):
+            return bool(result[0])
+        return bool(result)
+
     def _press(self, name):
-        self.sender(name, True)
+        ok = self._send_ok(self.sender(name, True))
         self._down.add(name)
+        return ok
 
     def _release(self, name):
         # 只抬真的按着的键：失焦时每轮都会调一次 release_all，无脑发抬起会有两个坏处
         # ——每 20ms 空转 8 次 SendInput，更糟的是你在别的窗口按着 Ctrl，会被它按掉。
         if name in self._down:
             self._down.discard(name)
-            self.sender(name, False)
+            return self._send_ok(self.sender(name, False))
+        return True
 
     def _tap(self, name, ms=None):
-        self._press(name)
+        pressed = self._press(name)
         time.sleep((ms or self.TAP_MS) / 1000.0)
-        self._release(name)
+        released = self._release(name)
+        return pressed and released
 
     def _set_dir(self, want):
         """把「按住的左右」调整到 want（-1 左 / 0 松 / 1 右）。"""
@@ -550,8 +564,22 @@ class Bot:
                 if left > 0:
                     row["reason"] = f"冷却中({left:.1f}s)"
                     continue
+            elif now < self._buff_retry_at.get(stamp_key, 0.0):
+                left = self._buff_retry_at[stamp_key] - now
+                row["reason"] = f"发送失败重试({left:.1f}s)"
+                continue
 
-            self._tap(key)
+            # 只有按键出口真的接受了这次按下/抬起，才算这次 Buff 释放成功。
+            # 否则不能推进 last，不然 CH9329/软件注入失败时会静默漏掉整整一轮。
+            if not self._tap(key):
+                self._buff_retry_at[stamp_key] = now + self.BUFF_SEND_RETRY_SEC
+                row["reason"] = "按键发送失败"
+                err = getattr(self.sender, "err", "")
+                if err:
+                    self._set_status(err=f"Buff 按键失败: {err}")
+                continue
+
+            self._buff_retry_at.pop(stamp_key, None)
             self._t_buffs[stamp_key] = now
             self._buff_counts[stamp_key] = self._buff_counts.get(stamp_key, 0) + 1
             self._count("buff")

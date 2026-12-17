@@ -96,15 +96,16 @@ test("phone preview requests a raw frame without changing the desktop stream", (
   assert.match(url, /[?&]nav=1(&|$)/);
 });
 
-test("picture toggle is beside the FPS badge and preserves its switch state", () => {
-  const controls = html.slice(
-    html.indexOf('<div class="preview-controls">'),
+test("picture toggle is top-left, FPS badge is right-middle, and switch state is preserved", () => {
+  const preview = html.slice(
+    html.indexOf('<img id="view"'),
     html.indexOf('<div id="profileDock">'),
   );
-  assert.match(controls, /id="bgBtn"/);
-  assert.match(controls, /id="fpsBadge"/);
+  assert.match(preview, /id="bgBtn"/);
+  assert.match(preview, /id="fpsBadge"/);
   assert.equal((html.match(/id="bgBtn"/g) || []).length, 1);
-  assert.match(html, /\.preview-controls\s*\{[^}]*display:\s*flex/s);
+  assert.match(html, /#bgBtn\s*\{[^}]*left:\s*8px[^}]*top:\s*8px/s);
+  assert.match(html, /\.fpsbadge\s*\{[^}]*right:\s*8px[^}]*top:\s*50%/s);
 
   const source = html.slice(
     html.indexOf('  /* 「画面」按钮'),

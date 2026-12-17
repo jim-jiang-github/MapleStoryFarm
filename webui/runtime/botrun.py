@@ -101,6 +101,7 @@ game_bot = botmod.Bot(_bot_state, defer_sender=True)
 # 参数（血线、距离…）照旧从 botconf.json 读，只有开关强制回关。
 game_bot.update_cfg({"on": False, "auto_supplies": False}, save=False)
 minimap.set_config_source(lambda: game_bot.snapshot()[0])
+minimap.set_frame_source(lambda: screen.grabber.snapshot())
 
 _launch_mode = None
 

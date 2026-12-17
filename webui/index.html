@@ -71,7 +71,7 @@
     padding: 10px;
   }
   .badge {
-    position: absolute; left: 8px; top: 8px; display: none;
+    position: absolute; left: 110px; top: 8px; display: none;
     padding: 3px 7px; border-radius: 999px;
     background: rgba(12,10,9,.62);
     font-size: 11px; color: #f5f5f4;
@@ -83,6 +83,7 @@
   }
   .preview-controls > button { flex: 0 0 auto; }
   #bgBtn {
+    position: absolute; left: 8px; top: 8px; z-index: 61;
     display: inline-flex; align-items: center; gap: 5px;
     height: 28px; padding: 0 10px; border: 0; border-radius: 999px;
     background: rgba(30, 30, 32, .82); color: #f5f5f4;
@@ -95,13 +96,14 @@
   #bgBtn svg { width: 16px; height: 16px; flex: none; }
   #bgBtn[aria-pressed="true"] .eye-off { display: none; }
   .fpsbadge {
-    position: static; display: none;
-    padding: 3px 7px; border-radius: 0;
+    position: absolute; right: 8px; top: 50%; transform: translateY(-50%);
+    z-index: 60; display: none;
+    padding: 3px 7px; border-radius: 6px;
     border: 0; text-align: left; font-family: inherit;
     background: rgba(12,10,9,.62);
     font-size: 11px; color: #f5f5f4;
     font-variant-numeric: tabular-nums;
-    pointer-events: none;
+    pointer-events: auto; cursor: pointer;
     backdrop-filter: blur(2px);
   }
   .fpsbadge .r { display: flex; justify-content: space-between; gap: 12px; line-height: 1.55; }
@@ -2496,7 +2498,6 @@
       <div class="tile" id="tile">
         <img id="view" alt="游戏画面预览" />
         <div class="badge"><span class="dot" id="dot"></span><span id="badge">等待画面</span></div>
-        <div class="preview-controls">
         <button id="bgBtn" type="button" aria-label="显示游戏画面" aria-pressed="false" title="切换游戏画面；关闭时只显示标注，不影响识别和挂机">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="eye-off" d="M4 4l16 16"/></svg>
           <span id="bgBtnLabel">画面 关</span>
@@ -2510,7 +2511,6 @@
             <span class="r"><span class="k">帧延迟</span><span class="v" id="fpsAge">—</span></span>
           </span>
         </button>
-        </div>
         <div class="lie-mobile-hud" id="lieMobileHud" title="测谎成功与失败次数" aria-label="测谎成功与失败次数">
           <span class="r"><span class="k">成功</span><span class="v ok" id="lieMobileSuccess">0</span></span>
           <span class="r"><span class="k">失败</span><span class="v bad" id="lieMobileFail">0</span></span>
