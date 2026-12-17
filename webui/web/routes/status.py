@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse
 from fastapi import APIRouter, Request
 
 from infra import launcher
+from infra import paths as apppaths
 from capture import screen
 from capture import window
 from runtime import botrun
@@ -39,6 +40,7 @@ async def startup_status(request: Request):
     return JSONResponse({
         "instance": _APP_INSTANCE,
         "launch_mode": launch_mode_for(request.app),
+        "debug_available": not apppaths.FROZEN,
         "admin": launcher.is_admin(),
         "detector": {
             "started": detector.det_state["preload_started"],
@@ -79,16 +81,18 @@ async def capture_mode(m: str = "auto"):
 
 @router.get("/api/capture/fps")
 async def capture_fps_limit(v: int = -1):
-    """限制抓屏线程帧率，立即生效并写回 captureconf.json。"""
+    """限制抓屏线程帧率，立即生效并同步收紧输出帧率上限。"""
     if v >= 0:
         try:
             cfg = screen.grabber.set_capture_fps(v)
         except ValueError as e:
             return JSONResponse({"ok": False, "msg": str(e)}, status_code=400)
+        detector.clamp_max_fps_to_capture(cfg["capture_fps_limit"])
     else:
         cfg = {"capture_fps_limit": int(screen.grabber.target_fps)}
     return JSONResponse({"ok": True, **cfg,
-                         "stream_fps_limit": int(screen.grabber.stream_fps_limit)})
+                         "stream_fps_limit": int(screen.grabber.stream_fps_limit),
+                         "max_fps": int(detector.det_state["max_fps"])})
 
 
 @router.get("/api/capture/offset")

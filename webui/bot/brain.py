@@ -28,6 +28,9 @@ class Bot:
     TAP_MS = 55          # 「点一下」的按住时长：够游戏识别成一次按键，又不至于走出一步
     LOST_FLIP_SEC = 2.0  # 丢定位后往一边走这么久还没认回来 → 掉头往另一边找
     MP_READ_HOLD_SEC = 0.6  # 蓝条闪动读不到时，短暂沿用最近一次有效 MP
+    CHASE_STALL_SEC = 1.2          # 追怪时目标距离多久没缩短就算卡住
+    CHASE_STALL_PX = 4.0           # 距离至少缩短这么多像素才算有推进
+    CHASE_RECOVER_COOLDOWN_SEC = 1.8  # 脱困动作之间的最短间隔
 
     def __init__(self, get_state, sender=None, defer_sender=False):
         self.get_state = get_state
@@ -68,6 +71,10 @@ class Bot:
         self._t_buffs = {}      # 每个 Buff 上次释放的时刻（键 = 格位 + 按键）
         self._buff_counts = {}  # 每个 Buff 本次运行的释放次数
         self._t_pick = 0.0
+        self._chase_side = 0       # 上次追怪方向
+        self._chase_last_dist = None  # 上次追怪时的目标距离
+        self._chase_stuck_since = None  # 目标距离停止缩短的起点
+        self._chase_recover_at = 0.0  # 下次允许脱困的时刻
         self._jcast = None      # 跳放待续段：(待按动作, 按键, 到期时刻)。负数延迟先跳、
                                 # 后补技能；正数延迟先放技能、后补跳；到期后清空。
         self._patrol_dir = 1
@@ -87,11 +94,16 @@ class Bot:
             st["mpot_counts"] = list(self._mpot_counts)
             return dict(self.cfg), st
 
-    def reset_pot_counts(self):
-        """只清界面上的每格喝药计数，不碰按键配置和各格冷却。"""
+    def reset_pot_counts(self, kind=None):
+        """只清界面上的每格喝药计数，不碰按键配置和各格冷却。
+
+        kind 传 hp/mp 时只清对应一组，删除喝药点后用它避免格位前移造成计数错位。
+        """
         with self._lock:
-            self._pot_counts = [0] * config.POT_SLOTS
-            self._mpot_counts = [0] * config.POT_SLOTS
+            if kind != "mp":
+                self._pot_counts = [0] * config.POT_SLOTS
+            if kind != "hp":
+                self._mpot_counts = [0] * config.POT_SLOTS
 
     def diag_snapshot(self):
         with self._lock:
@@ -962,12 +974,43 @@ class Bot:
                 tb = tgt["box"]
                 dx = geometry._cx(tb) - geometry._cx(char)
                 side = 1 if dx >= 0 else -1
-                self._set_status(target=f"{tgt.get('name', '?')} {int(abs(dx))}px")
+                dist = float(abs(dx))
+                self._set_status(target=f"{tgt.get('name', '?')} {int(dist)}px")
+
+                # 追怪时目标距离长时间不缩短，通常是方向键状态丢了，或者被
+                # 绳子/人墙/地形卡住。先重新按方向键并点一下跳，避免一直站着。
+                if (side != self._chase_side
+                        or self._chase_last_dist is None
+                        or dist + self.CHASE_STALL_PX < self._chase_last_dist):
+                    self._chase_side = side
+                    self._chase_last_dist = dist
+                    self._chase_stuck_since = now
+                    self._set_diag(chase_stuck=False)
+                elif self._chase_stuck_since is None:
+                    self._chase_stuck_since = now
+                    self._chase_last_dist = dist
+                elif (now - self._chase_stuck_since >= self.CHASE_STALL_SEC
+                      and now >= self._chase_recover_at):
+                    self._set_dir(0)
+                    self._tap(cfg.get("jump_key") or "AltLeft")
+                    self._set_dir(side)
+                    self._chase_stuck_since = now
+                    self._chase_last_dist = dist
+                    self._chase_recover_at = now + self.CHASE_RECOVER_COOLDOWN_SEC
+                    self._set_diag(chase_stuck=True)
+                    self._set_status(act="追怪卡住，跳跃脱困", err="")
+                    return
+
                 # 够得着就追，只受小地图边界限制。
                 self._set_dir(side)
                 self._face = side
                 act = "走向下方目标" if tgt_below else "走向目标"
                 self._set_status(act=act, err="")
+            else:
+                self._chase_side = 0
+                self._chase_last_dist = None
+                self._chase_stuck_since = None
+                self._set_diag(chase_stuck=False)
             if side:
                 self._patrol_last_u = None
                 self._patrol_stall_since = now

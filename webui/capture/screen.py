@@ -201,26 +201,30 @@ class Grabber:
         return {"offset_x": x, "offset_y": y}
 
     def set_capture_fps(self, value):
-        """限制抓屏线程每秒最多抓多少帧，立即生效并自动保存。"""
+        """限制游戏画面录制线程每秒最多抓多少帧，立即生效并自动保存。"""
         try:
             val = int(value)
         except (TypeError, ValueError):
-            raise ValueError("截图帧率必须是 1~120 的整数")
+            raise ValueError("游戏画面录制帧率必须是 1~120 的整数")
         if not 1 <= val <= 120:
-            raise ValueError("截图帧率必须是 1~120 的整数")
+            raise ValueError("游戏画面录制帧率必须是 1~120 的整数")
         self.target_fps = val
         self.interval = 1.0 / val
+        # WebUI 渲染帧率是输出，不能比录制输入还高；降低输入时同步收紧。
+        self.stream_fps_limit = min(self.stream_fps_limit, val)
         self._save_conf()
-        return {"capture_fps_limit": val}
+        return {"capture_fps_limit": val, "stream_fps_limit": self.stream_fps_limit}
 
     def set_stream_fps(self, value):
-        """限制 MJPEG 预览每秒最多推多少帧，立即生效并自动保存。"""
+        """限制 WebUI 渲染每秒最多推送多少帧 MJPEG，立即生效并自动保存。"""
         try:
             val = int(value)
         except (TypeError, ValueError):
-            raise ValueError("推送帧率必须是 1~120 的整数")
+            raise ValueError("WebUI渲染帧率必须是 1~120 的整数")
         if not 1 <= val <= 120:
-            raise ValueError("推送帧率必须是 1~120 的整数")
+            raise ValueError("WebUI渲染帧率必须是 1~120 的整数")
+        # WebUI 渲染是输出，不能超过游戏画面录制输入。
+        val = min(val, int(self.target_fps))
         self.stream_fps_limit = val
         self._save_conf()
         return {"stream_fps_limit": val}
@@ -474,7 +478,7 @@ def _load_capture_conf():
     try:
         stream_fps = int(raw.get("stream_fps", grabber.stream_fps_limit))
         if 1 <= stream_fps <= 120:
-            grabber.stream_fps_limit = stream_fps
+            grabber.stream_fps_limit = min(stream_fps, int(grabber.target_fps))
     except Exception:
         pass
 

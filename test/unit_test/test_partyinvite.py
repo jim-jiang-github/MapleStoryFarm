@@ -12,6 +12,8 @@ _ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(_ROOT / "webui"))
 
 import cv2  # noqa: E402
+import numpy as np  # noqa: E402
+from bot import config as botconfig  # noqa: E402
 from inputs import hid  # noqa: E402
 from runtime import partyinvite  # noqa: E402
 
@@ -102,6 +104,152 @@ try:
           partyinvite._uipi_would_block_click() is False)
 finally:
     partyinvite._input_sender = original_sender
+
+print("[5] 社区功能面板模板与退出按钮坐标")
+panel_path = Path(__file__).parent / "assets" / "party_panel.png"
+panel = cv2.imread(str(panel_path), cv2.IMREAD_COLOR)
+check("面板测试图片已保存", panel is not None)
+if panel is not None:
+    frame = np.full((768, 1366, 3), 28, dtype=np.uint8)
+    panel_x, panel_y = 500, 120
+    frame[panel_y:panel_y + panel.shape[0], panel_x:panel_x + panel.shape[1]] = panel
+    panel_match = partyinvite.match_party_panel(frame)
+    check("能识别到社区功能面板", panel_match is not None, panel_match)
+    if panel_match is not None:
+        pscore, px, py, pw, ph, pscale = panel_match
+        check("面板匹配置信度足够高", pscore >= 0.98, pscore)
+        check("面板位置正确", abs(px - panel_x) <= 2 and abs(py - panel_y) <= 2,
+              (px, py))
+        check("面板尺寸正确", (pw, ph) == (panel.shape[1], panel.shape[0]), (pw, ph))
+        exit_x = px + partyinvite.EXIT_REL[0] * pscale
+        exit_y = py + partyinvite.EXIT_REL[1] * pscale
+        check("退出按钮坐标正确",
+              abs(exit_x - (panel_x + 215)) <= 2
+              and abs(exit_y - (panel_y + 368.5)) <= 2, (exit_x, exit_y))
+
+print("[6] 退出成功界面识别与关闭按钮坐标")
+left_path = Path(__file__).parent / "assets" / "party_panel_left.png"
+left_panel = cv2.imread(str(left_path), cv2.IMREAD_COLOR)
+check("退出成功测试图片已保存", left_panel is not None)
+if left_panel is not None:
+    left_frame = np.full((768, 1366, 3), 28, dtype=np.uint8)
+    left_x, left_y = 500, 120
+    left_frame[left_y:left_y + left_panel.shape[0],
+               left_x:left_x + left_panel.shape[1]] = left_panel
+    left_match = partyinvite.match_party_left_panel(left_frame)
+    check("能识别退出成功界面", left_match is not None, left_match)
+    if left_match is not None:
+        lscore, lx, ly, lw, lh, lscale = left_match
+        check("退出成功匹配置信度足够高", lscore >= 0.98, lscore)
+        check("退出成功面板位置正确",
+              abs(lx - left_x) <= 2 and abs(ly - left_y) <= 2, (lx, ly))
+        close_x = lx + partyinvite.CLOSE_REL[0] * lscale
+        close_y = ly + partyinvite.CLOSE_REL[1] * lscale
+        check("关闭按钮坐标正确",
+              abs(close_x - (left_x + 294.5)) <= 2
+              and abs(close_y - (left_y + 9.5)) <= 2, (close_x, close_y))
+
+    if panel is not None:
+        pre_frame = np.full((768, 1366, 3), 28, dtype=np.uint8)
+        pre_frame[120:120 + panel.shape[0], 500:500 + panel.shape[1]] = panel
+        check("退出前界面不会误判为退出成功",
+              partyinvite.match_party_left_panel(pre_frame) is None)
+
+print("[7a] 组队快捷键读取全局配置")
+check("默认组队键是 P", botconfig.DEFAULTS.get("party_key") == "KeyP",
+      botconfig.DEFAULTS.get("party_key"))
+check("组队键合法值包含 KeyP", "KeyP" in botconfig.ENUMS.get("party_key", ()),
+      botconfig.ENUMS.get("party_key"))
+original_load_cfg = partyinvite._load_bot_cfg
+original_focus = partyinvite._focus_game
+original_input_sender = partyinvite._input_sender
+try:
+    partyinvite._load_bot_cfg = lambda: {"party_key": "KeyO"}
+    partyinvite._focus_game = lambda: None
+    sent = []
+    partyinvite._input_sender = lambda: (
+        lambda code, down: sent.append((code, down)) or (True, ""))
+    partyinvite._press_party_key()
+    check("组队按键按下和抬起都读配置", sent == [("KeyO", True), ("KeyO", False)], sent)
+finally:
+    partyinvite._load_bot_cfg = original_load_cfg
+    partyinvite._focus_game = original_focus
+    partyinvite._input_sender = original_input_sender
+
+print("[7] 找不到面板时按组队键重试")
+original_functions = {
+    name: getattr(partyinvite, name)
+    for name in ("_uipi_would_block_click", "_press_party_key", "_click_exit",
+                 "match_party_panel", "_confirm_left_and_close")
+}
+original_sleep = partyinvite.time.sleep
+original_snapshot = partyinvite.screen.grabber.snapshot
+try:
+    partyinvite._uipi_would_block_click = lambda: False
+    partyinvite.time.sleep = lambda _seconds: None
+    partyinvite.screen.grabber.snapshot = lambda: object()
+    pressed = []
+    clicked = []
+    partyinvite._press_party_key = lambda: pressed.append("P")
+    partyinvite._click_exit = lambda frame, match: clicked.append(match)
+    partyinvite._confirm_left_and_close = lambda: {"ok": True, "attempts": 1}
+
+    partyinvite.match_party_panel = lambda frame: None
+    missing = partyinvite.leave_once()
+    check("三次都找不到时失败", missing.get("ok") is False, missing)
+    check("前两次找不到时各按一次 P", pressed == ["P", "P"], pressed)
+    check("找不到时不会乱点退出", clicked == [], clicked)
+
+    pressed.clear()
+    results = [None, (0.99, 10, 20, 306, 383, 1.0)]
+    partyinvite.match_party_panel = lambda frame: results.pop(0)
+    found = partyinvite.leave_once()
+    check("按 P 后找到面板即退出", found.get("ok") is True, found)
+    check("第二次尝试成功", found.get("attempts") == 2, found)
+    check("只按了一次 P", pressed == ["P"], pressed)
+    check("点击了一次退出", len(clicked) == 1, clicked)
+finally:
+    for name, value in original_functions.items():
+        setattr(partyinvite, name, value)
+    partyinvite.time.sleep = original_sleep
+    partyinvite.screen.grabber.snapshot = original_snapshot
+
+print("[8] 确认退出成功后才关闭面板")
+close_functions = {
+    name: getattr(partyinvite, name)
+    for name in ("_uipi_would_block_click", "_click_exit", "_click_close",
+                 "match_party_panel", "match_party_left_panel")
+}
+close_sleep = partyinvite.time.sleep
+close_snapshot = partyinvite.screen.grabber.snapshot
+try:
+    partyinvite._uipi_would_block_click = lambda: False
+    partyinvite.time.sleep = lambda _seconds: None
+    partyinvite.screen.grabber.snapshot = lambda: object()
+    exits = []
+    closes = []
+    partyinvite._click_exit = lambda frame, match: exits.append(match)
+    partyinvite._click_close = lambda frame, match: closes.append(match)
+    partyinvite.match_party_panel = lambda frame: (0.99, 10, 20, 306, 383, 1.0)
+
+    partyinvite.match_party_left_panel = lambda frame: None
+    unclosed = partyinvite.leave_once()
+    check("没识别到退出成功界面时不关窗", unclosed.get("closed") is False, unclosed)
+    check("未确认成功时不会点关闭", closes == [], closes)
+
+    closes.clear()
+    left_results = [None, (0.99, 11, 21, 306, 381, 1.0)]
+    partyinvite.match_party_left_panel = lambda frame: left_results.pop(0)
+    closed = partyinvite.leave_once()
+    check("识别到退出成功界面后关闭", closed.get("closed") is True, closed)
+    check("第二次确认成功", closed.get("close_attempts") == 2, closed)
+    check("只点了一次退出", len(exits) == 2, exits)
+    check("只点了一次关闭", len(closes) == 1, closes)
+finally:
+    for name, value in close_functions.items():
+        setattr(partyinvite, name, value)
+    partyinvite.time.sleep = close_sleep
+    partyinvite.screen.grabber.snapshot = close_snapshot
 
 print(f"\n{ok} passed, {fail} failed")
 if fail:

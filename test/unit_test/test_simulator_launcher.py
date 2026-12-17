@@ -58,14 +58,15 @@ class SimulatorLauncherTest(unittest.TestCase):
 
         self.assertEqual(command, [str(exe), "http://127.0.0.1:8765"])
 
-    def test_frozen_service_can_call_sibling_simulator(self):
+    def test_frozen_service_prefers_sibling_simulator(self):
         with tempfile.TemporaryDirectory() as temp:
-            dist = Path(temp) / "dist"
-            root = dist / "MapleStoryFarm"
+            root = Path(temp) / "dist" / "MapleStoryFarm"
             root.mkdir(parents=True)
-            exe = dist / simulator_launcher.SIMULATOR_DIR / simulator_launcher.SIMULATOR_EXE
-            exe.parent.mkdir(parents=True)
+            exe = root / simulator_launcher.SIMULATOR_EXE
             exe.write_bytes(b"")
+            legacy = root.parent / simulator_launcher.SIMULATOR_DIR / simulator_launcher.SIMULATOR_EXE
+            legacy.parent.mkdir(parents=True)
+            legacy.write_bytes(b"")
 
             command = simulator_launcher.simulator_command(
                 "http://127.0.0.1:8765",

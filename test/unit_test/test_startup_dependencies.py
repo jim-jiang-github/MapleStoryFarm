@@ -130,7 +130,11 @@ class StartupDependencyTest(unittest.TestCase):
         output = (result.stdout or "") + (result.stderr or "")
         self.assertEqual(result.returncode, 0, output)
         self.assertIn("[dry] uvicorn.Server.run", output)
-        self.assertIn("input_simulator.py", output)
+        self.assertIn("[dry] Popen ", output)
+        self.assertTrue(
+            "input_simulator.py" in output or "MapleStoryFarmSimulator.exe" in output,
+            output,
+        )
 
 
 if __name__ == "__main__":

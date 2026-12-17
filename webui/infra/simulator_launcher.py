@@ -25,6 +25,7 @@ def _application_root():
 
 def _simulator_candidates(root):
     return (
+        root / SIMULATOR_EXE,
         root / "dist" / SIMULATOR_DIR / SIMULATOR_EXE,
         root / SIMULATOR_DIR / SIMULATOR_EXE,
         root.parent / SIMULATOR_DIR / SIMULATOR_EXE,
@@ -80,7 +81,7 @@ def simulator_command(
     source = root / SIMULATOR_SOURCE
     if frozen or not source.is_file():
         raise SimulatorLaunchError(
-            f"找不到输入模拟器：{root / SIMULATOR_DIR / SIMULATOR_EXE}"
+            f"找不到输入模拟器：{root / SIMULATOR_EXE}"
         )
     python = _python_for_gui(
         executable or sys.executable, platform_name=platform_name

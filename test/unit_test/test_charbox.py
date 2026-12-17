@@ -27,6 +27,19 @@ ns = {}
 exec(compile(seg, str(SRC), "exec"), ns)
 overlap_min = ns["overlap_min"]
 
+def _load_function(name, namespace):
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and node.name == name:
+            seg = ast.get_source_segment(SRC.read_text(encoding="utf-8"), node)
+            ns = dict(namespace)
+            exec(compile(seg, str(SRC), "exec"), ns)
+            return ns[name]
+    raise AssertionError("vision/detector.py 里缺 " + name)
+
+
+attackable_track = _load_function(
+    "attackable_track", {"MOB_CLASS_NAMES": {"mob", "boss"}})
+
 HIDE = 0.8   # 和 vision/charfinder.py 里的 CHAR_OVERLAP_HIDE 保持一致
 
 fails = []
@@ -109,6 +122,18 @@ check("下层平台的怪 → 显示", not hidden([CB[0], CB[3] + 120, CB[2], CB
 # 过滤时机语义：pick_visible 已经把 shown 记上了，隐藏期间不清 shown，
 # 怪从人身上走开后应立即重新出现（不重新攒 show_hits）——这里是文档性断言。
 check("HIDE 阈值在 (0.5, 1) 区间", 0.5 < HIDE <= 1)
+
+# ---- 挂机攻击池：只认当前帧 YOLO 确认的稳定框 ----
+check("当前帧确认的 mob 可攻击",
+      attackable_track({"name": "mob", "misses": 0, "hp_ghost": False}))
+check("当前帧确认的 boss 可攻击",
+      attackable_track({"name": "boss", "misses": 0, "hp_ghost": False}))
+check("预测续命框不可攻击",
+      not attackable_track({"name": "mob", "misses": 1, "hp_ghost": False}))
+check("血条幽灵框不可攻击",
+      not attackable_track({"name": "mob", "misses": 0, "hp_ghost": True}))
+check("掉落物不可攻击",
+      not attackable_track({"name": "drop", "misses": 0, "hp_ghost": False}))
 
 print()
 if fails:

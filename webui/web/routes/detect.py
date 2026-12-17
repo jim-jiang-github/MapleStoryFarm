@@ -63,7 +63,7 @@ async def detect_only_mob(on: int = -1):
 
 @router.get("/api/detect/fps")
 async def detect_fps(v: int = -1):
-    """推理帧率上限：0 = 不限（跑满），5~30 按目标帧率给检测循环踩刹车。
+    """推理帧率上限：5~30 按目标帧率给检测循环踩刹车。
 
     省的是 CPU 占用而不是单帧耗时：YOLO 的 imgsz 固定，单次推理永远是那么多计算量，
     这个开关只是决定「每秒推理几次」。降到 10 约等于把检测线程的 CPU 砍到原来的

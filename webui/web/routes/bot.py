@@ -86,9 +86,13 @@ async def bot_set(payload: dict = Body(...)):
 
 
 @router.post("/api/bot/reset-pots")
-async def bot_reset_pots():
-    """清零血药/魔法药每格计数；不改配置，也不重置冷却。"""
-    botrun.game_bot.reset_pot_counts()
+async def bot_reset_pots(payload: dict | None = Body(default=None)):
+    """清零血药/魔法药每格计数；不改配置，也不重置冷却。
+
+    payload.kind 可传 hp/mp，只清对应一组；不传则两组都清。
+    """
+    kind = str((payload or {}).get("kind") or "").strip().lower()
+    botrun.game_bot.reset_pot_counts(kind if kind in ("hp", "mp") else None)
     cfg, st = botrun.game_bot.snapshot()
     return JSONResponse({"ok": True, "cfg": cfg, "status": st})
 

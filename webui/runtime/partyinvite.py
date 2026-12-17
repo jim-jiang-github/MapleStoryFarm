@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""组队邀请弹窗识别与接受按钮点击。
+"""组队邀请识别、接受按钮点击，以及社区功能面板的退出组队。
 
-上方两行是等级和玩家名，内容随机；模板用透明掩码挖掉这块区域，
-只匹配边框、左侧图标、右侧按钮和固定的“组队邀请。”文本。
+邀请框上方两行随机，面板里的队员、人数和滚动条也会变化；
+两者都用透明掩码挖掉可变区域，只匹配固定边框和标题。
 """
 import ctypes
 import ctypes.wintypes
@@ -16,6 +16,7 @@ import numpy as np
 from capture import screen, window
 from infra import paths as apppaths
 from infra.worker import Worker
+from inputs import keymap
 from inputs.screen_geometry import monitor_rect_for_point, virtual_screen
 
 
@@ -28,6 +29,22 @@ CLICK_COOLDOWN_S = 2.0
 # 橙色圆圈按钮中心在原模板里的位置，模板匹配后按比例换算。
 ACCEPT_REL = (190.5, 11.0)
 
+PANEL_TEMPLATE_FILE = ROOT / "assets" / "party_panel_template.png"
+PANEL_MATCH_DIFF_THRESH = 0.08
+PANEL_SCALES = (0.90, 0.95, 1.00, 1.05, 1.10)
+LEAVE_ATTEMPTS = 3
+PANEL_OPEN_WAIT_S = 0.45
+# 绿色“退出”按钮中心在面板模板里的位置。
+EXIT_REL = (215.0, 368.5)
+
+LEFT_PANEL_TEMPLATE_FILE = ROOT / "assets" / "party_panel_left_template.png"
+# 退出前后只剩底部按钮颜色不同，阈值必须更严格，避免提前关窗。
+LEFT_PANEL_MATCH_DIFF_THRESH = 0.02
+CLOSE_ATTEMPTS = 3
+CLOSE_WAIT_S = 0.25
+# 右上角关闭按钮中心在退出成功模板里的位置。
+CLOSE_REL = (294.5, 9.5)
+
 _lock = threading.RLock()
 _state = {
     "enabled": True,
@@ -35,11 +52,23 @@ _state = {
     "last_box": None,
     "clicks": 0,
     "last_click": None,
+    "panel_score": 0.0,
+    "panel_box": None,
+    "leave_clicks": 0,
+    "leave_last_click": None,
+    "left_panel_score": 0.0,
+    "left_panel_box": None,
+    "close_clicks": 0,
+    "close_last_click": None,
     "error": "",
 }
 _worker = Worker("party-invite")
 _template = None
 _mask = None
+_panel_template = None
+_panel_mask = None
+_left_template = None
+_left_mask = None
 
 
 def _load_template():
@@ -51,6 +80,28 @@ def _load_template():
         _template = cv2.cvtColor(raw[:, :, :3], cv2.COLOR_BGR2GRAY)
         _mask = (raw[:, :, 3] > 0).astype(np.uint8) * 255
     return _template, _mask
+
+
+def _load_panel_template():
+    global _panel_template, _panel_mask
+    if _panel_template is None:
+        raw = cv2.imread(str(PANEL_TEMPLATE_FILE), cv2.IMREAD_UNCHANGED)
+        if raw is None or raw.shape[2] < 4:
+            raise RuntimeError(f"透明面板模板不可用: {PANEL_TEMPLATE_FILE}")
+        _panel_template = cv2.cvtColor(raw[:, :, :3], cv2.COLOR_BGR2GRAY)
+        _panel_mask = (raw[:, :, 3] > 0).astype(np.uint8) * 255
+    return _panel_template, _panel_mask
+
+
+def _load_left_template():
+    global _left_template, _left_mask
+    if _left_template is None:
+        raw = cv2.imread(str(LEFT_PANEL_TEMPLATE_FILE), cv2.IMREAD_UNCHANGED)
+        if raw is None or raw.shape[2] < 4:
+            raise RuntimeError(f"透明退出面板模板不可用: {LEFT_PANEL_TEMPLATE_FILE}")
+        _left_template = cv2.cvtColor(raw[:, :, :3], cv2.COLOR_BGR2GRAY)
+        _left_mask = (raw[:, :, 3] > 0).astype(np.uint8) * 255
+    return _left_template, _left_mask
 
 
 def match_party_invite(frame):
@@ -78,6 +129,46 @@ def match_party_invite(frame):
     diff, x, y, tw, th, scale = best
     score = 1.0 - max(0.0, min(1.0, diff))
     return score, x, y, tw, th, scale
+
+
+def _match_template(frame, template, mask, scales, threshold):
+    """按多个缩放比做带掩码的归一化像素差匹配。"""
+    if frame is None or min(frame.shape[:2]) < 64:
+        return None
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    best = None
+    for scale in scales:
+        tw = max(1, int(round(template.shape[1] * scale)))
+        th = max(1, int(round(template.shape[0] * scale)))
+        if tw > gray.shape[1] or th > gray.shape[0]:
+            continue
+        tpl = cv2.resize(template, (tw, th), interpolation=cv2.INTER_AREA)
+        msk = cv2.resize(mask, (tw, th), interpolation=cv2.INTER_NEAREST)
+        result = cv2.matchTemplate(gray, tpl, cv2.TM_SQDIFF_NORMED, mask=msk)
+        diff, _, loc, _ = cv2.minMaxLoc(result)
+        if not np.isfinite(diff):
+            continue
+        if best is None or diff < best[0]:
+            best = (float(diff), int(loc[0]), int(loc[1]), tw, th, scale)
+    if best is None or best[0] > threshold:
+        return None
+    diff, x, y, tw, th, scale = best
+    score = 1.0 - max(0.0, min(1.0, diff))
+    return score, x, y, tw, th, scale
+
+
+def match_party_panel(frame):
+    """识别社区功能面板，返回 (score, x, y, w, h, scale)。"""
+    template, mask = _load_panel_template()
+    return _match_template(frame, template, mask,
+                           PANEL_SCALES, PANEL_MATCH_DIFF_THRESH)
+
+
+def match_party_left_panel(frame):
+    """识别退出成功后的面板：退出按钮已经变灰。"""
+    template, mask = _load_left_template()
+    return _match_template(frame, template, mask,
+                           PANEL_SCALES, LEFT_PANEL_MATCH_DIFF_THRESH)
 
 
 def status():
@@ -129,6 +220,87 @@ def join_once():
         with _lock:
             _state["error"] = message
         return {"ok": False, "msg": message}
+
+
+def leave_once():
+    """找社区功能面板并点“退出”；找不到就按组队键后再找，共 3 次。"""
+    try:
+        if _uipi_would_block_click():
+            message = _uipi_error_message()
+            with _lock:
+                _state["error"] = message
+            return {"ok": False, "msg": message}
+
+        pressed_p = 0
+        for attempt in range(1, LEAVE_ATTEMPTS + 1):
+            frame = screen.grabber.snapshot()
+            match = match_party_panel(frame)
+            if match is not None:
+                score, x, y, width, height, scale = match
+                with _lock:
+                    _state["panel_score"] = round(score, 3)
+                    _state["panel_box"] = [x, y, width, height]
+                _click_exit(frame, match)
+                closed = _confirm_left_and_close()
+                return {
+                    "ok": True,
+                    "attempts": attempt,
+                    "pressed_p": pressed_p,
+                    "score": round(score, 3),
+                    "box": [x, y, width, height],
+                    "clicks": _state["leave_clicks"],
+                    "closed": bool(closed.get("ok")),
+                    "close_attempts": closed.get("attempts", 0),
+                    "close_msg": closed.get("msg", ""),
+                }
+
+            with _lock:
+                _state["panel_score"] = 0.0
+                _state["panel_box"] = None
+            if attempt < LEAVE_ATTEMPTS:
+                _press_party_key()
+                pressed_p += 1
+                time.sleep(PANEL_OPEN_WAIT_S)
+
+        message = f"按 {keymap._key_label(_party_key())} 重试 {LEAVE_ATTEMPTS} 次，仍未识别到社区功能面板"
+        with _lock:
+            _state["error"] = message
+        return {
+            "ok": False,
+            "msg": message,
+            "attempts": LEAVE_ATTEMPTS,
+            "pressed_p": pressed_p,
+        }
+    except Exception as e:  # noqa: BLE001
+        message = f"{type(e).__name__}: {e}"
+        with _lock:
+            _state["error"] = message
+        return {"ok": False, "msg": message}
+
+
+def _confirm_left_and_close():
+    """确认已经退出成功，再点右上角关闭；匹配不到就不关窗。"""
+    for attempt in range(1, CLOSE_ATTEMPTS + 1):
+        time.sleep(CLOSE_WAIT_S)
+        frame = screen.grabber.snapshot()
+        match = match_party_left_panel(frame)
+        if match is None:
+            with _lock:
+                _state["left_panel_score"] = 0.0
+                _state["left_panel_box"] = None
+            continue
+
+        score, x, y, width, height, scale = match
+        with _lock:
+            _state["left_panel_score"] = round(score, 3)
+            _state["left_panel_box"] = [x, y, width, height]
+        _click_close(frame, match)
+        return {"ok": True, "attempts": attempt, "score": round(score, 3)}
+
+    message = "已点击退出，但未识别到退出成功界面，面板未关闭"
+    with _lock:
+        _state["error"] = message
+    return {"ok": False, "msg": message, "attempts": CLOSE_ATTEMPTS}
 
 
 def _frame_region(frame):
@@ -251,6 +423,30 @@ def _mouse_button(down):
     return sender.mouse_button(down)
 
 
+def _load_bot_cfg():
+    from bot import config
+
+    return config.load_cfg()
+
+
+def _party_key():
+    return _load_bot_cfg().get("party_key") or "KeyP"
+
+
+def _press_party_key():
+    sender = _input_sender()
+    if sender is None or not callable(sender):
+        raise RuntimeError("全局键鼠出口尚未初始化")
+    key = _party_key()
+    _focus_game()
+    down = sender(key, True)
+    try:
+        if isinstance(down, tuple) and not down[0]:
+            raise RuntimeError(str(down[1]) if len(down) > 1 else "按键发送失败")
+    finally:
+        sender(key, False)
+
+
 def _pid_of_window(hwnd):
     pid = ctypes.wintypes.DWORD()
     ctypes.windll.user32.GetWindowThreadProcessId(int(hwnd), ctypes.byref(pid))
@@ -361,6 +557,34 @@ def _click_accept(frame, match):
         _state["last_click"] = time.time()
         _state["error"] = ""
     print(f"[party] 识别到组队邀请 score={score:.3f}，点击 "
+          f"({point[0]}, {point[1]}) / {route}", flush=True)
+
+
+def _click_exit(frame, match):
+    score, x, y, width, height, scale = match
+    cx = x + EXIT_REL[0] * scale
+    cy = y + EXIT_REL[1] * scale
+    point = _screen_point(frame, cx, cy)
+    route = click_point(point, "party-leave", (cx, cy), frame)
+    with _lock:
+        _state["leave_clicks"] += 1
+        _state["leave_last_click"] = time.time()
+        _state["error"] = ""
+    print(f"[party] 识别到社区功能面板 score={score:.3f}，点击退出 "
+          f"({point[0]}, {point[1]}) / {route}", flush=True)
+
+
+def _click_close(frame, match):
+    score, x, y, width, height, scale = match
+    cx = x + CLOSE_REL[0] * scale
+    cy = y + CLOSE_REL[1] * scale
+    point = _screen_point(frame, cx, cy)
+    route = click_point(point, "party-close", (cx, cy), frame)
+    with _lock:
+        _state["close_clicks"] += 1
+        _state["close_last_click"] = time.time()
+        _state["error"] = ""
+    print(f"[party] 识别到退出成功界面 score={score:.3f}，点击关闭 "
           f"({point[0]}, {point[1]}) / {route}", flush=True)
 
 

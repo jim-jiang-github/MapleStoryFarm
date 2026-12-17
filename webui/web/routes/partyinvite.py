@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""组队邀请自动接受接口。"""
+"""组队邀请自动接受与退出组队接口。"""
 from fastapi import Body
 from fastapi.responses import JSONResponse
 from fastapi import APIRouter
@@ -27,3 +27,8 @@ async def party_invite_set(payload: dict = Body(...)):
 @router.post("/api/party-invite/join")
 async def party_invite_join():
     return JSONResponse(partyinvite.join_once())
+
+
+@router.post("/api/party-invite/leave")
+async def party_invite_leave():
+    return JSONResponse(partyinvite.leave_once())

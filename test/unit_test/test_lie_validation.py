@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 TEST_DATA = tempfile.mkdtemp(prefix="lie-validation-test-")
 os.environ["MAPLE_DATA_DIR"] = TEST_DATA
@@ -200,6 +201,52 @@ class LieValidationTest(unittest.TestCase):
 
         dets = lie_track_core.detections_from_result(_Result())
         self.assertEqual([int(det[5]) for det in dets], [0, 1, 2])
+
+    def test_validation_runner_passes_full_session_to_tracker(self):
+        session = {
+            "folder": self.session.name,
+            "frames": [{
+                "name": f"frame-{i:03d}.jpg",
+                "gt": [100 + i, 200],
+                "boxes": [[0, 0.9, 95 + i, 195, 105 + i, 205]],
+            } for i in range(3)],
+        }
+        payload = {"sessions": [session]}
+        calls = []
+
+        def fake_track(argument):
+            calls.append(argument)
+            return [(100 + i, 200) for i in range(3)]
+
+        class FakeWriter:
+            def isOpened(self):
+                return True
+
+            def write(self, frame):
+                pass
+
+            def release(self):
+                pass
+
+        class FakeCapture:
+            def get(self, prop):
+                return 3
+
+            def release(self):
+                pass
+
+        with mock.patch.object(lie_validation, "build_detections", return_value=payload), \
+             mock.patch.object(lie_validation, "track_session", side_effect=fake_track), \
+             mock.patch.object(lie_validation, "videos_root", return_value=self.root / "videos"), \
+             mock.patch.object(lie_validation.cv2, "VideoWriter", return_value=FakeWriter()), \
+             mock.patch.object(lie_validation.cv2, "VideoCapture", return_value=FakeCapture()):
+            lie_validation._run_validation(
+                str(self.root / "frames"), str(self.weights), [self.session.name]
+            )
+
+        self.assertEqual(len(calls), 1)
+        self.assertIsInstance(calls[0], dict)
+        self.assertIs(calls[0], session)
 
     def test_render_and_video_name_validation(self):
         image = Image.new("RGB", lie_validation.TARGET, (20, 30, 40))

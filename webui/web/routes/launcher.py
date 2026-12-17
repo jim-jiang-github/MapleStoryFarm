@@ -5,7 +5,7 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Body, Request
 from fastapi.responses import JSONResponse
 
-from infra import launcher, resources
+from infra import launcher, paths as apppaths, resources
 
 
 router = APIRouter()
@@ -41,6 +41,11 @@ def start_launcher(request: Request, payload: dict = Body(...)):
     if mode not in launcher.MODES:
         return JSONResponse(
             {"ok": False, "error": "不支持的启动模式"},
+            status_code=400,
+        )
+    if mode == "debug" and apppaths.FROZEN:
+        return JSONResponse(
+            {"ok": False, "error": "打包版本不提供调试模式，请使用 start.bat 启动源码服务"},
             status_code=400,
         )
     if mode != "normal" and not _local_request(request):

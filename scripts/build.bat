@@ -34,7 +34,7 @@ set "RC=%errorlevel%"
 echo.
 if "%RC%"=="0" (
     echo Build done. Directory build: copy dist\MapleStoryFarm.
-    echo Onefile build: copy dist\MapleStoryFarm.exe and dist\MapleStoryFarmSimulator.
+    echo Onefile build: copy dist\MapleStoryFarm.exe. Debug mode needs start.bat.
 ) else (
     echo Build FAILED ^(exit code %RC%^). Check the errors above.
 )

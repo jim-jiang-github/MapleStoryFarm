@@ -425,7 +425,7 @@ def render_validation_frame(image, frame, target, mouse_path, manual_path,
     draw.text((12, 35), f"帧 {index + 1:03d}/{total:03d}  fps={fps:.2f}",
               fill=COLORS["muted"], font=FONT_SMALL)
     draw.text((TARGET[0] + 20, 8),
-              f"YOLO + 实时目标选择 + 拟人鼠标  |  目标误差 {error:.1f}px",
+              f"YOLO + Viterbi 跟踪 + 拟人鼠标  |  目标误差 {error:.1f}px",
               fill=COLORS["text"], font=FONT_TITLE)
     draw.text((TARGET[0] + 20, 35),
               f"鼠标-目标 {mouse_error:.1f}px  反应 {reaction_ms:.0f}ms",
@@ -522,7 +522,7 @@ def _run_validation(root, weights, folders):
         out_dir = videos_root() / _safe_name(Path(weights).stem)
         out_dir.mkdir(parents=True, exist_ok=True)
         report = {
-            "method": "YOLO 多候选 + 实时目标选择器 + 拟人鼠标；人工标注仅计算误差",
+            "method": "YOLO 多候选 + Viterbi 连续轨迹 + 拟人鼠标；人工标注仅计算误差",
             "weights": str(weights),
             "root": str(root),
             "sessions": [],
@@ -536,7 +536,7 @@ def _run_validation(root, weights, folders):
             _set_progress("track", "生成标注视频", round(done * 100 / max(1, total)),
                           folder_name, done - 1, total)
             fps = _fps(folder)
-            target = track_session(session["frames"])
+            target = track_session(session)
             manual = [tuple(frame["gt"]) for frame in session["frames"]]
             seed = zlib.crc32(folder_name.encode("utf-8")) & 0xFFFFFFFF
             reaction_ms = random.Random(seed).uniform(*MOUSE_DEFAULTS["reaction_delay"]) * 1000.0

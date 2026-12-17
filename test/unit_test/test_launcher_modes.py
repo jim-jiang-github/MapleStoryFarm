@@ -327,5 +327,32 @@ class LauncherModeTests(unittest.TestCase):
         )
 
 
+    def test_frozen_build_hides_and_rejects_debug_mode(self):
+        from unittest.mock import patch
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from web.routes import launcher as launcher_route
+        from web.routes import status as status_route
+
+        app = FastAPI()
+        app.include_router(status_route.router)
+        app.include_router(launcher_route.router)
+        with patch.object(status_route.apppaths, "FROZEN", True), \
+             patch.object(launcher_route.apppaths, "FROZEN", True), \
+             patch.object(launcher_route.resources, "validate", return_value={"ready": True}):
+            with TestClient(app) as client:
+                status = client.get("/api/startup").json()
+                self.assertFalse(status["debug_available"])
+                response = client.post("/api/launcher/start", json={"mode": "debug"})
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("打包版本", response.json()["error"])
+
+        source_app = FastAPI()
+        source_app.include_router(status_route.router)
+        with patch.object(status_route.apppaths, "FROZEN", False):
+            with TestClient(source_app) as client:
+                self.assertTrue(client.get("/api/startup").json()["debug_available"])
+
+
 if __name__ == "__main__":
     unittest.main()

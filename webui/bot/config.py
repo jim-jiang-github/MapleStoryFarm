@@ -40,6 +40,7 @@ DEFAULTS = {
     # ↑ 每格蓝药的蓝量阈值（%）。按界面顺序逐格判断；蓝量≤阈值就按该格；0=关闭。
     "jump_key": "AltLeft",      # 跳跃键（跳放连招用）
     "pick_key": "KeyZ",         # 拾取键
+    "party_key": "KeyP",        # 打开/关闭社区功能面板的组队键
     # 技能列表：数量不限，顺序 = 技能使用顺序（面板上拖动排序）。
     #   key    快捷键（KeyboardEvent.code 名，空 = 还没录，决策时跳过）
     #   type   aoe 群攻 / single 单体：保留为技能类型标记，不再抢列表顺序
@@ -107,6 +108,7 @@ _KEY_NAMES = tuple(keymap.CODE_VK) + keymap.POT_KEYS
 ENUMS = {"pot_key": _KEY_NAMES, "mp_key": _KEY_NAMES,
          "jump_key": tuple(keymap.CODE_VK),
          "pick_key": tuple(keymap.CODE_VK),
+         "party_key": tuple(keymap.CODE_VK),
          "bot_mode": ("fixed", "area", "patrol"),
          "input": ("auto", "hid", "soft")}
 

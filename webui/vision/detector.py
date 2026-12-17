@@ -35,7 +35,7 @@ SHOW_CONF_DEFAULT = float(os.environ.get("PREVIEW_SHOW_CONF") or 0.85)
 # 卡尔曼续命和去重兜着，误检冒头两帧的概率实测没涨（这是当初调到 6 的顾虑）。
 SHOW_HITS_DEFAULT = int(os.environ.get("PREVIEW_MIN_HITS") or 3)
 SHOW_CONF_FILE = apppaths.data_file("detconf.json")
-# 推理帧率默认封顶（detconf.json 里没存过这个键时用；0=不限仍可通过页面选回）
+# 推理帧率默认封顶（detconf.json 里没存过这个键时用；旧配置里的 0 会回落到这里）
 DET_FPS_DEFAULT = int(os.environ.get("PREVIEW_MAX_FPS") or 15)
 MOB_CLASS_NAMES = {"mob", "boss"}
 # ---- 显示稳定（解决「冒出来一两帧又消失」）----
@@ -132,7 +132,7 @@ det_state = {
     "lock_box": None,    # 上次锁定的框：目标短暂丢失时用它就近接回，而不是跳去别的怪
     "lock_ts": 0.0,      # 最后一次锁上的时间（超过 3 秒就不再用 lock_box 找）
     "mask": True,        # UI 排除区开关：涂掉固定 UI 区域再推理
-    "max_fps": DET_FPS_DEFAULT,   # 推理帧率上限：0=不限（跑满）；5~30 按目标帧率
+    "max_fps": DET_FPS_DEFAULT,   # 推理帧率上限：5~30 按目标帧率
                         # 给循环踩刹车。默认 15：单帧推理 ~44ms，跑满 22fps 的
                         # 那几帧全是重复画面（显示端又不每帧刷框），封到 15 省
                         # 三分之一 CPU，确认延迟几乎不变
@@ -226,7 +226,7 @@ def _clamp_hits(v) -> int:
 
 
 def _clamp_fps(v) -> int:
-    """推理帧率上限：0 = 不限（检测循环跑满），否则钳到 5~30。
+    """推理帧率上限：钳到 5~30；旧配置里的 0 回落到默认值。
 
     这个值不改变单帧耗时，只是让循环在两次推理之间睡一会儿——省的是 CPU 占用，
     不是让某一次推理变快。降到 10 就是「每秒推理 10 次」，显示端本来也不是每帧
@@ -237,7 +237,7 @@ def _clamp_fps(v) -> int:
     except (TypeError, ValueError):
         return 0
     if v <= 0:
-        return 0
+        return DET_FPS_DEFAULT if DET_FPS_DEFAULT > 0 else 15
     return min(30, max(5, v))
 
 
@@ -263,6 +263,21 @@ def _save_det_conf() -> None:
             "max_fps": det_state["max_fps"], "only_mob": det_state["only_mob"]}, indent=None)
     except Exception:
         pass          # 落盘失败不影响当前会话，只是重启后回到旧值
+
+def clamp_max_fps_to_capture(capture_fps) -> int:
+    """录制帧率降低时，把 YOLO 的显式上限压到不超过输入帧率。"""
+    try:
+        cap = int(capture_fps)
+    except (TypeError, ValueError):
+        return int(det_state["max_fps"])
+    with det_lock:
+        current = int(det_state["max_fps"])
+        if current <= 0 or current <= cap:
+            return current
+        det_state["max_fps"] = cap
+        det_state["next_infer"] = 0.0
+    _save_det_conf()
+    return cap
 
 
 det_state.update(_load_det_conf())
@@ -568,6 +583,17 @@ def pick_visible(tracks, shown, now, show_conf, show_hits, prev_tid=None):
     return vis
 
 
+def attackable_track(tr):
+    """挂机只允许打当前帧 YOLO 真正确认过的稳定框。
+
+    显示层可以保留 tracker 预测框和血条幽灵框，避免特效遮挡时画面闪烁；
+    但这些框没有本帧检出，不能当成"识别到怪物"去攻击。
+    """
+    return (tr.get("name") in MOB_CLASS_NAMES
+            and int(tr.get("misses", 0)) == 0
+            and not tr.get("hp_ghost"))
+
+
 _YOLO = [None]              # 懒加载的 ultralytics.YOLO 类（导入一次就缓存）
 _det_load_lock = threading.Lock()   # 预加载线程和检测线程可能同时想装模型
 
@@ -812,16 +838,15 @@ def detect_loop():
         # 都不能反过来删除 YOLO 的标注或挂机候选。
         hp_by_tid, hp_ghosts = mobhp_tracker.observe(
             frame, [tr for tr in display_vis if tr["name"] in MOB_CLASS_NAMES], now)
-        attack_vis = [tr for tr in vis if tr["name"] in MOB_CLASS_NAMES]
-        # 身体丢了但血条还在：短暂保留一个和显示层一致的目标，避免走到一半
-        # 因为特效遮挡就转身去巡逻。
+        # 攻击池只收本帧 YOLO 确认过的稳定框。预测续命框和血条幽灵框只留给
+        # 显示层，挂机宁可等下一帧重新确认，也不能拿灰色/补出来的框去打。
+        attack_vis = [tr for tr in vis if attackable_track(tr)]
         existing_ids = {tr["tid"] for tr in vis}
         display_ids = {tr["tid"] for tr in display_vis}
         for ghost in hp_ghosts:
             if ghost["tid"] in existing_ids:
                 continue
             vis.append(ghost)
-            attack_vis.append(ghost)
             existing_ids.add(ghost["tid"])
             if ghost["tid"] not in display_ids:
                 display_vis.append(ghost)

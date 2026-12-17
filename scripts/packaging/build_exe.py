@@ -4,14 +4,14 @@
 用法（在项目根目录执行）：
 
     python scripts/packaging/build_exe.py       # 目录版，推荐：dist/MapleStoryFarm/
-    python scripts/packaging/build_exe.py --onefile     # 主程序单文件；调试模拟器仍需单独分发
+    python scripts/packaging/build_exe.py --onefile     # 主程序单文件；打包版不提供调试模式
     python scripts/packaging/build_exe.py --clean       # 先删掉 build/ 和 dist/ 再打
 
 产物：
 
     dist/MapleStoryFarm/
         MapleStoryFarm.exe      <- 双击运行，浏览器开 http://127.0.0.1:8765
-        MapleStoryFarmSimulator/ <- 调试模式输入模拟器（独立 exe）
+        MapleStoryFarmSimulator.exe <- 调试输入模拟器（运行时合并进 _internal）
         _internal/              <- 运行时、torch、openvino（模型走独立资源包）
         data/                   <- 第一次运行自动生成：标定/配置/人物模板
 
@@ -261,16 +261,36 @@ def ensure_simulator(force=False):
 
 
 def package_simulator(app_dir, simulator_dir=SIMULATOR_DIST):
-    """Place the simulator beside the service exe in an onedir distribution."""
+    """把模拟器 exe 放到服务目录，并把 Python 运行时合并进同一个 _internal。"""
     app_dir = Path(app_dir)
     simulator_dir = Path(simulator_dir)
     simulator_exe = simulator_dir / f"{SIMULATOR_NAME}.exe"
     if not simulator_exe.is_file():
         sys.exit(f"找不到已打包的输入模拟器：{simulator_exe}")
-    target = app_dir / SIMULATOR_NAME
-    shutil.copytree(simulator_dir, target, dirs_exist_ok=True)
-    log(f"输入模拟器 -> {target}")
-    return target
+    simulator_internal = simulator_dir / "_internal"
+    if not simulator_internal.is_dir():
+        sys.exit(f"找不到输入模拟器运行时目录：{simulator_internal}")
+
+    target_exe = app_dir / simulator_exe.name
+    shutil.copy2(simulator_exe, target_exe)
+
+    app_internal = app_dir / "_internal"
+    app_internal.mkdir(parents=True, exist_ok=True)
+    copied = 0
+    skipped = 0
+    for source in simulator_internal.rglob("*"):
+        if not source.is_file():
+            continue
+        target = app_internal / source.relative_to(simulator_internal)
+        if target.exists():
+            skipped += 1
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, target)
+        copied += 1
+    log(f"输入模拟器 -> {target_exe}")
+    log(f"模拟器运行时 -> {app_internal}（新增 {copied} 个文件，复用 {skipped} 个）")
+    return app_dir
 
 
 def prune_backups(keep=1):
@@ -429,7 +449,7 @@ def build(onefile, clean, dry_run=False):
     if onefile:
         log("单文件版每次启动都要把运行时解压到临时目录，第一次点开要等一会儿。")
         log("config/标定会写到 exe 旁边的 data/ 里。")
-        log("调试模式需要 dist/MapleStoryFarmSimulator/，发布时要与 exe 一起分发。")
+        log("单文件版不提供调试模式；需要调试请用 start.bat 启动源码服务。")
     else:
         log("拷贝时把整个 dist/MapleStoryFarm 文件夹带走；data/ 会在第一次运行时生成。")
         prune_backups()

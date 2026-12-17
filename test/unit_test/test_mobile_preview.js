@@ -6,12 +6,11 @@ const vm = require("node:vm");
 
 const html = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "index.html"), "utf8");
 
-test("unfinished navigation controls remain hidden", () => {
+test("unfinished calibration control remains hidden", () => {
   assert.match(html, /<button id="navToggle"[^>]*\shidden(?:\s|>)/);
   assert.match(html, /<div id="dbgDock"\s+hidden>/);
-  for (const label of ["寻路 / 地形标注", "标注校准"]) {
-    assert.match(html, new RegExp(`<div class="row conf nav-only" hidden>\\s*<span class="k">${label}</span>`));
-  }
+  assert.match(html, /<div class="row conf nav-only">\s*<span class="k">寻路 \/ 地形标注<\/span>/);
+  assert.match(html, /<div class="row conf nav-only" hidden>\s*<span class="k">标注校准<\/span>/);
 });
 
 test("floating debug export requires confirmation before recording", async () => {
@@ -81,6 +80,8 @@ test("phone preview requests a raw frame without changing the desktop stream", (
   assert.doesNotMatch(url, /[?&]raw=1(&|$)/);
   assert.match(url, /[?&]bars=1(&|$)/);
   assert.match(url, /[?&]bg=0(&|$)/);
+  assert.match(url, /[?&]w=1366(&|$)/);
+  assert.match(url, /[?&]q=90(&|$)/);
   context.window.mmCalOn = true;
   url = context.streamURL();
   assert.match(url, /[?&]raw=1(&|$)/);
@@ -90,6 +91,8 @@ test("phone preview requests a raw frame without changing the desktop stream", (
   url = context.streamURL();
   assert.doesNotMatch(url, /[?&]raw=1(&|$)/);
   assert.match(url, /[?&]bg=0(&|$)/);
+  assert.match(url, /[?&]w=1366(&|$)/);
+  assert.match(url, /[?&]q=90(&|$)/);
   assert.match(url, /[?&]nav=1(&|$)/);
 });
 

@@ -406,11 +406,11 @@ test("mode switch progress advances using its own recorded duration", () => {
   assert.match(html, /function paintSelectedModeProgress\(\)/);
 });
 
-test("skill dock spells out its label", () => {
+test("skill dock is an icon-only crossed-swords button", () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "index.html"), "utf8");
-  assert.match(html, /#skillDockTrigger \{\s*width:48px;[^}]*white-space:nowrap;/);
-  assert.match(html, />技能<small id="skillDockCount">/);
-  assert.doesNotMatch(html, />技<small id="skillDockCount">/);
+  assert.match(html, /#skillDockTrigger \{\s*width:52px;[^}]*white-space:nowrap;/);
+  assert.match(html, /id="skillDockTrigger"[^>]*aria-label="技能：悬停展开技能列表"[^>]*>[\s\S]*?href="#ico-skill"[\s\S]*?<small id="skillDockCount">/);
+  assert.doesNotMatch(html, />技能<small id="skillDockCount">/);
 });
 
 test("single-monster slowdown belongs to each skill", () => {
@@ -422,11 +422,12 @@ test("single-monster slowdown belongs to each skill", () => {
   assert.match(html, /at\(\)\.single_slow = !at\(\)\.single_slow/);
 });
 
-test("buff dock uses the shared close button and spells out its label", () => {
+test("buff dock uses the shared close button and a shield-up icon", () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "index.html"), "utf8");
   assert.match(html, /#skillModal \.sm-close,\r?\n\s*#buffModal \.sm-close/);
-  assert.match(html, />Buff<small id="buffDockCount">/);
-  assert.doesNotMatch(html, />B<small id="buffDockCount">/);
+  assert.match(html, /<symbol id="ico-buff"[^>]*>[\s\S]*?M12 16V9[\s\S]*?<\/symbol>/);
+  assert.match(html, /id="buffDockTrigger"[^>]*aria-label="Buff：悬停展开 Buff 列表"[^>]*>[\s\S]*?href="#ico-buff"[\s\S]*?<small id="buffDockCount">/);
+  assert.doesNotMatch(html, />Buff<small id="buffDockCount">/);
 });
 
 test("shortcut dock is left of Buff and owns the action key settings", () => {
@@ -434,13 +435,15 @@ test("shortcut dock is left of Buff and owns the action key settings", () => {
   const keyDockAt = html.indexOf('<div id="keyDock"');
   const buffDockAt = html.indexOf('<div id="buffDock"');
   assert.ok(keyDockAt >= 0 && buffDockAt > keyDockAt, "shortcut dock should precede Buff");
-  assert.match(html, /#keyDock \{\s*position:absolute; right:120px; bottom:8px;/);
-  assert.match(html, /#buffDock \{\s*position:absolute; right:64px; bottom:8px;/);
+  assert.match(html, /#keyDock \{\s*position:absolute; right:128px; bottom:8px;/);
+  assert.match(html, /#buffDock \{\s*position:absolute; right:68px; bottom:8px;/);
   assert.equal((html.match(/id="pickKey"/g) || []).length, 1);
   assert.equal((html.match(/id="jumpKey"/g) || []).length, 1);
+  assert.equal((html.match(/id="partyKey"/g) || []).length, 1);
   const keyDock = html.slice(keyDockAt, buffDockAt);
   assert.match(keyDock, /id="pickKey"/);
   assert.match(keyDock, /id="jumpKey"/);
+  assert.match(keyDock, /id="partyKey"[^>]*data-cfg="party_key"[^>]*data-def="KeyP"/);
   assert.match(keyDock, /拾取间隔固定 200ms/);
 });
 
@@ -467,14 +470,14 @@ test("model list can be refreshed after model folders change", () => {
 
 test("lie settings are a separate dock with profile-scoped counters", () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "index.html"), "utf8");
-  assert.match(html, /#detDock \{\s*position:absolute; right:252px; bottom:8px;/);
-  assert.match(html, /#lieDock \{\s*position:absolute; right:186px; bottom:8px;/);
+  assert.match(html, /#detDock \{\s*position:absolute; right:248px; bottom:8px;/);
+  assert.match(html, /#lieDock \{\s*position:absolute; right:188px; bottom:8px;/);
   assert.match(html, /<div id="lieDock">/);
   assert.match(html, /id="lieRunDot"/);
   assert.match(html, /id="lieSuccessCount"/);
   assert.match(html, /id="lieFailCount"/);
   assert.match(html, /class="lie-release-hint"[^>]*>（按 ESC 释放鼠标）/);
-  assert.match(html, /<button id="lieDockBtn"[^>]*>测谎<span id="lieDockBadges">[\s\S]*?id="lieSuccessCount"[\s\S]*?id="lieFailCount"[\s\S]*?<\/span><\/button>/);
+  assert.match(html, /<button id="lieDockBtn"[^>]*aria-label="测谎"[^>]*>[\s\S]*?href="#ico-lie"[\s\S]*?<span id="lieDockBadges">[\s\S]*?id="lieSuccessCount"[\s\S]*?id="lieFailCount"[\s\S]*?<\/span><\/button>/);
   assert.match(html, /#lieDockBadges \{[^}]*right:-6px[^}]*display:inline-flex[^}]*gap:3px[^}]*\}/);
   assert.match(html, /#lieSuccessBadge \{ background:#16a34a; \}/);
   assert.match(html, /#lieFailBadge \{ background:#dc2626; \}/);
@@ -487,6 +490,18 @@ test("lie settings are a separate dock with profile-scoped counters", () => {
   assert.doesNotMatch(html, /id="lieDebug"/);
 });
 
+test("mobile preview shows lie success and failure counts at lower left", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "index.html"), "utf8");
+  assert.match(html, /\.lie-mobile-hud \{[\s\S]*?position: absolute; left: 8px; bottom: 8px;[\s\S]*?background: rgba\(12,10,9,\.62\)/);
+  assert.match(html, /\.lie-mobile-hud \.ok \{ color: #22c55e; \}/);
+  assert.match(html, /\.lie-mobile-hud \.bad \{ color: #ef4444; \}/);
+  assert.match(html, /#lieMobileHud \{ display: flex; \}/);
+  assert.match(html, /body\.phone-preview #lieMobileHud \{ display: flex; \}/);
+  assert.match(html, /id="lieMobileSuccess">0<\/span>[\s\S]*?id="lieMobileFail">0<\/span>/);
+  assert.match(html, /lieMobileSuccess\.textContent = successText/);
+  assert.match(html, /lieMobileFail\.textContent = failureText/);
+});
+
 test("minimap setup uses one point and exposes a refresh button", () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "index.html"), "utf8");
   assert.match(html, /id="hudRefreshBtn"/);
@@ -496,6 +511,14 @@ test("minimap setup uses one point and exposes a refresh button", () => {
   assert.doesNotMatch(html, /选择「框选小地图区域」/);
 });
 
+test("black-screen status hint is gone", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "index.html"), "utf8");
+  assert.doesNotMatch(html, /id="barBlackStat"/);
+  assert.doesNotMatch(html, /bar-black-stat/);
+  assert.doesNotMatch(html, /黑屏中 · 血量保持上次读数/);
+  assert.doesNotMatch(html, /renderBlackState/);
+});
+
 test("only-monster filtering is fixed on and the duplicated FPS row is gone", () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "index.html"), "utf8");
   const detector = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "vision", "detector.py"), "utf8");
@@ -503,9 +526,78 @@ test("only-monster filtering is fixed on and the duplicated FPS row is gone", ()
   assert.doesNotMatch(html, /id="onlyMobSwitch"/);
   assert.doesNotMatch(html, /只识别怪物/);
   assert.doesNotMatch(html, /id="detFpsActual"/);
-  assert.doesNotMatch(html, /<span class="k">YOLO实际帧率<\/span>/);
+  assert.doesNotMatch(html, /<span class="k">YOLO实际<\/span>/);
+  assert.equal((html.match(/<span class="k">YOLO识别帧率<\/span>/g) || []).length, 2);
+  assert.equal((html.match(/<span class="k">游戏画面录制帧率<\/span>/g) || []).length, 2);
+  assert.equal((html.match(/<span class="k">WebUI渲染帧率<\/span>/g) || []).length, 2);
+  const fpsBadgeSource = html.slice(
+    html.indexOf('class="fpsbadge"'),
+    html.indexOf("</button>", html.indexOf('class="fpsbadge"')),
+  );
+  assert.match(fpsBadgeSource, /id="capFps"[\s\S]*id="detLiveFps"[\s\S]*id="pushFps"/);
+  const fpsSettingsSource = html.slice(
+    html.lastIndexOf('<span class="k">游戏画面录制帧率</span>', html.indexOf('id="modelSel"')),
+    html.indexOf('id="modelSel"'),
+  );
+  assert.match(fpsSettingsSource, /id="captureFpsSel"[\s\S]*id="fpsSel"[\s\S]*id="streamFpsSel"/);
+  const detectionBody = html.slice(
+    html.indexOf('data-cap="识别"'),
+    html.indexOf('id="lieDock"'),
+  );
+  assert.match(
+    detectionBody,
+    /id="captureSourceSel"[\s\S]*id="captureFpsSel"[\s\S]*id="fpsSel"[\s\S]*id="streamFpsSel"[\s\S]*id="modelSel"[\s\S]*id="yoloDetectSwitch"/,
+  );
   assert.match(html, /<option value="15" selected>15 帧\/秒<\/option>/);
   assert.match(detector, /"only_mob": True,/);
   assert.match(detector, /"only_mob": True}/);
   assert.match(route, /detector\.det_state\["only_mob"\] = True/);
+});
+
+test("output fps selects are capped by the capture fps", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "index.html"), "utf8");
+  const screenPy = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "capture", "screen.py"), "utf8");
+  const statusPy = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "web", "routes", "status.py"), "utf8");
+  const detectorPy = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "vision", "detector.py"), "utf8");
+  const helper = html.match(/function syncOutputFpsLimit\(select, captureLimit\) \{[\s\S]*?\r?\n  \}/);
+  assert.ok(helper, "capture fps helper should exist");
+  const sync = vm.runInNewContext(`${helper[0]}; syncOutputFpsLimit`);
+  const makeSelect = (values, selected) => ({
+    options: values.map((value) => ({ value: String(value), disabled: false })),
+    value: String(selected),
+  });
+  const yolo = makeSelect([30, 20, 15, 12, 10, 8, 5], 20);
+  sync(yolo, 15);
+  assert.deepEqual(yolo.options.filter((option) => option.disabled).map((option) => Number(option.value)), [30, 20]);
+  assert.equal(yolo.value, "15");
+  const stream = makeSelect([60, 50, 40, 30, 25, 20, 15, 12, 10, 8, 5], 30);
+  sync(stream, 8);
+  assert.deepEqual(stream.options.filter((option) => option.disabled).map((option) => Number(option.value)), [60, 50, 40, 30, 25, 20, 15, 12, 10]);
+  assert.equal(stream.value, "8");
+  assert.doesNotMatch(html, /<option value="0">不限（跑满）<\/option>/);
+  assert.match(html, /旧配置的 0 回落到有效档位/);
+  assert.match(detectorPy, /return DET_FPS_DEFAULT if DET_FPS_DEFAULT > 0 else 15/);
+  assert.match(screenPy, /self\.stream_fps_limit = min\(self\.stream_fps_limit, val\)/);
+  assert.match(screenPy, /val = min\(val, int\(self\.target_fps\)\)/);
+  assert.match(html, /streamFpsSel\.value = String\(s\.stream_fps_limit\);\s+syncOutputFpsLimits\(Number\(captureFpsSel\.value\)\)/);
+  assert.match(statusPy, /detector\.clamp_max_fps_to_capture\(cfg\["capture_fps_limit"\]\)/);
+});
+
+test("preview buttons share the same collapsed height", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "index.html"), "utf8");
+  assert.match(html, /#bgBtn \{[^}]*height: 28px; padding: 0 10px;/);
+  assert.match(html, /#fpsBadge\.collapsed \{[^}]*height: 28px; min-width: 28px;/);
+  assert.match(html, /#fpsBadge\.collapsed \{[^}]*border-radius: 999px;/);
+});
+
+test("packaged builds hide debug mode and debug panel sits below the console", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "index.html"), "utf8");
+  assert.match(html, /backend\.debug_available/);
+  assert.match(html, /debugButton\.hidden = !debugModeAvailable/);
+  assert.match(html, /mode === "debug" && !debugModeAvailable/);
+  assert.match(html, /\.startup-mode\[hidden\] \{ display:none; \}/);
+  const note = html.indexOf('<p class="note">');
+  const debugPanel = html.indexOf('id="debugToolsPanel"');
+  const navPanel = html.indexOf('id="navPanel"');
+  assert.ok(note > 0 && debugPanel > note && debugPanel < navPanel);
 });

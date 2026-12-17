@@ -101,27 +101,36 @@
 
   // ---- 截图：拿完一张再排下一张，绝不用 setInterval 打断未完成的下载 ----
   let shotTimer = null;
+  let shotSeq = 0;
   function loadShot() {
+    clearTimeout(shotTimer);
+    const seq = ++shotSeq;
+    const url = "/api/snapshot?w=" + SHOT_W + "&q=" + SHOT_Q + "&t=" + Date.now();
     SHOT.classList.add("loading");
-    SHOT.src = "/api/snapshot?w=" + SHOT_W + "&q=" + SHOT_Q + "&t=" + Date.now();
+    // 每次用独立 Image：切后台前发出的旧请求回来时， seq 已失效，不能盖掉新画面。
+    const probe = new Image();
+    probe.onload = () => {
+      if (seq !== shotSeq || document.hidden) return;
+      SHOT.src = url;
+      SHOT.classList.remove("loading");
+      lastOk = Date.now();
+      fails = 0;
+      setErr("");
+      $("stamp").textContent = new Date().toLocaleTimeString("zh-CN", { hour12: false });
+      clearTimeout(shotTimer);
+      shotTimer = setTimeout(loadShot, SHOT_GAP);
+    };
+    probe.onerror = () => {
+      if (seq !== shotSeq || document.hidden) return;
+      SHOT.classList.remove("loading");
+      fails++;
+      clearTimeout(shotTimer);
+      // 连续失败才提示，偶发一次不用吓人
+      if (fails >= 3) setErr("画面连续 " + fails + " 次没取到，检查服务或隧道");
+      shotTimer = setTimeout(loadShot, 1500 + fails * 500);
+    };
+    probe.src = url;
   }
-  SHOT.addEventListener("load", () => {
-    SHOT.classList.remove("loading");
-    lastOk = Date.now();
-    fails = 0;
-    setErr("");
-    $("stamp").textContent = new Date().toLocaleTimeString("zh-CN", { hour12: false });
-    clearTimeout(shotTimer);
-    shotTimer = setTimeout(loadShot, SHOT_GAP);
-  });
-  SHOT.addEventListener("error", () => {
-    SHOT.classList.remove("loading");
-    fails++;
-    clearTimeout(shotTimer);
-    // 连续失败才提示，偶发一次不用吓人
-    if (fails >= 3) setErr("画面连续 " + fails + " 次没取到，检查服务或隧道");
-    shotTimer = setTimeout(loadShot, 1500 + fails * 500);
-  });
 
   // ---- 状态 + 血条 + 运动 ----
   let stats = null, motion = null;
@@ -241,10 +250,26 @@
     $("clock").textContent = (s < 10 ? s.toFixed(1) : Math.round(s)) + " 秒前";
   }, 500);
 
-  // 切到后台就停，回来再继续 —— 手机锁屏时不烧流量
+  // 切到后台就停，回来强制重取 —— 手机浏览器切 App 后旧图片请求会被挂起，
+  // 只靠原来的 setTimeout 回调回来时画面经常保持黑屏。
+  let previewWasHidden = false;
+  function resumeShotAfterForeground() {
+    previewWasHidden = false;
+    loadShot();
+  }
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) { clearTimeout(shotTimer); }
-    else { loadShot(); }
+    if (document.hidden) {
+      previewWasHidden = true;
+      clearTimeout(shotTimer);
+      return;
+    }
+    if (previewWasHidden) resumeShotAfterForeground();
+  });
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted || previewWasHidden) resumeShotAfterForeground();
+  });
+  window.addEventListener("focus", () => {
+    if (!document.hidden && previewWasHidden) resumeShotAfterForeground();
   });
 
   loadShot();
