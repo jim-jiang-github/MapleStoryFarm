@@ -186,5 +186,33 @@ else:
 check(mouse_failed, "严格硬件模式鼠标移动失败会明确报错")
 check(not sent, f"鼠标移动也没有偷偷调用软件：{sent!r}")
 
+print("[7] 同时按键：一次批量提交给 CH9329 / SendInput")
+batch = []
+
+
+class _BatchHardware:
+    alive = True
+
+    def set_keys(self, names, down):
+        batch.append((tuple(names), down))
+
+
+s6 = botmod.Sender("hid", defer_start=True)
+s6.hid = _BatchHardware()
+good, via = s6.set_keys(("attack", "jump"), True)
+check(good and via == "hid", f"硬件批量发送成功：{(good, via)!r}")
+check(batch == [(("attack", "jump"), True)], f"两个键只提交一次：{batch!r}")
+
+soft_batch = []
+old_send_keys = sendinput.send_keys
+sendinput.send_keys = lambda names, down: (
+    soft_batch.append((tuple(names), down)) or len(names)
+)
+s7 = botmod.Sender("soft", defer_start=True)
+good, via = s7.set_keys(("attack", "jump"), True)
+check(good and via == "soft", f"软件批量发送成功：{(good, via)!r}")
+check(soft_batch == [(("attack", "jump"), True)], f"软件也只提交一次：{soft_batch!r}")
+sendinput.send_keys = old_send_keys
+
 print(f"\n通过 {_ok} / {_ok + _fail}")
 sys.exit(1 if _fail else 0)

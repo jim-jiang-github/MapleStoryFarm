@@ -15,6 +15,12 @@ async def lie_status():
     return JSONResponse(lie.status())
 
 
+@router.get("/api/lie/escape-event")
+async def lie_escape_event():
+    """WebUI 轻量轮询：有新的全局 Esc 事件时触发按钮高亮。"""
+    return JSONResponse(lie.escape_event())
+
+
 @router.post("/api/lie/set")
 async def lie_set(payload: dict = Body(...)):
     return JSONResponse(lie.set_config(payload or {}))

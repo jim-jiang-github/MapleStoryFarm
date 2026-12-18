@@ -107,14 +107,29 @@ def _scan_for(name):
     return s
 
 
+def send_keys(names, down):
+    """把多个键放进同一次 SendInput，避免组合键被当成前后两次按键。"""
+    keys = []
+    for name in names:
+        if name and name not in keys:
+            keys.append(name)
+    if not keys:
+        return 0
+    events = []
+    for name in keys:
+        _, sc = _scan_for(name)
+        flags = KEYEVENTF_SCANCODE | (0 if down else KEYEVENTF_KEYUP)
+        if name in keymap.EXTENDED or name in keymap.CODE_EXTENDED:
+            flags |= KEYEVENTF_EXTENDEDKEY
+        events.append(_INPUT(type=1, u=_INPUTUNION(
+            ki=_KEYBDINPUT(0, sc, flags, 0, 0))))
+    batch = (_INPUT * len(events))(*events)
+    return _u32.SendInput(len(events), batch, ctypes.sizeof(_INPUT))
+
+
 def send_key(name, down):
     """发一次按键（down=True 按下，False 抬起）。名字见 VK 和 CODE_VK。
 
     返回 SendInput 的返回值：<1 表示系统没接受这次注入（比如被 UIPI 拦了）。
     """
-    _, sc = _scan_for(name)
-    flags = KEYEVENTF_SCANCODE | (0 if down else KEYEVENTF_KEYUP)
-    if name in keymap.EXTENDED or name in keymap.CODE_EXTENDED:
-        flags |= KEYEVENTF_EXTENDEDKEY
-    inp = _INPUT(type=1, u=_INPUTUNION(ki=_KEYBDINPUT(0, sc, flags, 0, 0)))
-    return _u32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(_INPUT))
+    return send_keys((name,), down)

@@ -287,6 +287,36 @@ class Bot:
         released = self._release(name)
         return pressed and released
 
+    def _tap_together(self, names, ms=None):
+        """同一时刻按下并松开多个键；有批量出口时合成同一输入帧。"""
+        keys = []
+        for name in names:
+            if name and name not in keys:
+                keys.append(name)
+        if not keys:
+            return True
+        bulk = hasattr(self.sender, "set_keys")
+        if bulk:
+            pressed = self._send_ok(self.sender.set_keys(keys, True))
+            self._down.update(keys)
+        else:
+            pressed = True
+            for name in keys:
+                pressed = self._press(name) and pressed
+        time.sleep((ms or self.TAP_MS) / 1000.0)
+        if bulk:
+            active = [name for name in keys if name in self._down]
+            if active:
+                released = self._send_ok(self.sender.set_keys(active, False))
+                self._down.difference_update(active)
+            else:
+                released = True
+        else:
+            released = True
+            for name in keys:
+                released = self._release(name) and released
+        return pressed and released
+
     def _set_dir(self, want):
         """把「按住的左右」调整到 want（-1 左 / 0 松 / 1 右）。"""
         if want == self._held:
@@ -1219,12 +1249,11 @@ class Bot:
                 delay_ms = -tuning.JUMP_CAST_MS
             skill_label = keymap._key_label(sk["key"])
             if delay_ms == 0:
-                # 0 = 不等：同一轮把两次按键都发出去
-                self._tap(sk["key"])
+                # 0 = 真正同时按：两键一起按下、保持，再一起抬起。
+                self._tap_together((sk["key"], cfg["jump_key"]))
                 self._t_atk = now
                 self._t_sk[sk["key"]] = now
                 self._count("atk")
-                self._tap(cfg["jump_key"])
                 self._t_jump = now
                 self._count("jmp")
                 self._set_status(act=f"跳放 {skill_label}（同时起跳）", err="")

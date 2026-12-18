@@ -182,7 +182,7 @@ class Sender:
             except Exception:  # noqa: BLE001
                 pass
 
-    def _hid_key(self, name, down):
+    def _hid_keys(self, names, down):
         k = self.hid
         if k is None or not self._hid_alive(k):
             message = self.err or "CH9329 不可用，请检查串口和硬件连接"
@@ -191,13 +191,20 @@ class Sender:
             self.err = message
             return False, "hid"
         try:
-            k(name, down)
+            if hasattr(k, "set_keys"):
+                k.set_keys(names, down)
+            else:
+                for name in names:
+                    k(name, down)
             self.err = ""
             return True, "hid"
         except Exception as e:  # noqa: BLE001
             self._drop_hid(f"CH9329 输入失败: {e}")
             if self.mode == "auto":
-                good, via = self._soft_key(name, down)
+                if len(names) == 1:
+                    good, via = self._soft_key(names[0], down)
+                else:
+                    good, via = self._soft_keys(names, down)
                 if good:
                     self.err = f"CH9329 已断开，已回落软件输入: {e}"
                 else:
@@ -205,13 +212,37 @@ class Sender:
                 return good, via
             return False, "hid"
 
-    def _soft_key(self, name, down):
-        n = sendinput.send_key(name, down)
+    def _hid_key(self, name, down):
+        return self._hid_keys((name,), down)
+
+    def _soft_keys(self, names, down):
+        n = sendinput.send_keys(names, down)
         if n < 1:
-            self.err = "软件输入被系统拦下：请改用 CH9329F 硬件输入，或选择「软件模拟键鼠」并确认 UAC"
+            self.err = "软件输入被系统拦下：请改用 CH9329F 硬件输入，或以管理员身份启动并选择「软件模拟键鼠」"
             return False, "soft"
         self.err = ""
         return True, "soft"
+
+    def _soft_key(self, name, down):
+        n = sendinput.send_key(name, down)
+        if n < 1:
+            self.err = "软件输入被系统拦下：请改用 CH9329F 硬件输入，或以管理员身份启动并选择「软件模拟键鼠」"
+            return False, "soft"
+        self.err = ""
+        return True, "soft"
+
+    def set_keys(self, names, down):
+        """同一输入出口批量按下/松开多个键；CH9329 与 SendInput 都只发一帧。"""
+        keys = []
+        for name in names:
+            if name and name not in keys:
+                keys.append(name)
+        if not keys:
+            return True, self.active_route()
+        route = self.active_route()
+        if route == "hid":
+            return self._hid_keys(keys, down)
+        return self._soft_keys(keys, down)
 
     def __call__(self, name, down):
         route = self.active_route()

@@ -229,6 +229,9 @@ b = make()
 b.cfg["skills"] = [{**bot.DEFAULTS["skills"][0], "jump_delay_ms": 0}]
 c = step(b, now=400.0, m=top_mon)
 check("技能和跳在同一轮按出", down_keys(c) == [ATK, JUMP], c)
+down_at = [i for i, (name, down) in enumerate(c) if down and name in (ATK, JUMP)]
+up_at = [i for i, (name, down) in enumerate(c) if not down and name in (ATK, JUMP)]
+check("两个键全部按下后才开始松开", max(down_at) < min(up_at), c)
 check("没有留下待续连招", b._jcast is None, b._jcast)
 
 print("[6c] 头顶差太多的怪（超出跳跃判定框）→ 根本不进决策，去巡逻")

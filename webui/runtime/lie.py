@@ -118,6 +118,12 @@ FAIL_CONFIRM_HITS = 2          # 连续命中这么多次才判定失败
 FAIL_YELLOW_MIN = 80           # 失败图下半部的黄色名字最少像素数
 AUTO_STOP_LOST_S = 6.0
 VK_ESCAPE = 0x1B
+WH_KEYBOARD_LL = 13
+HC_ACTION = 0
+WM_KEYDOWN = 0x0100
+WM_SYSKEYDOWN = 0x0104
+WM_QUIT = 0x0012
+PM_REMOVE = 0x0001
 DEBUG_DIR = apppaths.debug_dir()
 DEBUG_JPEG_QUALITY = 92
 DEBUG_RECORD_FPS = 25       # 取证保存帧率上限；实际帧率按每帧真实写盘时间统计
@@ -322,6 +328,28 @@ _mouse_release_lock = threading.Lock()
 _mouse_release_requested = False
 _escape_watch_thread = None
 _escape_watch_stop = threading.Event()
+_escape_hook_callback = None
+_escape_hook_user32 = None
+_escape_event_lock = threading.Lock()
+_escape_event_state = {"seq": 0, "time": 0.0, "last_mono": 0.0}
+
+
+class _KBDLLHOOKSTRUCT(ctypes.Structure):
+    _fields_ = [
+        ("vkCode", ctypes.wintypes.DWORD),
+        ("scanCode", ctypes.wintypes.DWORD),
+        ("flags", ctypes.wintypes.DWORD),
+        ("time", ctypes.wintypes.DWORD),
+        ("dwExtraInfo", ctypes.c_size_t),
+    ]
+
+
+_HOOKPROC = ctypes.WINFUNCTYPE(
+    ctypes.c_ssize_t,
+    ctypes.c_int,
+    ctypes.wintypes.WPARAM,
+    ctypes.wintypes.LPARAM,
+)
 _start_lock = threading.Lock()
 _model = None
 _models = {}
@@ -1198,6 +1226,7 @@ class _SmoothMouse:
             # 独立监听线程之外的兜底：即使监听线程没启动，鼠标发送线程
             # 也能在收到 ESC 时立刻停止输出，避免重载场景下继续抢鼠标。
             if self.enabled and _key_pressed(VK_ESCAPE):
+                _record_escape_event()
                 release_mouse("Esc")
 
             if not self.enabled:
@@ -1315,22 +1344,125 @@ def _escape_watch_step(was_down):
     """Process one Esc polling edge; exported for deterministic unit tests."""
     is_down = _key_pressed(VK_ESCAPE)
     if is_down and not was_down:
+        _record_escape_event()
         release_mouse("Esc")
     return is_down
 
 
+def _record_escape_event():
+    """记录一次全局 Esc，供 WebUI 触发测谎按钮的视觉提示。"""
+    now = time.monotonic()
+    with _escape_event_lock:
+        # 低级钩子和状态轮询可能同时看到同一次按键，合并 60ms 内的重复通知。
+        if now - _escape_event_state["last_mono"] < 0.06:
+            return
+        _escape_event_state["last_mono"] = now
+        _escape_event_state["seq"] += 1
+        _escape_event_state["time"] = time.time()
+
+
+def escape_event():
+    """返回最近一次全局 Esc 事件；WebUI 用 seq 判断是否有新按键。"""
+    with _escape_event_lock:
+        return {
+            "seq": int(_escape_event_state["seq"]),
+            "time": float(_escape_event_state["time"]),
+        }
+
+
+def _handle_escape_key_event(wparam, vk_code):
+    """低级键盘钩子的纯事件入口，便于不操作真实键盘做回归测试。"""
+    if wparam in (WM_KEYDOWN, WM_SYSKEYDOWN) and vk_code == VK_ESCAPE:
+        _record_escape_event()
+        release_mouse("Esc")
+
+
+def _escape_keyboard_proc(n_code, wparam, lparam):
+    """全局监听 Esc。低级钩子不会阻塞游戏页面继续收到这个按键。"""
+    try:
+        if n_code == HC_ACTION and lparam:
+            info = ctypes.cast(
+                lparam, ctypes.POINTER(_KBDLLHOOKSTRUCT)
+            ).contents
+            _handle_escape_key_event(wparam, info.vkCode)
+    except Exception as exc:  # noqa: BLE001
+        _log("Esc 键盘钩子处理失败：" + type(exc).__name__ + ": " + str(exc))
+    user32 = _escape_hook_user32 or ctypes.windll.user32
+    return user32.CallNextHookEx(None, n_code, wparam, lparam)
+
+
 def _escape_watch_loop():
-    """Listen for Esc independently from the mouse sending thread."""
+    """优先用系统键盘事件监听 Esc，并用 GetAsyncKeyState 轮询兜底。"""
+    global _escape_hook_callback, _escape_hook_user32
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    _escape_hook_user32 = user32
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    user32.SetWindowsHookExW.argtypes = [
+        ctypes.c_int, _HOOKPROC, ctypes.c_void_p, ctypes.wintypes.DWORD,
+    ]
+    user32.SetWindowsHookExW.restype = ctypes.c_void_p
+    user32.UnhookWindowsHookEx.argtypes = [ctypes.c_void_p]
+    user32.UnhookWindowsHookEx.restype = ctypes.wintypes.BOOL
+    user32.CallNextHookEx.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_int,
+        ctypes.wintypes.WPARAM,
+        ctypes.wintypes.LPARAM,
+    ]
+    user32.CallNextHookEx.restype = ctypes.c_ssize_t
+    user32.PeekMessageW.argtypes = [
+        ctypes.POINTER(ctypes.wintypes.MSG),
+        ctypes.wintypes.HWND,
+        ctypes.wintypes.UINT,
+        ctypes.wintypes.UINT,
+        ctypes.wintypes.UINT,
+    ]
+    user32.PeekMessageW.restype = ctypes.wintypes.BOOL
+    user32.TranslateMessage.argtypes = [ctypes.POINTER(ctypes.wintypes.MSG)]
+    user32.DispatchMessageW.argtypes = [ctypes.POINTER(ctypes.wintypes.MSG)]
+    user32.DispatchMessageW.restype = ctypes.c_ssize_t
+    kernel32.GetModuleHandleW.argtypes = [ctypes.wintypes.LPCWSTR]
+    kernel32.GetModuleHandleW.restype = ctypes.c_void_p
+
+    callback = _HOOKPROC(_escape_keyboard_proc)
+    _escape_hook_callback = callback
+    hook = user32.SetWindowsHookExW(
+        WH_KEYBOARD_LL, callback, kernel32.GetModuleHandleW(None), 0
+    )
+    if hook:
+        _log("Esc 键盘事件监听已启动")
+    else:
+        _log("Esc 键盘事件监听启动失败，改用状态轮询：" +
+             str(ctypes.WinError(ctypes.get_last_error())))
+
     was_down = False
-    while not _escape_watch_stop.is_set():
-        try:
-            was_down = _escape_watch_step(was_down)
-        except Exception as exc:  # noqa: BLE001
-            _log("Esc 释放监听失败：" + type(exc).__name__ + ": " + str(exc))
-            was_down = False
-            _escape_watch_stop.wait(0.5)
-        else:
-            _escape_watch_stop.wait(0.02)
+    message = ctypes.wintypes.MSG()
+    try:
+        while not _escape_watch_stop.is_set():
+            if hook:
+                while user32.PeekMessageW(
+                    ctypes.byref(message), None, 0, 0, PM_REMOVE
+                ):
+                    if message.message == WM_QUIT:
+                        _escape_watch_stop.set()
+                        break
+                    user32.TranslateMessage(ctypes.byref(message))
+                    user32.DispatchMessageW(ctypes.byref(message))
+            if _escape_watch_stop.is_set():
+                break
+            try:
+                was_down = _escape_watch_step(was_down)
+            except Exception as exc:  # noqa: BLE001
+                _log("Esc 释放监听失败：" + type(exc).__name__ + ": " + str(exc))
+                was_down = False
+                _escape_watch_stop.wait(0.5)
+            else:
+                _escape_watch_stop.wait(0.01)
+    finally:
+        if hook:
+            user32.UnhookWindowsHookEx(hook)
+        _escape_hook_callback = None
+        _escape_hook_user32 = None
 
 
 def _stop_all_movers():

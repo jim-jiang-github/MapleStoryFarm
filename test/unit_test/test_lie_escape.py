@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
 """Regression tests for yielding mouse control during lie tracking."""
+import asyncio
+import json
 import sys
 import threading
 import unittest
@@ -88,12 +90,49 @@ class LieEscapeReleaseTest(unittest.TestCase):
 
         release.assert_called_once_with("Esc")
 
+    def test_low_level_keyboard_event_releases_mouse_only_for_escape_down(self):
+        with patch.object(lie, "release_mouse") as release:
+            lie._handle_escape_key_event(lie.WM_KEYDOWN, lie.VK_ESCAPE)
+            lie._handle_escape_key_event(lie.WM_KEYDOWN, 0x41)
+            lie._handle_escape_key_event(0x0101, lie.VK_ESCAPE)
+
+        release.assert_called_once_with("Esc")
+
+    def test_escape_event_exposes_a_new_sequence_for_webui(self):
+        with lie._escape_event_lock:
+            previous = dict(lie._escape_event_state)
+        try:
+            with lie._escape_event_lock:
+                lie._escape_event_state.update(seq=0, time=0.0, last_mono=0.0)
+            with (
+                patch.object(lie, "release_mouse"),
+                patch.object(lie.time, "monotonic", return_value=1_000_000.0),
+            ):
+                lie._handle_escape_key_event(lie.WM_KEYDOWN, lie.VK_ESCAPE)
+            event = lie.escape_event()
+            self.assertEqual(event["seq"], 1)
+            self.assertGreater(event["time"], 0)
+        finally:
+            with lie._escape_event_lock:
+                lie._escape_event_state.clear()
+                lie._escape_event_state.update(previous)
+
+    def test_escape_event_route_returns_listener_state(self):
+        from web.routes import lie as lie_routes
+
+        with patch.object(lie, "escape_event", return_value={"seq": 7, "time": 1.5}):
+            response = asyncio.run(lie_routes.lie_escape_event())
+        self.assertEqual(json.loads(response.body), {"seq": 7, "time": 1.5})
+
 
 class LieUiEscapeHintTest(unittest.TestCase):
     def test_release_button_is_replaced_by_esc_hint(self):
         html = (ROOT / "webui" / "index.html").read_text(encoding="utf-8")
         self.assertNotIn('id="lieReleaseMouse"', html)
         self.assertIn("按 ESC 释放鼠标", html)
+        self.assertIn("#lieDockBtn.esc-highlight", html)
+        self.assertIn('"/api/lie/escape-event"', html)
+        self.assertIn("flashLieDockForEsc", html)
 
 
 if __name__ == "__main__":

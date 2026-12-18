@@ -118,5 +118,15 @@ try:
 except H.HidUnavailable as e:
     check("抛了 HidUnavailable", "6" in str(e), str(e))
 
+print("[9] 多键批量接口：组合键按下与松开各只发一帧")
+k = Fake()
+k.set_keys(("pick", "pot8"), True)
+check("两个键同时按下只发一帧", len(k.frames) == 1, k.frames)
+check("同帧同时包含 Z 和 8", "1D 25" in k.frames[0], k.frames[0])
+k.set_keys(("pick", "pot8"), False)
+check("两个键同时松开只发一帧", len(k.frames) == 2, k.frames)
+check("松开后的末帧为空", k.frames[-1] == "57 AB 00 02 08 00 00 00 00 00 00 00 00 0C",
+      k.frames[-1])
+
 print(f"\n通过 {ok} / {ok + fail}")
 sys.exit(0 if fail == 0 else 1)
