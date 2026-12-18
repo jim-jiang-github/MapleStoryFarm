@@ -1030,15 +1030,10 @@ check("范围过滤保留范围内怪",
 check("范围过滤剔除范围外怪",
       bot.geometry._area_mobs(outside, Z, [0.1, 0, 0.9, 1], (1366, 768),
                               hud=[0, 0, 1366, 768]) == [])
-check("回程时保留圈外但在回程路上的怪",
-      bot.geometry._area_mobs(outside, Z, [0.1, 0, 0.9, 1], (1366, 768),
-                              hud=[0, 0, 1366, 768],
-                              dot=[0.95, 0.5]) == outside)
 far_left = [{"name": "Stump", "box": [20, 300, 80, 360], "conf": 0.9}]
-check("回程时不保留反方向的圈外怪",
+check("反方向的圈外怪不保留",
       bot.geometry._area_mobs(far_left, Z, [0.1, 0, 0.9, 1], (1366, 768),
-                              hud=[0, 0, 1366, 768],
-                              dot=[0.95, 0.5]) == [])
+                              hud=[0, 0, 1366, 768]) == [])
 # 调试包回归：view 是整帧归一化，HUD 只占左上角一小块；怪物必须换算到
 # 与 mm_zone 同一坐标系，不能按整帧坐标直接过滤掉。
 dbg_zone = [0.385, 0.0, 0.663, 1.0]
@@ -1074,25 +1069,29 @@ b3.cfg["mm_zone"] = Z
 b3._patrol_dir = 1
 reachable_r = [{"name": "Near", "box": [690, 300, 750, 360], "conf": 0.9}]
 c = step(b3, m=reachable_r, size=(1366, 768), dot=[0.95, 0.5])
-check("范围：越界有怪时先对正沿路目标（不立刻走）", "right" in down_keys(c), c)
+check("范围：右侧越界有怪时优先往回走", "left" in down_keys(c), c)
+check("范围：右侧越界时不继续攻击", ATK not in down_keys(c), c)
+check("范围：右侧越界目标已清空", b3.snapshot()[1].get("target") == "",
+      b3.snapshot()[1])
+check("范围：右侧越界回程状态明确", "已越界" in b3.snapshot()[1]["act"],
+      b3.snapshot()[1])
 settle(b3)
 c = step(b3, m=reachable_r, size=(1366, 768), dot=[0.95, 0.5])
-check("范围：越界时边回边打沿路怪", ATK in down_keys(c), c)
-check("范围：越界攻击时不往范围外走",
-      not any(k in ("left", "right") for k in down_keys(c)), c)
-check("范围：越界攻击时状态是放技能", "放技能" in b3.snapshot()[1]["act"], b3.snapshot()[1])
+check("范围：右侧越界下一帧继续按住回程方向", b3._held == -1, (c, b3._held))
+check("范围：右侧越界下一帧仍不攻击", ATK not in down_keys(c), c)
 b3_back = make(mode="area")
 b3_back.cfg["mm_zone"] = Z
 b3_back._patrol_dir = 1
 c = step(b3_back, m=[], size=(1366, 768), dot=[0.95, 0.5])
-check("范围：越界且无沿路目标时直接往回走", "left" in down_keys(c), c)
+check("范围：越界且无怪时直接往回走", "left" in down_keys(c), c)
 check("范围：越界回走有明确状态", "已越界" in b3_back.snapshot()[1]["act"],
       b3_back.snapshot()[1])
 b4 = make(mode="area")
 b4.cfg["mm_zone"] = Z
 b4._patrol_dir = -1
 c = step(b4, m=reachable_r, size=(1366, 768), dot=[0.05, 0.5])
-check("范围：左侧越界有怪时先对正回程侧目标", "right" in down_keys(c), c)
+check("范围：左侧越界有怪时同样优先往回走", "right" in down_keys(c), c)
+check("范围：左侧越界时不继续攻击", ATK not in down_keys(c), c)
 b5 = make(mode="area")
 b5.cfg["mm_zone"] = Z
 b5._patrol_dir = 1

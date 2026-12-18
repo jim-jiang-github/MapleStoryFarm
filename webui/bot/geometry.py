@@ -175,41 +175,25 @@ def _mini_u_from_screen(view, screen_x, frame_w, hud=None):
     return (u * fw - hx0) / hud_w
 
 
-def _area_mobs(monsters, zone, view, size, margin=AREA_MOB_MARGIN, hud=None,
-               dot=None):
+def _area_mobs(monsters, zone, view, size, margin=AREA_MOB_MARGIN, hud=None):
     """范围模式里只保留小地图横坐标落在范围线内的怪。
 
     范围线外的怪即使出现在屏幕上也当作没看见，避免人物在边界反复
-    尝试靠近却永远打不到。人物已经越界时，回程方向那段圈外区域也算
-    沿路目标，允许边打边回去。视野或 HUD 映射不可用时保持原列表（旧行为）。
+    尝试靠近却永远打不到。视野或 HUD 映射不可用时保持原列表（旧行为）。
     """
     mobs = list(monsters or [])
     if (not zone or len(zone) < 4 or not view or not size or not size[0]
             or not hud):
         return mobs
     kept = []
-    extra_lo = extra_hi = None
-    if dot and len(dot) >= 2:
-        try:
-            u_dot = float(dot[0])
-        except (TypeError, ValueError):
-            u_dot = None
-        if u_dot is not None:
-            if u_dot < float(zone[0]):
-                extra_lo, extra_hi = u_dot, float(zone[0])
-            elif u_dot > float(zone[2]):
-                extra_lo, extra_hi = float(zone[2]), u_dot
     for m in mobs:
         box = m.get("box") if isinstance(m, dict) else None
         if not box or len(box) != 4:
             kept.append(m)
             continue
         u = _mini_u_from_screen(view, _cx(box), size[0], hud=hud)
-        inside = (u is None or
-                  (float(zone[0]) - margin <= u <= float(zone[2]) + margin))
-        on_return = (extra_lo is not None and u is not None
-                     and extra_lo <= u <= extra_hi)
-        if inside or on_return:
+        if (u is None or
+                float(zone[0]) - margin <= u <= float(zone[2]) + margin):
             kept.append(m)
     return kept
 

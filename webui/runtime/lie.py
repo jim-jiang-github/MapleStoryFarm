@@ -1195,6 +1195,11 @@ class _SmoothMouse:
             pt = self._read_cursor()
             actual = (pt.x, pt.y) if pt is not None else self.last_set
 
+            # 独立监听线程之外的兜底：即使监听线程没启动，鼠标发送线程
+            # 也能在收到 ESC 时立刻停止输出，避免重载场景下继续抢鼠标。
+            if self.enabled and _key_pressed(VK_ESCAPE):
+                release_mouse("Esc")
+
             if not self.enabled:
                 self._set_status(state="paused", enabled=False, actual=actual)
                 self._stop.wait(self.dt)
@@ -2696,6 +2701,7 @@ def start():
         _escape_watch_thread = threading.Thread(
             target=_escape_watch_loop, daemon=True, name="lie-escape-watch")
         _escape_watch_thread.start()
+        _log("Esc 释放监听已启动")
     _watch_thread.start(_watch_loop)
 
 

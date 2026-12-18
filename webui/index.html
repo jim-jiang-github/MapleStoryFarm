@@ -3769,11 +3769,9 @@
 
   async function refreshCharAfterProfile() {
     await loadMasks();
-    if (typeof hudView !== "undefined") hudView.style.display = "none";
-    lastMiniView = null;
-    viewA = null;
-    viewB = null;
-    if (viewRaf) { cancelAnimationFrame(viewRaf); viewRaf = null; }
+    if (typeof window.resetNavMinimapView === "function") {
+      window.resetNavMinimapView();
+    }
     if (typeof refreshSetup === "function") await refreshSetup();
     await refreshChar();
   }
@@ -7790,6 +7788,14 @@
   let guideRightClicked = false;
   let hudMaskRetryTimer = null;
   let hudMaskRetryCount = 0;
+  function resetNavMinimapView() {
+    lastMiniView = null;
+    viewA = null;
+    viewB = null;
+    hudView.style.display = "none";
+    if (viewRaf) { cancelAnimationFrame(viewRaf); viewRaf = null; }
+  }
+  window.resetNavMinimapView = resetNavMinimapView;
   function paintMiniView(v) {
     if (!window.navHudBoxNorm || !Array.isArray(v) || v.length !== 4 ||
         v.some(n => !Number.isFinite(n))) {

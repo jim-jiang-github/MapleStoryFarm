@@ -30,8 +30,8 @@ from .mapdata import DATA_DIR, DATA_DIR_WZ, load_minimap, map_dir  # noqa: E402
 # 窗口偏移先验搜索半径（canvas px）。窗口移动速度 = 人物速度/小地图缩放，
 # 24px 半径 ≈ 384 世界像素/帧，正常移动/跳跃足够；超出就退回全图搜。
 MINI_PRIOR_PAD = 24
-# 手动框选自动对齐：从点选位置向外扩散，优先吸附到连续白边。
-HUD_WHITE_THR = 185
+# 手动框选自动对齐：从点选位置向外扩散，优先找到包含小地图的连续白边外框。
+HUD_WHITE_THR = 210
 HUD_TEXTURE_QUIET_VAR = 20.0
 HUD_TEXTURE_QUIET_RUN = 4
 HUD_REF_BOX = (9, 104, 217, 214)
@@ -45,10 +45,11 @@ HUD_POINT_SEED_SIZE = 8
 def refine_hud_box(frame, box, ref_size=HUD_REF_SIZE,
                    scan_x=HUD_BORDER_SCAN_X,
                    scan_y=HUD_BORDER_SCAN_Y):
-    """从点选位置向四周扩散，吸附到小地图内容区。
+    """从点选位置向四周扩散，找到小地图框或内容区。
 
-    优先寻找经过点选位置的完整白色横线/竖线。没有白色边框时，改按内容
-    纹理与均匀边框的分界裁切，避免把窗口标题栏或外框当成地图内容。
+    优先寻找经过点选位置的完整白色横线/竖线，得到后续裁剪的搜索框。
+    没有白色边框时，改按内容纹理与均匀边框的分界裁切，避免把窗口标题栏
+    或外框当成地图内容。
     """
     if frame is None or box is None:
         return None
@@ -163,7 +164,12 @@ def refine_hud_box(frame, box, ref_size=HUD_REF_SIZE,
     def bottom_outside_var(line):
         """底边白线下方仍有纹理，说明它是内容里的横线。"""
         lo, hi = max(0, line + 1), min(h, line + 13)
-        return float(gray[lo:hi, bx0:bx1].var()) if hi > lo else 0.0
+        if hi <= lo:
+            return 0.0
+        # 真实窗口边框下面可能是纵向渐变的亮/暗条；每行本身仍然均匀。
+        # 按行取中位数，避免把整体竖向渐变误判成地图纹理。
+        row_var = np.var(gray[lo:hi, bx0:bx1], axis=1)
+        return float(np.median(row_var))
 
     best = None
     for left_item, right_item, top_item, bottom_item in itertools.product(
@@ -311,7 +317,8 @@ class MinimapLocator:
         self._canvas_b = None         # canvas 模糊缓存（canvas 永不变化）
         self._last_win = None         # 上一帧窗口偏移（先验）
         self._manual_box = None      # 用户手动框选的 HUD 内容区
-        self._refined_box = None     # 白边吸附后的内容区（缓存）
+        self._refined_box = None     # 白边吸附后的搜索框（缓存）
+        self._hud_patch_offset = None  # 完整画布在外框内的位置（缓存）
         self._prev_dot = None        # 上一帧黄点位置（归一化 HUD 坐标）
         if not quiet:
             print(f"[nav] 小地图 canvas {self.cw}x{self.ch}，scale={self.scale:g}")
@@ -326,12 +333,14 @@ class MinimapLocator:
             return False, "框选区域太小（至少 40x30）"
         self._manual_box = [x0, y0, x1, y1]
         self._refined_box = None
+        self._hud_patch_offset = None
         return True, ""
 
     def clear_hud_box(self):
         """清除手动框选；之后不再定位小地图。"""
         self._manual_box = None
         self._refined_box = None
+        self._hud_patch_offset = None
 
     def _refine_hud_box(self, frame):
         """按小地图白边把手动框选吸附到内容区；失败时保留原框。"""
@@ -350,17 +359,56 @@ class MinimapLocator:
         return (min(max(crop.shape[1], self.ref_cw), self.cw),
                 min(max(crop.shape[0], self.ref_ch), self.ch))
 
-    def _prepare_hud(self, crop):
-        """按 canvas 上限裁掉多出的边框，必要时再缩放到参考窗口大小。"""
+    def _align_hud_patch(self, crop, tw, th):
+        """在白框内定位完整画布，返回它在 crop 中的左上角。
+
+        小地图不超过 HUD 最大尺寸时，目标就是整张 canvas。白框顶部可能混有
+        标题栏、底边也可能混有外框；按中心裁会因上下边距不同而切掉地图底部。
+        这里用已加载的 canvas 在 crop 内做一次模板匹配，之后缓存固定偏移。
+        """
+        oh, ow = crop.shape[:2]
+        if ow == tw and oh == th:
+            return 0, 0, 1.0
+        if (tw, th) != (self.cw, self.ch) or ow < tw or oh < th:
+            ox, oy = max(0, (ow - tw) // 2), max(0, (oh - th) // 2)
+            return ox, oy, 1.0
+        if self._hud_patch_offset is not None:
+            ox, oy = self._hud_patch_offset
+            if ox + tw <= ow and oy + th <= oh:
+                return ox, oy, 1.0
+
+        # 只有完整画布会被当作模板；大 canvas 的滚动窗口仍走原中心裁逻辑。
+        positions_x = range(ow - tw + 1)
+        positions_y = range(oh - th + 1)
+        if len(positions_x) * len(positions_y) > 256:
+            return max(0, (ow - tw) // 2), max(0, (oh - th) // 2), 1.0
+        gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+        best = None
+        for oy in positions_y:
+            for ox in positions_x:
+                patch = gray[oy:oy + th, ox:ox + tw]
+                res = cv2.matchTemplate(self.canvas, patch,
+                                        cv2.TM_CCOEFF_NORMED)
+                _, score, _, _ = cv2.minMaxLoc(res)
+                if best is None or score > best[0]:
+                    best = (float(score), ox, oy)
+        if best is None or best[0] < 0.45:
+            return max(0, (ow - tw) // 2), max(0, (oh - th) // 2), 1.0
+        _, ox, oy = best
+        self._hud_patch_offset = (ox, oy)
+        return ox, oy, best[0]
+
+    def _prepare_hud(self, crop, normalize=True):
+        """从外框中裁出实际小地图视窗，必要时再缩放到参考窗口大小。"""
         tw, th = self._target_size(crop)
         oh, ow = crop.shape[:2]
-        ox, oy = max(0, (ow - tw) // 2), max(0, (oh - th) // 2)
+        ox, oy, _ = self._align_hud_patch(crop, tw, th)
         c = crop[oy:oy + th, ox:ox + tw]
-        if c.shape[1] != tw or c.shape[0] != th:
+        if normalize and (c.shape[1] != tw or c.shape[0] != th):
             c = cv2.resize(c, (tw, th), interpolation=cv2.INTER_AREA)
         sx = 1.0 if ow >= tw else ow / tw
         sy = 1.0 if oh >= th else oh / th
-        return c, sx, sy
+        return c, sx, sy, ox, oy
 
     @staticmethod
     def _blur(img):
@@ -440,10 +488,14 @@ class MinimapLocator:
         if x1 - x0 < 40 or y1 - y0 < 30:
             return None, box, 1.0, 1.0
         crop = frame[y0:y1, x0:x1]
-        if normalize:
-            crop, rsx, rsy = self._prepare_hud(crop)
-        else:
-            rsx = rsy = 1.0
+        oh, ow = crop.shape[:2]
+        tw, th = self._target_size(crop)
+        crop, rsx, rsy, ox, oy = self._prepare_hud(
+            crop, normalize=normalize)
+        # 返回实际使用的源区域；外框吸附结果只是搜索范围，不能直接当作
+        # 已对齐的小地图画布返回给调试叠层或定位结果。
+        sw, sh = min(ow, tw), min(oh, th)
+        box = [x0 + ox, y0 + oy, x0 + ox + sw, y0 + oy + sh]
         return crop, box, rsx, rsy
 
     # ---- 玩家黄点 -------------------------------------------------------

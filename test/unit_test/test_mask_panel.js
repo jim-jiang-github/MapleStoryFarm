@@ -16,14 +16,15 @@ function setup(fetch) {
     html.indexOf("  function paintChar(c)"),
   );
   const messages = [];
+  const navResetCalls = [];
   const context = {
     fetch,
+    window: { resetNavMinimapView() { navResetCalls.push(true); } },
     masks: [{ id: "previous" }],
     fixedMasks: [{ id: "fixed" }],
     maskOn: true,
     selId: "previous",
     editMode: true,
-    viewRaf: null,
     updateMaskUI() {},
     layoutLayer() {},
     toast: (...args) => messages.push(args),
@@ -33,14 +34,14 @@ function setup(fetch) {
   };
   vm.createContext(context);
   vm.runInContext(source + characterRefresh, context);
-  return { context, messages };
+  return { context, messages, navResetCalls };
 }
 
 const response = (data) => ({ ok: true, json: async () => data });
 
 test("refreshing after profile change replaces the previous masks", async () => {
   const urls = [];
-  const { context } = setup(async (url) => {
+  const { context, navResetCalls } = setup(async (url) => {
     urls.push(url);
     return response(url === "/api/masks"
       ? { masks: [], fixed: [{ x1: 0, y1: 0.897, x2: 1, y2: 1 }], on: true }
@@ -52,6 +53,7 @@ test("refreshing after profile change replaces the previous masks", async () => 
   assert.equal(context.fixedMasks.length, 1);
   assert.equal(context.selId, null);
   assert.equal(context.editMode, false);
+  assert.equal(navResetCalls.length, 1);
 });
 
 test("failed refresh clears stale masks and reports the error", async () => {

@@ -828,11 +828,21 @@ class Bot:
         self._lost_since = None
         self._last_cx = geometry._cx(char)
         self._watch_face(char)    # 朝向跟实际位移走：手动走两步也能翻框
-        # 范围模式越界时不再跳过攻击流程：先照常判断技能和沿路目标，
-        # 没得打才朝范围内走。回程方向只限制走路，不屏蔽当前能打到的怪。
+        # 范围模式一旦越界，回程必须优先于攻击和追怪。若仍先进入技能/追怪
+        # 流程，人物会在显示“超出范围”时继续停着打怪或被目标带着往圈外走。
         return_dir = None
         if bot_mode == "area" and area_zone and dot is not None:
             return_dir = geometry._mm_return_dir(area_zone, dot)
+        if return_dir is not None:
+            self._chase_side = 0
+            self._chase_last_dist = None
+            self._chase_stuck_since = None
+            self._set_diag(return_dir=return_dir, filtered_monster_count=0,
+                           filtered_monsters=[], chase_target=[],
+                           selected_key=None, selected_hits=[])
+            self._set_status(target="")
+            self._area_walk(area_zone, dot, now)
+            return
         # 3) 技能选择：逐个技能算判定框（skill_rects），数框里的怪。
         #    列表顺序 = 技能使用顺序；从第一个罩到怪且 CD 已转好的技能开始，
         #    前面的技能在 CD 里就顺延到下一个。地面框罩到 = 直接放；只在跳放框里 =
@@ -843,8 +853,7 @@ class Bot:
         if bot_mode == "area" and area_zone:
             # 范围外的怪当没看见：先于技能候选和追怪候选过滤，防止在边界来回抽。
             monsters = geometry._area_mobs(
-                monsters, area_zone, view, size, hud=hud,
-                dot=dot if return_dir is not None else None)
+                monsters, area_zone, view, size, hud=hud)
         self._set_diag(filtered_monster_count=len(monsters),
                        filtered_monsters=self._diag_mobs(monsters),
                        return_dir=return_dir)
