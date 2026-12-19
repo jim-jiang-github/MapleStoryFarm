@@ -344,7 +344,8 @@ for _ in range(3):
     step(b2, dot=[0.5, 0.5])
 check("范围：方向持续到撞墙才翻", b2._held == d, (d, b2._held))
 c = step(b2, dot=None)
-check("范围：黄点丢失时停止移动", b2._held == 0 and not any(k in down_keys(c) for k in ("left", "right")), (b2._held, c))
+check("范围：黄点丢失后继续巡逻", b2._held == 1 and "right" not in up_keys(c), (b2._held, c))
+check("范围：黄点丢失状态明确", "黄点丢失" in b2.snapshot()[1]["act"], b2.snapshot()[1])
 
 b3 = make(mode="area")
 c = step(b3, dot=[0.5, 0.5])
@@ -523,15 +524,18 @@ check("朝左：右边那只反而够不着了（框在哪边就打哪边）",
 FWD_SK = {"key": "KeyA", "type": "single", "dir": "front",
           "ground": [0, 180, 60, 60], "jump": False, "jrect": [0, 180, 200, 60]}
 right_mon = [{"name": "Snail", "box": [690, 300, 750, 360], "conf": 0.8}]
-print("[18] 正前方：框跟着朝向走，面朝哪边打哪边")
+print("[18] 正前方：框跟着朝向走，回头够得到就先转身打")
 b = bot_facing(-1)                       # 已经站稳、面朝左
 b.cfg["skills"] = [FWD_SK]
 c = step(b, now=5000.0, m=left_mon)
 check("面朝左 + 怪在左边 → 直接出 KeyA", down_keys(c) == ["KeyA"], c)
 c = step(b, now=6000.0, m=right_mon)
-check("面朝左 + 怪在背后 → 框不覆盖，先朝它走（不是原地空放）",
+check("面朝左 + 怪在背后但技能长度够 → 先转身回头",
       "KeyA" not in down_keys(c) and "right" in down_keys(c), c)
-check("状态是走向目标", b.snapshot()[1]["act"] == "走向目标", b.snapshot()[1])
+check("状态是转身朝目标", b.snapshot()[1]["act"] == "转身朝目标", b.snapshot()[1])
+settle(b)
+c = step(b, now=6000.3, m=right_mon)
+check("转身后回头打背后那只", "KeyA" in down_keys(c), c)
 
 print("[19] 正前方每刀前重新对正（记忆说朝对了也要再点一次）")
 b = bot_facing(-1)
@@ -1080,15 +1084,15 @@ near_dbg = [{"name": "Stump", "box": [700, 210, 760, 270], "conf": 0.9}]
 c = step(b_dbg, m=near_dbg, size=(1366, 768), dot=[0.5, 0.5],
          view=dbg_view, hud=dbg_hud)
 check("调试包坐标系怪物仍可攻击", ATK in down_keys(c), c)
-# 黄点丢了：无法确认边界时必须停走，不能追出范围。
+# 黄点丢了：沿用上次方向继续巡逻，不追怪、不出技能。
 b2 = make(mode="area")
 b2.cfg["mm_zone"] = Z
 c = step(b2, m=far_r, size=(1366, 768), dot=None)
-check("范围：黄点丢了不追怪", not any(k in down_keys(c) for k in ("left", "right")), c)
+check("范围：黄点丢了不追怪", b2._held in (-1, 1) and ATK not in down_keys(c), (b2._held, c))
 check("范围：黄点丢了状态明确", "黄点丢失" in b2.snapshot()[1]["act"], b2.snapshot()[1])
 b2.cfg["mm_zone"] = Z
 c = step(b2, m=[], size=(1366, 768), dot=[0.5, 0.95])
-check("范围：黄点纵向出框仍可左右巡逻", "right" in down_keys(c), c)
+check("范围：黄点纵向出框仍可左右巡逻", b2._held == 1 and "right" not in up_keys(c), (b2._held, c))
 b3 = make(mode="area")
 b3.cfg["mm_zone"] = Z
 b3._patrol_dir = 1
@@ -1151,12 +1155,12 @@ b._patrol_dir = 1                        # 往右扫，黄点在范围中间
 c = step(b, m=[], size=(1366, 768), dot=[0.5, 0.5], now=time.time())
 check("范围开着：方向不变继续往右扫", b._patrol_dir == 1, b._patrol_dir)
 check("范围开着：还是按着 right", "right" in down_keys(c), c)
-# 黄点丢了（None）：站住等，方向不乱翻
+# 黄点丢了（None）：沿上次方向继续巡逻，不慌乱翻方向
 b2 = make(mode="area")
 b2.cfg["mm_zone"] = Z
 b2._patrol_dir = 1
 c2 = step(b2, m=[], size=(1366, 768), dot=None, now=time.time())
-check("黄点丢了：站住等，方向不乱翻", b2._held == 0 and b2._patrol_dir == 1,
+check("黄点丢了：继续巡逻，方向不乱翻", b2._held == 1 and b2._patrol_dir == 1,
       (b2._held, b2._patrol_dir))
 # 定点模式：站住等怪
 b3 = make(mode="fixed")
@@ -1387,7 +1391,7 @@ check("范围：等待朝向期间贴墙会松开 right", ("right", False) in c 
 check("范围：等待朝向期间贴墙会反向走", b._held == -1, (c, b._held))
 check("范围：等待朝向期间贴墙不会继续出手", "KeyA" not in down_keys(c), c)
 
-# 已确认右侧越界后黄点丢失：沿用左移方向，超时后停止。
+# 已确认右侧越界后黄点丢失：沿用左移方向，超时后定时折返继续巡逻。
 b = make(mode="area")
 b.cfg["mm_zone"] = Z
 c = step(b, m=[], size=(1366, 768), dot=[0.95, 0.5], now=4000.0)
@@ -1397,8 +1401,8 @@ check("范围：越界后黄点丢失仍保持向左",
       b._held == -1 and "left" not in up_keys(c), (c, b._held))
 check("范围：黄点丢失回程状态明确", "已越界" in b.snapshot()[1]["act"], b.snapshot()[1])
 c = step(b, m=[], size=(1366, 768), dot=None, now=4003.2)
-check("范围：黄点丢失回程超时后停止", b._held == 0 and not any(
-      k in down_keys(c) for k in ("left", "right")), (c, b._held))
+check("范围：黄点丢失回程超时后折返继续巡逻",
+      b._held == 1 and b._patrol_dir == 1, (c, b._held))
 
 # 左侧对称。
 b = make(mode="area")
@@ -1414,18 +1418,19 @@ b.cfg["mm_zone"] = Z
 step(b, m=[], size=(1366, 768), dot=[0.95, 0.5], now=6000.0)
 step(b, m=[], size=(1366, 768), dot=[0.5, 0.5], now=6001.0)
 c = step(b, m=[], size=(1366, 768), dot=None, now=6002.0)
-check("范围：回圈内后清掉旧回程缓存", b._held == 0 and not any(
-      k in down_keys(c) for k in ("left", "right")), (c, b._held))
+check("范围：回圈内后清掉旧回程缓存并继续巡逻",
+      b._diag.get("return_dir") is None and b._held in (-1, 1),
+      (c, b._held, b._diag.get("return_dir")))
 
-# 没有黄点也没有确认缓存时，正前方技能不能为了转身盲按方向。
+# 没有黄点也没有确认缓存时，继续按上次方向巡逻，但不为了转身盲放技能。
 b = make(mode="area")
 b.cfg["mm_zone"] = Z
 b.cfg["skills"] = [FWD_SK]
 b._was_fg = True
 c = step(b, m=right_mon, size=(1366, 768), dot=None,
          view=[0.1, 0.0, 0.9, 1.0], hud=[0, 0, 1366, 768], now=7000.0)
-check("范围：未知边界时本帧不盲按方向或技能", not any(
-      k in ("left", "right", "KeyA") for k in down_keys(c)), c)
+check("范围：未知边界时继续巡逻但不盲放技能",
+      b._held == 1 and "KeyA" not in down_keys(c), (c, b._held))
 
 print("\n[34] 范围边界概率越界：黄点失效不清空、连招等待段绕过边界")
 # 贴到边界后黄点丢失：最后确认的墙继续封住外侧，且立即松手。
@@ -1436,7 +1441,7 @@ c = step(b, m=[], size=(1366, 768), dot=[0.79, 0.5], now=8000.0)
 check("范围：贴边时已确认右侧墙", b._diag.get("mm_wall") == 1, b._diag)
 c = step(b, m=[], size=(1366, 768), dot=None, now=8000.1)
 check("范围：黄点刚丢失时仍封外侧", "right" not in down_keys(c), c)
-check("范围：黄点丢失后停止移动", b._held == 0, (c, b._held))
+check("范围：黄点丢失后继续巡逻", b._held == -1, (c, b._held))
 check("范围：短暂沿用最后确认的墙", b._diag.get("mm_wall") == 1, b._diag)
 
 # 超过盲走窗口后不再沿用旧墙，避免换地图/换范围后错误封路。
@@ -1450,10 +1455,10 @@ b._held = 1
 b._down.add("right")
 b._jcast = ("skill", ATK, 9000.2)
 c = step(b, m=[], size=(1366, 768), dot=None, now=9000.3)
-check("范围：连招等待期间黄点丢失立即松手", ("right", False) in c, c)
+check("范围：连招等待期间黄点丢失继续巡逻", b._held == 1 and "right" not in up_keys(c), (c, b._held))
 check("范围：连招等待期间黄点丢失不续招", ATK not in down_keys(c), c)
-check("范围：连招保留到黄点恢复", b._jcast is not None, b._jcast)
-check("范围：连招暂停状态明确", "暂停连招" in b.snapshot()[1]["act"], b.snapshot()[1])
+check("范围：黄点丢失时取消连招", b._jcast is None, b._jcast)
+check("范围：连招取消后继续巡逻", b._held in (-1, 1), (c, b._held))
 
 # 已越界时直接取消连招，下一帧进入回程。
 b = make(mode="area")
@@ -1502,6 +1507,196 @@ step(b, m=[], size=(1366, 768), dot=[0.95, 0.5], now=4000.0)
 c = step(b, m=[], size=(1366, 768), dot=[0.95, 0.5], now=4002.0)
 check("范围越界：回程不会被当成卡住", b._held == -1 and "left" not in up_keys(c),
       (c, b._held))
+
+
+print("\n[36] 范围模式：能打到的怪优先，技能未就绪时原地等")
+b = make(mode="area")
+b.cfg["mm_zone"] = Z
+b.cfg["skills"] = [{**FWD_SK, "cd_ms": 5000}]
+b._face = 1
+b._was_fg = True
+b._patrol_dir = -1
+b._t_atk = 15000.0
+b._t_sk["KeyA"] = 15000.0
+b._t_turn = 15000.1  # 朝向已经对正，排除转身动作
+cd_view = [0.1, 0.0, 0.9, 1.0]
+cd_hud = [0, 0, 1366, 768]
+c = step(b, m=right_mon, size=(1366, 768), dot=[0.5, 0.5],
+         view=cd_view, hud=cd_hud, now=15000.4)
+check("范围：范围内的怪即使技能在 CD 也认作目标",
+      b._diag.get("cand_keys") == ["KeyA"], b._diag.get("cand_keys"))
+check("范围：技能在 CD 中站住等怪",
+      b._held == 0 and not any(k in down_keys(c) for k in ("left", "right")),
+      (c, b._held))
+check("范围：技能未就绪时保持巡逻方向", b._patrol_dir == -1, b._patrol_dir)
+check("范围：技能未就绪状态显示等CD", "等CD" in b.snapshot()[1]["act"],
+      b.snapshot()[1])
+c = step(b, m=right_mon, size=(1366, 768), dot=[0.5, 0.5],
+         view=cd_view, hud=cd_hud, now=15017.0)
+check("范围：等 CD 不误判巡逻卡住", b._patrol_dir == -1 and b._held == 0,
+      (c, b._held, b._patrol_dir))
+
+print("\n[37] 范围卡住：内部按键状态失同步时重新按下同一个方向")
+b = make(mode="area")
+b.cfg["mm_zone"] = Z
+b._patrol_dir = -1
+b._held = -1
+b._down.clear()                       # 内部以为 left 还按着，游戏实际没收到
+b._patrol_last_u = 0.78               # 贴右墙，掉头会被边界挡回 left
+b._patrol_stall_since = 1000.0
+c = step(b, m=[], size=(1366, 768), dot=[0.78, 0.5], now=1002.0)
+check("范围卡住：重新发出 left 按下", "left" in down_keys(c), c)
+check("范围卡住：最终方向仍是 left", b._held == -1 and b._patrol_dir == -1,
+      (b._held, b._patrol_dir))
+check("范围卡住：状态标明重新按方向", "重新按方向" in b.snapshot()[1]["act"],
+      b.snapshot()[1])
+check("范围卡住：诊断记录实际按键状态",
+      b._diag.get("held") == -1 and b._diag.get("patrol_dir") == -1, b._diag)
+c = step(b, m=[], size=(1366, 768), dot=[0.78, 0.5], now=1002.1)
+check("范围卡住：下一帧不重复补按", "left" not in down_keys(c), c)
+
+b = make(mode="area")
+b.cfg["mm_zone"] = Z
+b._patrol_dir = 1
+b._held = 1
+b._down.clear()
+b._patrol_stall_since = 1000.0
+c = step(b, m=[], size=(1366, 768), dot=None, now=1002.0)
+check("黄点丢失超时：定时折返仍重新发按下", "left" in down_keys(c), c)
+check("黄点丢失超时：方向已翻转", b._patrol_dir == -1, b._patrol_dir)
+
+print("\n[38] 范围战斗优先：打怪停顿不改变巡逻方向")
+b = make(mode="area")
+b.cfg["mm_zone"] = Z
+b.cfg["skills"] = [FWD_SK]
+b._patrol_dir = -1
+b._held = -1
+b._face = 1
+b._was_fg = True
+b._t_turn = 0.0
+b._t_atk = 0.0
+b._t_sk["KeyA"] = 0.0
+area_view = [0.1, 0.0, 0.9, 1.0]
+area_hud = [0, 0, 1366, 768]
+c = step(b, m=right_mon, size=(1366, 768), dot=[0.5, 0.5],
+         view=area_view, hud=area_hud, now=5000.0)
+check("范围打怪：怪物进入技能框", b._diag.get("cand_keys") == ["KeyA"],
+      b._diag.get("cand_keys"))
+check("范围打怪：巡逻方向仍向左", b._patrol_dir == -1, b._patrol_dir)
+c = step(b, m=right_mon, size=(1366, 768), dot=[0.5, 0.5],
+         view=area_view, hud=area_hud, now=5001.7)
+check("范围打怪：攻击停顿不触发掉头", b._patrol_dir == -1, (c, b._patrol_dir))
+c = step(b, m=right_mon, size=(1366, 768), dot=[0.5, 0.5],
+         view=area_view, hud=area_hud, now=5003.4)
+check("范围打怪：连续攻击仍保持巡逻方向", b._patrol_dir == -1,
+      (c, b._patrol_dir))
+c = step(b, m=[], size=(1366, 768), dot=[0.5, 0.5],
+         view=area_view, hud=area_hud, now=5004.5)
+check("范围打怪：清完怪后继续原巡逻方向",
+      b._patrol_dir == -1 and b._held == -1 and "left" in down_keys(c),
+      (c, b._held, b._patrol_dir))
+
+b = make(mode="area")
+b.cfg["mm_zone"] = Z
+b._patrol_dir = -1
+b._held = -1
+b._patrol_stall_since = 6000.0
+b._jcast = ("skill", "KeyA", 6002.0)
+c = step(b, m=[], size=(1366, 768), dot=[0.5, 0.5], now=6001.7)
+check("跳放等待：不把等待当巡逻卡住", b._patrol_dir == -1, (c, b._patrol_dir))
+
+print("\n[39] 范围边界回归：蓝量不够不站住，范围外怪不追")
+
+# 技能框罩得住但蓝量不够：范围模式继续巡逻，不原地等蓝。
+b = make(mode="area")
+b.cfg["mm_zone"] = Z
+b.cfg["skills"] = [wide_mp_sk]
+b._patrol_dir = 1
+b._was_fg = True
+c = step(b, m=[{"name": "Stump", "box": [850, 300, 910, 360], "conf": 0.9}],
+         size=(1366, 768), dot=[0.5, 0.5], view=area_view, hud=area_hud,
+         mp=10.0, now=7000.0)
+check("范围：蓝量不够时不站着等", "right" in down_keys(c) and b._held == 1,
+      (c, b._held))
+check("范围：蓝量不够时状态不是等蓝", "蓝量不足" not in b.snapshot()[1]["act"],
+      b.snapshot()[1])
+check("范围：蓝量不够时巡逻方向不变", b._patrol_dir == 1, b._patrol_dir)
+
+# 范围外的怪先被过滤：不追、不打，继续原巡逻方向。
+b = make(mode="area")
+b.cfg["mm_zone"] = Z
+b._patrol_dir = 1
+outside = [{"name": "Stump", "box": [1240, 300, 1300, 360], "conf": 0.9}]
+c = step(b, m=outside, size=(1366, 768), dot=[0.5, 0.5],
+         view=area_view, hud=area_hud, now=8000.0)
+check("范围：范围外怪被过滤", b._diag.get("filtered_monster_count") == 0,
+      b._diag.get("filtered_monster_count"))
+check("范围：范围外怪不追不打",
+      "right" in down_keys(c) and "走向目标" not in b.snapshot()[1]["act"], c)
+check("范围：范围外怪不改巡逻方向", b._patrol_dir == 1, b._patrol_dir)
+
+print("\n[40] 范围回头打：面朝左但右侧怪在技能长度内 → 先转身打，巡逻方向不变")
+b = make(mode="area")
+b.cfg["mm_zone"] = Z
+b.cfg["skills"] = [FWD_SK]
+b._patrol_dir = -1
+b._held = -1
+b._face = -1
+b._was_fg = True
+b._t_turn = 10000.0
+b._t_atk = 9999.0
+c = step(b, m=right_mon, size=(1366, 768), dot=[0.5, 0.5],
+         view=area_view, hud=area_hud, now=10000.0)
+check("范围回头打：背后怪进反向技能框", b._diag.get("cand_keys") == ["KeyA"],
+      b._diag.get("cand_keys"))
+check("范围回头打：先按 right 转身", "right" in down_keys(c) and "left" not in down_keys(c), c)
+check("范围回头打：这一帧不提前出手", "KeyA" not in down_keys(c), c)
+check("范围回头打：原巡逻方向保持向左", b._patrol_dir == -1, b._patrol_dir)
+check("范围回头打：状态显示转身", b.snapshot()[1]["act"] == "转身朝目标", b.snapshot()[1])
+settle(b)
+c = step(b, m=right_mon, size=(1366, 768), dot=[0.5, 0.5],
+         view=area_view, hud=area_hud, now=10000.3)
+check("范围回头打：转身后出技能", "KeyA" in down_keys(c), c)
+check("范围回头打：出手后松开方向键", b._held == 0, (c, b._held))
+check("范围回头打：巡逻方向仍是向左", b._patrol_dir == -1, b._patrol_dir)
+c = step(b, m=[], size=(1366, 768), dot=[0.5, 0.5],
+         view=area_view, hud=area_hud, now=10001.0)
+check("范围回头打：清完怪继续向左巡逻",
+      "left" in down_keys(c) and b._held == -1 and b._patrol_dir == -1,
+      (c, b._held, b._patrol_dir))
+
+# 人物贴右墙时，即使反向框罩住右侧怪，也不能按住 right 越过范围线。
+b = make(mode="area")
+b.cfg["mm_zone"] = Z
+b.cfg["skills"] = [FWD_SK]
+b._patrol_dir = 1
+b._was_fg = True
+b._face = -1
+c = step(b, m=right_mon, size=(1366, 768), dot=[0.79, 0.5],
+         view=[0.1, 0.0, 0.9, 1.0], hud=area_hud, now=11000.0)
+check("范围回头打：右墙不朝外转身", "right" not in down_keys(c) and "KeyA" not in down_keys(c), c)
+check("范围回头打：右墙立即向左巡逻", b._held == -1, (c, b._held))
+
+print("\n[40b] 范围外怪：技能够得到就能打，人物不追出去")
+
+# 人物在范围中间，怪的小地图横坐标已在右边界外，但技能框罩得住：允许攻击。
+b = make(mode="area")
+b.cfg["mm_zone"] = Z
+b.cfg["skills"] = [wide_mp_sk]
+b._patrol_dir = 1
+b._face = 1
+b._was_fg = True
+outside_reachable = [{"name": "Stump", "box": [1070, 300, 1130, 360],
+                      "conf": 0.9}]
+c = step(b, m=outside_reachable, size=(1366, 768), dot=[0.5, 0.5],
+         view=[0.0, 0.0, 1.0, 1.0], hud=area_hud, mp=100.0, now=9000.0)
+check("范围外怪仍被标成范围外", b._diag.get("outside_monster_count") == 1,
+      b._diag.get("outside_monster_count"))
+check("范围外怪只要技能罩得住就是候选",
+      b._diag.get("cand_keys") == ["KeyB"], b._diag.get("cand_keys"))
+check("范围外怪可以攻击", "KeyB" in down_keys(c), c)
+check("攻击范围外怪不会追出范围", b._held == 0 and b._patrol_dir == 1,
+      (c, b._held, b._patrol_dir))
 
 print("\n通过 {} / {}".format(ok, ok + fail))
 sys.exit(1 if fail else 0)

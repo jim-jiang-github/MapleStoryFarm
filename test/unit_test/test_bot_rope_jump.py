@@ -15,6 +15,7 @@ class RopeJumpTest(unittest.TestCase):
         calls = []
         b = bot.Bot(get_state=lambda: {}, sender=lambda name, down: calls.append((name, down)))
         b.cfg = dict(bot.DEFAULTS)
+        b.cfg["bot_mode"] = "area"  # 只有范围模式需要在启动时下绳
         b.cfg["on"] = False
         if jump_key is not None:
             b.cfg["jump_key"] = jump_key
@@ -43,6 +44,12 @@ class RopeJumpTest(unittest.TestCase):
         b.set_on(True, save=False)
         self.assertIn(("KeyQ", True), calls)
         self.assertIn(("KeyQ", False), calls)
+
+    def test_fixed_start_does_not_jump(self):
+        b, calls = self.make(face=-1)
+        b.cfg["bot_mode"] = "fixed"
+        b.set_on(True, save=False)
+        self.assertEqual(calls, [])
 
     def test_stop_does_not_jump(self):
         b, calls = self.make(face=-1)

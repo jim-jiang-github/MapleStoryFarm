@@ -327,13 +327,20 @@ class Bot:
                 released = self._release(name) and released
         return pressed and released
 
-    def _set_dir(self, want):
-        """把「按住的左右」调整到 want（-1 左 / 0 松 / 1 右）。"""
+    def _set_dir(self, want, force=False):
+        """把「按住的左右」调整到 want（-1 左 / 0 松 / 1 右）。
+
+        force 用于卡住超时后重新按下同一个方向：内部状态以为键还按着，
+        但游戏可能因为切出口/失焦/串口复位没收到，必须补一帧抬起+按下。
+        """
         if want and not self._can_walk(want):
             want = 0
-        if want == self._held:
+        if want == self._held and not force:
             return
-        if self._held == -1:
+        if force:
+            self._release("left")
+            self._release("right")
+        elif self._held == -1:
             self._release("left")
         elif self._held == 1:
             self._release("right")
@@ -427,6 +434,12 @@ class Bot:
         self._area_return_zone = None
         return None
 
+    def _defer_patrol_stall(self, dot, now):
+        """范围内有可攻击目标时暂停巡逻卡住计时，攻击优先但不改巡逻方向。"""
+        if dot and len(dot) >= 2:
+            self._patrol_last_u = float(dot[0])
+        self._patrol_stall_since = now
+
     def _area_walk(self, zone, dot, now, return_dir=None):
         """按黄点 X 在活动范围内左右往返，越界时先朝圈内走。
 
@@ -436,6 +449,7 @@ class Bot:
         """
         if not zone or len(zone) < 4:
             return
+        need_repress = False
         if dot:
             if len(dot) < 2:
                 return
@@ -443,6 +457,29 @@ class Bot:
             if return_dir is None:
                 return_dir = geometry._mm_return_dir(zone, dot)
         elif return_dir is None:
+            # 黄点丢失时不能站着等怪：沿用最后的巡逻方向和边界继续左右走。
+            u = None
+            if self._mm_wall_last is not None:
+                self._mm_wall = self._mm_wall_last
+            force = False
+            if not self._patrol_stall_since:
+                self._patrol_stall_since = now
+            if now - self._patrol_stall_since >= tuning.PATROL_STALL_SEC:
+                self._patrol_dir = -self._patrol_dir
+                self._patrol_stall_since = now
+                act = "范围：黄点丢失，定时折返巡逻"
+                force = True
+            else:
+                act = "范围：黄点丢失，继续上次方向巡逻"
+            if not self._can_walk(self._patrol_dir):
+                self._patrol_dir = -self._patrol_dir
+                self._patrol_stall_since = now
+                act = "范围：黄点丢失，到上次边界折返"
+                force = True
+            self._set_dir(self._patrol_dir, force=force)
+            self._face = self._patrol_dir
+            self._set_status(act=act, err="")
+            self._set_diag(held=self._held, patrol_dir=self._patrol_dir)
             return
         else:
             u = None
@@ -477,6 +514,7 @@ class Bot:
                         self._patrol_last_u = u
                         self._patrol_stall_since = now
                         act = "范围：地形卡住，掉头搜索"
+                        need_repress = True
                     if not self._can_walk(self._patrol_dir):
                         self._patrol_dir = -self._patrol_dir
                         self._patrol_last_u = u
@@ -484,13 +522,19 @@ class Bot:
                         act = "范围：到达边界，等待黄点更新"
         if self._patrol_last_u is None:
             self._patrol_stall_since = now
+        # 超时掉头被边界挡回去、最终方向跟内部按住方向一样时，必须重新
+        # 抬起+按下，补发游戏可能没收到的一次 key-down。
+        force = need_repress and self._patrol_dir == self._held
+        if force:
+            act = "范围：按键无推进，重新按方向"
         if self._can_walk(self._patrol_dir):
-            self._set_dir(self._patrol_dir)
+            self._set_dir(self._patrol_dir, force=force)
             self._face = self._patrol_dir
             self._set_status(act=act, err="")
         else:
             self._set_dir(0)
             self._set_status(act="范围：到达边界，等待黄点更新", err="")
+        self._set_diag(held=self._held, patrol_dir=self._patrol_dir)
 
     def _reset_face(self):
         """朝向记忆作废（死亡/失焦回来/丢定位）：锚点一起清，从当前位移重新攒。"""
@@ -903,7 +947,8 @@ class Bot:
             self._set_dir(0)
         self._set_diag(mm_wall=self._mm_wall, area_ready=area_ready,
                        return_dir=return_dir,
-                       area_zone=list(area_zone) if area_zone else [])
+                       area_zone=list(area_zone) if area_zone else [],
+                       held=self._held, patrol_dir=self._patrol_dir)
 
         # 2.5) 跳放连招的等待段：先跳时这里等技能，先放技能时这里等补跳。
         #      等待期间循环照常每 20ms 一拍跑（喝药/拾取/失焦检查都不停），
@@ -916,10 +961,17 @@ class Bot:
                 self._set_status(act="范围：取消连招，先回到安全区域", err="")
                 return
             if bot_mode == "area" and not area_ready:
-                # 黄点丢失：连招暂停，松开已按的方向，等边界重新确认。
-                self._set_dir(0)
-                self._set_status(act="范围：暂停连招，先回到安全区域", err="")
+                # 黄点丢失/范围未知：巡逻继续，连招本身作废；否则人物会停着等续招。
+                self._jcast = None
+                if area_zone:
+                    self._area_walk(area_zone, None, now)
+                else:
+                    self._set_dir(0)
+                    self._set_status(act="范围：请先圈定活动范围", err="")
                 return
+            if bot_mode == "area":
+                # 跳放等待段人物本来就会停，不能拿这段时间判定巡逻卡住。
+                self._defer_patrol_stall(dot, now)
             action, jkey, due_at = self._jcast
             if now >= due_at:
                 self._jcast = None
@@ -964,8 +1016,7 @@ class Bot:
                 elif return_dir is not None:
                     self._area_walk(area_zone, dot, now, return_dir=return_dir)
                 elif dot is None:
-                    self._set_dir(0)
-                    self._set_status(act="范围：黄点丢失，停止移动", target="", err="")
+                    self._area_walk(area_zone, None, now)
                 else:
                     self._area_walk(area_zone, dot, now)
                 return
@@ -1025,12 +1076,19 @@ class Bot:
         monsters = st.get("monsters") or []
         # 血条只提供辅助状态，不否决 YOLO 已经给出的目标。否则血条误判成
         # dead 后，画面上还有怪但挂机却直接跳过，极难判断是哪一层丢了。
+        # 范围只限制人物站位，不限制技能命中：范围外的怪仍进入技能候选，
+        # 但不会进入追怪分支，人物不会因为圈外的怪走出去。
+        area_monsters = list(monsters)
+        outside_monsters = []
         if bot_mode == "area" and area_zone:
-            # 范围外的怪当没看见：先于技能候选和追怪候选过滤，防止在边界来回抽。
-            monsters = geometry._area_mobs(
+            area_monsters = geometry._area_mobs(
                 monsters, area_zone, view, size, hud=hud)
-        self._set_diag(filtered_monster_count=len(monsters),
-                       filtered_monsters=self._diag_mobs(monsters),
+            inside_ids = {id(m) for m in area_monsters}
+            outside_monsters = [m for m in monsters if id(m) not in inside_ids]
+        self._set_diag(filtered_monster_count=len(area_monsters),
+                       filtered_monsters=self._diag_mobs(area_monsters),
+                       outside_monster_count=len(outside_monsters),
+                       outside_monsters=self._diag_mobs(outside_monsters),
                        return_dir=return_dir)
         k = geometry.skill_scale(cfg, size)   # 换分辨率/换 DPI 后技能范围等比换算
         skill_mp = self._skill_mp_value(mp, now)
@@ -1041,32 +1099,51 @@ class Bot:
         diag_skills = []
 
         def _hit_is_walkable(m):
-            """边界上只考虑人在圈内一侧的怪；不能为了转身朝外继续按键。"""
+            """命中只看技能框是否罩住；朝外转身由出手分支单独拦住。"""
             if bot_mode == "area" and not area_ready:
                 return False
             box = m.get("box") if isinstance(m, dict) else None
-            if not box or len(box) != 4:
-                return False
-            dx = geometry._cx(box) - geometry._cx(char)
-            return dx == 0 or self._can_walk(1 if dx > 0 else -1)
+            return bool(box) and len(box) == 4
 
-        for sk in cfg.get("skills") or []:
-            if not sk.get("key"):
-                continue                     # 还没录按键的技能不参与
-            # 判定框永远按当前朝向算（所见即所打）：正前方技能框翻到哪边就
-            # 打哪边，怪在背后就是够不着——先走过去，走一步朝向翻过来就打到了。
-            st_face = self._face
-            g, j = geometry.skill_rects(sk, char, st_face, k)
+        def _blocked_outward_turn():
+            """朝范围外转身会被拦住时继续巡逻，不让人物停在边界空等。"""
+            self._set_dir(0)
+            if bot_mode == "area" and area_zone:
+                self._area_walk(area_zone, dot, now, return_dir=return_dir)
+            else:
+                self._set_status(act="范围：目标在边界外，停止向外转身", err="")
+
+        def _skill_hits(sk, face):
+            g, j = geometry.skill_rects(sk, char, face, k)
             gm = [m for m in monsters
                   if _hit_is_walkable(m) and geometry._intersects(g, m["box"])]
             jm = [m for m in monsters
                   if j and _hit_is_walkable(m) and geometry._intersects(j, m["box"])]
+            return g, j, gm, jm
+
+        for sk in cfg.get("skills") or []:
+            if not sk.get("key"):
+                continue                     # 还没录按键的技能不参与
+            st_face = self._face
+            g, j, gm, jm = _skill_hits(sk, st_face)
+            hit_face = st_face
+            # 范围/巡逻：正前方技能按技能长度算射程，回头能打到的怪也算
+            # 「在攻击范围内」。先看当前朝向，没罩到再试反向；反向有怪时
+            # 用反向判定框建候选，出手分支会先转身。定点仍走空中转身流程。
+            if ((not gm and not jm)
+                    and (sk.get("dir") or "center") == "front"
+                    and bot_mode in ("area", "patrol")):
+                back_face = -st_face if st_face else -1
+                bg, bj, bgm, bjm = _skill_hits(sk, back_face)
+                if bgm or bjm:
+                    g, j, gm, jm, hit_face = bg, bj, bgm, bjm, back_face
             mp_ok = self._skill_mp_ok(sk, skill_mp)
             diag_skills.append({
                 "key": sk.get("key"), "dir": sk.get("dir"),
                 "ground": list(sk.get("ground") or []),
                 "jrect": list(sk.get("jrect") or []),
                 "mp_min_pct": sk.get("mp_min_pct"), "mp_ok": mp_ok,
+                "face": hit_face,
                 "rect": list(g), "jump_rect": list(j) if j else None,
                 "ground_hits": self._diag_mobs(gm), "jump_hits": self._diag_mobs(jm),
             })
@@ -1090,6 +1167,10 @@ class Bot:
                        blocked_keys=[c[0].get("key") for c in blocked_cands],
                        band=list(band) if band else None,
                        cast_band=list(cast_band) if cast_band else None)
+        if bot_mode == "area" and (cands or blocked_cands):
+            # 怪已经进技能框，接下来会转身/等 CD/出手。这段算攻击停顿，
+            # 暂停巡逻卡住计时，避免半路打架把巡逻方向翻掉。
+            self._defer_patrol_stall(dot, now)
 
         if not cands and bot_mode == "fixed":
             # 定点模式仍要打左右两侧。当前朝向打不到时，检查反方向是否在
@@ -1136,7 +1217,7 @@ class Bot:
                 self._set_status(target=label, act="定点空中转身朝目标", err="")
                 return
 
-        if not cands and blocked_cands and cast_band is None:
+        if bot_mode != "area" and not cands and blocked_cands and cast_band is None:
             # 只有当前没有任何技能可释放时，技能框里的怪才需要原地等待。
             # 若另一个技能不耗蓝或蓝量足够，仍要继续接近目标，让该技能进入
             # 攻击范围；不能因为远处技能暂时不可用而冻结整个人物。
@@ -1158,9 +1239,11 @@ class Bot:
             # 一个目标够不着不代表没人可打：把它剔除后继续找下一个。
             # 典型场景：怪就在面前但低一层——技能带横向压着它，
             # 纵向差太多，走过去也打不到；以前这里直接站住，现在换目标。
-            remaining = list(monsters)
+            remaining = list(area_monsters)
             tgt, why, tgt_below = None, "", False
-            can_chase = bot_mode != "fixed" and area_ready
+            # 范围模式的怪已经由 _area_mobs 过滤到范围内；技能够不到的怪不追，
+            # 继续按原方向巡逻。旧 patrol 模式仍保留追怪兼容。
+            can_chase = bot_mode == "patrol" and area_ready
             while remaining:
                 cand = geometry._band_target(char, remaining, band, cfg["dy_tol"] * k)
                 if cand is None:
@@ -1262,9 +1345,7 @@ class Bot:
                 self._set_status(act="范围：请先圈定活动范围")
             elif bot_mode == "area" and dot is None:
                 self._patrol_last_u = None
-                self._patrol_stall_since = now
-                self._set_dir(0)
-                self._set_status(act="范围：黄点丢失，停止移动")
+                self._area_walk(area_zone, None, now)
             elif area_on:
                 self._area_walk(area_zone, dot, now)
             elif patrol_on:
@@ -1357,6 +1438,9 @@ class Bot:
         self._set_diag(side=side, atk_gap_ms=atk_gap_ms, atk_ready=atk_ready,
                        settling=settling, calibrated=calibrated, one_sided=one_sided)
 
+        # 范围模式里 cands 非空就是范围内的怪已经能打到：先原地处理，
+        # 包括转身和等 CD；技能够不到时上面已经回到巡逻，不会走到这里。
+        # 攻击停顿由 _defer_patrol_stall 兜住，不会把巡逻方向翻掉。
         # 进范围了：普通技能先站住。单侧技能要一直按着方向键到技能出手那一刻，
         # 游戏是看「按技能的瞬间」方向键决定朝向的；提前松开再打就会朝反方向放。
         if not one_sided:
@@ -1372,13 +1456,11 @@ class Bot:
                 elif one_sided:
                     # 范围模式：正前方技能按住方向键直到技能按下，松手太早会打反方向
                     if not self._can_walk(side):
-                        self._set_dir(0)
-                        self._set_status(act="范围：目标在边界外，停止向外转身", err="")
+                        _blocked_outward_turn()
                         return
                     self._set_dir(side)
                 elif not self._tap_dir(side, tuning.TURN_TAP_MS):
-                    self._set_dir(0)
-                    self._set_status(act="范围：目标在边界外，停止向外转身", err="")
+                    _blocked_outward_turn()
                     return
                 self._face = side
                 self._t_turn = (now + tuning.AIR_TURN_DELAY_MS / 1000.0
@@ -1429,8 +1511,7 @@ class Bot:
                 return
             if one_sided and jump_ready and (self._face != side or not calibrated):
                 if not self._tap_dir(side, tuning.TURN_TAP_MS):
-                    self._set_dir(0)
-                    self._set_status(act="范围：目标在边界外，停止向外转身", err="")
+                    _blocked_outward_turn()
                     return
                 self._face = side
                 self._t_turn = now

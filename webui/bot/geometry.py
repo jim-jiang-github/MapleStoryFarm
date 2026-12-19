@@ -135,7 +135,7 @@ def _mm_block(zone, dot):
     return None
 
 
-AREA_MOB_MARGIN = 0.0     # 范围外怪直接忽略；保留常量方便调边界容差
+AREA_MOB_MARGIN = 0.0     # 只用于追怪范围；技能命中范围外的怪不受它限制
 
 
 def _mini_u_from_screen(view, screen_x, frame_w, hud=None):
@@ -176,11 +176,11 @@ def _mini_u_from_screen(view, screen_x, frame_w, hud=None):
 
 
 def _area_mobs(monsters, zone, view, size, margin=AREA_MOB_MARGIN, hud=None):
-    """范围模式里只保留小地图横坐标落在范围线内的怪。
+    """只保留可作为追怪目标的小地图横坐标落在范围线内的怪。
 
-    范围线外的怪即使出现在屏幕上也当作没看见，避免人物在边界反复
-    尝试靠近却永远打不到。缺少视野、HUD、画面尺寸或坐标映射失败时
-    不能确认目标在范围内，所以直接丢弃，避免失效开放后把人物带出界。
+    范围线外的怪不追，但只要当前技能框罩得住仍可攻击；缺少视野、
+    HUD、画面尺寸或坐标映射失败时不能确认追怪目标是否在范围内，
+    所以这里不返回它，避免把人物带出界。
     """
     if (not zone or len(zone) < 4 or not view or not size or not size[0]
             or not hud):
