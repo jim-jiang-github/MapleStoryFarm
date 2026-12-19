@@ -207,7 +207,9 @@ class Bot:
         self.update_cfg(patch, save=save)
         if on:
             self.release_all()        # 启动时清掉所有残留按键状态，重发第一帧
-            self._jump_off_rope()     # 绳子上必须按住左/右再跳一下才能下来
+            # 定点范围很小，启动时按方向+跳会直接跳出目标位置；只有范围模式才下绳。
+            if self.cfg.get("bot_mode") in ("area", "patrol"):
+                self._jump_off_rope()  # 绳子上必须按住左/右再跳一下才能下来
             self._reset_face()        # 刚开：不知道角色现在朝哪，第一下必须转身
             self._t_turn = 0.0
             self._patrol_last_u = None
@@ -381,6 +383,22 @@ class Bot:
             return False
         return self._tap("right" if side > 0 else "left", ms)
 
+    def _air_turn(self, side, cfg=None, now=None):
+        """定点模式转向：先跳，起跳 100ms 后在空中点方向，只改朝向不挪位置。
+
+        这个游戏在空中按方向不会横向移动，所以定点模式不能像范围模式那样
+        在地面点方向转身；那一下会把人物带出很小的定点范围。
+        """
+        cfg = cfg or self.cfg
+        now = time.time() if now is None else float(now)
+        jump_key = cfg.get("jump_key") or "AltLeft"
+        self._tap(jump_key)
+        time.sleep(tuning.AIR_TURN_DELAY_MS / 1000.0)
+        ok = self._tap("right" if side > 0 else "left")
+        self._t_jump = now
+        self._count("jmp")
+        return ok
+
     def _area_return_for(self, zone, dot, now):
         """越界方向缓存：黄点短暂丢失时继续朝圈内走，超时后恢复停走。"""
         if not zone or len(zone) < 4:
@@ -410,7 +428,12 @@ class Bot:
         return None
 
     def _area_walk(self, zone, dot, now, return_dir=None):
-        """按黄点 X 在活动范围内左右往返，越界时先朝圈内走。"""
+        """按黄点 X 在活动范围内左右往返，越界时先朝圈内走。
+
+        地形卡住时黄点会长时间不动，原来只有撞到小地图边界才掉头，于是
+        人物会一直顶着同一个方向，看着像清完怪就停住。这里沿用旧巡逻的
+        无推进兜底：持续没往目标方向走就掉头，往反方向走了也立刻掉头。
+        """
         if not zone or len(zone) < 4:
             return
         if dot:
@@ -425,14 +448,42 @@ class Bot:
             u = None
         if return_dir is not None:
             self._patrol_dir = return_dir
+            self._patrol_last_u = u
+            self._patrol_stall_since = now
             act = "范围：已越界，正在返回范围内"
         else:
             if not self._can_walk(self._patrol_dir):
                 self._patrol_dir = -self._patrol_dir
+                self._patrol_last_u = u
+                self._patrol_stall_since = now
             act = "范围：左右往返"
-        if u is not None:
-            self._patrol_last_u = u
-        self._patrol_stall_since = now
+            if u is not None:
+                if self._patrol_last_u is None:
+                    self._patrol_last_u = u
+                    self._patrol_stall_since = now
+                else:
+                    delta = u - self._patrol_last_u
+                    moved = delta * self._patrol_dir
+                    if moved >= tuning.PATROL_U_PROGRESS:
+                        self._patrol_last_u = u
+                        self._patrol_stall_since = now
+                    elif moved <= -tuning.PATROL_U_PROGRESS:
+                        self._patrol_dir = -self._patrol_dir
+                        self._patrol_last_u = u
+                        self._patrol_stall_since = now
+                        act = "范围：走反了，掉头搜索"
+                    elif now - self._patrol_stall_since >= tuning.PATROL_STALL_SEC:
+                        self._patrol_dir = -self._patrol_dir
+                        self._patrol_last_u = u
+                        self._patrol_stall_since = now
+                        act = "范围：地形卡住，掉头搜索"
+                    if not self._can_walk(self._patrol_dir):
+                        self._patrol_dir = -self._patrol_dir
+                        self._patrol_last_u = u
+                        self._patrol_stall_since = now
+                        act = "范围：到达边界，等待黄点更新"
+        if self._patrol_last_u is None:
+            self._patrol_stall_since = now
         if self._can_walk(self._patrol_dir):
             self._set_dir(self._patrol_dir)
             self._face = self._patrol_dir
@@ -1060,20 +1111,29 @@ class Bot:
                     for m in hits:
                         dist = abs(geometry._cx(m["box"]) - geometry._cx(char))
                         if best_fixed is None or dist < best_fixed[0]:
-                            best_fixed = (dist, face, m)
+                            best_fixed = (dist, face, m, sk)
             if best_fixed:
-                _, side, target = best_fixed
-                self._set_dir(0)
-                if not self._tap_dir(side, tuning.TURN_TAP_MS):
+                _, side, target, sk = best_fixed
+                if not self._air_turn(side, cfg, now):
                     self._set_status(
                         target=f"{target.get('name', '?')} {int(best_fixed[0])}px",
-                        act="定点转身方向被阻挡", err="")
+                        act="定点空中转身失败", err="")
                     return
                 self._face = side
-                self._t_turn = now
-                self._set_status(
-                    target=f"{target.get('name', '?')} {int(best_fixed[0])}px",
-                    act="定点转身朝目标", err="")
+                self._t_turn = now + tuning.AIR_TURN_DELAY_MS / 1000.0
+                label = f"{target.get('name', '?')} {int(best_fixed[0])}px"
+                if sk.get("jump"):
+                    # 这一次跳跃已经用在转向上了，技能紧接着在空中打出去，
+                    # 不再等下一轮跳放，也不会在地面点方向挪位。
+                    gap_ms = max(tuning.ATK_GAP_MS, float(sk.get("cd_ms", 0) or 0))
+                    if ((now - self._t_atk) * 1000.0 >= gap_ms
+                            and (now - self._t_sk.get(sk["key"], 0.0)) * 1000.0 >= gap_ms):
+                        self._tap(sk["key"])
+                        self._t_atk = now
+                        self._t_sk[sk["key"]] = now
+                        self._count("atk")
+                        label = f"定点空中转向跳放 {keymap._key_label(sk['key'])} · {label}"
+                self._set_status(target=label, act="定点空中转身朝目标", err="")
                 return
 
         if not cands and blocked_cands and cast_band is None:
@@ -1306,8 +1366,11 @@ class Bot:
             if self._face != side or (one_sided and atk_ready and not calibrated):
                 # 这个游戏只能靠按方向键转身。轻点一下位置几乎不动，但朝向会变。
                 # 转完这一轮**不打**：转身和攻击挨着发，游戏会按旧朝向出招。
-                if one_sided:
-                    # 正前方技能：按住方向键一直等到技能按下，松手太早会打反方向
+                if one_sided and bot_mode == "fixed":
+                    # 定点不能地面点方向转身，会挪位置；跳起后空中点方向只改朝向。
+                    self._air_turn(side, cfg, now)
+                elif one_sided:
+                    # 范围模式：正前方技能按住方向键直到技能按下，松手太早会打反方向
                     if not self._can_walk(side):
                         self._set_dir(0)
                         self._set_status(act="范围：目标在边界外，停止向外转身", err="")
@@ -1318,7 +1381,8 @@ class Bot:
                     self._set_status(act="范围：目标在边界外，停止向外转身", err="")
                     return
                 self._face = side
-                self._t_turn = now
+                self._t_turn = (now + tuning.AIR_TURN_DELAY_MS / 1000.0
+                                if one_sided and bot_mode == "fixed" else now)
                 self._set_status(act="转身朝目标", err="")
                 return
             if settling:
@@ -1346,6 +1410,23 @@ class Bot:
             # 以人物为中心的框两边都够，直接跳；正前方先对正再起跳，
             # 别跳起来打反方向。
             jump_ready = (now - self._t_jump) * 1000.0 >= tuning.JUMP_COOLDOWN_MS
+            if one_sided and bot_mode == "fixed" and (self._face != side or not calibrated):
+                if not jump_ready:
+                    self._set_status(act="等跳跃冷却")
+                    return
+                if not atk_ready or not _sk_ready(sel):
+                    self._set_status(act="等冷却")
+                    return
+                self._air_turn(side, cfg, now)
+                self._tap(sk["key"])
+                self._t_atk = now
+                self._t_sk[sk["key"]] = now
+                self._count("atk")
+                self._face = side
+                self._t_turn = now + tuning.AIR_TURN_DELAY_MS / 1000.0
+                self._set_status(
+                    act=f"定点空中转向跳放 {keymap._key_label(sk['key'])}", err="")
+                return
             if one_sided and jump_ready and (self._face != side or not calibrated):
                 if not self._tap_dir(side, tuning.TURN_TAP_MS):
                     self._set_dir(0)
@@ -1354,6 +1435,11 @@ class Bot:
                 self._face = side
                 self._t_turn = now
                 self._set_status(act="转身朝目标", err="")
+                return
+            if one_sided and settling:
+                # 站放已经等朝向生效；跳放以前少了这一步，转身后下一拍就起跳，
+                # 方向键刚松开，游戏仍可能按带方向的方式起跳，看着像往前跳。
+                self._set_status(act="等朝向生效")
                 return
             if not jump_ready or not atk_ready or not _sk_ready(sel):
                 act = ("等跳跃冷却" if not jump_ready else

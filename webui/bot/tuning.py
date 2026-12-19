@@ -10,6 +10,7 @@ from __future__ import annotations
 # 实测 100ms 够用；再长只是白等，出手前摇变长。
 TURN_SETTLE_MS = 100
 TURN_TAP_MS = 50          # 普通转身/非单侧技能的方向键点按时长
+AIR_TURN_DELAY_MS = 100   # 定点模式空中转向：起跳后多久再点方向，只改朝向不挪位置
 JUMP_COOLDOWN_MS = 900    # 两次跳的最小间隔：起跳+落地+站稳要这么久，比这快就是原地抽搐
 MOVE_FACE_PX = 10         # 朝向观测阈值：身体中心往一边累计挪过这么多像素 = 朝那边
 PATROL_U_EDGE = 0.10      # 小地图巡逻掉头余量：黄点到最左/最右 10% 就换向（约 u=0.90）

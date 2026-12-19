@@ -323,8 +323,9 @@ b_side._was_fg = True
 t_side = time.time()
 c = step(b_side, now=t_side,
          m=[{"name": "Behind", "box": [560, 300, 620, 360], "conf": 0.9}])
-check("定点：怪在反方向时只转身、不追走",
-      ("left", True) in c and not any(k in down_keys(c) for k in ("right", ATK)), c)
+check("定点：怪在反方向时跳起后转身并跳放、不在地面追走",
+      (JUMP, True) in c and ("left", True) in c
+      and ATK in down_keys(c) and "right" not in down_keys(c), c)
 c = step(b_side, now=t_side + 0.2,
          m=[{"name": "Behind", "box": [560, 300, 620, 360], "conf": 0.9}])
 check("定点：转身后攻击反方向的怪",
@@ -552,12 +553,33 @@ top_left = [{"name": "Snail", "box": [540, 130, 600, 190], "conf": 0.8}]
 b._t_atk = 5000.0                    # 刚出过手 = 记忆里的朝向没被确认过
 c = step(b, now=5000.0, m=top_left)
 check("先转身对正（别跳起来打反方向）", down_keys(c) == ["left"], c)
+c = step(b, now=5000.02, m=top_left)
+check("转身后先等朝向生效，不立刻起跳", JUMP not in down_keys(c), c)
 settle(b)
 b._t_atk = 0.0                       # 已经对正过
 c = step(b, now=5000.3, m=top_left)
 check("对正后起跳", down_keys(c) == [JUMP], c)
 c = step(b, now=5000.5, m=top_left)
 check("空中到点续招技能键", down_keys(c) == ["KeyA"], c)
+
+print("[20b] 定点正前方技能：跳起后 100ms 再点方向，不在地面转身")
+b = make(mode="fixed")
+b.cfg["skills"] = [{**FWD_SK, "jump": True}]
+b._t_atk = 4998.0                    # 冷却已好，但朝向未校准
+c = step(b, now=5000.0, m=top_left)
+keys = down_keys(c)
+check("定点跳放：先跳、空中点方向、再接技能", keys == [JUMP, "left", "KeyA"], c)
+check("定点空中转向后朝向已校准", b._face == -1, b._face)
+c = step(b, now=5000.02, m=top_left)
+keys = down_keys(c)
+check("校准后不重复转向或重复跳放", not keys, c)
+
+b = make(mode="fixed")
+b.cfg["skills"] = [FWD_SK]           # 站放也要用空中转向
+b._t_atk = 4998.0
+c = step(b, now=5000.0, m=MONL)
+keys = down_keys(c)
+check("定点站放：也是跳起后点方向，不在地面挪位置", keys == [JUMP, "left"], c)
 
 print("[21] 技能按列表排列顺序使用，类型只是标记")
 b = make()
@@ -1213,6 +1235,26 @@ b.set_auto_supplies(True, save=False)
 check("可以在挂机关闭时单独打开自动补给并带上拾取",
       not b.cfg["on"] and b.cfg["auto_supplies"] and b.cfg["pick"], b.cfg)
 
+print("[启动下绳] 定点不按方向也不跳，范围保留下绳")
+b = make(mode="fixed")
+b.cfg["on"] = False
+b._ensure_thread = lambda: None
+calls.clear()
+b.set_on(True, save=False)
+check("定点启动不发方向键或跳跃键",
+      not any(n in ("left", "right", JUMP) for n, _ in calls), calls)
+b.set_on(False, save=False)
+
+b = make(mode="area")
+b.cfg["on"] = False
+b._ensure_thread = lambda: None
+calls.clear()
+b.set_on(True, save=False)
+pressed = {n for n, down in calls if down}
+check("范围启动仍按一侧方向键并跳",
+      JUMP in pressed and bool(pressed & {"left", "right"}), calls)
+b.set_on(False, save=False)
+
 print("[32] Buff：只按间隔和 HP/MP 下限释放")
 b = make(mode="fixed")
 b.cfg["buffs"] = [{"key": "KeyQ", "interval_ms": 60000,
@@ -1422,6 +1464,44 @@ check("范围：越界时取消连招", b._jcast is None, b._jcast)
 check("范围：越界时不补放技能", ATK not in down_keys(c), c)
 c = step(b, m=[], size=(1366, 768), dot=[0.95, 0.5], now=9100.32)
 check("范围：取消连招后正常回程", "left" in down_keys(c), c)
+
+print("\n[35] 范围无怪巡逻：黄点不推进时掉头，不再原地顶住")
+b = make(mode="area")
+b.cfg["mm_zone"] = Z
+b._patrol_dir = 1
+c = step(b, m=[], size=(1366, 768), dot=[0.5, 0.5], now=1000.0)
+check("范围无怪：先按巡逻方向走", "right" in down_keys(c) and b._held == 1,
+      (c, b._held))
+c = step(b, m=[], size=(1366, 768), dot=[0.5, 0.5], now=1000.2)
+check("范围无怪：短暂无推进不乱翻", b._held == 1, (c, b._held))
+c = step(b, m=[], size=(1366, 768), dot=[0.5, 0.5], now=1001.7)
+check("范围无怪：长时间卡住后掉头", "left" in down_keys(c) and b._held == -1,
+      (c, b._held))
+check("范围无怪：掉头状态明确", "掉头搜索" in b.snapshot()[1]["act"],
+      b.snapshot()[1])
+
+b = make(mode="area")
+b.cfg["mm_zone"] = Z
+b._patrol_dir = 1
+step(b, m=[], size=(1366, 768), dot=[0.5, 0.5], now=2000.0)
+c = step(b, m=[], size=(1366, 768), dot=[0.53, 0.5], now=2001.7)
+check("范围无怪：黄点持续推进时保持方向", b._held == 1 and "right" not in up_keys(c),
+      (c, b._held))
+
+b = make(mode="area")
+b.cfg["mm_zone"] = Z
+b._patrol_dir = 1
+step(b, m=[], size=(1366, 768), dot=[0.5, 0.5], now=3000.0)
+c = step(b, m=[], size=(1366, 768), dot=[0.46, 0.5], now=3000.2)
+check("范围无怪：实际往反方向走时立刻掉头",
+      "left" in down_keys(c) and b._held == -1, (c, b._held))
+
+b = make(mode="area")
+b.cfg["mm_zone"] = Z
+step(b, m=[], size=(1366, 768), dot=[0.95, 0.5], now=4000.0)
+c = step(b, m=[], size=(1366, 768), dot=[0.95, 0.5], now=4002.0)
+check("范围越界：回程不会被当成卡住", b._held == -1 and "left" not in up_keys(c),
+      (c, b._held))
 
 print("\n通过 {} / {}".format(ok, ok + fail))
 sys.exit(1 if fail else 0)
