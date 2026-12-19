@@ -77,7 +77,7 @@ async def bot_set(payload: dict = Body(...)):
         if on and not prev_cfg.get("on"):
             focus_ok, focus_msg = await _focus_game_for_bot_start()
             _auto_enable_detector_on_bot_start(prev_cfg.get("on"), on)
-        cfg["on"] = botrun.game_bot.set_on(on)
+        cfg["on"] = botrun.game_bot.set_on(on, source="api:set")
     if auto_supplies is not None:
         cfg["auto_supplies"] = botrun.game_bot.set_auto_supplies(auto_supplies)
     # 挂机关闭时配置了 Buff 也需要决策线程持续计时。
@@ -109,7 +109,7 @@ async def bot_toggle(payload: dict = Body(default=None)):
     if desired and not cfg["on"]:
         focus_ok, focus_msg = await _focus_game_for_bot_start()
         _auto_enable_detector_on_bot_start(cfg["on"], desired)
-    on = botrun.game_bot.set_on(desired)
+    on = botrun.game_bot.set_on(desired, source="api:toggle")
     if not on:
         botrun.game_bot.release_all()      # 关掉时把按住的键全部松开，别让角色一直跑
     cfg, st = botrun.game_bot.snapshot()

@@ -2139,7 +2139,7 @@ def _suspend_bot_and_detector():
             cfg = {}
         _state["bot_was_on"] = bool(cfg.get("on"))
         if _state["bot_was_on"]:
-            botrun.game_bot.set_on(False)
+            botrun.game_bot.set_on(False, source="lie:pause")
             _log("已暂停挂机（鼠标跟随期间不能按键）")
         _state["auto_supply_was_on"] = bool(cfg.get("auto_supplies"))
         if _state["auto_supply_was_on"]:
@@ -2181,7 +2181,7 @@ def _restore_bot_and_detector_locked(restore_bot):
         _log("已恢复自动补给")
     if was_bot and restore_bot:
         # 测谎结束后把挂机切回测谎前的状态（测谎开始前是开的就继续开）。
-        botrun.game_bot.set_on(True)
+        botrun.game_bot.set_on(True, source="lie:resume")
         _log("已恢复挂机")
         if not was_supply:
             # 开启挂机会默认带出自动补给；测谎前它是关着的就关回去。
@@ -2198,7 +2198,7 @@ def _stop_farm_scripts():
     try:
         cfg, _ = botrun.game_bot.snapshot()
         if cfg.get("on"):
-            botrun.game_bot.set_on(False)
+            botrun.game_bot.set_on(False, source="lie:pause")
         if cfg.get("auto_supplies"):
             botrun.game_bot.set_auto_supplies(False)
         botrun.game_bot.release_all()

@@ -34,6 +34,7 @@ class Bot:
     BUFF_SEND_RETRY_SEC = 0.5      # 按键发送失败后的重试间隔
     MM_RETURN_BLIND_SEC = 3.0      # 已确认越界后黄点短暂丢失时，最多盲走回程多久
     MM_WALL_BLIND_SEC = 0.5       # 黄点刚丢失时，最后确认的边界墙继续封锁多久
+    TURN_EDGE = 0.004             # 转身允许贴到真实范围线，不再用 MM_EDGE 提前拦住
 
     def __init__(self, get_state, sender=None, defer_sender=False):
         self.get_state = get_state
@@ -158,7 +159,7 @@ class Bot:
             self._input_override = mode
         self.update_cfg({}, save=False)
 
-    def update_cfg(self, patch, save=True):
+    def update_cfg(self, patch, save=True, source="config"):
         patch = dict(patch or {})
         with self._lock:
             # 兼容还开着旧页面发来的 patrol 开关：新逻辑只有 bot_mode。
@@ -167,11 +168,15 @@ class Bot:
                     patch["bot_mode"] = "patrol"
                 elif self.cfg.get("bot_mode") == "patrol":
                     patch["bot_mode"] = "fixed"
+            old_on = bool(self.cfg.get("on"))
             merged = dict(self.cfg)
             merged.update(patch)
             self.cfg = config.clamp_cfg(merged)
             cfg = dict(self.cfg)
             input_mode = self._input_override or cfg["input"]
+        if old_on != bool(cfg.get("on")):
+            print(f"[bot] 挂机状态 {old_on}->{bool(cfg.get('on'))} "
+                  f"source={source} time={time.strftime('%H:%M:%S')}", flush=True)
         if save:
             config.save_cfg(cfg)
         # 换按键出口：先把手上的键松开（硬件那边关串口时会补一帧全零，
@@ -197,14 +202,14 @@ class Bot:
                 "route": route,
                 "port": s.hid.port if s.hid is not None else s.req_port}
 
-    def set_on(self, on, save=True):
+    def set_on(self, on, save=True, source="bot"):
         on = bool(on)
         patch = {"on": on}
         if on:
             # 挂机打开时默认把三项自动补给一起打开；单独关掉后可以保持关闭。
             patch["auto_supplies"] = True
             patch["pick"] = True
-        self.update_cfg(patch, save=save)
+        self.update_cfg(patch, save=save, source=source)
         if on:
             self.release_all()        # 启动时清掉所有残留按键状态，重发第一帧
             # 定点范围很小，启动时按方向+跳会直接跳出目标位置；只有范围模式才下绳。
@@ -327,13 +332,14 @@ class Bot:
                 released = self._release(name) and released
         return pressed and released
 
-    def _set_dir(self, want, force=False):
+    def _set_dir(self, want, force=False, limit=True):
         """把「按住的左右」调整到 want（-1 左 / 0 松 / 1 右）。
 
         force 用于卡住超时后重新按下同一个方向：内部状态以为键还按着，
         但游戏可能因为切出口/失焦/串口复位没收到，必须补一帧抬起+按下。
+        limit=False 只给贴边转身用，出站放技能后立刻松手。
         """
-        if want and not self._can_walk(want):
+        if want and limit and not self._can_walk(want):
             want = 0
         if want == self._held and not force:
             return
@@ -380,12 +386,32 @@ class Bot:
 
     # ---- 状态 ----
     def _can_walk(self, side):
-        """Only the minimap boundary can block walking now."""
+        """身体移动只看小地图墙，保留 MM_EDGE 的提前余量。"""
         return self._mm_wall != side
 
-    def _tap_dir(self, side, ms=None):
-        """点一下方向键；活动边界禁止的方向绝不发送。"""
-        if not side or not self._can_walk(side):
+    def _can_turn(self, side, zone=None, dot=None):
+        """转身只看真实范围线，不用 MM_EDGE 的提前余量拦住可打到的怪。
+
+        黄点丢了或范围未知时没有安全边界，沿用 _can_walk 的保守判断。
+        """
+        if not side:
+            return False
+        if zone is None:
+            zone = self.cfg.get("mm_zone") if self.cfg.get("bot_mode") == "area" else []
+        if dot is None:
+            dot = self._diag.get("dot")
+        if not zone or len(zone) < 4 or not dot or len(dot) < 2:
+            return self._can_walk(side)
+        u = float(dot[0])
+        if side > 0 and u >= float(zone[2]) - self.TURN_EDGE:
+            return False
+        if side < 0 and u <= float(zone[0]) + self.TURN_EDGE:
+            return False
+        return True
+
+    def _tap_dir(self, side, ms=None, limit=True):
+        """点一下方向键；活动边界禁止的方向默认不发送。"""
+        if not side or (limit and not self._can_walk(side)):
             self._set_dir(0)
             return False
         return self._tap("right" if side > 0 else "left", ms)
@@ -457,28 +483,21 @@ class Bot:
             if return_dir is None:
                 return_dir = geometry._mm_return_dir(zone, dot)
         elif return_dir is None:
-            # 黄点丢失时不能站着等怪：沿用最后的巡逻方向和边界继续左右走。
+            # 黄点丢失时只能沿最后确认的墙往回走；墙也失效就停住等定位。
+            # 继续按上次方向盲走会在边界附近把人物带出范围。
             u = None
-            if self._mm_wall_last is not None:
-                self._mm_wall = self._mm_wall_last
-            force = False
-            if not self._patrol_stall_since:
+            wall = self._mm_wall_last
+            if wall is not None:
+                self._mm_wall = wall
+                self._patrol_dir = -wall
+                self._patrol_last_u = None
                 self._patrol_stall_since = now
-            if now - self._patrol_stall_since >= tuning.PATROL_STALL_SEC:
-                self._patrol_dir = -self._patrol_dir
-                self._patrol_stall_since = now
-                act = "范围：黄点丢失，定时折返巡逻"
-                force = True
+                self._set_dir(self._patrol_dir)
+                self._face = self._patrol_dir
+                self._set_status(act="范围：黄点丢失，沿最后边界退回", err="")
             else:
-                act = "范围：黄点丢失，继续上次方向巡逻"
-            if not self._can_walk(self._patrol_dir):
-                self._patrol_dir = -self._patrol_dir
-                self._patrol_stall_since = now
-                act = "范围：黄点丢失，到上次边界折返"
-                force = True
-            self._set_dir(self._patrol_dir, force=force)
-            self._face = self._patrol_dir
-            self._set_status(act=act, err="")
+                self._set_dir(0)
+                self._set_status(act="范围：黄点丢失，等待定位", err="")
             self._set_diag(held=self._held, patrol_dir=self._patrol_dir)
             return
         else:
@@ -1423,6 +1442,7 @@ class Bot:
         mb = geometry._nearest_box(gm or jm, geometry._cx(char))
         dx = geometry._cx(mb) - geometry._cx(char)
         side = 1 if dx >= 0 else -1
+        turn_at_wall = bot_mode == "area" and self._mm_wall == side
         self._set_status(target=f"{keymap._key_label(sk['key'])} 技能 · {int(abs(dx))}px")
 
         # 单怪降频用全局上次出手时间兜底，换技能也绕不过这个间隔
@@ -1454,12 +1474,16 @@ class Bot:
                     # 定点不能地面点方向转身，会挪位置；跳起后空中点方向只改朝向。
                     self._air_turn(side, cfg, now)
                 elif one_sided:
-                    # 范围模式：正前方技能按住方向键直到技能按下，松手太早会打反方向
-                    if not self._can_walk(side):
+                    # 范围模式：正前方技能按住方向键直到技能按下，松手太早会打反方向。
+                    # 转身只看真实范围线；MM_EDGE 提前触发的墙不能把够得到的怪拦掉。
+                    if not self._can_turn(side, area_zone, dot):
                         _blocked_outward_turn()
                         return
-                    self._set_dir(side)
-                elif not self._tap_dir(side, tuning.TURN_TAP_MS):
+                    if turn_at_wall:
+                        self._patrol_dir = -side
+                    self._set_dir(side, limit=False)
+                elif (not self._can_turn(side, area_zone, dot)
+                      or not self._tap_dir(side, tuning.TURN_TAP_MS, limit=False)):
                     _blocked_outward_turn()
                     return
                 self._face = side
@@ -1510,9 +1534,12 @@ class Bot:
                     act=f"定点空中转向跳放 {keymap._key_label(sk['key'])}", err="")
                 return
             if one_sided and jump_ready and (self._face != side or not calibrated):
-                if not self._tap_dir(side, tuning.TURN_TAP_MS):
+                if (not self._can_turn(side, area_zone, dot)
+                        or not self._tap_dir(side, tuning.TURN_TAP_MS, limit=False)):
                     _blocked_outward_turn()
                     return
+                if turn_at_wall:
+                    self._patrol_dir = -side
                 self._face = side
                 self._t_turn = now
                 self._set_status(act="转身朝目标", err="")
