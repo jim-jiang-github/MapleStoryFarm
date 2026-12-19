@@ -44,6 +44,11 @@ def _nav_mini():
     dbg = getattr(dbg_mod, "dbg", None) if dbg_mod is not None else None
     if dbg is None:
         return {"dot": None, "hud": None, "px": None, "view": None}
+    # 导航线程停了以后 info / _last_st 会一直保留上一帧。范围控制拿旧黄点
+    # 当当前位置，人物可能在判断更新前走出圈外；超过一帧周期就当作没读到。
+    last_at = getattr(dbg, "_last_localization_at", 0.0)
+    if last_at <= 0.0 or time.monotonic() - last_at > 0.5:
+        return {"dot": None, "hud": None, "px": None, "view": None}
     try:
         with dbg.lock:
             st = getattr(dbg, "_last_st", None) or {}
@@ -135,7 +140,7 @@ def _resolve_nav(nav):
     if not found:
         return nav
     dot, px = found
-    return {"dot": dot, "hud": nav["hud"], "px": px, "view": None}
+    return {**nav, "dot": dot, "px": px}
 
 
 from infra.worker import Worker
@@ -144,8 +149,25 @@ _worker = Worker("mm")
 stop = _worker.stop
 
 
+def _publish_detection(nav):
+    """发布一次黄点；读不到就立刻清空，不让旧坐标继续参与边界判断。"""
+    if nav.get("dot") and nav.get("hud"):
+        with mm_lock:
+            mm_state["dot"] = nav["dot"]
+            mm_state["px"] = nav["px"]
+            mm_state["view"] = nav["view"]
+            mm_state["hud"] = nav["hud"]
+            mm_state["ts"] = time.time()
+        return True
+    with mm_lock:
+        mm_state["dot"] = None
+        mm_state["px"] = None
+        mm_state["ts"] = 0.0
+    return False
+
+
 def mm_loop():
-    """10Hz 把导航黄点转给 bot；读不到时保留旧值，由 staleness 兜底。"""
+    """10Hz 把导航黄点转给 bot；读不到立即停走，不用旧坐标猜当前边界。"""
     while not _worker.stopping.is_set():
         try:
             zone = _bot_cfg().get("mm_zone") or []
@@ -158,16 +180,9 @@ def mm_loop():
                     mm_state["ts"] = 0.0
                 time.sleep(0.3)
                 continue
-            nav = _resolve_nav(_nav_mini())
-            if nav["dot"] and nav["hud"]:
-                with mm_lock:
-                    mm_state["dot"] = nav["dot"]
-                    mm_state["px"] = nav["px"]
-                    mm_state["view"] = nav["view"]
-                    mm_state["hud"] = nav["hud"]
-                    mm_state["ts"] = time.time()
+            _publish_detection(_resolve_nav(_nav_mini()))
         except Exception:
-            pass
+            _publish_detection({})
         time.sleep(1.0 / MM_FPS)
 
 

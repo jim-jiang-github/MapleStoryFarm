@@ -2,6 +2,7 @@
 """手动小地图标注工具：抓帧 → 框选 HUD → 白边吸附 → 匹配 nav/data 大地图。"""
 from __future__ import annotations
 
+import asyncio
 import json
 import math
 import sys
@@ -26,7 +27,7 @@ from nav.mapdata import fullmap_path                             # noqa: E402
 from nav.mapid import MapIdentifier                               # noqa: E402
 from capture import screen                                       # noqa: E402
 from nav.minilocator import (HUD_REF_SIZE, hud_seed_box_from_point,  # noqa: E402
-                             refine_hud_box)
+                             refine_hud_content_box)
 
 PAGE = _WEBUI / "maptool.html"
 CFG_FILE = apppaths.DATA_DIR / "navdbg.json"
@@ -168,6 +169,69 @@ def _sync_refined_box(box, *, seed_point=None, seed_frame=None, frame=None):
         return
 
 
+def _content_box_candidates(box):
+    """从白框内边再向内收几档，给地图识别生成候选内容区。
+
+    白框内边还包含一圈 HUD 底框；直接拿它匹配地图会识别成尺寸相近的
+    其它地图。这里按实测的几种边框厚度生成候选，匹配时取置信度最高的。
+    """
+    x0, y0, x1, y1 = [int(v) for v in box]
+    width, height = x1 - x0, y1 - y0
+    if width <= 0 or height <= 0:
+        return []
+
+    def inset(span, fraction):
+        if fraction <= 0:
+            return 0
+        return max(1, int(round(span * fraction)))
+
+    variants = (
+        (0.088, 0.018, 0.054),
+        (0.100, 0.020, 0.075),
+        (0.110, 0.010, 0.020),
+        (0.100, 0.020, 0.050),
+        (0.080, 0.040, 0.040),
+        (0.120, 0.000, 0.030),
+        (0.060, 0.020, 0.060),
+        (0.100, 0.060, 0.075),
+    )
+    out = []
+    seen = set()
+    for top_frac, bottom_frac, side_frac in variants:
+        dx = inset(width, side_frac)
+        dy_top = inset(height, top_frac)
+        dy_bottom = inset(height, bottom_frac)
+        candidate = [x0 + dx, y0 + dy_top,
+                     x1 - dx, y1 - dy_bottom]
+        if (candidate[2] - candidate[0] < max(60, width * 0.45)
+                or candidate[3] - candidate[1] < max(40, height * 0.45)):
+            continue
+        key = tuple(candidate)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(candidate)
+    return out
+
+
+def _identify_best_crop(frame, box, mapid=None, stop_at=0.80):
+    """在白框内边和几档内容区里选地图匹配置信度最高的裁剪。"""
+    identifier = mapid or get_mapid()
+    best = None
+    for candidate in [list(box)] + _content_box_candidates(box):
+        crop, _ = identifier.hud_crop(frame, box=candidate, normalize=False)
+        if crop is None:
+            continue
+        result = identifier.identify(hud=crop, top_k=3)
+        candidates = result.get("candidates") or []
+        score = float(candidates[0].get("conf") or 0.0) if candidates else 0.0
+        if best is None or score > best[0]:
+            best = (score, candidate, result)
+        if score >= stop_at:
+            break
+    return best
+
+
 def _has_new_format(map_id):
     d = MAP_DATA_DIR / str(map_id)
     return (all((d / name).is_file() for name in MAP_FILES)
@@ -197,11 +261,7 @@ async def frame():
         headers={"X-Frame-W": str(img.shape[1]), "X-Frame-H": str(img.shape[0])})
 
 
-@router.post("/api/maptool/detect_hud_box")
-async def detect_hud_box(request: Request):
-    d = await request.json()
-    if not isinstance(d, dict):
-        return JSONResponse({"ok": False, "msg": "请求格式不正确"}, status_code=400)
+def _detect_hud_box_sync(d):
     cfg = _load_cfg()
     has_point = d.get("point") is not None
     raw_point = d.get("point") if has_point else cfg.get("hud_seed_point")
@@ -220,7 +280,7 @@ async def detect_hud_box(request: Request):
     if seed is None:
         return JSONResponse({"ok": False, "msg": "点选位置不在当前画面内"}, status_code=400)
     frame_size = _frame_size(img)
-    refined = _as_box(refine_hud_box(
+    refined = _as_box(refine_hud_content_box(
         img, seed,
         scan_x=HUD_REF_SIZE[0] + 32,
         scan_y=HUD_REF_SIZE[1] + 32))
@@ -237,9 +297,15 @@ async def detect_hud_box(request: Request):
                          "frame": frame_size})
 
 
-@router.post("/api/maptool/match")
-async def match(request: Request):
+@router.post("/api/maptool/detect_hud_box")
+async def detect_hud_box(request: Request):
     d = await request.json()
+    if not isinstance(d, dict):
+        return JSONResponse({"ok": False, "msg": "请求格式不正确"}, status_code=400)
+    return await asyncio.to_thread(_detect_hud_box_sync, d)
+
+
+def _match_sync(d):
     box = _as_box(d.get("box"))
     if box is None:
         return JSONResponse({"ok": False, "msg": "请先框选小地图深色内容区"}, status_code=400)
@@ -248,7 +314,7 @@ async def match(request: Request):
         return JSONResponse({"ok": False, "msg": err}, status_code=400)
     cfg = _load_cfg()
     box = _scale_box(box, img, cfg)
-    refined = _as_box(refine_hud_box(
+    refined = _as_box(refine_hud_content_box(
         img, box,
         scan_x=HUD_REF_SIZE[0] + 32,
         scan_y=HUD_REF_SIZE[1] + 32))
@@ -258,10 +324,10 @@ async def match(request: Request):
     cfg["hud_box_frame"] = _frame_size(img)
     _save_cfg(cfg)
     try:
-        crop, _ = get_mapid().hud_crop(img, box=match_box, normalize=False)
-        if crop is None:
+        best = _identify_best_crop(img, match_box)
+        if best is None:
             return JSONResponse({"ok": False, "msg": "框选区域太小，请包含完整小地图内容"}, status_code=400)
-        r = get_mapid().identify(hud=crop, top_k=5)
+        _, identify_box, r = best
         auto_ok = bool(r.get("ok"))
         candidates = r.get("candidates") or []
         if candidates:
@@ -274,8 +340,16 @@ async def match(request: Request):
     except Exception as e:                                    # noqa: BLE001
         return JSONResponse({"ok": False, "msg": f"识别失败：{e}"}, status_code=500)
     return JSONResponse({"ok": bool(r.get("candidates")), "result": r,
-                         "box": match_box, "source_box": box,
-                         "refined": match_box != box})
+                         "box": match_box, "identify_box": identify_box,
+                         "source_box": box, "refined": match_box != box})
+
+
+@router.post("/api/maptool/match")
+async def match(request: Request):
+    d = await request.json()
+    if not isinstance(d, dict):
+        return JSONResponse({"ok": False, "msg": "请求格式不正确"}, status_code=400)
+    return await asyncio.to_thread(_match_sync, d)
 
 
 @router.get("/api/maptool/maps")

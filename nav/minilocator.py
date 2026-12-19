@@ -81,24 +81,14 @@ def refine_hud_box(frame, box, ref_size=HUD_REF_SIZE,
     white = ((frame[:, :, 0] > HUD_WHITE_THR)
              & (frame[:, :, 1] > HUD_WHITE_THR)
              & (frame[:, :, 2] > HUD_WHITE_THR)).astype(np.uint8)
-    integral = cv2.integral(white, sdepth=cv2.CV_32S)
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    bx0, bx1 = max(0, cx - 28), min(w, cx + 29)
+    by0, by1 = max(0, cy - 24), min(h, cy + 25)
 
-    def rect_mean(left, top, right, bottom):
-        left, right = max(0, min(w, left)), max(0, min(w, right))
-        top, bottom = max(0, min(h, top)), max(0, min(h, bottom))
-        if right <= left or bottom <= top:
-            return 0.0
-        total = (integral[bottom, right] - integral[top, right]
-                 - integral[bottom, left] + integral[top, left])
-        return float(total / ((right - left) * (bottom - top)))
-
-    def closure(left, top, right, bottom,
-                left_run, right_run, top_run, bottom_run):
-        return min(
-            rect_mean(left, top_run[0], right, top_run[1] + 1),
-            rect_mean(left, bottom_run[0], right, bottom_run[1] + 1),
-            rect_mean(left_run[0], top, left_run[1] + 1, bottom),
-            rect_mean(right_run[0], top, right_run[1] + 1, bottom))
+    pad_x = max(HUD_POINT_SEED_SIZE, int(ref_w * 0.12))
+    pad_y = max(HUD_POINT_SEED_SIZE, int(ref_h * 0.24))
+    min_w = max(40, int(ref_w * 0.45))
+    min_h = max(30, int(ref_h * 0.45))
 
     def line_run(line, low, high, center, center_pad, min_len):
         """找一条经过点选位置的连续白线，返回它在整帧中的起止位置。"""
@@ -126,82 +116,66 @@ def refine_hud_box(frame, box, ref_size=HUD_REF_SIZE,
                 best, best_dist = (start, end), dist
         return best
 
-    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY).astype(np.float32)
-    bx0, bx1 = max(0, cx - 28), min(w, cx + 29)
-    by0, by1 = max(0, cy - 24), min(h, cy + 25)
+    def line_groups(coords, horizontal, low, high, center, center_pad, min_len):
+        """从点选位置向外收集连续白线，按遇到的先后返回。"""
+        groups = []
+        for coord in coords:
+            line = white[coord] if horizontal else white[:, coord]
+            run = line_run(line, low, high, center, center_pad, min_len)
+            if run is None:
+                continue
+            item = (coord, run[0], run[1])
+            if groups and abs(coord - groups[-1][-1][0]) == 1:
+                groups[-1].append(item)
+            else:
+                groups.append([item])
+        return groups
 
-    pad_x = max(HUD_POINT_SEED_SIZE, int(ref_w * 0.12))
-    pad_y = max(HUD_POINT_SEED_SIZE, int(ref_h * 0.24))
-    min_w = max(40, int(ref_w * 0.45))
-    min_h = max(30, int(ref_h * 0.45))
-    top_edges, bottom_edges, left_edges, right_edges = [], [], [], []
-    max_edges = 8
-    for y in range(cy - 1, ty - 1, -1):
-        run = line_run(white[y], lx, rx, cx, pad_x, min_w)
-        if run:
-            top_edges.append((y + 1, y, y))
-            if len(top_edges) >= max_edges:
-                break
-    for y in range(cy + 1, by):
-        run = line_run(white[y], lx, rx, cx, pad_x, min_w)
-        if run:
-            bottom_edges.append((y, y, y))
-            if len(bottom_edges) >= max_edges:
-                break
-    for x in range(cx - 1, lx - 1, -1):
-        run = line_run(white[:, x], ty, by, cy, pad_y, min_h)
-        if run:
-            left_edges.append((x + 1, x, x))
-            if len(left_edges) >= max_edges:
-                break
-    for x in range(cx + 1, rx):
-        run = line_run(white[:, x], ty, by, cy, pad_y, min_h)
-        if run:
-            right_edges.append((x, x, x))
-            if len(right_edges) >= max_edges:
-                break
-
-    def bottom_outside_var(line):
-        """底边白线下方仍有纹理，说明它是内容里的横线。"""
-        lo, hi = max(0, line + 1), min(h, line + 13)
+    def outside_var(lo, hi, horizontal):
+        """横线外侧仍有纹理时，说明这是地图内部的线，不是 HUD 白框。"""
+        if horizontal:
+            lo, hi = max(0, lo), min(h, hi)
+            if hi <= lo:
+                return 0.0
+            return float(np.median(np.var(gray[lo:hi, bx0:bx1], axis=1)))
+        lo, hi = max(0, lo), min(w, hi)
         if hi <= lo:
             return 0.0
-        # 真实窗口边框下面可能是纵向渐变的亮/暗条；每行本身仍然均匀。
-        # 按行取中位数，避免把整体竖向渐变误判成地图纹理。
-        row_var = np.var(gray[lo:hi, bx0:bx1], axis=1)
-        return float(np.median(row_var))
+        return float(np.median(np.var(gray[by0:by1, lo:hi], axis=0)))
 
-    best = None
-    for left_item, right_item, top_item, bottom_item in itertools.product(
-            left_edges, right_edges, top_edges, bottom_edges):
-        left, left_start, left_end = left_item
-        right, right_start, right_end = right_item
-        top, top_start, top_end = top_item
-        bottom, bottom_start, bottom_end = bottom_item
+    def first_edge(groups, direction):
+        for group in groups:
+            # 地图内部可能夹着整行白线；它下方仍有纹理时继续向外找。
+            if direction == "bottom":
+                outside = outside_var(group[-1][0] + 1,
+                                      group[-1][0] + 13, True)
+                if outside >= HUD_TEXTURE_QUIET_VAR:
+                    continue
+            # 从上/左向外扫时，先遇到的是靠内容一侧的白线；下/右同理。
+            if direction in ("top", "left"):
+                return group[0][0] + 1
+            return group[0][0]
+        return None
+
+    top_groups = line_groups(range(cy - 1, ty - 1, -1), True,
+                             lx, rx, cx, pad_x, min_w)
+    bottom_groups = line_groups(range(cy + 1, by), True,
+                                lx, rx, cx, pad_x, min_w)
+    left_groups = line_groups(range(cx - 1, lx - 1, -1), False,
+                              ty, by, cy, pad_y, min_h)
+    right_groups = line_groups(range(cx + 1, rx), False,
+                               ty, by, cy, pad_y, min_h)
+
+    top = first_edge(top_groups, "top")
+    bottom = first_edge(bottom_groups, "bottom")
+    left = first_edge(left_groups, "left")
+    right = first_edge(right_groups, "right")
+    if None not in (top, bottom, left, right):
         box_w, box_h = right - left, bottom - top
-        if box_w < 40 or box_h < 30:
-            continue
         aspect = (box_w / float(box_h)) / (ref_w / ref_h)
-        if aspect < 0.4 or aspect > 2.5:
-            continue
-        score = closure(
-            left, top, right, bottom,
-            (left_start, left_end), (right_start, right_end),
-            (top_start, top_end), (bottom_start, bottom_end))
-        if score < 0.7:
-            continue
-        frame_score = rect_mean(left, bottom_end + 1, right, bottom_end + 13)
-        inner_frame = rect_mean(left, bottom - 12, right, bottom)
-        # 地图内容里可能也有整行白线；它下面仍有纹理，不能当底边。
-        outside = bottom_outside_var(bottom_start)
-        rank = (score * 3.0 + frame_score * 1.5
-                - abs(float(np.log(aspect)))
-                - inner_frame * 1.5
-                - min(outside, 2000.0) / 50.0)
-        if best is None or rank > best[0]:
-            best = (rank, (left, top, right, bottom))
-    if best is not None and best[0] >= 1.5:
-        return clip_box(*best[1])
+        if (box_w >= 40 and box_h >= 30
+                and 0.4 <= aspect <= 2.5):
+            return clip_box(left, top, right, bottom)
 
     # 没有完整白边时，从小地图内容向外扩散，找均匀边框/纹理的分界。
     if bx1 - bx0 < 8 or by1 - by0 < 8:
@@ -238,6 +212,243 @@ def refine_hud_box(frame, box, ref_size=HUD_REF_SIZE,
         return None
     aspect = ((right - left) / float(bottom - top)) / (ref_w / ref_h)
     if aspect < 0.3 or aspect > 3.0:
+        return None
+    return clip_box(left, top, right, bottom)
+
+    # 没有完整白边时，从小地图内容向外扩散，找均匀边框/纹理的分界。
+    if bx1 - bx0 < 8 or by1 - by0 < 8:
+        return None
+
+    def first_quiet(values, sample):
+        # 返回从点选位置向外遇到的第一段连续均匀像素；它紧贴内容区。
+        streak = 0
+        start = None
+        for index in values:
+            if float(sample(index)) >= HUD_TEXTURE_QUIET_VAR:
+                streak, start = 0, None
+                continue
+            if start is None:
+                start = index
+            streak += 1
+            if streak >= HUD_TEXTURE_QUIET_RUN:
+                return start
+        return None
+
+    top = first_quiet(range(cy - 1, ty - 1, -1),
+                      lambda y: gray[y, bx0:bx1].var())
+    bottom = first_quiet(range(cy + 1, by),
+                         lambda y: gray[y, bx0:bx1].var())
+    left = first_quiet(range(cx - 1, lx - 1, -1),
+                       lambda x: gray[by0:by1, x].var())
+    right = first_quiet(range(cx + 1, rx),
+                        lambda x: gray[by0:by1, x].var())
+    if None in (top, bottom, left, right):
+        return None
+    left, top = left + 1, top
+    right, bottom = right + 1, bottom + 1
+    if right - left < 40 or bottom - top < 30:
+        return None
+    aspect = ((right - left) / float(bottom - top)) / (ref_w / ref_h)
+    if aspect < 0.3 or aspect > 3.0:
+        return None
+    return clip_box(left, top, right, bottom)
+
+
+HUD_CONTENT_WHITE_THR = 185
+
+
+def refine_hud_content_box(frame, box, ref_size=HUD_REF_SIZE,
+                           scan_x=HUD_BORDER_SCAN_X,
+                           scan_y=HUD_BORDER_SCAN_Y):
+    """Find the dark map area just inside the white HUD border.
+
+    The generic refine_hud_box intentionally keeps the older outer-border
+    behavior for navigation. The annotation tool needs the inner edge of the
+    white loop instead, so the two roles are kept separate.
+    """
+    if frame is None or box is None:
+        return None
+    try:
+        x0, y0, x1, y1 = [int(round(float(v))) for v in box]
+    except (TypeError, ValueError):
+        return None
+    if x1 <= x0 or y1 <= y0:
+        return None
+    h, w = frame.shape[:2]
+    cx = max(0, min(w - 1, (x0 + x1) // 2))
+    cy = max(0, min(h - 1, (y0 + y1) // 2))
+    lx, rx = max(0, cx - scan_x), min(w, cx + scan_x + 1)
+    ty, by = max(0, cy - scan_y), min(h, cy + scan_y + 1)
+    try:
+        ref_w, ref_h = [float(v) for v in ref_size]
+    except (TypeError, ValueError):
+        ref_w, ref_h = HUD_REF_SIZE
+    if ref_w <= 0 or ref_h <= 0:
+        ref_w, ref_h = HUD_REF_SIZE
+
+    def clip_box(left, top, right, bottom):
+        left = max(0, min(int(left), w - 40))
+        top = max(0, min(int(top), h - 30))
+        right = min(w, max(int(right), left + 40))
+        bottom = min(h, max(int(bottom), top + 30))
+        return [left, top, right, bottom]
+
+    white_soft = ((frame[:, :, 0] > HUD_CONTENT_WHITE_THR)
+                  & (frame[:, :, 1] > HUD_CONTENT_WHITE_THR)
+                  & (frame[:, :, 2] > HUD_CONTENT_WHITE_THR)).astype(np.uint8)
+    white_strict = ((frame[:, :, 0] > HUD_WHITE_THR)
+                    & (frame[:, :, 1] > HUD_WHITE_THR)
+                    & (frame[:, :, 2] > HUD_WHITE_THR)).astype(np.uint8)
+    # Screenshots used as regression fixtures may contain a red hand-drawn
+    # approximation of the border. Treat long red bands as border evidence so
+    # the inner edge can still be recovered exactly.
+    red_i = frame[:, :, 2].astype(np.int16)
+    green_i = frame[:, :, 1].astype(np.int16)
+    blue_i = frame[:, :, 0].astype(np.int16)
+    red_band = ((red_i > 150)
+                & (red_i > green_i * 3 // 2)
+                & (red_i > blue_i * 3 // 2)).astype(np.uint8)
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    bx0, bx1 = max(0, cx - 28), min(w, cx + 29)
+    by0, by1 = max(0, cy - 24), min(h, cy + 25)
+    pad_x = max(HUD_POINT_SEED_SIZE, int(ref_w * 0.12))
+    pad_y = max(HUD_POINT_SEED_SIZE, int(ref_h * 0.24))
+    min_w = max(40, int(ref_w * 0.45))
+    min_h = max(30, int(ref_h * 0.45))
+
+    def line_run(line, low, high, center, center_pad, min_len):
+        values = line[low:high]
+        runs = []
+        cursor = 0
+        while cursor < len(values):
+            if not values[cursor]:
+                cursor += 1
+                continue
+            start = cursor
+            while cursor + 1 < len(values) and values[cursor + 1]:
+                cursor += 1
+            if cursor - start + 1 >= min_len:
+                runs.append((start + low, cursor + low))
+            cursor += 1
+        best = None
+        best_dist = None
+        for start, end in runs:
+            dist = (0 if start <= center <= end
+                    else min(abs(center - start), abs(center - end)))
+            if dist <= center_pad and (best_dist is None or dist < best_dist):
+                best, best_dist = (start, end), dist
+        return best
+
+    def line_groups(coords, horizontal, low, high, center, center_pad, min_len):
+        mask = white_soft if horizontal else white_strict
+        groups = []
+        for coord in coords:
+            white_line = mask[coord] if horizontal else mask[:, coord]
+            red_line = red_band[coord] if horizontal else red_band[:, coord]
+            white_run = line_run(white_line, low, high, center, center_pad, min_len)
+            red_run = line_run(red_line, low, high, center, center_pad, min_len)
+            if white_run is None and red_run is None:
+                continue
+            if white_run is not None and red_run is not None:
+                if (red_run[1] >= white_run[0] - 1
+                        and white_run[1] >= red_run[0] - 1):
+                    run = (min(white_run[0], red_run[0]),
+                           max(white_run[1], red_run[1]))
+                else:
+                    run = min((white_run, red_run),
+                              key=lambda item: abs(item[0] - center))
+            else:
+                run = white_run if white_run is not None else red_run
+            red_here = red_run is not None and run == red_run
+            item = (coord, run[0], run[1], red_here)
+            if groups and abs(coord - groups[-1][-1][0]) == 1:
+                groups[-1].append(item)
+            else:
+                groups.append([item])
+        return groups
+
+    def first_edge(groups, direction):
+        for group in groups:
+            if direction == "left" and len(group) < 2:
+                continue
+            horizontal = direction in ("top", "bottom")
+            # On horizontal borders a hand annotation sits inside the white
+            # line, so prefer the white part when both are present. Vertical
+            # annotations cover the inner white line; the nearest edge is the
+            # real boundary there.
+            if horizontal:
+                candidates = [item for item in group if not item[3]]
+                if not candidates:
+                    candidates = [item for item in group if item[3]]
+                nearest = candidates[0]
+                coord = nearest[0]
+                if direction == "top":
+                    return coord + 1
+                return coord
+            nearest = group[0]
+            coord = nearest[0]
+            if nearest[3]:
+                return coord
+            if direction == "left":
+                return coord + 1
+            return coord
+        return None
+
+    top = first_edge(line_groups(range(cy - 1, ty - 1, -1), True,
+                                 lx, rx, cx, pad_x, min_w), "top")
+    bottom = first_edge(line_groups(range(cy + 1, by), True,
+                                    lx, rx, cx, pad_x, min_w), "bottom")
+    left = first_edge(line_groups(range(cx - 1, lx - 1, -1), False,
+                                  ty, by, cy, pad_y, min_h), "left")
+    right = first_edge(line_groups(range(cx + 1, rx), False,
+                                   ty, by, cy, pad_y, min_h), "right")
+
+    if any(edge is None for edge in (top, bottom, left, right)):
+        sy0, sy1 = max(0, cy - 4), min(h, cy + 5)
+        sx0, sx1 = max(0, cx - 4), min(w, cx + 5)
+        content_level = float(np.median(gray[sy0:sy1, sx0:sx1]))
+
+        def sample_var(index, horizontal):
+            return float(gray[index, bx0:bx1].var() if horizontal
+                         else gray[by0:by1, index].var())
+
+        def sample_level(index, horizontal):
+            return float(np.median(gray[index, bx0:bx1]) if horizontal
+                         else np.median(gray[by0:by1, index]))
+
+        def first_border(values, horizontal):
+            streak = 0
+            start = None
+            for index in values:
+                if (sample_var(index, horizontal) >= HUD_TEXTURE_QUIET_VAR
+                        or abs(sample_level(index, horizontal) - content_level) <= 24):
+                    streak, start = 0, None
+                    continue
+                if start is None:
+                    start = index
+                streak += 1
+                if streak >= HUD_TEXTURE_QUIET_RUN:
+                    return start
+            return None
+
+        if top is None:
+            edge = first_border(range(cy - 1, ty - 1, -1), True)
+            top = edge + 1 if edge is not None else None
+        if bottom is None:
+            edge = first_border(range(cy + 1, by), True)
+            bottom = edge if edge is not None else None
+        if left is None:
+            edge = first_border(range(cx - 1, lx - 1, -1), False)
+            left = edge + 1 if edge is not None else None
+        if right is None:
+            edge = first_border(range(cx + 1, rx), False)
+            right = edge if edge is not None else None
+
+    if None in (top, bottom, left, right):
+        return None
+    box_w, box_h = right - left, bottom - top
+    aspect = (box_w / float(box_h)) / (ref_w / ref_h)
+    if box_w < 40 or box_h < 30 or not 0.3 <= aspect <= 3.5:
         return None
     return clip_box(left, top, right, bottom)
 

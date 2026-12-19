@@ -2444,7 +2444,7 @@ def _mini_dot_px(frame, st):
     x1, y1 = min(x1, w), min(y1, h)
     crop = frame[max(0, y0):y1, max(0, x0):x1]
     if crop.size == 0:
-        return out
+        return None
     nav = dbg.nav
     tw, th = nav.mini._target_size(crop)
     oh, ow = crop.shape[:2]
@@ -3203,6 +3203,10 @@ async def navdbg_set_hud_box(request: Request):
             dbg.cfg["hud_seed_point"] = None
             dbg.cfg["hud_seed_frame"] = None
             dbg.cfg["map_id"] = ""
+            for key in ("mini_hud", "mini_dot_px", "mini_dot_norm",
+                        "mini_view_norm", "mini_world"):
+                dbg.info[key] = None
+            dbg.info["mini_ok"] = False
             dbg.map_id = ""
             dbg._halt("删除小地图框选，等待重新匹配")
             dbg.nav = None

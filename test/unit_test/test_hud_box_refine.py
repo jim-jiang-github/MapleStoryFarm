@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT))
 
 from nav.minilocator import (  # noqa: E402
     HUD_REF_SIZE, MinimapLocator, hud_seed_box_from_point, refine_hud_box,
+    refine_hud_content_box,
 )
 
 
@@ -73,7 +74,7 @@ class HudBoxRefineTest(unittest.TestCase):
                         scan_x=HUD_REF_SIZE[0] + 32,
                         scan_y=HUD_REF_SIZE[1] + 32,
                     )
-                    self.assertEqual(box, [54, 45, 308, 145])
+                    self.assertEqual(box, [54, 46, 308, 145])
                     self.assertEqual(
                         refine_hud_box(
                             frame,
@@ -94,7 +95,7 @@ class HudBoxRefineTest(unittest.TestCase):
                 scan_x=HUD_REF_SIZE[0] + 32,
                 scan_y=HUD_REF_SIZE[1] + 32,
             )
-            self.assertEqual(outer, [54, 45, 308, 145])
+            self.assertEqual(outer, [54, 46, 308, 145])
 
             expected = frame[56:144, 57:302]
             locator = MinimapLocator.__new__(MinimapLocator)
@@ -116,6 +117,67 @@ class HudBoxRefineTest(unittest.TestCase):
                 conf, win = locator._match_window(gray)
                 self.assertGreaterEqual(conf, 0.7)
                 self.assertEqual(win, (0.0, 0.0))
+
+
+    def test_blackforest_frame_uses_inner_edge_of_white_border(self):
+        frame = cv2.imread(str(ASSETS / "hud_box_blackforest_frame.jpg"))
+        self.assertIsNotNone(frame, "hud_box_blackforest_frame.jpg")
+        box = refine_hud_box(
+            frame, hud_seed_box_from_point((68, 111), frame))
+        self.assertEqual(box, [6, 72, 136, 186])
+        self.assertEqual(refine_hud_box(frame, box), box)
+
+
+
+    def test_river_frame_ignores_title_bar_white_frame(self):
+        frame = cv2.imread(str(ASSETS / "hud_box_river_frame.png"))
+        self.assertIsNotNone(frame, "hud_box_river_frame.png")
+        box = refine_hud_box(
+            frame, hud_seed_box_from_point((125, 100), frame))
+        self.assertEqual(box, [6, 72, 225, 143])
+        self.assertEqual(refine_hud_box(frame, box), box)
+
+    def test_golden_island_uses_white_border_inner_edge_with_red_annotation(self):
+        frame = cv2.imread(str(ASSETS / "hud_box_golden_island.png"))
+        self.assertIsNotNone(frame, "hud_box_golden_island.png")
+        box = refine_hud_content_box(
+            frame, hud_seed_box_from_point((100, 110), frame))
+        self.assertEqual(box, [6, 69, 225, 147])
+        self.assertEqual(refine_hud_content_box(frame, box), box)
+
+    def test_swamp_red_frame_includes_top_and_bottom_black_bands(self):
+        frame = cv2.imread(str(ASSETS / "hud_box_swamp_red.png"))
+        self.assertIsNotNone(frame, "hud_box_swamp_red.png")
+        box = refine_hud_content_box(
+            frame, hud_seed_box_from_point((140, 120), frame))
+        # The white frame's inner edge includes the dark bands above and
+        # below the map viewport. The old result [38, 92, 244, 153] cropped
+        # those bands away, which broke map identification.
+        self.assertEqual(box, [38, 81, 244, 168])
+        self.assertEqual(refine_hud_content_box(frame, box), box)
+
+    def test_river_frame_recovers_from_wrong_title_bar_box(self):
+        frame = cv2.imread(str(ASSETS / "hud_box_river_frame.png"))
+        self.assertIsNotNone(frame, "hud_box_river_frame.png")
+        self.assertEqual(
+            refine_hud_box(frame, [2, 19, 229, 143]),
+            [6, 72, 225, 143])
+
+
+
+    def test_golden_island_verify_matches_hand_marked_region(self):
+        frame = cv2.imread(str(ASSETS / "hud_box_golden_island_verify.png"))
+        self.assertIsNotNone(frame, "hud_box_golden_island_verify.png")
+        for point in ((100, 100), (100, 110), (120, 110), (140, 120)):
+            with self.subTest(point=point):
+                box = refine_hud_content_box(
+                    frame, hud_seed_box_from_point(point, frame))
+                # The hand-drawn red border covers x=3..215, y=68..158.
+                # The white frame's inner edge is x=6..212, y=68..159.
+                self.assertEqual(box, [6, 68, 212, 159])
+        self.assertEqual(
+            refine_hud_content_box(frame, [6, 68, 212, 159]),
+            [6, 68, 212, 159])
 
 
 if __name__ == "__main__":

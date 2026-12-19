@@ -111,5 +111,47 @@ class DetectHudBoxTest(unittest.TestCase):
         self.assertEqual(second["point"], [170, 125])
 
 
+    def test_detect_uses_content_box_refiner(self):
+        calls = []
+        expected = [8, 74, 250, 176]
+
+        def fake_refine(frame, box, **kwargs):
+            calls.append(tuple(int(v) for v in box))
+            return expected
+
+        old_refine = self.maptool.refine_hud_content_box
+        self.maptool.refine_hud_content_box = fake_refine
+        try:
+            data = self._call({"point": [170, 125], "frame": [360, 300]})
+        finally:
+            self.maptool.refine_hud_content_box = old_refine
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["box"], expected)
+        self.assertEqual(len(calls), 1)
+
+    def test_match_identifies_content_crop_not_white_border(self):
+        frame = np.zeros((300, 300, 3), dtype=np.uint8)
+        calls = []
+
+        class FakeMapId:
+            def hud_crop(self, frame, box=None, normalize=True):
+                calls.append(tuple(int(v) for v in box))
+                x0, y0, x1, y1 = [int(v) for v in box]
+                return frame[y0:y1, x0:x1], list(box)
+
+            def identify(self, hud=None, top_k=5):
+                conf = 0.91 if calls[-1] == (13, 82, 129, 184) else 0.42
+                return {"ok": True, "candidates": [
+                    {"map_id": "105040200", "conf": conf}]}
+
+        score, box, result = self.maptool._identify_best_crop(
+            frame, [6, 72, 136, 186], mapid=FakeMapId())
+        self.assertIn((13, 82, 129, 184), calls)
+        self.assertEqual(box, [13, 82, 129, 184])
+        self.assertAlmostEqual(score, 0.91)
+        self.assertEqual(result["candidates"][0]["map_id"], "105040200")
+
+
+
 if __name__ == "__main__":
     unittest.main()

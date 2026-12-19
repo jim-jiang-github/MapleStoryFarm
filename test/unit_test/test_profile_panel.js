@@ -476,7 +476,7 @@ test("lie settings are a separate dock with profile-scoped counters", () => {
   assert.match(html, /id="lieRunDot"/);
   assert.match(html, /id="lieSuccessCount"/);
   assert.match(html, /id="lieFailCount"/);
-  assert.match(html, /class="lie-release-hint"[^>]*>（按 ESC 释放鼠标）/);
+  assert.match(html, /class="lie-release-hint"[^>]*>（按 Ctrl\+Alt\+F12 释放鼠标/);
   assert.match(html, /<button id="lieDockBtn"[^>]*aria-label="测谎"[^>]*>[\s\S]*?href="#ico-lie"[\s\S]*?<span id="lieDockBadges">[\s\S]*?id="lieSuccessCount"[\s\S]*?id="lieFailCount"[\s\S]*?<\/span><\/button>/);
   assert.match(html, /#lieDockBadges \{[^}]*right:-6px[^}]*display:inline-flex[^}]*gap:3px[^}]*\}/);
   assert.match(html, /#lieSuccessBadge \{ background:#16a34a; \}/);

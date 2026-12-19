@@ -17,6 +17,7 @@ _DEFAULT_LIE_CONF = {
     "save_frames": True,
     "stop_bot_on_fail": True,
     "alarm": True,
+    "release_hotkey": "Ctrl+Alt+F12",
 }
 
 _DEFAULT_DATA_ITEMS = (

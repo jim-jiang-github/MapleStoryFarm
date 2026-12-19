@@ -1279,5 +1279,149 @@ check("百分比保留 1 位小数", bc[1]["hp_min_pct"] == 20.6, bc[1])
 check("Buff 数量不设上限",
       len(bot.clamp_cfg({"buffs": [{"key": "KeyQ"}] * 20})["buffs"]) == 20)
 
+print("\n[33] 范围边界回归：映射失效不追、边界不朝外按、越界丢黄点仍回程")
+check("范围：缺少 view 时丢弃怪物，避免失效开放",
+      bot.geometry._area_mobs(
+          far_r, Z, None, (1366, 768), hud=[0, 0, 1366, 768]) == [])
+check("范围：缺少 hud 时丢弃怪物，避免失效开放",
+      bot.geometry._area_mobs(
+          far_r, Z, [0.1, 0, 0.9, 1], (1366, 768), hud=None) == [])
+check("范围：怪物缺少可映射框时丢弃",
+      bot.geometry._area_mobs(
+          [{"name": "bad"}], Z, [0.1, 0, 0.9, 1], (1366, 768),
+          hud=[0, 0, 1366, 768]) == [])
+
+# 黄点贴右墙时，正前方技能不能按住 right；同一帧应掉头向左。
+zone_wall_r = [0.35, 0.0, 0.8, 1.0]
+b = make(mode="area")
+b.cfg["mm_zone"] = zone_wall_r
+b.cfg["skills"] = [FWD_SK]
+b._patrol_dir = 1
+b._was_fg = True
+b._face = 1
+c = step(b, m=right_mon, size=(1366, 768), dot=[0.79, 0.5],
+         view=[0.3, 0.0, 1.0, 1.0], hud=[0, 0, 1366, 768], now=5000.0)
+check("范围：右墙 + 正前方技能不按住 right", "right" not in down_keys(c), c)
+check("范围：右墙 + 正前方技能不出手", "KeyA" not in down_keys(c), c)
+check("范围：右墙 + 正前方技能立即往左走", b._held == -1, (c, b._held))
+
+# 左墙对称：不能按住 left 或朝左出招。
+zone_wall_l = [0.05, 0.0, 0.5, 1.0]
+b = make(mode="area")
+b.cfg["mm_zone"] = zone_wall_l
+b.cfg["skills"] = [FWD_SK]
+b._patrol_dir = -1
+b._was_fg = True
+b._face = -1
+c = step(b, m=left_mon, size=(1366, 768), dot=[0.06, 0.5],
+         view=[-0.1, 0.0, 0.7, 1.0], hud=[0, 0, 1366, 768], now=5000.0)
+check("范围：左墙 + 正前方技能不按住 left", "left" not in down_keys(c), c)
+check("范围：左墙 + 正前方技能不出手", "KeyA" not in down_keys(c), c)
+check("范围：左墙 + 正前方技能立即往右走", b._held == 1, (c, b._held))
+
+# 上一帧还在范围中间并按住往右，下一帧贴右墙时必须立刻松开 right。
+b = make(mode="area")
+b.cfg["mm_zone"] = Z
+b._patrol_dir = 1
+step(b, m=[], size=(1366, 768), dot=[0.5, 0.5], now=2000.0)
+check("范围：中间帧先按住 right", b._held == 1, b._held)
+c = step(b, m=[], size=(1366, 768), dot=[0.85, 0.5], now=2000.02)
+check("范围：贴墙后释放残留 right", ("right", False) in c and "right" not in down_keys(c), c)
+check("范围：贴墙后改按 left 回程", b._held == -1, (c, b._held))
+
+# 正前方技能按住方向键等朝向时，下一帧撞墙也必须中断并反向。
+b = make(mode="area")
+b.cfg["mm_zone"] = Z
+b.cfg["skills"] = [FWD_SK]
+b._patrol_dir = 1
+b._was_fg = True
+b._face = 0
+c = step(b, m=right_mon, size=(1366, 768), dot=[0.5, 0.5],
+         view=[0.1, 0.0, 0.9, 1.0], hud=[0, 0, 1366, 768], now=3000.0)
+check("范围：正前方技能转身时按住 right", b._held == 1, (c, b._held))
+c = step(b, m=right_mon, size=(1366, 768), dot=[0.85, 0.5],
+         view=[0.1, 0.0, 0.9, 1.0], hud=[0, 0, 1366, 768], now=3000.02)
+check("范围：等待朝向期间贴墙会松开 right", ("right", False) in c and "right" not in down_keys(c), c)
+check("范围：等待朝向期间贴墙会反向走", b._held == -1, (c, b._held))
+check("范围：等待朝向期间贴墙不会继续出手", "KeyA" not in down_keys(c), c)
+
+# 已确认右侧越界后黄点丢失：沿用左移方向，超时后停止。
+b = make(mode="area")
+b.cfg["mm_zone"] = Z
+c = step(b, m=[], size=(1366, 768), dot=[0.95, 0.5], now=4000.0)
+check("范围：右侧越界立即向左", "left" in down_keys(c) and b._held == -1, (c, b._held))
+c = step(b, m=[], size=(1366, 768), dot=None, now=4001.0)
+check("范围：越界后黄点丢失仍保持向左",
+      b._held == -1 and "left" not in up_keys(c), (c, b._held))
+check("范围：黄点丢失回程状态明确", "已越界" in b.snapshot()[1]["act"], b.snapshot()[1])
+c = step(b, m=[], size=(1366, 768), dot=None, now=4003.2)
+check("范围：黄点丢失回程超时后停止", b._held == 0 and not any(
+      k in down_keys(c) for k in ("left", "right")), (c, b._held))
+
+# 左侧对称。
+b = make(mode="area")
+b.cfg["mm_zone"] = Z
+c = step(b, m=[], size=(1366, 768), dot=[0.05, 0.5], now=5000.0)
+c = step(b, m=[], size=(1366, 768), dot=None, now=5001.0)
+check("范围：左侧越界后黄点丢失仍保持向右",
+      b._held == 1 and "right" not in up_keys(c), (c, b._held))
+
+# 黄点重新确认回到范围内后，不能继续把旧的回程方向当成越界。
+b = make(mode="area")
+b.cfg["mm_zone"] = Z
+step(b, m=[], size=(1366, 768), dot=[0.95, 0.5], now=6000.0)
+step(b, m=[], size=(1366, 768), dot=[0.5, 0.5], now=6001.0)
+c = step(b, m=[], size=(1366, 768), dot=None, now=6002.0)
+check("范围：回圈内后清掉旧回程缓存", b._held == 0 and not any(
+      k in down_keys(c) for k in ("left", "right")), (c, b._held))
+
+# 没有黄点也没有确认缓存时，正前方技能不能为了转身盲按方向。
+b = make(mode="area")
+b.cfg["mm_zone"] = Z
+b.cfg["skills"] = [FWD_SK]
+b._was_fg = True
+c = step(b, m=right_mon, size=(1366, 768), dot=None,
+         view=[0.1, 0.0, 0.9, 1.0], hud=[0, 0, 1366, 768], now=7000.0)
+check("范围：未知边界时本帧不盲按方向或技能", not any(
+      k in ("left", "right", "KeyA") for k in down_keys(c)), c)
+
+print("\n[34] 范围边界概率越界：黄点失效不清空、连招等待段绕过边界")
+# 贴到边界后黄点丢失：最后确认的墙继续封住外侧，且立即松手。
+b = make(mode="area")
+b.cfg["mm_zone"] = Z
+b._patrol_dir = 1
+c = step(b, m=[], size=(1366, 768), dot=[0.79, 0.5], now=8000.0)
+check("范围：贴边时已确认右侧墙", b._diag.get("mm_wall") == 1, b._diag)
+c = step(b, m=[], size=(1366, 768), dot=None, now=8000.1)
+check("范围：黄点刚丢失时仍封外侧", "right" not in down_keys(c), c)
+check("范围：黄点丢失后停止移动", b._held == 0, (c, b._held))
+check("范围：短暂沿用最后确认的墙", b._diag.get("mm_wall") == 1, b._diag)
+
+# 超过盲走窗口后不再沿用旧墙，避免换地图/换范围后错误封路。
+c = step(b, m=[], size=(1366, 768), dot=None, now=8001.0)
+check("范围：旧墙超过 0.5s 后失效", b._diag.get("mm_wall") is None, b._diag)
+
+# 连招等待段必须受范围控制：黄点丢失时松手，且不能继续续招。
+b = make(mode="area")
+b.cfg["mm_zone"] = Z
+b._held = 1
+b._down.add("right")
+b._jcast = ("skill", ATK, 9000.2)
+c = step(b, m=[], size=(1366, 768), dot=None, now=9000.3)
+check("范围：连招等待期间黄点丢失立即松手", ("right", False) in c, c)
+check("范围：连招等待期间黄点丢失不续招", ATK not in down_keys(c), c)
+check("范围：连招保留到黄点恢复", b._jcast is not None, b._jcast)
+check("范围：连招暂停状态明确", "暂停连招" in b.snapshot()[1]["act"], b.snapshot()[1])
+
+# 已越界时直接取消连招，下一帧进入回程。
+b = make(mode="area")
+b.cfg["mm_zone"] = Z
+b._jcast = ("skill", ATK, 9100.2)
+c = step(b, m=[], size=(1366, 768), dot=[0.95, 0.5], now=9100.3)
+check("范围：越界时取消连招", b._jcast is None, b._jcast)
+check("范围：越界时不补放技能", ATK not in down_keys(c), c)
+c = step(b, m=[], size=(1366, 768), dot=[0.95, 0.5], now=9100.32)
+check("范围：取消连招后正常回程", "left" in down_keys(c), c)
+
 print("\n通过 {} / {}".format(ok, ok + fail))
 sys.exit(1 if fail else 0)

@@ -118,12 +118,92 @@ FAIL_CONFIRM_HITS = 2          # 连续命中这么多次才判定失败
 FAIL_YELLOW_MIN = 80           # 失败图下半部的黄色名字最少像素数
 AUTO_STOP_LOST_S = 6.0
 VK_ESCAPE = 0x1B
+VK_SHIFT = 0x10
+VK_CONTROL = 0x11
+VK_MENU = 0x12          # Alt
+VK_LWIN = 0x5B
+VK_RWIN = 0x5C
 WH_KEYBOARD_LL = 13
 HC_ACTION = 0
 WM_KEYDOWN = 0x0100
 WM_SYSKEYDOWN = 0x0104
+WM_KEYUP = 0x0101
+WM_SYSKEYUP = 0x0105
 WM_QUIT = 0x0012
+WM_HOTKEY = 0x0312
+PM_NOREMOVE = 0x0000
 PM_REMOVE = 0x0001
+MOD_ALT = 0x0001
+MOD_CONTROL = 0x0002
+MOD_SHIFT = 0x0004
+MOD_WIN = 0x0008
+MOD_NOREPEAT = 0x4000
+RELEASE_HOTKEY_ID = 0x4D53
+
+DEFAULT_RELEASE_HOTKEY = "Ctrl+Alt+F12"
+_MODIFIER_ORDER = ("Ctrl", "Alt", "Shift", "Win")
+_MODIFIER_VK = {"Ctrl": VK_CONTROL, "Alt": VK_MENU,
+                "Shift": VK_SHIFT, "Win": VK_LWIN}
+_RELEASE_MODIFIER_ALIASES = {
+    "ctrl": "Ctrl", "control": "Ctrl", "alt": "Alt", "shift": "Shift",
+    "win": "Win", "meta": "Win", "super": "Win",
+}
+_RELEASE_KEY_ALIASES = {
+    "esc": "Esc", "escape": "Esc",
+    "backspace": "Backspace", "tab": "Tab", "enter": "Enter", "space": "Space",
+    "insert": "Insert", "delete": "Delete", "home": "Home", "end": "End",
+    "pageup": "PageUp", "pgup": "PageUp", "pagedown": "PageDown", "pgdn": "PageDown",
+    "up": "Up", "down": "Down", "left": "Left", "right": "Right",
+    **{f"f{i}": f"F{i}" for i in range(1, 13)},
+    **{chr(code): chr(code) for code in range(ord("A"), ord("Z") + 1)},
+    **{str(digit): str(digit) for digit in range(10)},
+}
+_RELEASE_KEY_VK = {
+    "Esc": VK_ESCAPE, "Backspace": 0x08, "Tab": 0x09, "Enter": 0x0D,
+    "Shift": VK_SHIFT, "Ctrl": VK_CONTROL, "Alt": VK_MENU,
+    "Space": 0x20, "PageUp": 0x21, "PageDown": 0x22, "End": 0x23,
+    "Home": 0x24, "Left": 0x25, "Up": 0x26, "Right": 0x27, "Down": 0x28,
+    "Insert": 0x2D, "Delete": 0x2E, "Win": VK_LWIN,
+    **{f"F{i}": 0x6F + i for i in range(1, 13)},
+    **{chr(code): ord(chr(code)) for code in range(ord("A"), ord("Z") + 1)},
+    **{str(digit): ord(str(digit)) for digit in range(10)},
+}
+
+
+def format_release_hotkey(modifiers, key):
+    parts = [name for name in _MODIFIER_ORDER if name in modifiers]
+    parts.append(key)
+    return "+".join(parts)
+
+
+def parse_release_hotkey(value):
+    raw = str(value or "").strip().replace(" ", "")
+    if not raw:
+        return None
+    modifiers = set()
+    key = None
+    for part in raw.split("+"):
+        if not part:
+            return None
+        lowered = part.lower()
+        if lowered in _RELEASE_MODIFIER_ALIASES:
+            modifiers.add(_RELEASE_MODIFIER_ALIASES[lowered])
+            continue
+        canonical = _RELEASE_KEY_ALIASES.get(lowered)
+        if canonical is None or canonical in _RELEASE_MODIFIER_ALIASES.values():
+            return None
+        if key is not None:
+            return None
+        key = canonical
+    if key is None:
+        return None
+    return {"modifiers": frozenset(modifiers), "vk": _RELEASE_KEY_VK[key],
+            "label": format_release_hotkey(modifiers, key)}
+
+
+def normalise_release_hotkey(value):
+    parsed = parse_release_hotkey(value)
+    return parsed["label"] if parsed else DEFAULT_RELEASE_HOTKEY
 DEBUG_DIR = apppaths.debug_dir()
 DEBUG_JPEG_QUALITY = 92
 DEBUG_RECORD_FPS = 25       # 取证保存帧率上限；实际帧率按每帧真实写盘时间统计
@@ -138,6 +218,7 @@ def _load_cfg():
             "save_frames": bool(raw.get("save_frames", False)),
             "stop_bot_on_fail": bool(raw.get("stop_bot_on_fail", True)),
             "alarm": bool(raw.get("alarm", True)),
+            "release_hotkey": normalise_release_hotkey(raw.get("release_hotkey")),
             "model_mode": _normalise_lie_mode(raw.get("model_mode"))}
 
 
@@ -270,6 +351,7 @@ _state = {
     "save_frames": False,
     "stop_bot_on_fail": True,
     "alarm": True,
+    "release_hotkey": DEFAULT_RELEASE_HOTKEY,
     "model_mode": DEFAULT_LIE_MODE,
     "running": False,
     "stage": "idle",
@@ -586,6 +668,7 @@ def save_cfg():
             "save_frames": _state["save_frames"],
             "stop_bot_on_fail": _state["stop_bot_on_fail"],
             "alarm": _state["alarm"],
+            "release_hotkey": _state["release_hotkey"],
             "model_mode": _state["model_mode"]}, indent=None)
     except Exception:
         pass
@@ -593,6 +676,13 @@ def save_cfg():
 
 def set_config(patch):
     disable_auto = False
+    parsed_hotkey = None
+    if "release_hotkey" in patch:
+        parsed_hotkey = parse_release_hotkey(patch.get("release_hotkey"))
+        if parsed_hotkey is None:
+            result = status()
+            result["error"] = "release hotkey is invalid"
+            return result
     if "model_mode" in patch:
         refresh_models()
         requested = _normalise_lie_mode(patch.get("model_mode"))
@@ -616,6 +706,8 @@ def set_config(patch):
         for key in ("auto", "save_frames", "stop_bot_on_fail", "alarm"):
             if key in patch:
                 _state[key] = bool(patch[key])
+        if parsed_hotkey is not None:
+            _state["release_hotkey"] = parsed_hotkey["label"]
         disable_auto = "auto" in patch and not bool(patch["auto"])
         auto = _state["auto"]
         save = _state["save_frames"]
@@ -820,6 +912,82 @@ def _start_confirm_hits(source=None):
 
 def _key_pressed(vk):
     return bool(ctypes.windll.user32.GetAsyncKeyState(vk) & 0x8000)
+
+
+def _release_hotkey_mod_flags(hotkey):
+    flags = MOD_NOREPEAT
+    modifiers = set(hotkey.get("modifiers") or ())
+    if "Alt" in modifiers:
+        flags |= MOD_ALT
+    if "Ctrl" in modifiers:
+        flags |= MOD_CONTROL
+    if "Shift" in modifiers:
+        flags |= MOD_SHIFT
+    if "Win" in modifiers:
+        flags |= MOD_WIN
+    return flags
+
+
+def _release_hotkey_signature(hotkey):
+    return hotkey["vk"], _release_hotkey_mod_flags(hotkey)
+
+
+def _register_release_hotkey(user32, hotkey):
+    """Register one process-wide hotkey and return its signature and error."""
+    signature = _release_hotkey_signature(hotkey)
+    ok = bool(user32.RegisterHotKey(
+        None, RELEASE_HOTKEY_ID, signature[1], signature[0]))
+    if ok:
+        return True, signature, ""
+    err = ctypes.get_last_error()
+    detail = (str(ctypes.WinError(err)) if err
+              else "快捷键可能已被其他程序占用")
+    return False, signature, detail
+
+
+def _handle_system_hotkey_message(wparam, hotkey=None):
+    """Handle a thread-targeted WM_HOTKEY without touching the keyboard hook."""
+    if int(wparam) != RELEASE_HOTKEY_ID:
+        return False
+    hotkey = hotkey or _configured_release_hotkey()
+    _record_escape_event()
+    release_mouse(hotkey["label"])
+    return True
+
+
+_release_hotkey_lock = threading.Lock()
+_release_modifiers_down = set()
+
+
+def _configured_release_hotkey():
+    with _state_lock:
+        raw = _state.get("release_hotkey", DEFAULT_RELEASE_HOTKEY)
+    return parse_release_hotkey(raw) or parse_release_hotkey(DEFAULT_RELEASE_HOTKEY)
+
+
+def _sync_release_modifier(vk_code, down):
+    if vk_code not in _MODIFIER_VK.values():
+        return
+    with _release_hotkey_lock:
+        if down:
+            _release_modifiers_down.add(vk_code)
+        else:
+            _release_modifiers_down.discard(vk_code)
+
+
+def _release_modifiers_ready(hotkey):
+    required = [(_MODIFIER_VK[name] if name in _MODIFIER_VK
+                 else VK_RWIN) for name in hotkey["modifiers"]]
+    if not required:
+        return True
+    with _release_hotkey_lock:
+        down = set(_release_modifiers_down)
+    return all(vk in down or _key_pressed(vk) for vk in required)
+
+
+def _release_hotkey_pressed():
+    hotkey = _configured_release_hotkey()
+    return _key_pressed(hotkey["vk"]) and _release_modifiers_ready(hotkey)
 
 
 def _publish_mouse_point(x, y, width, height):
@@ -1225,9 +1393,10 @@ class _SmoothMouse:
 
             # 独立监听线程之外的兜底：即使监听线程没启动，鼠标发送线程
             # 也能在收到 ESC 时立刻停止输出，避免重载场景下继续抢鼠标。
-            if self.enabled and _key_pressed(VK_ESCAPE):
+            if self.enabled and _release_hotkey_pressed():
+                hotkey = _configured_release_hotkey()
                 _record_escape_event()
-                release_mouse("Esc")
+                release_mouse(hotkey["label"])
 
             if not self.enabled:
                 self._set_status(state="paused", enabled=False, actual=actual)
@@ -1341,11 +1510,12 @@ def release_mouse(reason="手动释放鼠标"):
 
 
 def _escape_watch_step(was_down):
-    """Process one Esc polling edge; exported for deterministic unit tests."""
-    is_down = _key_pressed(VK_ESCAPE)
+    """Process one release-hotkey polling edge; exported for unit tests."""
+    hotkey = _configured_release_hotkey()
+    is_down = _key_pressed(hotkey["vk"]) and _release_modifiers_ready(hotkey)
     if is_down and not was_down:
         _record_escape_event()
-        release_mouse("Esc")
+        release_mouse(hotkey["label"])
     return is_down
 
 
@@ -1372,9 +1542,17 @@ def escape_event():
 
 def _handle_escape_key_event(wparam, vk_code):
     """低级键盘钩子的纯事件入口，便于不操作真实键盘做回归测试。"""
-    if wparam in (WM_KEYDOWN, WM_SYSKEYDOWN) and vk_code == VK_ESCAPE:
+    if wparam in (WM_KEYDOWN, WM_SYSKEYDOWN):
+        _sync_release_modifier(vk_code, True)
+    elif wparam in (WM_KEYUP, WM_SYSKEYUP):
+        _sync_release_modifier(vk_code, False)
+        return
+    if wparam not in (WM_KEYDOWN, WM_SYSKEYDOWN):
+        return
+    hotkey = _configured_release_hotkey()
+    if vk_code == hotkey["vk"] and _release_modifiers_ready(hotkey):
         _record_escape_event()
-        release_mouse("Esc")
+        release_mouse(hotkey["label"])
 
 
 def _escape_keyboard_proc(n_code, wparam, lparam):
@@ -1392,7 +1570,7 @@ def _escape_keyboard_proc(n_code, wparam, lparam):
 
 
 def _escape_watch_loop():
-    """优先用系统键盘事件监听 Esc，并用 GetAsyncKeyState 轮询兜底。"""
+    """Prefer a Windows global hotkey; keep hook and polling as fallbacks."""
     global _escape_hook_callback, _escape_hook_user32
     user32 = ctypes.WinDLL("user32", use_last_error=True)
     _escape_hook_user32 = user32
@@ -1410,6 +1588,15 @@ def _escape_watch_loop():
         ctypes.wintypes.LPARAM,
     ]
     user32.CallNextHookEx.restype = ctypes.c_ssize_t
+    user32.RegisterHotKey.argtypes = [
+        ctypes.wintypes.HWND,
+        ctypes.c_int,
+        ctypes.wintypes.UINT,
+        ctypes.wintypes.UINT,
+    ]
+    user32.RegisterHotKey.restype = ctypes.wintypes.BOOL
+    user32.UnregisterHotKey.argtypes = [ctypes.wintypes.HWND, ctypes.c_int]
+    user32.UnregisterHotKey.restype = ctypes.wintypes.BOOL
     user32.PeekMessageW.argtypes = [
         ctypes.POINTER(ctypes.wintypes.MSG),
         ctypes.wintypes.HWND,
@@ -1430,35 +1617,90 @@ def _escape_watch_loop():
         WH_KEYBOARD_LL, callback, kernel32.GetModuleHandleW(None), 0
     )
     if hook:
-        _log("Esc 键盘事件监听已启动")
+        _log("系统键盘事件监听已启动")
     else:
-        _log("Esc 键盘事件监听启动失败，改用状态轮询：" +
+        _log("系统键盘事件监听启动失败，改用状态轮询：" +
              str(ctypes.WinError(ctypes.get_last_error())))
 
-    was_down = False
     message = ctypes.wintypes.MSG()
+    # Ensure this worker thread owns a message queue before RegisterHotKey.
+    user32.PeekMessageW(
+        ctypes.byref(message), None, 0, 0, PM_NOREMOVE
+    )
+    registered_signature = None
+    registered_hotkey = None
+    failed_signature = None
+
+    def unregister_system_hotkey():
+        nonlocal registered_signature, registered_hotkey
+        if registered_signature is not None:
+            user32.UnregisterHotKey(None, RELEASE_HOTKEY_ID)
+            registered_signature = None
+            registered_hotkey = None
+
+    def ensure_system_hotkey(force=False):
+        nonlocal registered_signature, registered_hotkey, failed_signature
+        hotkey = _configured_release_hotkey()
+        signature = _release_hotkey_signature(hotkey)
+        if signature == registered_signature:
+            return
+        if registered_signature is not None:
+            unregister_system_hotkey()
+        if not force and signature == failed_signature:
+            return
+        ok, registered, error = _register_release_hotkey(user32, hotkey)
+        if ok:
+            registered_signature = registered
+            registered_hotkey = hotkey
+            failed_signature = None
+            _log("系统全局释放快捷键已注册：" + hotkey["label"])
+            return
+        failed_signature = signature
+        _log("系统全局释放快捷键注册失败：" + hotkey["label"] + "，"
+             + error + "，改用键盘钩子和状态轮询")
+
+    ensure_system_hotkey(force=True)
+    was_down = False
+    last_hotkey_check = time.monotonic()
     try:
         while not _escape_watch_stop.is_set():
-            if hook:
+            if hook or registered_signature is not None:
                 while user32.PeekMessageW(
                     ctypes.byref(message), None, 0, 0, PM_REMOVE
                 ):
                     if message.message == WM_QUIT:
                         _escape_watch_stop.set()
                         break
+                    if message.message == WM_HOTKEY:
+                        try:
+                            _handle_system_hotkey_message(
+                                message.wParam, registered_hotkey)
+                        except Exception as exc:  # noqa: BLE001
+                            _log("系统全局释放快捷键处理失败："
+                                 + type(exc).__name__ + ": " + str(exc))
+                        continue
                     user32.TranslateMessage(ctypes.byref(message))
                     user32.DispatchMessageW(ctypes.byref(message))
             if _escape_watch_stop.is_set():
                 break
+            now = time.monotonic()
+            if now - last_hotkey_check >= 0.2:
+                try:
+                    ensure_system_hotkey()
+                except Exception as exc:  # noqa: BLE001
+                    _log("系统全局释放快捷键更新失败："
+                         + type(exc).__name__ + ": " + str(exc))
+                last_hotkey_check = now
             try:
                 was_down = _escape_watch_step(was_down)
             except Exception as exc:  # noqa: BLE001
-                _log("Esc 释放监听失败：" + type(exc).__name__ + ": " + str(exc))
+                _log("快捷键释放监听失败：" + type(exc).__name__ + ": " + str(exc))
                 was_down = False
                 _escape_watch_stop.wait(0.5)
             else:
                 _escape_watch_stop.wait(0.01)
     finally:
+        unregister_system_hotkey()
         if hook:
             user32.UnhookWindowsHookEx(hook)
         _escape_hook_callback = None
@@ -2833,7 +3075,7 @@ def start():
         _escape_watch_thread = threading.Thread(
             target=_escape_watch_loop, daemon=True, name="lie-escape-watch")
         _escape_watch_thread.start()
-        _log("Esc 释放监听已启动")
+        _log("释放快捷键监听已启动")
     _watch_thread.start(_watch_loop)
 
 

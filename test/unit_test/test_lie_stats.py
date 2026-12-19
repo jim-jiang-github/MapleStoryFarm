@@ -26,6 +26,7 @@ class LieStatsTest(unittest.TestCase):
             "save_frames": True,
             "stop_bot_on_fail": True,
             "alarm": True,
+            "release_hotkey": "Ctrl+Alt+F12",
         })
 
     def test_stats_follow_the_active_profile(self):

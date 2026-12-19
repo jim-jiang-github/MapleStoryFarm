@@ -257,7 +257,11 @@
   #lieSuccessBadge { background:#16a34a; }
   #lieFailBadge { background:#dc2626; }
   #lieDockPanel .lie-release-hint {
-    color:#dc2626; font-weight:800;
+    color:#dc2626; font-weight:800; cursor:pointer;
+    border-bottom:1px dashed rgba(220,38,38,.55);
+  }
+  #lieDockPanel .lie-release-hint.recording {
+    color:#b91c1c; border-bottom-style:solid;
   }
   .vmcap { margin:3px 0 2px; padding:6px 8px; border-radius:8px; background:rgba(28,25,23,.05); color:var(--muted); font-size:10.5px; line-height:1.45; }
   .vmcap .capline { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -2629,7 +2633,7 @@
           <div id="lieDockPanel">
             <div class="lie-section">
               <div class="lie-head">
-                <div class="lie-section-title">测谎 <b class="lie-release-hint" title="测谎接管鼠标时按 ESC 释放；下一次取证会重新接管。F12 会停止整个脚本">（按 ESC 释放鼠标）</b></div>
+                <div class="lie-section-title">测谎 <b id="lieReleaseHint" class="lie-release-hint" title="点击可以重新录制释放鼠标快捷键">（按 Ctrl+Alt+F12 释放鼠标 · 点击可以重新录制）</b></div>
                 <span class="lie-state">
                   <span id="lieRunDot" class="dot" title="未运行" aria-label="未运行"></span>
                 </span>
@@ -4960,6 +4964,9 @@
   const lieSaveFrames = $("lieSaveFrames"), lieStopBotOnFail = $("lieStopBotOnFail");
   const lieAlarm = $("lieAlarm");
   const lieModelSel = $("lieModelSel");
+  const lieReleaseHint = $("lieReleaseHint");
+  let lieCurrentHotkeyLabel = "Ctrl+Alt+F12";
+  let lieRecordingHotkey = false;
   const lieRunDot = $("lieRunDot");
   const lieSuccessCount = $("lieSuccessCount"), lieFailCount = $("lieFailCount");
   const lieMobileSuccess = $("lieMobileSuccess"), lieMobileFail = $("lieMobileFail");
@@ -4968,6 +4975,73 @@
   let lieNoticeSeq = null;
   let lieNoticeQueue = [];
   let lieNoticeTimer = null;
+  function stopLieHotkeyRecording() {
+    lieRecordingHotkey = false;
+    if (lieReleaseHint) {
+      lieReleaseHint.classList.remove("recording");
+      lieReleaseHint.textContent = "\uff08\u6309 " + lieCurrentHotkeyLabel
+        + " \u91ca\u653e\u9f20\u6807 \u00b7 \u70b9\u51fb\u53ef\u4ee5\u91cd\u65b0\u5f55\u5236\uff09";
+      lieReleaseHint.title = "\u70b9\u51fb\u53ef\u4ee5\u91cd\u65b0\u5f55\u5236\u91ca\u653e\u9f20\u6807\u5feb\u6377\u952e";
+    }
+  }
+  function lieHotkeyFromEvent(e) {
+    if (["Control", "Alt", "Shift", "Meta"].includes(e.key)) return null;
+    let key = e.key;
+    if (/^F\d{1,2}$/.test(key)) key = key.toUpperCase();
+    else if (/^[a-z]$/i.test(key)) key = key.toUpperCase();
+    else if (key === " ") key = "Space";
+    else if (key === "ArrowUp") key = "Up";
+    else if (key === "ArrowDown") key = "Down";
+    else if (key === "ArrowLeft") key = "Left";
+    else if (key === "ArrowRight") key = "Right";
+    else if (key !== "Escape" && !/^[0-9]$/.test(key)) return null;
+    const parts = [];
+    if (e.ctrlKey) parts.push("Ctrl");
+    if (e.altKey) parts.push("Alt");
+    if (e.shiftKey) parts.push("Shift");
+    if (e.metaKey) parts.push("Win");
+    parts.push(key);
+    return parts.join("+");
+  }
+  async function saveLieReleaseHotkey(raw) {
+    const s = await postJSON("/api/lie/set", { release_hotkey: raw });
+    paintLie(s);
+    return s;
+  }
+  if (lieReleaseHint) {
+    lieReleaseHint.addEventListener("click", () => {
+      if (lieRecordingHotkey) {
+        stopLieHotkeyRecording();
+        toast("\u5df2\u53d6\u6d88\u5f55\u5236");
+        return;
+      }
+      lieRecordingHotkey = true;
+      lieReleaseHint.classList.add("recording");
+      lieReleaseHint.textContent = "\uff08\u8bf7\u6309\u4e0b\u7ec4\u5408\u952e\u2026\uff09";
+      lieReleaseHint.title = "\u6309 Esc \u53d6\u6d88\u5f55\u5236";
+      toast("\u8bf7\u6309\u4e0b\u7ec4\u5408\u952e\uff1b\u6309 Esc \u53d6\u6d88");
+    });
+  }
+  document.addEventListener("keydown", async (e) => {
+    if (!lieRecordingHotkey) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.key === "Escape" && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
+      stopLieHotkeyRecording();
+      toast("\u5df2\u53d6\u6d88\u5f55\u5236");
+      return;
+    }
+    const hotkey = lieHotkeyFromEvent(e);
+    if (!hotkey) { toast("\u8fd9\u4e2a\u952e\u4e0d\u80fd\u4f5c\u4e3a\u5feb\u6377\u952e", true); return; }
+    stopLieHotkeyRecording();
+    try {
+      await saveLieReleaseHotkey(hotkey);
+      toast("\u91ca\u653e\u9f20\u6807\u5feb\u6377\u952e\u5df2\u8bbe\u7f6e\uff1a" + hotkey);
+    } catch (err) {
+      toast("\u8bbe\u7f6e\u5931\u8d25\uff1a" + err.message, true);
+      await pollLie();
+    }
+  }, true);
   function showLieNotice(text, bad) {
     lieNoticeQueue.push({ text: text, bad: !!bad });
     if (lieNoticeTimer) return;
@@ -5072,6 +5146,13 @@
     lieSaveFrames.checked = s.save_frames_effective === true;
     lieStopBotOnFail.checked = s.stop_bot_on_fail !== false;
     lieAlarm.checked = s.alarm !== false;
+    const hotkeyLabel = s.release_hotkey || "Ctrl+Alt+F12";
+    lieCurrentHotkeyLabel = hotkeyLabel;
+    if (lieReleaseHint && !lieRecordingHotkey) {
+      lieReleaseHint.textContent = "\uff08\u6309 " + hotkeyLabel
+        + " \u91ca\u653e\u9f20\u6807 \u00b7 \u70b9\u51fb\u53ef\u4ee5\u91cd\u65b0\u5f55\u5236\uff09";
+      lieReleaseHint.title = "\u70b9\u51fb\u53ef\u4ee5\u91cd\u65b0\u5f55\u5236\u91ca\u653e\u9f20\u6807\u5feb\u6377\u952e";
+    }
     const saveFramesLabel = document.getElementById("lieSaveFramesLabel");
     if (saveFramesLabel) {
       saveFramesLabel.title = "需要测试时开启，测谎过程截图和帧时间会保存到 debug 目录";
@@ -7416,18 +7497,26 @@
     $("mmBtn").classList.toggle("on", mmCal === "zone");
   }
 
+  let hudLocating = false;
   async function locateHudFromPoint(point) {
-    const size = window.lastFrameSize ? window.lastFrameSize() : [lastNW, lastNH];
-    const fw = size[0], fh = size[1];
-    if (!fw || !fh) throw new Error("画面尺寸还没准备好");
-    const d = await postJSON("/api/maptool/detect_hud_box", {
-      point: [point[0] * fw, point[1] * fh],
-      frame: [fw, fh]
-    });
-    if (!d || !Array.isArray(d.box)) throw new Error("没有返回小地图区域");
-    if (window.mmAutoMatch) await window.mmAutoMatch();
-    if (window.refreshNavSetup) window.refreshNavSetup();
-    return d;
+    if (hudLocating) return null;
+    hudLocating = true;
+    toast("正在识别小地图区域…");
+    try {
+      const size = window.lastFrameSize ? window.lastFrameSize() : [lastNW, lastNH];
+      const fw = size[0], fh = size[1];
+      if (!fw || !fh) throw new Error("画面尺寸还没准备好");
+      const d = await postJSON("/api/maptool/detect_hud_box", {
+        point: [point[0] * fw, point[1] * fh],
+        frame: [fw, fh]
+      });
+      if (!d || !Array.isArray(d.box)) throw new Error("没有返回小地图区域");
+      if (window.mmAutoMatch) await window.mmAutoMatch();
+      if (window.refreshNavSetup) window.refreshNavSetup();
+      return d;
+    } finally {
+      hudLocating = false;
+    }
   }
 
   function startMmCal(mode) {
@@ -7906,9 +7995,17 @@
       clearTimeout(hudMaskRetryTimer);
       hudMaskRetryTimer = null;
     }
-    const box = Array.isArray(cfg.hud_box_refined)
-      ? cfg.hud_box_refined
-      : (Array.isArray(cfg.hud_box_manual) ? cfg.hud_box_manual : null);
+    // 已删除框选时，运行时 mini_hud 可能还是上一帧的残留；只有明确保存过
+    // refined/manual 框时才允许用它覆盖后端最终定位结果。
+    const hasRefined = Array.isArray(cfg.hud_box_refined)
+      && cfg.hud_box_refined.length === 4;
+    const hasManual = Array.isArray(cfg.hud_box_manual)
+      && cfg.hud_box_manual.length === 4;
+    const box = (hasRefined || hasManual)
+      ? ((Array.isArray(info?.mini_hud) && info.mini_hud.length === 4)
+        ? info.mini_hud
+        : (hasRefined ? cfg.hud_box_refined : cfg.hud_box_manual))
+      : null;
     const editing = typeof mmCal !== "undefined" && (mmCal === "navbox" || mmCal === "navpoint");
     if (!box || box.length !== 4 || editing) {
       window.navHudBoxNorm = null;
@@ -7932,8 +8029,7 @@
       return;
     }
     hudMaskRetryCount = 0;
-    const [nx0, ny0, nx1, ny1] = box.map((v, i) => v / (i % 2 ? fh : fw))
-      .map((v, i) => v + (i >= 2 ? (i % 2 ? 2 / fh : 2 / fw) : 0));
+    const [nx0, ny0, nx1, ny1] = box.map((v, i) => v / (i % 2 ? fh : fw));
     const [x0, y0, x1, y1] = [nx0, ny0, nx1, ny1];
     hudBox.style.left = (x0 * 100) + "%";
     hudBox.style.top = (y0 * 100) + "%";
@@ -8253,23 +8349,31 @@
     }
   }
 
+  let mmAutoMatching = false;
   window.mmAutoMatch = async () => {
-    await loadState();
-    if (!hudBox) throw new Error("小地图区域丢失");
-    await loadFrame();
-    const r = await fetch("/api/maptool/match", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ box: hudBox })
-    });
-    const d = await r.json();
-    useRefinedBox(d);
-    if (!r.ok || !d.ok) throw new Error(d.msg || d.result?.msg || "匹配失败");
-    const cs = (d.result?.candidates || []).slice()
-      .sort((a, b) => (b.conf || 0) - (a.conf || 0));
-    if (!cs.length) throw new Error("没有匹配到候选地图，请重新点选小地图位置");
-    const best = cs[0];
-    await apply(best);
-    if (window.toast) window.toast(`已自动匹配：${best.name || best.map_id}`);
+    if (mmAutoMatching) return;
+    mmAutoMatching = true;
+    if (window.toast) window.toast("正在匹配大地图…");
+    try {
+      await loadState();
+      if (!hudBox) throw new Error("小地图区域丢失");
+      await loadFrame();
+      const r = await fetch("/api/maptool/match", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ box: hudBox })
+      });
+      const d = await r.json();
+      useRefinedBox(d);
+      if (!r.ok || !d.ok) throw new Error(d.msg || d.result?.msg || "匹配失败");
+      const cs = (d.result?.candidates || []).slice()
+        .sort((a, b) => (b.conf || 0) - (a.conf || 0));
+      if (!cs.length) throw new Error("没有匹配到候选地图，请重新点选小地图位置");
+      const best = cs[0];
+      await apply(best);
+      if (window.toast) window.toast(`已自动匹配：${best.name || best.map_id}`);
+    } finally {
+      mmAutoMatching = false;
+    }
   };
 
   async function open() {

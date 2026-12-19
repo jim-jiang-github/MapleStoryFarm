@@ -95,7 +95,7 @@ def skill_scale(cfg, size):
     return min(3.0, max(0.3, float(size[0]) / bw))
 
 
-MM_EDGE = 0.02             # 小地图墙的内缩余量（归一化 0~1）：黄点贴到范围边 2% 就算到墙
+MM_EDGE = 0.04             # 小地图墙的内缩余量（归一化 0~1）：留一个识别周期的余量，避免黄点更新间隙越界
 MM_DOT_STALE = 1.2         # 黄点这么多秒没读到就当墙失效（闪烁/被挡时别把人钉死在原地）
 def _mm_inside(zone, dot):
     """人物黄点是否仍在 mm_zone 左右范围内（只看小地图归一化的 X）。"""
@@ -145,8 +145,8 @@ def _mini_u_from_screen(view, screen_x, frame_w, hud=None):
     hud 是小地图内容区在原帧里的像素框 [x0,y0,x1,y1]。先把屏幕 X 投到
     view，再换算到 hud 内，才和 mm_zone / mm.dot 的坐标系一致。
 
-    hud 缺失时退回旧行为（整帧归一化），只供老测试或无法拿到 HUD 时使用；
-    调用方 _area_mobs 会直接跳过过滤，避免用错坐标系把怪全部丢掉。
+    hud 缺失时退回整帧归一化，仅保留给需要单独换算的旧调用；
+    范围模式由 _area_mobs 统一拒绝缺少 HUD 的目标，避免用错坐标系。
     """
     if (not view or len(view) < 4 or not frame_w
             or screen_x is None):
@@ -179,20 +179,19 @@ def _area_mobs(monsters, zone, view, size, margin=AREA_MOB_MARGIN, hud=None):
     """范围模式里只保留小地图横坐标落在范围线内的怪。
 
     范围线外的怪即使出现在屏幕上也当作没看见，避免人物在边界反复
-    尝试靠近却永远打不到。视野或 HUD 映射不可用时保持原列表（旧行为）。
+    尝试靠近却永远打不到。缺少视野、HUD、画面尺寸或坐标映射失败时
+    不能确认目标在范围内，所以直接丢弃，避免失效开放后把人物带出界。
     """
-    mobs = list(monsters or [])
     if (not zone or len(zone) < 4 or not view or not size or not size[0]
             or not hud):
-        return mobs
+        return []
     kept = []
-    for m in mobs:
+    for m in monsters or []:
         box = m.get("box") if isinstance(m, dict) else None
         if not box or len(box) != 4:
-            kept.append(m)
             continue
         u = _mini_u_from_screen(view, _cx(box), size[0], hud=hud)
-        if (u is None or
+        if (u is not None and
                 float(zone[0]) - margin <= u <= float(zone[2]) + margin):
             kept.append(m)
     return kept
