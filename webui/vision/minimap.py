@@ -1,32 +1,57 @@
 # -*- coding: utf-8 -*-
-"""小地图范围线：黄点直接复用导航定位结果，不再保存单独的小地图框。"""
+"""Standalone minimap tracking for HUD, player dot, and viewport.
+
+This runtime only needs the basic minimap resources. Full navigation maps,
+footholds, ropes, and the navigation debugger thread are optional.
+"""
+import math
+import sys
 import threading
 import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 import cv2
 import numpy as np
 
 import bot as botmod
+from infra import jsonstore
+from infra import paths as apppaths
 
 
 MM_FPS = 10
 mm_lock = threading.Lock()
-mm_state = {"dot": None, "px": None, "view": None, "hud": None, "ts": 0.0}
-# dot = [u, v]：导航识别出的小地图 HUD 内归一化坐标；px = 全画面像素坐标。
-# view = 当前游戏视野的整帧归一化框；hud = 小地图内容区的原帧像素框。
-# 两者一起换算后才能判断怪物在不在范围线内。
+mm_state = {
+    "dot": None,
+    "px": None,
+    "view": None,
+    "hud": None,
+    "ts": 0.0,
+    "conf": 0.0,
+    "map_id": None,
+    "source": None,
+    "frame_size": None,
+}
+# dot = [u, v]：小地图匹配框内的归一化坐标；px = 全画面像素坐标。
+# view = 当前游戏视野在匹配框内的归一化框；hud = 小地图内容区原帧像素框。
 
 _cfg_source = [lambda: {}]
 _frame_source = [lambda: None]
+_runtime_lock = threading.RLock()
+_runtime = {"locator": None, "key": None, "box": None,
+            "config_cache": None, "failed_key": None}
 
 
 def set_config_source(fn):
-    """注入「取当前 bot 配置」的函数；只用来判断范围是否启用。"""
+    """注入「取当前 bot 配置」的函数；只用它读取范围配置。"""
     _cfg_source[0] = fn
 
 
 def set_frame_source(fn):
-    """注入「取最新游戏帧」的函数，供黄点兜底识别使用。"""
+    """注入「取最新游戏帧」的函数。"""
     _frame_source[0] = fn
 
 
@@ -34,8 +59,189 @@ def _bot_cfg():
     return _cfg_source[0]() or {}
 
 
+def _as_box(value):
+    if not isinstance(value, (list, tuple)) or len(value) != 4:
+        return None
+    try:
+        x0, y0, x1, y1 = [int(round(float(v))) for v in value]
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if x1 - x0 < 40 or y1 - y0 < 30:
+        return None
+    return [x0, y0, x1, y1]
+
+
+def _as_size(value):
+    if not isinstance(value, (list, tuple)) or len(value) != 2:
+        return None
+    try:
+        width, height = float(value[0]), float(value[1])
+    except (TypeError, ValueError):
+        return None
+    if not (math.isfinite(width) and math.isfinite(height)) or width <= 0 or height <= 0:
+        return None
+    return (width, height)
+
+
+def _scale_box(box, frame, source_size):
+    """Scale a box saved at an older game-frame size to the current frame."""
+    box = _as_box(box)
+    if box is None or frame is None:
+        return box
+    size = _as_size(source_size)
+    if size is None:
+        return box
+    h, w = frame.shape[:2]
+    src_w, src_h = size
+    if abs(src_w - w) < 1 and abs(src_h - h) < 1:
+        return box
+    scaled = [
+        box[0] * w / src_w, box[1] * h / src_h,
+        box[2] * w / src_w, box[3] * h / src_h,
+    ]
+    result = _as_box(scaled)
+    if result is None:
+        return None
+    x0, y0 = max(0, result[0]), max(0, result[1])
+    x1, y1 = min(w, result[2]), min(h, result[3])
+    if x1 - x0 < 40 or y1 - y0 < 30:
+        return None
+    return [x0, y0, x1, y1]
+
+
+def _profile_runtime_cfg():
+    """Read the selected profile's nav configuration with a small mtime cache."""
+    path = Path(apppaths.DATA_DIR) / "navdbg.json"
+    try:
+        stat = path.stat()
+        signature = (str(path), stat.st_mtime_ns, stat.st_size)
+    except OSError:
+        signature = (str(path), None, None)
+    cached = _runtime.get("config_cache")
+    if cached is not None and cached[0] == signature:
+        return dict(cached[1])
+    data = jsonstore.read_json(path, {}) if signature[1] is not None else {}
+    if not isinstance(data, dict):
+        data = {}
+    _runtime["config_cache"] = (signature, dict(data))
+    return data
+
+
+def _runtime_map_box(cfg, frame):
+    box = _as_box(cfg.get("hud_box_manual")) or _as_box(cfg.get("hud_box_refined"))
+    if box is None:
+        return None
+    return _scale_box(box, frame, cfg.get("hud_box_frame"))
+
+
+def _get_locator(map_id, hud_box):
+    """Build/reuse the lightweight locator for the selected profile map."""
+    map_id = str(map_id or "").strip()
+    if not map_id:
+        return None
+    key = (map_id, tuple(hud_box))
+    if _runtime.get("key") == key and _runtime.get("locator") is not None:
+        return _runtime["locator"]
+    failed = _runtime.get("failed_key")
+    if isinstance(failed, tuple) and failed[0] == key and time.monotonic() - failed[1] < 2.0:
+        return None
+    try:
+        from nav.minilocator import MinimapLocator
+
+        locator = MinimapLocator(map_id, quiet=True)
+        ok, msg = locator.set_hud_box(hud_box)
+        if not ok:
+            raise ValueError(msg)
+    except Exception:
+        _runtime["locator"] = None
+        _runtime["key"] = key
+        _runtime["box"] = list(hud_box)
+        _runtime["failed_key"] = (key, time.monotonic())
+        return None
+    _runtime["locator"] = locator
+    _runtime["key"] = key
+    _runtime["box"] = list(hud_box)
+    _runtime["failed_key"] = None
+    return locator
+
+
+def _locator_dot(frame, locator, mini):
+    """Convert the locator's template-pixel dot back to HUD norm and screen px."""
+    match_hud = _as_box(mini.get("match_hud"))
+    dot = mini.get("dot")
+    if not match_hud or not isinstance(dot, (list, tuple)) or len(dot) < 2:
+        return None, None
+    h, w = frame.shape[:2]
+    x0, y0, x1, y1 = match_hud
+    x0, y0 = max(0, x0), max(0, y0)
+    x1, y1 = min(w, x1), min(h, y1)
+    if x1 - x0 < 20 or y1 - y0 < 20:
+        return None, None
+    crop = frame[y0:y1, x0:x1]
+    try:
+        target_w, target_h = locator._target_size(crop)
+        u = float(dot[0]) / float(target_w)
+        v = float(dot[1]) / float(target_h)
+    except (AttributeError, TypeError, ValueError, ZeroDivisionError):
+        return None, None
+    if not (0.0 <= u <= 1.0 and 0.0 <= v <= 1.0):
+        return None, None
+    px = [x0 + u * (x1 - x0), y0 + v * (y1 - y0)]
+    return [u, v], px
+
+
+def _detect_independent(frame):
+    """Run one standalone detection using only the basic minimap resource."""
+    with _runtime_lock:
+        cfg = _profile_runtime_cfg()
+        map_id = str(cfg.get("map_id") or "").strip() or None
+        hud = _runtime_map_box(cfg, frame)
+        if hud is None:
+            _runtime["locator"] = None
+            _runtime["key"] = None
+            _runtime["box"] = None
+            _runtime["failed_key"] = None
+            return {"dot": None, "px": None, "hud": None, "view": None,
+                    "conf": 0.0, "map_id": map_id, "source": "basic",
+                    "frame_size": [frame.shape[1], frame.shape[0]]}
+
+        locator = _get_locator(map_id, hud)
+        if locator is not None:
+            try:
+                mini = locator.locate(frame)
+            except Exception:
+                mini = {}
+            if mini.get("ok"):
+                dot, px = _locator_dot(frame, locator, mini)
+                if dot is not None:
+                    from nav.minilocator import minimap_view_norm
+
+                    view = minimap_view_norm(
+                        frame, locator, mini, mini.get("camera_M"))
+                    return {
+                        "dot": dot,
+                        "px": px,
+                        "hud": _as_box(mini.get("hud")) or list(hud),
+                        "view": view,
+                        "conf": float(mini.get("conf") or 0.0),
+                        "map_id": map_id,
+                        "source": "minimap",
+                        "frame_size": [frame.shape[1], frame.shape[0]],
+                    }
+
+        found = _direct_dot(hud, frame=frame)
+        if found:
+            dot, px = found
+            return {"dot": dot, "px": px, "hud": list(hud), "view": None,
+                    "conf": 0.0, "map_id": map_id, "source": "dot",
+                    "frame_size": [frame.shape[1], frame.shape[0]]}
+        return {"dot": None, "px": None, "hud": list(hud), "view": None,
+                "conf": 0.0, "map_id": map_id, "source": "basic",
+                "frame_size": [frame.shape[1], frame.shape[0]]}
+
+
 def _nav_mini():
-    """读导航线程已经算好的小地图黄点和 HUD 像素范围。"""
+    """Compatibility reader for callers/tests that still expose navdbg state."""
     try:
         from navui import feature as navfeature
     except Exception:
@@ -44,11 +250,10 @@ def _nav_mini():
     dbg = getattr(dbg_mod, "dbg", None) if dbg_mod is not None else None
     if dbg is None:
         return {"dot": None, "hud": None, "px": None, "view": None}
-    # 导航线程停了以后 info / _last_st 会一直保留上一帧。范围控制拿旧黄点
-    # 当当前位置，人物可能在判断更新前走出圈外；超过一帧周期就当作没读到。
-    last_at = getattr(dbg, "_last_localization_at", 0.0)
-    if last_at <= 0.0 or time.monotonic() - last_at > 0.5:
-        return {"dot": None, "hud": None, "px": None, "view": None}
+    if hasattr(dbg, "_last_localization_at"):
+        last_at = dbg._last_localization_at
+        if last_at <= 0.0 or time.monotonic() - last_at > 0.5:
+            return {"dot": None, "hud": None, "px": None, "view": None}
     try:
         with dbg.lock:
             st = getattr(dbg, "_last_st", None) or {}
@@ -61,9 +266,6 @@ def _nav_mini():
                   if info.get("mini_dot_px") else None)
             view = ([float(v) for v in info["mini_view_norm"]]
                     if info.get("mini_view_norm") else None)
-            # mini.dot 是导航参考小地图里的像素坐标，范围线用的是 0~1
-            # 归一化坐标。统一用黄点在全画面的像素位置换算到 hud 内，
-            # 否则 105 这样的像素值会被当成远超右边界，越界判断永远错。
             dot = None
             if mini.get("ok") and match_hud and px and len(match_hud) >= 4:
                 w = float(match_hud[2]) - float(match_hud[0])
@@ -76,9 +278,7 @@ def _nav_mini():
         return {"dot": None, "hud": None, "px": None, "view": None}
 
 
-# 小地图玩家黄点：颜色阈值与导航定位器保持一致。导航的模板匹配可能因为
-# 换地图、UI 缩放或地图资源差异而失败，但范围线只需要黄点在 HUD 里的位置，
-# 可以直接按颜色找点，不必依赖导航的世界坐标。
+# 小地图玩家黄点：颜色阈值与导航定位器保持一致。
 _DOT_R_MIN = 230
 _DOT_G_MIN = 200
 _DOT_B_MAX = 110
@@ -86,13 +286,14 @@ _DOT_AREA_MIN = 6
 _last_direct_dot = None
 
 
-def _direct_dot(hud_box):
+def _direct_dot(hud_box, frame=None):
     """从 HUD 像素直接找玩家黄点，返回 (归一化坐标, 全屏像素坐标)。"""
     global _last_direct_dot
-    try:
-        frame = _frame_source[0]()
-    except Exception:
-        return None
+    if frame is None:
+        try:
+            frame = _frame_source[0]()
+        except Exception:
+            return None
     if frame is None or not hud_box or len(hud_box) < 4:
         return None
     try:
@@ -118,13 +319,15 @@ def _direct_dot(hud_box):
         if _DOT_AREA_MIN <= area <= 120 and cw <= 20 and ch <= 20:
             cands.append((float(cents[i, 0]), float(cents[i, 1]), area))
     if not cands:
+        _last_direct_dot = None
         return None
     if _last_direct_dot is None:
         cx, cy, _ = max(cands, key=lambda c: c[2])
     else:
         px, py = _last_direct_dot
-        near = min(cands, key=lambda c: (c[0] - px) ** 2 + (c[1] - py) ** 2)
-        if (near[0] - px) ** 2 + (near[1] - py) ** 2 <= 18.0 ** 2:
+        near = min(cands,
+                   key=lambda c: (x0 + c[0] - px) ** 2 + (y0 + c[1] - py) ** 2)
+        if (x0 + near[0] - px) ** 2 + (y0 + near[1] - py) ** 2 <= 18.0 ** 2:
             cx, cy, _ = near
         else:
             cx, cy, _ = max(cands, key=lambda c: c[2])
@@ -135,7 +338,7 @@ def _direct_dot(hud_box):
 
 
 def _resolve_nav(nav):
-    """导航黄点优先；导航定位失败时用 HUD 像素兜底。"""
+    """导航黄点优先；模板定位失败时用 HUD 像素兜底。"""
     if nav.get("dot") and nav.get("hud"):
         return nav
     found = _direct_dot(nav.get("hud"))
@@ -152,70 +355,130 @@ stop = _worker.stop
 
 
 def _publish_detection(nav):
-    """发布一次黄点；读不到就立刻清空，不让旧坐标继续参与边界判断。"""
-    if nav.get("dot") and nav.get("hud"):
+    """发布一次检测；任何失败都立刻清掉旧黄点和旧视口。"""
+    hud = list(nav["hud"]) if nav.get("hud") else None
+    if nav.get("dot") and nav.get("px") and hud:
+        view = list(nav["view"]) if nav.get("view") else None
         with mm_lock:
-            mm_state["dot"] = nav["dot"]
-            mm_state["px"] = nav["px"]
-            mm_state["view"] = nav["view"]
-            mm_state["hud"] = nav["hud"]
+            mm_state["dot"] = list(nav["dot"])
+            mm_state["px"] = list(nav["px"])
+            mm_state["view"] = view
+            mm_state["hud"] = hud
             mm_state["ts"] = time.time()
+            mm_state["conf"] = float(nav.get("conf") or 0.0)
+            mm_state["map_id"] = nav.get("map_id")
+            mm_state["source"] = nav.get("source")
+            mm_state["frame_size"] = (list(nav["frame_size"])
+                                      if nav.get("frame_size") else None)
         return True
     with mm_lock:
         mm_state["dot"] = None
         mm_state["px"] = None
+        mm_state["view"] = None
+        mm_state["hud"] = hud
         mm_state["ts"] = 0.0
+        mm_state["conf"] = float(nav.get("conf") or 0.0)
+        mm_state["map_id"] = nav.get("map_id")
+        mm_state["source"] = nav.get("source")
+        mm_state["frame_size"] = (list(nav["frame_size"])
+                                  if nav.get("frame_size") else None)
     return False
 
 
 def mm_loop():
-    """10Hz 把导航黄点转给 bot；读不到立即停走，不用旧坐标猜当前边界。"""
+    """10Hz 独立更新小地图黄点；不再等待寻路线程或范围配置。"""
     while not _worker.stopping.is_set():
         try:
-            zone = _bot_cfg().get("mm_zone") or []
-            if not zone:
-                with mm_lock:
-                    mm_state["dot"] = None
-                    mm_state["px"] = None
-                    mm_state["view"] = None
-                    mm_state["hud"] = None
-                    mm_state["ts"] = 0.0
-                time.sleep(0.3)
-                continue
-            _publish_detection(_resolve_nav(_nav_mini()))
+            frame = _frame_source[0]()
+            if frame is None:
+                _publish_detection({})
+            else:
+                _publish_detection(_detect_independent(frame))
         except Exception:
             _publish_detection({})
         time.sleep(1.0 / MM_FPS)
 
 
 def start():
-    """启动小地图黄点跟踪线程。"""
+    """启动基础小地图跟踪线程。"""
     _worker.start(mm_loop)
+
+
+def reset_profile_state():
+    """Clear map-specific caches and published values after profile changes."""
+    global _last_direct_dot
+    with _runtime_lock:
+        _runtime["locator"] = None
+        _runtime["key"] = None
+        _runtime["box"] = None
+        _runtime["config_cache"] = None
+        _runtime["failed_key"] = None
+    _last_direct_dot = None
+    with mm_lock:
+        for key, value in (
+            ("dot", None), ("px", None), ("view", None), ("hud", None),
+            ("ts", 0.0), ("conf", 0.0), ("map_id", None), ("source", None),
+            ("frame_size", None),
+        ):
+            mm_state[key] = value
+
+
+def reload_profile():
+    reset_profile_state()
 
 
 def mm_info():
     """小地图范围当前状态（/api/stats、/api/mm、叠加层共用）。"""
     zone = list(_bot_cfg().get("mm_zone") or [])
-    nav = _nav_mini()
     with mm_lock:
         dot = list(mm_state["dot"]) if mm_state["dot"] else None
         px = list(mm_state["px"]) if mm_state["px"] else None
         view = list(mm_state["view"]) if mm_state.get("view") else None
         hud = list(mm_state["hud"]) if mm_state.get("hud") else None
         ts = mm_state["ts"]
+        conf = float(mm_state.get("conf") or 0.0)
+        map_id = mm_state.get("map_id")
+        source = mm_state.get("source")
+        frame_size = list(mm_state["frame_size"]) if mm_state.get("frame_size") else None
+
+    # Compatibility with external navigation tests and old tooling. The
+    # background loop itself never calls this and remains independent.
+    if dot is None and hud is None:
+        legacy = _nav_mini()
+        if legacy.get("dot") or legacy.get("hud"):
+            dot = legacy.get("dot")
+            px = legacy.get("px")
+            view = legacy.get("view")
+            hud = legacy.get("hud")
+            if dot:
+                ts = time.time()
+            source = "navigation"
+
     fresh = dot is not None and ts > 0 and time.time() - ts <= botmod.MM_DOT_STALE
     in_zone = bool(fresh and len(zone) >= 4
                    and zone[0] <= dot[0] <= zone[2])
+    dot_norm = None
+    if fresh and px and frame_size and frame_size[0] and frame_size[1]:
+        dot_norm = [px[0] / float(frame_size[0]), px[1] / float(frame_size[1])]
     return {
+        "available": True,
+        "ok": bool(fresh),
+        "map_id": map_id,
+        "source": source,
         "zone": zone,
-        "hud": nav["hud"] or hud,
+        "hud": hud,
+        "hud_box": hud,
         "u": dot[0] if fresh else None,
         "v": dot[1] if fresh else None,
+        "dot": dot if fresh else None,
+        "dot_norm": dot_norm,
         "in_zone": in_zone if fresh and zone else None,
         "px": px if fresh else None,
         "view": view if fresh else None,
         "hud_state": hud if fresh else None,
         "age_ms": round((time.time() - ts) * 1000, 0) if ts else -1,
+        "conf": conf,
+        "frame_size": frame_size,
     }
 
 

@@ -24,14 +24,16 @@ if str(_WEBUI) not in sys.path:
 from infra import jsonstore                                      # noqa: E402
 from infra import paths as apppaths                                          # noqa: E402
 from nav.mapdata import fullmap_path                             # noqa: E402
+from nav.minidata import navigation_root                          # noqa: E402
 from nav.mapid import MapIdentifier                               # noqa: E402
+from nav.minimatch import (content_box_candidates,                 # noqa: E402
+                           identify_map)
 from capture import screen                                       # noqa: E402
 from nav.minilocator import (HUD_REF_SIZE, hud_seed_box_from_point,  # noqa: E402
                              refine_hud_content_box)
 
 PAGE = _WEBUI / "maptool.html"
 CFG_FILE = apppaths.DATA_DIR / "navdbg.json"
-MAP_DATA_DIR = apppaths.mapdata_dir()
 MAP_FILES = ("annotations.json", "minimap.png")
 router = APIRouter()
 app = FastAPI(title="MapleStory Farm Map Tool", docs_url=None, redoc_url=None)
@@ -175,65 +177,17 @@ def _content_box_candidates(box):
     白框内边还包含一圈 HUD 底框；直接拿它匹配地图会识别成尺寸相近的
     其它地图。这里按实测的几种边框厚度生成候选，匹配时取置信度最高的。
     """
-    x0, y0, x1, y1 = [int(v) for v in box]
-    width, height = x1 - x0, y1 - y0
-    if width <= 0 or height <= 0:
-        return []
-
-    def inset(span, fraction):
-        if fraction <= 0:
-            return 0
-        return max(1, int(round(span * fraction)))
-
-    variants = (
-        (0.088, 0.018, 0.054),
-        (0.100, 0.020, 0.075),
-        (0.110, 0.010, 0.020),
-        (0.100, 0.020, 0.050),
-        (0.080, 0.040, 0.040),
-        (0.120, 0.000, 0.030),
-        (0.060, 0.020, 0.060),
-        (0.100, 0.060, 0.075),
-    )
-    out = []
-    seen = set()
-    for top_frac, bottom_frac, side_frac in variants:
-        dx = inset(width, side_frac)
-        dy_top = inset(height, top_frac)
-        dy_bottom = inset(height, bottom_frac)
-        candidate = [x0 + dx, y0 + dy_top,
-                     x1 - dx, y1 - dy_bottom]
-        if (candidate[2] - candidate[0] < max(60, width * 0.45)
-                or candidate[3] - candidate[1] < max(40, height * 0.45)):
-            continue
-        key = tuple(candidate)
-        if key in seen:
-            continue
-        seen.add(key)
-        out.append(candidate)
-    return out
+    return content_box_candidates(box)
 
 
 def _identify_best_crop(frame, box, mapid=None, stop_at=0.80):
     """在白框内边和几档内容区里选地图匹配置信度最高的裁剪。"""
     identifier = mapid or get_mapid()
-    best = None
-    for candidate in [list(box)] + _content_box_candidates(box):
-        crop, _ = identifier.hud_crop(frame, box=candidate, normalize=False)
-        if crop is None:
-            continue
-        result = identifier.identify(hud=crop, top_k=3)
-        candidates = result.get("candidates") or []
-        score = float(candidates[0].get("conf") or 0.0) if candidates else 0.0
-        if best is None or score > best[0]:
-            best = (score, candidate, result)
-        if score >= stop_at:
-            break
-    return best
+    return identify_map(frame, box, identifier, stop_at)
 
 
 def _has_new_format(map_id):
-    d = MAP_DATA_DIR / str(map_id)
+    d = navigation_root() / str(map_id)
     return (all((d / name).is_file() for name in MAP_FILES)
             and fullmap_path(d).is_file())
 
@@ -355,8 +309,9 @@ async def match(request: Request):
 @router.get("/api/maptool/maps")
 async def maps():
     out = []
-    if MAP_DATA_DIR.is_dir():
-        for d in MAP_DATA_DIR.iterdir():
+    map_root = navigation_root()
+    if map_root.is_dir():
+        for d in map_root.iterdir():
             if not d.is_dir():
                 continue
             if not _has_new_format(d.name):

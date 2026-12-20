@@ -83,7 +83,22 @@ class ResourcePackTest(unittest.TestCase):
         (species / "prototypes.npy").write_bytes(b"npy")
         mapdir = root / "mapdata" / "001000000"
         mapdir.mkdir(parents=True)
-        (mapdir / "annotations.json").write_text("{}", encoding="utf-8")
+        (mapdir / "annotations.json").write_text(
+            __import__("json").dumps({
+                "name": "fakemap",
+                "minimap": {
+                    "file": "minimap.png", "mask_file": "minimap_mask.png",
+                    "w": 100, "h": 50, "center_x": 10, "center_y": 20,
+                    "scale": 2, "sx": 1, "sy": 1,
+                },
+                "fullmap": {"w": 1000, "h": 600},
+                "footholds": [{"id": 1}],
+            }),
+            encoding="utf-8",
+        )
+        (mapdir / "minimap.png").write_bytes(b"mini")
+        (mapdir / "minimap_mask.png").write_bytes(b"mask")
+        (mapdir / "fullmap.png").write_bytes(b"full")
         return root
 
     def test_build_resources_includes_only_expected_entries(self):
@@ -91,21 +106,88 @@ class ResourcePackTest(unittest.TestCase):
             root = self._fake_project(Path(tmp))
             output = root / "resources.zip"
             with patch.object(build_resources, "ROOT", root):
-                build_resources.build(output)
-            with zipfile.ZipFile(output) as archive:
+                outputs = build_resources.build(output)
+            with zipfile.ZipFile(outputs["base"]) as archive:
                 archive_names = archive.namelist()
                 self.assertEqual(len(archive_names), len(set(archive_names)))
                 names = set(archive_names)
-            self.assertIn("manifest.json", names)
-            self.assertIn("models/monster_detector/amd_gpu/best.pt", names)
-            self.assertIn("models/monster_detector/cpu/best.xml", names)
-            self.assertIn("models/monster_detector/cpu_fast/best.xml", names)
-            self.assertIn("models/monster_detector/intel_gpu/best.xml", names)
-            self.assertIn("models/lie_detector/amd_gpu/best.pt", names)
-            self.assertIn("models/lie_detector/cpu/best.xml", names)
-            self.assertIn("models/lie_detector/intel_gpu/best.xml", names)
-            self.assertIn("mapdata/001000000/annotations.json", names)
-            self.assertNotIn("mapdata/other.txt", names)
+                self.assertIn("manifest.json", names)
+                self.assertIn("models/monster_detector/amd_gpu/best.pt", names)
+                self.assertIn("models/monster_detector/cpu/best.xml", names)
+                self.assertIn("models/monster_detector/cpu_fast/best.xml", names)
+                self.assertIn("models/monster_detector/intel_gpu/best.xml", names)
+                self.assertIn("models/lie_detector/amd_gpu/best.pt", names)
+                self.assertIn("models/lie_detector/cpu/best.xml", names)
+                self.assertIn("models/lie_detector/intel_gpu/best.xml", names)
+                self.assertIn("mapdata/001000000/minimap.json", names)
+                self.assertIn("mapdata/001000000/minimap.png", names)
+                self.assertIn("mapdata/001000000/minimap_mask.png", names)
+                self.assertNotIn("mapdata/001000000/annotations.json", names)
+                self.assertNotIn("mapdata/001000000/fullmap.png", names)
+                meta = __import__("json").loads(
+                    archive.read("mapdata/001000000/minimap.json"))
+                self.assertEqual(meta["map_id"], "001000000")
+                self.assertEqual(meta["name"], "fakemap")
+            with zipfile.ZipFile(outputs["navigation"]) as archive:
+                nav_names = set(archive.namelist())
+                self.assertIn("mapdata/001000000/annotations.json", nav_names)
+                self.assertIn("mapdata/001000000/fullmap.png", nav_names)
+                self.assertNotIn("mapdata/001000000/minimap.json", nav_names)
+                self.assertNotIn("models/monster_detector/cpu/best.xml", nav_names)
+            # The old-format source directory is not mutated by manifest synthesis.
+            self.assertFalse((root / "mapdata" / "001000000" / "minimap.json").exists())
+
+    def test_import_merges_basic_and_navigation_packs_in_both_orders(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp)
+            packs = {
+                "basic": {
+                    "mapdata/001000000/minimap.json": "{}",
+                    "mapdata/001000000/minimap.png": b"mini",
+                    "mapdata/001000000/minimap_mask.png": b"mask",
+                },
+                "navigation": {
+                    "mapdata/001000000/annotations.json": "{}",
+                    "mapdata/001000000/fullmap.png": b"full",
+                },
+            }
+            for order in (("basic", "navigation"), ("navigation", "basic")):
+                with self.subTest(order=order):
+                    case_root = target / ("-".join(order))
+                    with patch.object(apppaths, "RESOURCE_ROOT", case_root):
+                        for kind in order:
+                            buf = io.BytesIO()
+                            with zipfile.ZipFile(buf, "w") as archive:
+                                for name, value in packs[kind].items():
+                                    archive.writestr(name, value)
+                            buf.seek(0)
+                            resources.import_zip(buf)
+                        mapdir = case_root / "mapdata" / "001000000"
+                        self.assertTrue((mapdir / "minimap.png").is_file())
+                        self.assertTrue((mapdir / "minimap_mask.png").is_file())
+                        self.assertTrue((mapdir / "annotations.json").is_file())
+                        self.assertTrue((mapdir / "fullmap.png").is_file())
+
+    def test_map_merge_failure_keeps_existing_directory_intact(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp)
+            mapdir = target / "mapdata" / "001000000"
+            mapdir.mkdir(parents=True)
+            (mapdir / "annotations.json").write_text('{"old": true}', encoding="utf-8")
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as archive:
+                archive.writestr("mapdata/001000000/minimap.png", b"mini")
+            buf.seek(0)
+            with patch.object(apppaths, "RESOURCE_ROOT", target), \
+                 patch.object(resources, "_replace_tree",
+                              side_effect=OSError("swap failed")):
+                with self.assertRaises(OSError):
+                    resources.import_zip(buf)
+            self.assertEqual(
+                (mapdir / "annotations.json").read_text(encoding="utf-8"),
+                '{"old": true}',
+            )
+            self.assertFalse((mapdir / "minimap.png").exists())
 
     def test_import_zip_installs_models_and_maps(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -224,6 +306,7 @@ class ResourcePackTest(unittest.TestCase):
                 return original_import(fileobj, relay)
 
             app = FastAPI()
+            app.state.resources_ready_at_boot = True
             app.include_router(resource_route.router)
             with patch.object(apppaths, "RESOURCE_ROOT", target), \
                  patch.object(resource_route.detector, "invalidate_models"), \
@@ -244,6 +327,7 @@ class ResourcePackTest(unittest.TestCase):
             self.assertEqual(after.json()["active"], False)
             self.assertEqual(after.json()["stage"], "done")
             self.assertEqual(after.json()["percent"], 100)
+            self.assertFalse(app.state.resources_ready_at_boot)
 
     def test_imported_model_falls_back_to_legacy_data_layout(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -284,8 +368,16 @@ class ResourcePackTest(unittest.TestCase):
             path.write_bytes(b"resource")
         mapdir = root / "mapdata" / "001000000"
         mapdir.mkdir(parents=True)
-        (mapdir / "annotations.json").write_text("{}", encoding="utf-8")
+        (mapdir / "annotations.json").write_text(__import__("json").dumps({
+            "fullmap": {"w": 100, "h": 100},
+            "footholds": [{"id": 1}],
+            "minimap": {
+                "file": "minimap.png", "w": 100, "h": 50,
+                "center_x": 10, "center_y": 20, "scale": 2,
+            },
+        }), encoding="utf-8")
         (mapdir / "minimap.png").write_bytes(b"png")
+        (mapdir / "minimap_mask.png").write_bytes(b"mask")
         (mapdir / "fullmap.png").write_bytes(b"png")
         return root
 
@@ -300,6 +392,45 @@ class ResourcePackTest(unittest.TestCase):
                 self.assertEqual(result["missing"], [])
                 self.assertTrue(all(result["references"]["models"].values()))
                 self.assertTrue(result["references"]["mapdata"]["loaded"])
+                self.assertTrue(result["references"]["mapdata"]["navigation"])
+
+    def test_validate_accepts_basic_minimap_without_navigation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = self._complete_resource_root(Path(tmp) / "resources")
+            legacy = Path(tmp) / "legacy"
+            mapdir = target / "mapdata" / "001000000"
+            (mapdir / "annotations.json").unlink()
+            (mapdir / "fullmap.png").unlink()
+            (mapdir / "minimap.json").write_text(__import__("json").dumps({
+                "file": "minimap.png", "w": 100, "h": 50,
+                "center_x": 10, "center_y": 20, "scale": 2,
+            }), encoding="utf-8")
+            with patch.object(apppaths, "RESOURCE_ROOT", target), \
+                 patch.object(apppaths, "LEGACY_RESOURCE_ROOT", legacy):
+                result = resources.validate()
+                self.assertTrue(result["ready"], result["issues"])
+                self.assertEqual(result["mapdata"]["usable_maps"], 1)
+                self.assertEqual(result["mapdata"]["navigation_maps"], 0)
+                self.assertFalse(result["references"]["mapdata"]["navigation"])
+
+    def test_validate_rejects_navigation_only_resources(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = self._complete_resource_root(Path(tmp) / "resources")
+            legacy = Path(tmp) / "legacy"
+            mapdir = target / "mapdata" / "001000000"
+            (mapdir / "minimap.png").unlink()
+            (mapdir / "minimap_mask.png").unlink()
+            annotations = __import__("json").loads(
+                (mapdir / "annotations.json").read_text(encoding="utf-8"))
+            annotations.pop("minimap", None)
+            (mapdir / "annotations.json").write_text(
+                __import__("json").dumps(annotations), encoding="utf-8")
+            with patch.object(apppaths, "RESOURCE_ROOT", target), \
+                 patch.object(apppaths, "LEGACY_RESOURCE_ROOT", legacy):
+                result = resources.validate()
+                self.assertFalse(result["ready"])
+                self.assertIn("mapdata/<地图编号>/minimap.json", result["missing"])
+                self.assertEqual(result["mapdata"]["navigation_maps"], 1)
 
     def test_validate_reports_missing_model_and_maps(self):
         with tempfile.TemporaryDirectory() as tmp:

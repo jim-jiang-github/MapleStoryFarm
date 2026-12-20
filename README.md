@@ -312,7 +312,12 @@ dist/MapleStoryFarm/
 python scripts/packaging/build_resources.py
 ```
 
-产物是 `dist/MapleStoryFarm-resources.zip`，包含 `models/monster_detector/` 和 `models/lie_detector/`，其中测谎的每个模式目录自带 model.json 和本目录权重，AMD / NVIDIA 的 PyTorch 权重内容相同，CPU 与 Intel GPU 的 OpenVINO 文件相同，以及整个 `mapdata/`。框架包不带这些文件，WebUI 也不再提供选择文件入口；运行时默认从 `%APPDATA%\MapleStoryFarm\resources` 读取，将资源包里的 `models/` 和 `mapdata/` 放到该目录即可（设置 `MAPLE_DATA_DIR` 时，以该数据目录下的 `resources/` 为准）。
+产物分成两个可以独立导入的包：
+
+- `dist/MapleStoryFarm-resources-base.zip`：`models/monster_detector/`、`models/lie_detector/`、怪物种类资源，以及每张地图的 `minimap.png`、`minimap_mask.png` 和独立 `minimap.json`。
+- `dist/MapleStoryFarm-resources-navigation.zip`：每张地图的完整 `annotations.json` 和 `fullmap.png`（旧格式为 `fullmap_nobg.png`）。只有需要寻路、地形标注和大地图匹配时才导入这一份。
+
+两个包都解压到 `%APPDATA%\MapleStoryFarm\resources\mapdata\<图号>\`，按原目录合并，因此不会互相覆盖。先导入基础包即可启动；基础资源就绪但还没有寻路数据时，启动方式选择页会提供可选的「导入寻路包」按钮。旧格式地图的 `minimap.json` 只在打包时生成到 ZIP 中，不修改开发源目录。框架包不带这些文件，运行时默认从 `%APPDATA%\MapleStoryFarm\resources` 读取（设置 `MAPLE_DATA_DIR` 时，以该数据目录下的 `resources/` 为准）。
 
 几个刻意这么设计的地方：
 
@@ -330,7 +335,7 @@ python scripts/packaging/build_resources.py
 - 首次启动要做初始化（导入推理库、建 OpenVINO 引擎），比之后慢；ultralytics 会往用户目录写配置，正常。
 - 放到 Program Files、桌面都行，别放在需要管理员权限才能写的目录（`data/` 写不进去会退到 LOCALAPPDATA）。
 - 杀毒软件可能对 PyInstaller 产物误报（尤其 onefile 自解压），加白名单即可。
-- exe 不带模型和 mapdata；用上面的资源 zip 在 WebUI 里导入。换权重只需要重新打资源 zip，不用重打框架包。
+- exe 不带模型和 mapdata；在 WebUI 里导入基础包即可使用挂机、状态识别和基础小地图，需要寻路时再导入寻路包。换权重只需重打基础包，不用重打框架包。
 
 ## 导出调试包
 
@@ -346,7 +351,7 @@ webui/
   settings.py      服务级配置（监听地址 / 端口 / 推流画质）
   capture/         window.py 游戏窗口查找与前置；screen.py BitBlt 抓屏线程
   vision/          statusbars（HP/MP/EXP）、detector（YOLO 检测）、tracking（跟踪器）、
-                   charfinder（名字牌定位）、minimap（小地图黄点）、masks（UI 排除区）、
+                   charfinder（名字牌定位）、minimap（独立基础小地图黄点/视口）、masks（UI 排除区）、
                    motion（画面运动）、explog（EXP 走势）、render（画面叠加 / JPEG 编码）
   bot/             挂机决策：config / geometry / tuning / brain
   inputs/          按键出口：keymap、sendinput（软件注入）、hid（CH9329）、sender（出口选择）
@@ -354,7 +359,8 @@ webui/
   navui/           寻路调试器 debugger、小地图标注 maptool、可选加载门面 feature
   web/             app.py（FastAPI）、routes/（按功能分的接口）
   infra/           paths、jsonstore（配置原子读写）、netinfo、bootstrap（提权 / 端口 / 日志）
-nav/               寻路核心（定位、导航图、Pilot、AutoRunner），不依赖 webui
+nav/               基础小地图资源与定位（minidata、minilocator）和可选寻路核心
+                   （mapdata、导航图、Pilot、AutoRunner），不依赖 webui
 tools/             命令行工具（真机寻路、标定、量化…）
 scripts/           build.bat 打包入口、packaging/ 打包脚本，以及手动真机/校准脚本
 test/              自测脚本（unit_test/、manual/）
@@ -368,15 +374,17 @@ test/              自测脚本（unit_test/、manual/）
 - **配置落盘走 `infra/jsonstore.py`**（原子写），各功能只负责自己的字段清洗。
 - 提交前跑 `python test/unit_test/test_headless.py`（会顺带跑其余几个自测脚本）。
 
-## 寻路 / 小地图定位是可选功能
+## 基础小地图与寻路分层
 
-寻路（`/navdbg`）、小地图匹配（`/maptool`）、主页的地形标注依赖地图数据 `mapdata/<图号>/annotations.json`，而 `mapdata/` 不入库。启动时由 `webui/navui/feature.py` 探测，下面任一情况这一整块自动停用，**其余功能（预览、识别、挂机、血条）照常**：
+基础小地图运行时只依赖每张地图的 `minimap.json`（兼容旧版 `annotations.json` 里的 `minimap` 段）和小地图图片。它独立完成 HUD 框选、玩家黄点、当前视野框和范围线控制，不等待寻路线程，也不要求大地图或平台数据存在。即使没有范围配置，只要选过小地图区域，HUD 和黄点仍会持续发布。模板匹配失败时只隐藏视野框，黄点可从 HUD 颜色直接兜底；切角色会清空旧地图、定位器、黄点和视口。
+
+寻路（`/navdbg`）、大地图匹配（`/maptool`）和地形标注额外依赖完整 `annotations.json`（含 `fullmap`、平台和绳索数据）以及全景图。启动时由 `webui/navui/feature.py` 探测，下面任一情况只停用完整寻路，**基础小地图、预览、识别、挂机、血条照常**：
 
 - `mapdata/` 下没有任何带 `annotations.json` 的地图；
 - `nav` 包或它的依赖加载失败（新克隆 / 打包时没带上）；
 - 设了环境变量 `MAPLE_NAV=0`（手动关闭）。
 
-停用后：启动横幅打印一行原因，`/api/stats` 的 `nav` 段是 `{"available": false, "reason": ...}`，主页收起寻路入口和「先框选小地图」的引导（识别、挂机按钮不再等它就绪），`/api/navdbg/*`、`/api/maptool/*` 统一回 503。把地图数据放回去重启服务即恢复。
+停用后：启动横幅打印一行原因，`/api/stats` 的 `nav` 段是 `{"available": false, "reason": ...}`，主页只收起寻路入口，保留基础小地图遮罩、右键「点选小地图位置」和范围线；`/api/navdbg/*`、`/api/maptool/*` 统一回 503。基础接口位于 `/api/mm/setup`、`/api/mm/detect_hud_box`、`/api/mm/hud_box` 和 `/api/mm/dot`。把寻路包放好后重启服务即恢复完整寻路。
 
 ## 依赖
 

@@ -2,8 +2,11 @@
 import os
 import sys
 import tempfile
+import threading
+import types
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import cv2
 import numpy as np
@@ -73,6 +76,28 @@ class MinimapDotFallbackTest(unittest.TestCase):
         st = {"mini": {"ok": True, "hud": [200, 200, 300, 300],
                        "dot": [0.5, 0.5]}}
         self.assertIsNone(navdebug._mini_dot_px(frame, st))
+
+    def test_legacy_navdbg_state_still_supplies_mm_info(self):
+        from navui import feature as navfeature
+
+        old_state = dict(minimap.mm_state)
+        minimap.reset_profile_state()
+        dbg = types.SimpleNamespace(
+            lock=threading.Lock(),
+            _last_st={"mini": {"ok": True, "hud": [0, 0, 100, 100]}},
+            info={"mini_dot_px": [50.0, 50.0]},
+        )
+        try:
+            with patch.object(navfeature, "navdbg",
+                              types.SimpleNamespace(dbg=dbg)):
+                info = minimap.mm_info()
+            self.assertTrue(info["ok"])
+            self.assertAlmostEqual(info["u"], 0.5)
+            self.assertAlmostEqual(info["v"], 0.5)
+        finally:
+            minimap.reset_profile_state()
+            with minimap.mm_lock:
+                minimap.mm_state.update(old_state)
 
 
 if __name__ == "__main__":

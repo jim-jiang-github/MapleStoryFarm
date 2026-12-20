@@ -5,7 +5,7 @@ from __future__ import annotations
 import threading
 import zipfile
 
-from fastapi import APIRouter, File, UploadFile
+from fastapi import APIRouter, File, Request, UploadFile
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
@@ -124,7 +124,7 @@ async def resource_import_progress():
 
 
 @router.post("/api/resources/import")
-async def resource_import(file: UploadFile = File(...)):
+async def resource_import(request: Request, file: UploadFile = File(...)):
     if not _begin_import():
         await file.close()
         return JSONResponse({
@@ -148,6 +148,11 @@ async def resource_import(file: UploadFile = File(...)):
             pass
 
         status = resources.status()
+        if installed["mapdata"]:
+            # Navigation availability is decided when the process imports the
+            # feature module.  A pack installed after boot must trigger the
+            # launcher's normal restart path instead of silently staying off.
+            request.app.state.resources_ready_at_boot = False
         if status["ready"]:
             msg = "资源数据包已导入，全部必要文件校验通过。"
         else:

@@ -89,3 +89,30 @@ test("stale mini_hud is ignored after the minimap box is deleted", () => {
   assert.equal(classes.has("ng-on"), false);
 });
 
+test("nav-off hides navigation tools without hiding the basic minimap overlay", () => {
+  assert.doesNotMatch(html, /body\.nav-off[^\n]*#navHudMask/);
+  assert.match(html,
+    /body\.nav-off #navToggle, body\.nav-off #dbgDock, body\.nav-off #navGuide,/);
+  assert.match(html, /body\.nav-off #navPanel, body\.nav-off \.nav-only/);
+});
+
+test("basic minimap UI remains wired when full navigation is unavailable", () => {
+  const openCtx = html.slice(
+    html.indexOf("  function openCtx("),
+    html.indexOf("  ctxMenu.addEventListener(", html.indexOf("  function openCtx("))
+  );
+  assert.match(openCtx, /\{ act: "navhud", label:/);
+  assert.doesNotMatch(openCtx, /window\.navAvailable === false\s*\? \[\]/);
+
+  const poll = html.slice(
+    html.indexOf("  async function pollMiniDot()"),
+    html.indexOf("  const show = on =>", html.indexOf("  async function pollMiniDot()"))
+  );
+  assert.doesNotMatch(poll, /if \(window\.navAvailable === false\) return;/);
+  assert.match(poll, /window\.navAvailable === false[\s\S]*?"\/api\/mm\/dot"/);
+
+  assert.match(html, /fetch\("\/api\/mm\/setup", \{ cache: "no-store" \}\)/);
+  assert.match(html, /const detectUrl = window\.navAvailable === false[\s\S]*?"\/api\/mm\/detect_hud_box"/);
+  assert.match(html, /const hudUrl = window\.navAvailable === false \? "\/api\/mm\/hud_box"/);
+});
+

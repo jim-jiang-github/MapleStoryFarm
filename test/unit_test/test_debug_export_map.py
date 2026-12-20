@@ -32,6 +32,7 @@ class MapExportTests(unittest.TestCase):
         self.patches = [
             patch.object(debug, "ROOT", self.root),
             patch.object(debug.apppaths, "DATA_DIR", self.config),
+            patch.object(debug.apppaths, "mapdata_dir", return_value=self.maproot),
         ]
         for p in self.patches:
             p.start()

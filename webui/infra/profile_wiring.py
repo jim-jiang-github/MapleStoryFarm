@@ -11,6 +11,11 @@ def _stop_lie():
 
 
 def _stop_navigation():
+    from vision import minimap
+
+    # Basic minimap state is independent from the optional navigation module
+    # and must be cleared even when full navigation is unavailable.
+    minimap.reset_profile_state()
     from navui import feature
 
     if not feature.available:
@@ -87,7 +92,9 @@ def _reload_bot():
 
 def _reload_navigation():
     from navui import feature
+    from vision import minimap
 
+    minimap.reload_profile()
     feature.reload_profile()
 
 

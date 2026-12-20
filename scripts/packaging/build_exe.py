@@ -91,6 +91,10 @@ def check_env():
     except ImportError:
         sys.exit("没装 openvino（模型是 OpenVINO IR）。先执行： pip install openvino")
     try:
+        import windows_capture  # noqa: F401
+    except ImportError:
+        sys.exit("没装 windows-capture（登录窗口抓取要用）。先执行： pip install windows-capture")
+    try:
         import pystray  # noqa: F401
     except ImportError:
         sys.exit("没装 pystray（exe 托盘功能要用）。先执行： pip install pystray")
@@ -400,6 +404,8 @@ def build(onefile, clean, dry_run=False):
         "--collect-all", "torchvision",
         # openvino：IR 推理 + 插件 dll
         "--collect-all", "openvino",
+        # WGC：登录卫士是独立的高完整性分层窗口，窗口 DC 抓不到画面
+        "--collect-all", "windows_capture",
         "--collect-all", "multipart",
         "--hidden-import", "pystray._win32",
         # uvicorn 的协议实现是字符串动态加载的，静态分析抓不到

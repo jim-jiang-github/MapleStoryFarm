@@ -6,6 +6,7 @@
 跑法：python test/unit_test/test_navfeature.py
 """
 import os
+import json
 import sys
 import tempfile
 from pathlib import Path
@@ -42,7 +43,15 @@ with tempfile.TemporaryDirectory() as tmp:
     (data / "102000000").mkdir()
     check("有图号目录但缺标注文件 → 没有数据", not nf.has_map_data(data))
     (data / "102000000" / nf.MAP_FILE).write_text("{}", encoding="utf-8")
-    check("有一张带标注的地图 → 有数据", nf.has_map_data(data))
+    check("空标注文件不启用完整寻路", not nf.has_map_data(data))
+    (data / "102000000" / "minimap.json").write_text("{}", encoding="utf-8")
+    check("只有基础小地图不启用完整寻路", not nf.has_map_data(data))
+    (data / "102000000" / nf.MAP_FILE).write_text(json.dumps({
+        "fullmap": {"w": 100, "h": 100}, "footholds": [{"id": 1}],
+    }), encoding="utf-8")
+    check("只有标注而缺全景图仍不启用寻路", not nf.has_map_data(data))
+    (data / "102000000" / "fullmap.png").write_bytes(b"full")
+    check("完整寻路标注齐全 → 有数据", nf.has_map_data(data))
 
 print("[2] 停用后的空实现")
 check("available=False 且带原因", nf.available is False and "MAPLE_NAV" in nf.reason,

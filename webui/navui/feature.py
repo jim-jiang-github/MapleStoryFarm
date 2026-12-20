@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""寻路 / 小地图定位功能的可选加载门面。
+"""完整寻路 / 大地图匹配功能的可选加载门面。
 
 寻路这一整块（navui/debugger.py、navui/maptool.py、nav 包）依赖地图数据
 mapdata/<图号>/，而 mapdata/ 不入库：换台机器、新克隆、打包时没带上，都会缺。
@@ -10,12 +10,14 @@ mapdata/<图号>/，而 mapdata/ 不入库：换台机器、新克隆、打包�
   - 缺代码 / 缺地图数据 / MAPLE_NAV=0 → available=False，reason 写明原因，
     server.py 拿到的是一组「空实现」：叠图原样返回、人物锚点恒为未就绪、
     /api/navdbg/* 与 /api/maptool/* 统一回「功能不可用」，页面据此隐藏入口。
+    基础小地图不经过这里，独立由 vision.minimap 和 /api/mm/* 提供。
 
 server.py 只认这个模块的接口，不直接碰 debugger / maptool。
 """
 from __future__ import annotations
 
 import html
+import json
 import os
 from pathlib import Path
 from types import SimpleNamespace
@@ -38,10 +40,24 @@ NAME_DY = -75.0
 def has_map_data(data_dir):
     """地图数据目录下至少有一张带标注的地图才算有数据。"""
     try:
-        return any((d / MAP_FILE).is_file() for d in Path(data_dir).iterdir()
-                   if d.is_dir())
+        for directory in Path(data_dir).iterdir():
+            if not directory.is_dir():
+                continue
+            try:
+                annotations = json.loads(
+                    (directory / MAP_FILE).read_text(encoding="utf-8"))
+            except (OSError, ValueError, TypeError):
+                continue
+            if (isinstance(annotations, dict)
+                    and isinstance(annotations.get("fullmap"), dict)
+                    and isinstance(annotations.get("footholds"), list)
+                    and annotations["footholds"]
+                    and ((directory / "fullmap.png").is_file()
+                         or (directory / "fullmap_nobg.png").is_file())):
+                return True
     except OSError:
         return False
+    return False
 
 
 def _load():
@@ -51,9 +67,10 @@ def _load():
         return
     try:
         from navui import debugger as nd
-        from nav.mapdata import DATA_DIR      # 地图数据目录的单一来源
-        if not has_map_data(DATA_DIR):
-            reason = f"没有找到地图数据（{DATA_DIR}）"
+        from nav.minidata import navigation_root
+        data_dir = navigation_root()
+        if not has_map_data(data_dir):
+            reason = f"没有找到寻路地图数据（{data_dir}）"
             return
         from navui import maptool as mt
         from nav.nameplate import REF_SCALE as ref_scale
@@ -121,7 +138,7 @@ def terrain_overlay(frame):
 
 def _unavailable_payload():
     return {"ok": False, "available": False,
-            "msg": f"寻路 / 小地图定位不可用：{reason}", "reason": reason}
+            "msg": f"完整寻路 / 大地图匹配不可用：{reason}", "reason": reason}
 
 
 def _fallback_router():
@@ -144,10 +161,10 @@ def _fallback_router():
         return HTMLResponse(
             "<!doctype html><meta charset='utf-8'><title>寻路不可用</title>"
             "<body style='font:14px/1.7 system-ui;padding:24px;color:#333'>"
-            "<h3>寻路 / 小地图定位不可用</h3>"
+            "<h3>完整寻路 / 大地图匹配不可用</h3>"
             f"<p>{html.escape(reason)}</p>"
-            "<p>把地图数据放进 <code>mapdata/&lt;图号&gt;/</code> 后重启服务即可启用；"
-            "挂机打怪等其它功能不受影响。</p>", status_code=503)
+            "<p>把寻路资源包放进 <code>mapdata/&lt;图号&gt;/</code> 后重启服务即可启用；"
+            "基础小地图、挂机打怪等功能不受影响。</p>", status_code=503)
 
     return r
 

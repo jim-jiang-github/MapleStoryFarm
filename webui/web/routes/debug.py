@@ -70,6 +70,7 @@ PACKAGES = (
     "uvicorn",
     "mss",
     "pywin32",
+    "windows-capture",
     "scipy",
     "ultralytics",
     "openvino",

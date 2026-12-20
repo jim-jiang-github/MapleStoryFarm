@@ -13,24 +13,34 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = Path(os.environ.get("MAPLE_MAPDATA_DIR") or (ROOT / "mapdata"))
 DATA_DIR_WZ = DATA_DIR
+_DEFAULT_DATA_DIR = DATA_DIR
 
 
 FULLMAP_FILES = ("fullmap.png", "fullmap_nobg.png")   # 新布局在前，旧布局兜底
-MINIMAP_MASK_FILE = "minimap_mask.png"
+from .minidata import (MINIMAP_MASK_FILE, load_minimap,  # noqa: E402,F401
+                       navigation_root)
+
+
+def active_data_dir():
+    """Resolve the navigation root dynamically while preserving DATA_DIR patches."""
+    if DATA_DIR != _DEFAULT_DATA_DIR:
+        return Path(DATA_DIR)
+    return Path(navigation_root())
 
 
 def map_dir(map_id):
     """图号 → 数据目录。目录名可能带前导零（000020001），传进来的图号
     却常被转成了 int（20001），所以按「原样 / 补零到 9 位 / 去零」依次找。"""
+    base = active_data_dir()
     raw = str(map_id).strip()
     names = [raw]
     if raw.isdigit():
         names += [raw.zfill(9), str(int(raw))]
     for name in names:
-        d = DATA_DIR / name
+        d = base / name
         if (d / "annotations.json").is_file():
             return d
-    return DATA_DIR / raw
+    return base / raw
 
 
 def fullmap_path(directory):
@@ -40,35 +50,6 @@ def fullmap_path(directory):
         if p.is_file():
             return p
     return directory / FULLMAP_FILES[0]
-
-
-def load_minimap(directory, file_name):
-    """读小地图图片，返回 (bgr, alpha)。alpha=255 的像素是地图内容。
-
-    旧布局把透明度放在 minimap.png 的 alpha 通道里；新布局是不透明图 +
-    单独的 minimap_mask.png（白 = 内容）。两种都归一成同一个返回值，
-    读不到图返回 (None, None)。
-    """
-    import cv2
-    import numpy as np
-    src = cv2.imread(str(directory / file_name), cv2.IMREAD_UNCHANGED)
-    if src is None:
-        return None, None
-    if src.ndim == 2:
-        src = cv2.cvtColor(src, cv2.COLOR_GRAY2BGR)
-    alpha = src[:, :, 3].copy() if src.shape[2] == 4 else None
-    bgr = np.ascontiguousarray(src[:, :, :3])
-    mask_path = directory / MINIMAP_MASK_FILE
-    mask = (cv2.imread(str(mask_path), cv2.IMREAD_GRAYSCALE)
-            if mask_path.is_file() else None)
-    if mask is not None:
-        if mask.shape[:2] != bgr.shape[:2]:
-            mask = cv2.resize(mask, (bgr.shape[1], bgr.shape[0]),
-                              interpolation=cv2.INTER_NEAREST)
-        alpha = mask if alpha is None else cv2.min(alpha, mask)
-    if alpha is None:
-        alpha = np.full(bgr.shape[:2], 255, np.uint8)
-    return bgr, alpha
 
 
 class MapData:

@@ -8,6 +8,7 @@ from fastapi import APIRouter
 
 from capture import screen
 from capture import window
+from capture import login_overlay
 from vision import charfinder
 from vision import detector
 from vision import render
@@ -44,6 +45,7 @@ async def snapshot(focus: int = 0, fresh: int = 1, bars: int = 0,
     if bars:
         frame = await asyncio.to_thread(statusbars.bars_overlay_frame, frame)
     frame = render.overlay_char(frame)         # 人物标记跟识别开关无关，始终画（有模板才画）
+    frame = await asyncio.to_thread(login_overlay.overlay_frame, frame)
     jpg = render.encode(frame, width=(w or None), quality=(q or 92))
     # 响应头只能是 latin-1，所以这里放英文状态；中文说明走 /api/window/focus 的 JSON
     state = "skip" if not focus else ("ok" if focus_ok else "fail")
@@ -92,6 +94,7 @@ async def stream(bars: int = 0, w: int = 0, q: int = 0, nav: int = 0,
                 src = screen.grabber.snapshot()
                 if raw_bars and bars:
                     src = await asyncio.to_thread(statusbars.bars_overlay_frame, src)
+                src = await asyncio.to_thread(login_overlay.overlay_frame, src)
                 jpg = await asyncio.to_thread(render.encode, src, width, quality)
             else:
                 with detector.det_lock:
@@ -107,6 +110,8 @@ async def stream(bars: int = 0, w: int = 0, q: int = 0, nav: int = 0,
                     src = await asyncio.to_thread(statusbars.bars_overlay_frame, src)
                 if nav:
                     src = await asyncio.to_thread(navfeature.terrain_overlay, src)
+                if bg:
+                    src = await asyncio.to_thread(login_overlay.overlay_frame, src)
                 if not bg:
                     jpg = await asyncio.to_thread(render.encode_annotations_only,
                                                   src, base, width, quality)

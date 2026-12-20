@@ -17,7 +17,6 @@ HUD 小地图内容区只使用页面手动框选的区域；没有框选时不�
 from __future__ import annotations
 
 import itertools
-import json
 import math
 import os
 import time
@@ -26,7 +25,7 @@ import numpy as np
 
 DOT_DEBUG = os.environ.get("MAPLE_DOT_DEBUG", "").lower() in {"1", "true", "yes", "on"}
 
-from .mapdata import DATA_DIR, DATA_DIR_WZ, load_minimap, map_dir  # noqa: E402
+from .minidata import load_minimap, load_minimap_meta, minimap_dir  # noqa: E402
 # 窗口偏移先验搜索半径（canvas px）。窗口移动速度 = 人物速度/小地图缩放，
 # 24px 半径 ≈ 384 世界像素/帧，正常移动/跳跃足够；超出就退回全图搜。
 MINI_PRIOR_PAD = 24
@@ -486,15 +485,15 @@ class MinimapLocator:
     """输入 BGR 帧，输出玩家世界坐标与相机 M 粗初值。"""
 
     def __init__(self, map_id=102000000, quiet=False):
-        dw = map_dir(map_id)
-        ann_path = dw / "annotations.json"
-        ann = json.loads(ann_path.read_text(encoding="utf-8"))
-        mm = ann["minimap"]
-        cw = round(mm["w"] / mm["sx"])
-        ch = round(mm["h"] / mm["sy"])
-        src, alpha = load_minimap(dw, mm["file"])
+        dw = minimap_dir(map_id)
+        mm = load_minimap_meta(dw, map_id=map_id)
+        if mm is None:
+            raise FileNotFoundError(f"缺少小地图元数据：{dw}")
+        cw = max(1, round(mm["w"] / mm["sx"]))
+        ch = max(1, round(mm["h"] / mm["sy"]))
+        src, alpha = load_minimap(dw, mm)
         if src is None:
-            raise FileNotFoundError(f"缺少小地图数据：{dw / mm['file']}")
+            raise FileNotFoundError(f"缺少小地图数据：{dw / str(mm['file'])}")
         alpha = alpha[:, :, None] / 255.0
         src = (src * alpha + 45 * (1 - alpha)).astype(np.uint8)
         canvas = cv2.cvtColor(cv2.resize(src, (cw, ch),
@@ -859,3 +858,61 @@ class MinimapLocator:
 
     def canvas_to_world(self, px, py):
         return px * self.scale - self.cx, py * self.scale - self.cy
+
+
+def minimap_view_norm(frame, locator, mini, cam_M=None):
+    """Project the current game viewport into normalized minimap coordinates.
+
+    This is pure minimap geometry and does not require a full map.  ``mini`` is
+    the result of :meth:`MinimapLocator.locate` (or an equivalent dictionary)
+    and ``cam_M`` maps screen pixels to world pixels.
+    """
+    if frame is None or locator is None or not isinstance(mini, dict):
+        return None
+    box = mini.get("match_hud") or mini.get("hud")
+    win = mini.get("win")
+    if cam_M is None:
+        cam_M = mini.get("camera_M")
+    if not (box and win and cam_M):
+        return None
+    try:
+        arr = np.asarray(cam_M, float)
+        if arr.size == 2:
+            matrix = np.array([[1.0, 0.0, arr.ravel()[0]],
+                               [0.0, 1.0, arr.ravel()[1]]], float)
+        else:
+            matrix = arr.reshape(2, 3)
+    except (TypeError, ValueError):
+        return None
+    h, w = frame.shape[:2]
+    corners = ((0.0, 0.0), (float(w), 0.0), (0.0, float(h)), (float(w), float(h)))
+    world = [(matrix[0, 0] * sx + matrix[0, 1] * sy + matrix[0, 2],
+              matrix[1, 0] * sx + matrix[1, 1] * sy + matrix[1, 2])
+             for sx, sy in corners]
+    wx0, wx1 = min(p[0] for p in world), max(p[0] for p in world)
+    wy0, wy1 = min(p[1] for p in world), max(p[1] for p in world)
+    cx0, cy0 = locator.world_to_canvas(wx0, wy0)
+    cx1, cy1 = locator.world_to_canvas(wx1, wy1)
+    x0, y0, x1, y1 = [int(round(float(v))) for v in box]
+    x0, y0 = max(0, x0), max(0, y0)
+    x1, y1 = min(x1, w), min(y1, h)
+    if x1 <= x0 or y1 <= y0:
+        return None
+    crop = frame[y0:y1, x0:x1]
+    if crop.size == 0:
+        return None
+    tw, th = locator._target_size(crop)
+    oh, ow = crop.shape[:2]
+    ox, oy = max(0, (ow - tw) // 2), max(0, (oh - th) // 2)
+    left = x0 + ox + (cx0 - float(win[0]))
+    right = x0 + ox + (cx1 - float(win[0]))
+    top = y0 + oy + (cy0 - float(win[1]))
+    bottom = y0 + oy + (cy1 - float(win[1]))
+    raw_l, raw_r = sorted((left, right))
+    raw_t, raw_b = sorted((top, bottom))
+    left, right = max(x0, raw_l), min(x1, raw_r)
+    top, bottom = max(y0, raw_t), min(y1, raw_b)
+    if right <= left or bottom <= top:
+        return None
+    return [round(left / w, 4), round(top / h, 4),
+            round(right / w, 4), round(bottom / h, 4)]

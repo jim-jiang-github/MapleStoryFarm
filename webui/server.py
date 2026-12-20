@@ -58,7 +58,8 @@ from capture import screen, window  # noqa: E402
 from infra import bootstrap  # noqa: E402
 from infra import launcher, resources, simulator_launcher, tray as service_tray  # noqa: E402
 from infra.lifecycle import ApplicationServices  # noqa: E402
-from runtime import botrun, navbridge, partyinvite, reconnect, uistate, upgrade  # noqa: E402,F401
+from runtime import (botrun, loginflow, navbridge, partyinvite, reconnect,  # noqa: E402,F401
+                     uistate, upgrade)
 from runtime import lie  # noqa: E402,F401
 from vision import (charfinder, detector, explog, masks, minimap,  # noqa: E402,F401
                     motion, render, statusbars)
@@ -143,6 +144,7 @@ def build_services(debug_frames=False):
         ("lie", lie.start, lie.stop),
         ("party", partyinvite.start, partyinvite.stop),
         ("upgrade", upgrade.start, upgrade.stop),
+        ("login", loginflow.start, loginflow.stop),
         ("reconnect", reconnect.start, reconnect.stop),
     ))
 
@@ -220,7 +222,7 @@ if __name__ == "__main__":
     print(f"preview -> {open_url}   (Ctrl+C to stop)")
     print(f"admin   -> {'YES  软件注入(SendInput)可用' if _admin else 'NO   软件注入会被 UIPI 拦截，需以管理员启动'}")
     if not navfeature.available:
-        print(f"寻路    -> 已停用（{navfeature.reason}）；挂机打怪等其它功能照常")
+        print(f"寻路    -> 已停用（{navfeature.reason}）；基础小地图、挂机打怪照常")
     if settings.HOST in ("0.0.0.0", "::"):
         ips = bootstrap.lan_ipv4()          # 虚拟网卡（虚拟交换机/VPN 等）的地址已被滤掉
         if ips:

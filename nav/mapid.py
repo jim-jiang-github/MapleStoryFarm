@@ -7,14 +7,13 @@
 
 from __future__ import annotations
 
-import json
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 import cv2
 import numpy as np
 
-from .mapdata import DATA_DIR, DATA_DIR_WZ, load_minimap  # noqa: E402
+from .minidata import iter_minimap_dirs, load_minimap, load_minimap_meta  # noqa: E402
 THUMB_PX = 64
 CLS_BG = 63
 VIEWPORTS = 3
@@ -67,20 +66,11 @@ class MapIdentifier:
     def _build_entries(self):
         entries = []
         thumbs = []
-        for directory in sorted(DATA_DIR.iterdir()):
-            if not directory.is_dir():
+        for directory in iter_minimap_dirs():
+            minimap = load_minimap_meta(directory)
+            if minimap is None:
                 continue
-            ann_path = directory / "annotations.json"
-            if not ann_path.is_file():
-                continue
-            try:
-                ann = json.loads(ann_path.read_text(encoding="utf-8"))
-                minimap = ann.get("minimap") or None
-            except (OSError, json.JSONDecodeError, KeyError):
-                continue
-            if not isinstance(minimap, dict) or not minimap.get("file"):
-                continue
-            bgr, alpha = load_minimap(directory, minimap["file"])
+            bgr, alpha = load_minimap(directory, minimap)
             if bgr is None:
                 continue
             bgr = bgr.copy()
@@ -89,7 +79,7 @@ class MapIdentifier:
             cw = max(1, round(minimap["w"] / minimap["sx"]))
             ch = max(1, round(minimap["h"] / minimap["sy"]))
             canvas = cv2.resize(gray, (cw, ch), interpolation=cv2.INTER_AREA)
-            entry = {"map_id": directory.name, "name": ann.get("name", ""),
+            entry = {"map_id": directory.name, "name": minimap.get("name", ""),
                      "canvas": canvas, "cw": cw, "ch": ch}
             entries.append(entry)
             thumbs.append(self._thumbs(canvas))

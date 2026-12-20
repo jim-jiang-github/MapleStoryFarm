@@ -186,6 +186,15 @@ test("resource pack import lives in the startup gate, not profile settings", () 
   assert.equal(html.includes("new XMLHttpRequest()"), true);
 });
 
+test("optional navigation pack can be imported after the basic pack", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "index.html"), "utf8");
+  assert.match(html, /id="startupOptionalNav"/);
+  assert.match(html, /id="startupOptionalNavButton"[^>]*>导入寻路包<\/button>/);
+  assert.match(html, /latestResourceStatus\?\.mapdata\?\.navigation_maps/);
+  assert.match(html, /optionalNavPanel\.hidden = !\(resourcesReady && navigationMaps === 0\)/);
+  assert.match(html, /optionalNavButton\.addEventListener\("click", \(\) => resourcePackInput\.click\(\)\)/);
+});
+
 test("normal startup waits for the initialization request before checking restarts", () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "index.html"), "utf8");
   const chooseStart = html.indexOf("async function chooseMode");

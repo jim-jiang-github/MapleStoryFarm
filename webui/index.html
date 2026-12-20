@@ -1168,9 +1168,9 @@
   /* 已保存的小地图框选遮罩：常驻显示区域和当前匹配地图 */
   #navHudMask { position:absolute; inset:0; z-index:30; pointer-events:none; display:none; }
   #navHudMask.ng-on { display:block; }
-  /* 没有地图数据时（/api/navdbg/state 回 available=false）整块寻路入口都收起来 */
+  /* 没有完整寻路资源时只收起寻路入口；基础小地图遮罩继续可用。 */
   body.nav-off #navToggle, body.nav-off #dbgDock, body.nav-off #navGuide,
-  body.nav-off #navHudMask, body.nav-off #navPanel, body.nav-off .nav-only { display:none !important; }
+  body.nav-off #navPanel, body.nav-off .nav-only { display:none !important; }
   #navHudMask .nh-box {
     position:absolute; box-sizing:border-box; border:0;
     background:rgba(53,208,127,.12);
@@ -1626,6 +1626,18 @@
   }
   .startup-progress[hidden], .startup-modes[hidden], .startup-resources[hidden], .startup-error[hidden] { display:none; }
   .startup-modes { display:grid; gap:10px; margin-top:24px; }
+  .startup-optional-nav {
+    display:flex; align-items:center; justify-content:space-between; gap:12px;
+    padding:10px 12px; border-radius:11px; background:#f5f5f4;
+    color:#57534e; font-size:11px; line-height:1.5;
+  }
+  .startup-optional-nav[hidden] { display:none; }
+  .startup-optional-nav button {
+    appearance:none; border:1px solid #d6d3d1; border-radius:8px;
+    padding:7px 10px; background:#fff; color:#292524; font-size:11px;
+    font-weight:700; cursor:pointer; white-space:nowrap;
+  }
+  .startup-optional-nav button:hover:not(:disabled) { border-color:#22c55e; color:#15803d; }
   .startup-mode {
     width:100%; display:grid; grid-template-columns:minmax(0,1fr) auto;
     align-items:center; gap:16px; padding:15px 16px; text-align:left;
@@ -1749,6 +1761,10 @@
         <span class="startup-mode-copy"><b>调试模式</b><span>启动视频模拟器和调试服务</span></span>
         <span class="startup-mode-enter">进入</span>
       </button>
+      <div class="startup-optional-nav" id="startupOptionalNav" hidden>
+        <span>基础小地图已就绪；需要自动寻路和大地图匹配时再导入寻路包。</span>
+        <button id="startupOptionalNavButton" type="button">导入寻路包</button>
+      </div>
     </div>
     <div class="startup-error" id="startupModeError" role="alert" hidden></div>
   </div>
@@ -1773,6 +1789,8 @@
   const resourceImportStage = document.getElementById("resourceImportStage");
   const resourceImportStatus = document.getElementById("resourceImportStatus");
   const startupResourcePath = document.getElementById("startupResourcePath");
+  const optionalNavPanel = document.getElementById("startupOptionalNav");
+  const optionalNavButton = document.getElementById("startupOptionalNavButton");
   const modeError = document.getElementById("startupModeError");
   const modeButtons = Array.from(root.querySelectorAll(".startup-mode"));
   const fill = document.getElementById("startupFill");
@@ -1815,6 +1833,7 @@
   let lastProgress = 0;
   let chooserShown = false;
   let resourcesReady = false;
+  let latestResourceStatus = null;
   let resourceChecking = false;
   let resourceImporting = false;
   let resourceImportPollTimer = 0;
@@ -2078,6 +2097,7 @@
   function showResourceGate(payload, message) {
     stopSelectedModeProgress();
     const status = resourceStatusOf(payload);
+    latestResourceStatus = status;
     const issues = Array.isArray(status.issues) && status.issues.length
       ? status.issues
       : (Array.isArray(status.missing)
@@ -2133,6 +2153,8 @@
     progress.hidden = true;
     resourcePanel.hidden = true;
     modes.hidden = false;
+    const navigationMaps = latestResourceStatus?.mapdata?.navigation_maps;
+    optionalNavPanel.hidden = !(resourcesReady && navigationMaps === 0);
     root.setAttribute("aria-busy", "false");
     title.textContent = "选择启动方式";
     copy.textContent = "请选择本次启动方式";
@@ -2155,6 +2177,7 @@
         throw new Error(payload.msg || payload.error || ("资源校验失败（" + response.status + "）"));
       }
       const status = resourceStatusOf(payload);
+      latestResourceStatus = status;
       if (payload.ready || status.ready) {
         showModeChooser();
         return true;
@@ -2173,8 +2196,19 @@
     if (resourceImporting) return;
     const file = resourcePackInput.files && resourcePackInput.files[0];
     if (!file) return;
+    const optionalNavigationImport = resourcesReady;
     resourceImporting = true;
     resourceImportButton.disabled = true;
+    if (optionalNavigationImport) {
+      resourcePanel.hidden = false;
+      modes.hidden = true;
+      title.textContent = "导入可选寻路资源包";
+      resourceTitle.textContent = "寻路资源包（可选）";
+      resourceCopy.textContent = "导入成功后即可选择启动方式，自动寻路与大地图匹配会一并启用。";
+      resourceMissing.replaceChildren();
+      startupResourcePath.textContent = latestResourceStatus?.root
+        ? "目标目录：" + latestResourceStatus.root : "";
+    }
     resetResourceImportProgress();
     setResourceImportProgress(0, "正在准备 " + file.name + "…");
     setResourceImportStatus("正在导入 " + file.name + "，请保持页面打开…");
@@ -2186,6 +2220,7 @@
       }
       const payload = result.payload;
       const status = resourceStatusOf(payload);
+      latestResourceStatus = status;
       setResourceImportProgress(100, "资源导入完成");
       setResourceImportStatus("");
       if (payload.ready || status.ready) {
@@ -2197,6 +2232,11 @@
       }
     } catch (error) {
       stopResourceImportPolling();
+      if (optionalNavigationImport) {
+        showModeChooser(error && error.message
+          ? "寻路资源包导入失败：" + error.message : "寻路资源包导入失败");
+        return;
+      }
       resourcePanel.hidden = false;
       progress.hidden = true;
       modes.hidden = true;
@@ -2437,6 +2477,7 @@
     button.addEventListener("click", () => chooseMode(button.dataset.mode));
   }
   resourceImportButton.addEventListener("click", () => resourcePackInput.click());
+  optionalNavButton.addEventListener("click", () => resourcePackInput.click());
   resourcePackInput.addEventListener("change", () => importResourcePack());
   window.startupLoading = {
     rendererReady() { rendererReady = true; },
@@ -4363,8 +4404,7 @@
       ? [{ act: "navhud", label: "重新点选小地图位置" },
          { act: "navdel", label: "删除小地图匹配和点选", danger: true }]
       : [
-          ...(window.navAvailable === false
-              ? [] : [{ act: "navhud", label: window.navHudHasBox ? "重新点选小地图位置" : "点选小地图位置" }]),
+          { act: "navhud", label: window.navHudHasBox ? "重新点选小地图位置" : "点选小地图位置" },
           { act: "add", label: "添加排除区域" },
           ...(hitId ? [
             { act: "edit", label: "编辑此选区" },
@@ -7562,12 +7602,14 @@
       const size = window.lastFrameSize ? window.lastFrameSize() : [lastNW, lastNH];
       const fw = size[0], fh = size[1];
       if (!fw || !fh) throw new Error("画面尺寸还没准备好");
-      const d = await postJSON("/api/maptool/detect_hud_box", {
+      const detectUrl = window.navAvailable === false
+        ? "/api/mm/detect_hud_box" : "/api/maptool/detect_hud_box";
+      const d = await postJSON(detectUrl, {
         point: [point[0] * fw, point[1] * fh],
         frame: [fw, fh]
       });
       if (!d || !Array.isArray(d.box)) throw new Error("没有返回小地图区域");
-      if (window.mmAutoMatch) await window.mmAutoMatch();
+      if (window.navAvailable !== false && window.mmAutoMatch) await window.mmAutoMatch();
       if (window.refreshNavSetup) window.refreshNavSetup();
       return d;
     } finally {
@@ -7638,14 +7680,17 @@
                    Math.round(r[2] * lastNW), Math.round(r[3] * lastNH)];
     const body = { box };
     if (lastNW && lastNH) body.frame = [lastNW, lastNH];
-    postJSON("/api/navdbg/hud_box", body)
+    const hudUrl = window.navAvailable === false ? "/api/mm/hud_box" : "/api/navdbg/hud_box";
+    postJSON(hudUrl, body)
         .then((res) => {
           if (!res || !res.ok) throw new Error(res && res.msg || "保存失败");
           const panel = document.getElementById("navPanel");
           const frame = document.getElementById("navFrame");
           if (panel && !panel.hidden && frame && frame.src) frame.src = "/navdbg";
-          toast("小地图区域已保存；正在吸附并自动匹配大地图…");
-          if (window.mmAutoMatch) window.mmAutoMatch().catch(() => {});
+          toast(window.navAvailable === false
+            ? "小地图区域已保存"
+            : "小地图区域已保存；正在吸附并自动匹配大地图…");
+          if (window.navAvailable !== false && window.mmAutoMatch) window.mmAutoMatch().catch(() => {});
           refreshNavSetup();
         })
         .catch((e) => toast(e.message || "保存失败", true));
@@ -7711,11 +7756,27 @@
     if ((mmCal === "zone" || mmCal === "navbox") && mmDragFrom) stopMmCal(true);
     mmDragFrom = null;
   });
-  async function refreshNavSetup() {
+  async function fetchNavSetupState() {
+    let nav = null;
     try {
-      const d = await (await fetch("/api/navdbg/state", { cache: "no-store" })).json();
-      if (window.paintNavSetup) window.paintNavSetup(d);
+      nav = await (await fetch("/api/navdbg/state", { cache: "no-store" })).json();
+      if (nav && nav.available !== false) {
+        return { ...nav, navigation_available: true };
+      }
+    } catch (e) { /* 寻路未启用或服务暂不可用 */ }
+    try {
+      const basic = await (await fetch("/api/mm/setup", { cache: "no-store" })).json();
+      if (basic && basic.mode === "basic") {
+        return { ...basic, navigation_available: false };
+      }
     } catch (e) { /* 忽略临时失败 */ }
+    return nav ? { ...nav, navigation_available: false }
+      : { available: false, navigation_available: false };
+  }
+  window.fetchNavSetupState = fetchNavSetupState;
+  async function refreshNavSetup() {
+    const d = await fetchNavSetupState();
+    if (window.paintNavSetup) window.paintNavSetup(d);
   }
 
   $("mmBtn").addEventListener("click", async () => {
@@ -8112,7 +8173,6 @@
     paintMiniView(lastMiniView || info?.mini_view_norm);
   }
   async function pollMiniDot() {
-    if (window.navAvailable === false) return;
     // The navigation switch only stops execution/terrain lines. Minimap dot and view must keep refreshing.
     if (!hudMask.classList.contains("ng-on")) return;
     if (document.hidden || miniDotBusy) return;
@@ -8121,7 +8181,9 @@
     lastMiniPoll = pollAt;
     miniDotBusy = true;
     try {
-      const d = await (await fetch("/api/navdbg/mini_dot", { cache: "no-store" })).json();
+      const dotUrl = window.navAvailable === false
+        ? "/api/mm/dot" : "/api/navdbg/mini_dot";
+      const d = await (await fetch(dotUrl, { cache: "no-store" })).json();
       const now = performance.now();
       const next = Array.isArray(d.view) ? d.view : null;
       const prev = Array.isArray(d.view_prev) ? d.view_prev : lastMiniView;
@@ -8193,19 +8255,21 @@
     return false;
   }
   function paintSetup(d) {
-    const off = d?.available === false;
-    window.navAvailable = !off;
-    document.body.classList.toggle("nav-off", off);
-    if (off) return paintUnavailable();
+    const navOff = d?.navigation_available === false
+      || (d?.available === false && d?.mode !== "basic");
+    window.navAvailable = !navOff;
+    document.body.classList.toggle("nav-off", navOff);
+    if (navOff && d?.mode !== "basic") return paintUnavailable();
     const cfg = d?.cfg || {};
     lastNavState = d;
-    const hasBox = Array.isArray(cfg.hud_box_manual) && cfg.hud_box_manual.length === 4;
+    const hasBox = (Array.isArray(cfg.hud_box_refined) && cfg.hud_box_refined.length === 4)
+      || (Array.isArray(cfg.hud_box_manual) && cfg.hud_box_manual.length === 4);
     const hasMap = Boolean(cfg.map_id);
     window.navHudHasBox = hasBox;
     const step1 = guideRightClicked || hasBox;
-    const ready = step1 && hasBox && hasMap;
-    window.navSetupReady = ready;
-    window.navAnnotReady = ready && d?.setup?.ready !== false &&
+    const ready = navOff ? (step1 && hasBox) : (step1 && hasBox && hasMap);
+    window.navSetupReady = ready && !navOff;
+    window.navAnnotReady = !navOff && ready && d?.setup?.ready !== false &&
                            cfg.show_annot !== false && cfg.show_frame !== false;
     syncNavStream();
     if (window.paintMaskGuide) window.paintMaskGuide();
@@ -8217,14 +8281,16 @@
       : (ready ? "三项都已完成，小地图设置已就绪。"
                : (hasBox ? "小地图区域已识别；正在自动匹配大地图。"
                          : "已选择点选；在小地图内部任意位置点一下。"));
-    guide.classList.toggle("ng-show", !ready);
+    guide.classList.toggle("ng-show", !navOff && !ready);
     paintHudMask(cfg, d?.info || {});
-    setLocked(!ready);
+    setLocked(navOff ? false : !ready);
     return ready;
   }
   async function refreshSetup() {
     try {
-      const d = await (await fetch("/api/navdbg/state", { cache: "no-store" })).json();
+      const d = typeof window.fetchNavSetupState === "function"
+        ? await window.fetchNavSetupState()
+        : await (await fetch("/api/navdbg/state", { cache: "no-store" })).json();
       paintSetup(d);
     } catch (e) { /* 服务重启中，保留当前状态 */ }
   }
@@ -8240,11 +8306,14 @@
     hudRefresh.disabled = true;
     hudRefresh.textContent = "刷新中…";
     try {
-      const d = await postJSON("/api/maptool/detect_hud_box", {});
+      const detectUrl = window.navAvailable === false
+        ? "/api/mm/detect_hud_box" : "/api/maptool/detect_hud_box";
+      const d = await postJSON(detectUrl, {});
       if (!d || !Array.isArray(d.box)) throw new Error("没有返回小地图区域");
-      if (window.mmAutoMatch) await window.mmAutoMatch();
+      if (window.navAvailable !== false && window.mmAutoMatch) await window.mmAutoMatch();
       await refreshSetup();
-      if (window.toast) window.toast("小地图区域和地图匹配已刷新");
+      if (window.toast) window.toast(window.navAvailable === false
+        ? "小地图区域已刷新" : "小地图区域和地图匹配已刷新");
     } catch (e) {
       if (window.toast) window.toast((e && e.message) || "刷新失败，请先点选小地图位置", true);
     } finally {
@@ -8264,7 +8333,8 @@
   window.addEventListener("nav-del-map", async () => {
     try {
       guideRightClicked = false;
-      const r = await fetch("/api/navdbg/hud_box", {
+      const hudUrl = window.navAvailable === false ? "/api/mm/hud_box" : "/api/navdbg/hud_box";
+      const r = await fetch(hudUrl, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ box: null }), cache: "no-store"
       });

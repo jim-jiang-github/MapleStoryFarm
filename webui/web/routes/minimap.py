@@ -1,20 +1,331 @@
 # -*- coding: utf-8 -*-
-"""小地图范围线接口。小地图框已经移除，黄点来自导航定位。"""
-from fastapi import Body
+"""Basic minimap, HUD setup, and range-line routes.
+
+These endpoints only depend on basic minimap resources. Full navigation maps
+use their own /api/navdbg and /api/maptool routes.
+"""
+import asyncio
+import math
+import sys
+import threading
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from fastapi import APIRouter, Body, Request
 from fastapi.responses import JSONResponse
-from fastapi import APIRouter
+
+from capture import screen
+from infra import jsonstore
+from infra import paths as apppaths
+from nav.minidata import load_minimap_meta, minimap_dir, minimap_root
+from nav.minilocator import (HUD_REF_SIZE, hud_seed_box_from_point,
+                             refine_hud_content_box)
 
 from runtime import botrun
 from vision import minimap
 from bot import config as botconfig
 
 router = APIRouter()
+_identifier_lock = threading.Lock()
+_identifier_state = {"signature": None, "identifier": None}
+
+
+def _as_box(value):
+    if not isinstance(value, (list, tuple)) or len(value) != 4:
+        return None
+    try:
+        x0, y0, x1, y1 = [int(round(float(v))) for v in value]
+    except (TypeError, ValueError):
+        return None
+    if x1 - x0 < 40 or y1 - y0 < 30:
+        return None
+    return [x0, y0, x1, y1]
+
+
+def _as_point(value):
+    if not isinstance(value, (list, tuple)) or len(value) != 2:
+        return None
+    try:
+        x, y = float(value[0]), float(value[1])
+    except (TypeError, ValueError):
+        return None
+    if not (math.isfinite(x) and math.isfinite(y)) or x < 0 or y < 0:
+        return None
+    return [x, y]
+
+
+def _as_size(value):
+    if not isinstance(value, (list, tuple)) or len(value) != 2:
+        return None
+    try:
+        width, height = float(value[0]), float(value[1])
+    except (TypeError, ValueError):
+        return None
+    return [width, height] if width > 0 and height > 0 else None
+
+
+def _current_frame():
+    try:
+        frame = screen.grabber.snapshot()
+    except Exception:
+        return None
+    return frame if frame is not None else None
+
+
+def _frame_size(frame):
+    return [int(frame.shape[1]), int(frame.shape[0])]
+
+
+def _scale_point(point, frame, source_size):
+    size = _as_size(source_size)
+    if size is None:
+        return point
+    height, width = frame.shape[:2]
+    return [point[0] * width / size[0], point[1] * height / size[1]]
+
+
+def _scale_box(box, frame, source_size):
+    box = _as_box(box)
+    size = _as_size(source_size)
+    if box is None or size is None:
+        return box
+    height, width = frame.shape[:2]
+    if abs(size[0] - width) < 1 and abs(size[1] - height) < 1:
+        return box
+    scaled = [box[0] * width / size[0], box[1] * height / size[1],
+              box[2] * width / size[0], box[3] * height / size[1]]
+    result = _as_box(scaled)
+    if result is None:
+        return None
+    x0, y0 = max(0, result[0]), max(0, result[1])
+    x1, y1 = min(width, result[2]), min(height, result[3])
+    return [x0, y0, x1, y1] if x1 - x0 >= 40 and y1 - y0 >= 30 else None
+
+
+def _cfg_file():
+    return Path(apppaths.DATA_DIR) / "navdbg.json"
+
+
+def _load_cfg():
+    value = jsonstore.read_json(_cfg_file(), {})
+    return value if isinstance(value, dict) else {}
+
+
+def _save_cfg(cfg):
+    jsonstore.write_json(_cfg_file(), cfg)
+
+
+def _map_identifier():
+    """Lazily build the basic minimap index; full navigation maps are not used."""
+    from nav.mapid import MapIdentifier
+
+    root = minimap_root()
+    try:
+        signature = (str(root), root.stat().st_mtime_ns,
+                     len(list(root.iterdir())))
+    except OSError:
+        signature = (str(root), None, 0)
+    with _identifier_lock:
+        if (_identifier_state["identifier"] is None
+                or _identifier_state["signature"] != signature):
+            _identifier_state["identifier"] = MapIdentifier(quiet=True)
+            _identifier_state["signature"] = signature
+        return _identifier_state["identifier"]
+
+
+def _identify_basic_map(frame, box):
+    """Return the best minimap-only map match, or None when nothing matches."""
+    try:
+        from nav.minimatch import identify_map
+
+        best = identify_map(frame, box, _map_identifier())
+    except Exception:
+        return None
+    if best is None:
+        return None
+    score, crop_box, result = best
+    candidates = result.get("candidates") or []
+    if not candidates:
+        return None
+    top = dict(candidates[0])
+    top["score"] = round(float(score), 3)
+    top["box"] = crop_box
+    return top
 
 
 @router.get("/api/mm")
 async def mm_get():
     """小地图范围/黄点当前位置（面板状态行用）。"""
     return JSONResponse(minimap.mm_info())
+
+
+@router.get("/api/mm/setup")
+async def mm_setup():
+    """Return basic HUD setup in the shape shared with the minimap overlay."""
+    cfg = _load_cfg()
+    info = minimap.mm_info()
+    frame = _current_frame()
+    frame_size = _frame_size(frame) if frame is not None else info.get("frame_size")
+    manual = _as_box(cfg.get("hud_box_manual"))
+    if manual is not None and frame is not None:
+        manual = _scale_box(manual, frame, cfg.get("hud_box_frame"))
+    refined = info.get("hud") or manual
+    map_id = str(cfg.get("map_id") or info.get("map_id") or "").strip()
+    meta = load_minimap_meta(minimap_dir(map_id), map_id=map_id) if map_id else None
+    overlay_info = {
+        "mini_ok": bool(info.get("ok")),
+        "mini_hud": refined,
+        "mini_dot_norm": info.get("dot_norm"),
+        "mini_view_norm": info.get("view"),
+        "map_street": "",
+        "map_name": (meta or {}).get("name", ""),
+    }
+    return JSONResponse({
+        "ok": True,
+        "available": True,
+        "mode": "basic",
+        "map_id": map_id,
+        "cfg": {
+            **cfg,
+            "map_id": map_id,
+            "hud_box_manual": manual,
+            "hud_box_refined": refined,
+            "hud_box_frame": frame_size,
+        },
+        "info": overlay_info,
+        "setup": {"ready": refined is not None},
+        "minimap": info,
+    })
+
+
+@router.get("/api/mm/dot")
+async def mm_dot():
+    info = minimap.mm_info()
+    return JSONResponse({
+        "ok": bool(info.get("ok")),
+        "dot": info.get("dot_norm"),
+        "view": info.get("view"),
+        "hud": info.get("hud"),
+        "px": info.get("px"),
+        "map_id": info.get("map_id"),
+        "source": info.get("source"),
+        "conf": info.get("conf"),
+    })
+
+
+def _detect_hud_sync(body):
+    cfg = _load_cfg()
+    has_point = body.get("point") is not None
+    raw_point = body.get("point") if has_point else cfg.get("hud_seed_point")
+    point = _as_point(raw_point)
+    if point is None:
+        return JSONResponse(
+            {"ok": False, "msg": "请先在预览画面上点选小地图内部位置"},
+            status_code=400)
+    source_size = body.get("frame") if has_point else cfg.get("hud_seed_frame")
+    if not has_point and source_size is None:
+        source_size = cfg.get("hud_box_frame")
+    frame = _current_frame()
+    if frame is None:
+        return JSONResponse({"ok": False, "msg": "当前没有可用画面"}, status_code=400)
+    current_point = _scale_point(point, frame, source_size)
+    seed = hud_seed_box_from_point(current_point, frame=frame)
+    if seed is None:
+        return JSONResponse({"ok": False, "msg": "点选位置不在当前画面内"},
+                            status_code=400)
+    refined = _as_box(refine_hud_content_box(
+        frame, seed,
+        scan_x=HUD_REF_SIZE[0] + 32,
+        scan_y=HUD_REF_SIZE[1] + 32))
+    if refined is None:
+        return JSONResponse(
+            {"ok": False, "msg": "没有找到小地图白色边框，请点在深色地图内容区"},
+            status_code=400)
+    if refined[2] - refined[0] < 80 or refined[3] - refined[1] < 40:
+        return JSONResponse(
+            {"ok": False, "msg": "识别出的区域太小，请点在深色地图内容区"},
+            status_code=400)
+    frame_size = _frame_size(frame)
+    match = _identify_basic_map(frame, refined)
+    old_map_id = str(cfg.get("map_id") or "").strip()
+    if match and match.get("map_id"):
+        cfg["map_id"] = str(match["map_id"])
+    cfg.update({
+        "hud_box_manual": refined,
+        "hud_box_frame": frame_size,
+        "hud_seed_point": [int(round(v)) for v in current_point],
+        "hud_seed_frame": frame_size,
+    })
+    try:
+        _save_cfg(cfg)
+    except OSError as exc:
+        return JSONResponse({"ok": False, "msg": f"保存失败：{exc}"}, status_code=500)
+    minimap.reload_profile()
+    return JSONResponse({
+        "ok": True, "box": refined, "source_box": seed,
+        "point": [int(round(v)) for v in current_point],
+        "frame": frame_size,
+        "map_id": cfg.get("map_id") or old_map_id,
+        "match": match,
+    })
+
+
+@router.post("/api/mm/detect_hud_box")
+async def mm_detect_hud_box(request: Request):
+    body = await request.json()
+    if not isinstance(body, dict):
+        return JSONResponse({"ok": False, "msg": "请求格式不正确"}, status_code=400)
+    return await asyncio.to_thread(_detect_hud_sync, body)
+
+
+@router.post("/api/mm/hud_box")
+async def mm_set_hud_box(body: dict = Body(...)):
+    """Save or clear the basic minimap HUD box."""
+    cfg = _load_cfg()
+    raw_box = body.get("box")
+    if raw_box is None:
+        cfg.update({
+            "hud_box_manual": None,
+            "hud_box_refined": None,
+            "hud_box_frame": None,
+            "hud_seed_point": None,
+            "hud_seed_frame": None,
+            "map_id": "",
+        })
+        try:
+            _save_cfg(cfg)
+        except OSError as exc:
+            return JSONResponse({"ok": False, "msg": f"保存失败：{exc}"}, status_code=500)
+        minimap.reload_profile()
+        return JSONResponse({"ok": True, "cfg": cfg,
+                             "msg": "已删除小地图设置"})
+
+    frame = _current_frame()
+    source_size = _as_size(body.get("frame"))
+    box = _scale_box(raw_box, frame, source_size) if frame is not None else _as_box(raw_box)
+    if box is None:
+        return JSONResponse({"ok": False, "msg": "box 需要 [x0,y0,x1,y1]"},
+                            status_code=400)
+    frame_size = _frame_size(frame) if frame is not None else source_size
+    cfg.update({
+        "hud_box_manual": box,
+        "hud_box_refined": None,
+        "hud_box_frame": frame_size,
+        "hud_seed_point": [int(round((box[0] + box[2]) / 2)),
+                           int(round((box[1] + box[3]) / 2))],
+        "hud_seed_frame": frame_size,
+        "map_id": "",
+    })
+    try:
+        _save_cfg(cfg)
+    except OSError as exc:
+        return JSONResponse({"ok": False, "msg": f"保存失败：{exc}"}, status_code=500)
+    minimap.reload_profile()
+    return JSONResponse({"ok": True, "box": box, "cfg": cfg,
+                         "msg": "小地图区域已保存"})
 
 
 @router.post("/api/mm/zone")

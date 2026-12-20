@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import json
+import math
 import re
 import shutil
 import tempfile
@@ -17,6 +19,8 @@ MODEL_FILES = frozenset()
 MODEL_DIRS = frozenset()
 MAPDATA_PREFIX = "mapdata/"
 MANIFEST = "manifest.json"
+MINIMAP_FILE = "minimap.json"
+ANNOTATIONS_FILE = "annotations.json"
 
 # 怪物种类识别仍使用固定索引文件；检测模型按描述文件逐个校验。
 REQUIRED_FILES = (
@@ -92,19 +96,65 @@ def _remove_path(path):
 
 
 def _replace_tree(src, dst):
-    backup = dst.with_name(dst.name + ".old")
-    if backup.exists():
-        _remove_path(backup)
     if not dst.exists():
         src.rename(dst)
         return
+    backup = Path(tempfile.mkdtemp(prefix=f".{dst.name}.old-", dir=dst.parent))
+    backup.rmdir()
     dst.rename(backup)
     try:
         src.rename(dst)
     except BaseException:
+        if dst.exists():
+            _remove_path(dst)
         backup.rename(dst)
         raise
     _remove_path(backup)
+
+
+def _validate_merged_files(source, merged):
+    """Verify every extracted file survived the copy/overlay stage."""
+    for child in source.rglob("*"):
+        if not child.is_file():
+            continue
+        relative = child.relative_to(source)
+        target = merged / relative
+        try:
+            if not target.is_file() or target.stat().st_size != child.stat().st_size:
+                raise OSError(f"地图资源合并校验失败：{relative}")
+        except OSError as exc:
+            raise OSError(f"地图资源合并校验失败：{relative}") from exc
+
+
+def _merge_map_tree(src, dst, staging):
+    """Overlay incoming map files onto the installed directory as one unit.
+
+    Basic minimap and full navigation packs deliberately target the same map
+    directory.  Replacing that directory would make the second import erase
+    the first pack, so build the merged tree off to the side and only swap it
+    in after every file has been copied and verified.
+    """
+    if dst.exists() and not dst.is_dir():
+        raise ValueError(f"地图目标不是目录：{dst.name}")
+    merged_root = staging / ".merged-mapdata"
+    merged_root.mkdir(parents=True, exist_ok=True)
+    merged = merged_root / dst.name
+    if merged.exists():
+        _remove_path(merged)
+    if dst.exists():
+        shutil.copytree(dst, merged)
+    else:
+        merged.mkdir(parents=True)
+    for child in sorted(src.rglob("*"), key=lambda path: path.as_posix()):
+        relative = child.relative_to(src)
+        target = merged / relative
+        if child.is_dir():
+            target.mkdir(parents=True, exist_ok=True)
+        elif child.is_file():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(child, target)
+    _validate_merged_files(src, merged)
+    _replace_tree(merged, dst)
 
 
 def _emit_progress(progress, stage, done, total):
@@ -193,7 +243,7 @@ def import_zip(fileobj, progress=None):
                         os.replace(item, target)
                         installed["mapdata"].append(item.name)
                     elif item.is_dir():
-                        _replace_tree(item, target)
+                        _merge_map_tree(item, target, staging)
                         installed["mapdata"].append(item.name + "/")
                     install_done += 1
                     _emit_progress(progress, "install", install_done, install_total)
@@ -210,6 +260,59 @@ def _usable_file(path):
         return path.is_file() and path.stat().st_size > 0
     except OSError:
         return False
+
+
+def _read_json_dict(path):
+    try:
+        value = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _minimap_meta(raw):
+    if not isinstance(raw, dict) or not raw.get("file"):
+        return None
+    meta = dict(raw)
+    meta.setdefault("sx", 1.0)
+    meta.setdefault("sy", 1.0)
+    try:
+        for key in ("w", "h", "sx", "sy", "center_x", "center_y", "scale"):
+            meta[key] = float(meta[key])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if (all(math.isfinite(meta[key]) for key in (
+            "w", "h", "sx", "sy", "center_x", "center_y", "scale"))
+            and all(meta[key] > 0 for key in ("w", "h", "sx", "sy", "scale"))):
+        return meta
+    return None
+
+
+def _minimap_assets_ok(directory, meta):
+    if meta is None:
+        return False
+
+    def resource_path(name):
+        relative = Path(str(name or "").replace("\\", "/"))
+        if (not relative.parts or relative.is_absolute()
+                or ".." in relative.parts):
+            return None
+        return directory / relative
+
+    image = resource_path(meta["file"])
+    if image is None or not _usable_file(image):
+        return False
+    mask_file = meta.get("mask_file") or "minimap_mask.png"
+    mask = resource_path(mask_file)
+    if mask is None:
+        return False
+    return not mask.exists() or _usable_file(mask)
+
+
+def _has_navigation_map(directory):
+    return (_usable_file(directory / ANNOTATIONS_FILE)
+            and (_usable_file(directory / "fullmap.png")
+                 or _usable_file(directory / "fullmap_nobg.png")))
 
 
 def _model_roots():
@@ -235,27 +338,40 @@ def _model_status():
 def _mapdata_status():
     root = mapdata_root()
     annotated = 0
+    navigation = 0
     usable = 0
     try:
         for directory in root.iterdir():
             if not directory.is_dir():
                 continue
-            if _usable_file(directory / "annotations.json"):
+            has_annotations = _usable_file(directory / ANNOTATIONS_FILE)
+            if has_annotations:
                 annotated += 1
-                if (_usable_file(directory / "minimap.png")
-                        and (_usable_file(directory / "fullmap.png")
-                             or _usable_file(directory / "fullmap_nobg.png"))):
-                    usable += 1
+            direct = _read_json_dict(directory / MINIMAP_FILE)
+            if direct is not None:
+                basic_ok = _minimap_assets_ok(directory, _minimap_meta(direct))
+            else:
+                # Legacy packages keep minimap metadata in annotations.json.
+                # Avoid parsing every full-map JSON at startup; their standard
+                # image name is enough to validate the required basic files.
+                basic_ok = (has_annotations
+                            and _usable_file(directory / "minimap.png"))
+            if basic_ok:
+                usable += 1
+            if has_annotations and _has_navigation_map(directory):
+                navigation += 1
     except OSError:
         pass
     active = Path(apppaths.mapdata_dir())
     return {
-        "installed": annotated > 0 or apppaths.imported_mapdata_dir() is not None,
-        "target_installed": annotated > 0,
+        "installed": usable > 0 or annotated > 0
+        or apppaths.imported_mapdata_dir() is not None,
+        "target_installed": usable > 0,
         "path": str(root),
         "active": str(active),
         "annotated_maps": annotated,
         "usable_maps": usable,
+        "navigation_maps": navigation,
     }
 
 
@@ -319,11 +435,11 @@ def validate():
             })
 
     map_status = _mapdata_status()
-    if map_status["annotated_maps"] <= 0:
-        missing.append("mapdata/<地图编号>/annotations.json")
+    if map_status["usable_maps"] <= 0:
+        missing.append("mapdata/<地图编号>/minimap.json")
         issues.append({
-            "path": "mapdata/<地图编号>/annotations.json",
-            "label": "导航地图标注数据",
+            "path": "mapdata/<地图编号>/minimap.json",
+            "label": "小地图基础资源",
             "reason": "missing",
         })
         references["mapdata"]["loaded"] = False
@@ -333,6 +449,7 @@ def validate():
             references["mapdata"]["loaded"] = Path(apppaths.mapdata_dir()).resolve() == expected.resolve()
         except OSError:
             references["mapdata"]["loaded"] = False
+    references["mapdata"]["navigation"] = map_status["navigation_maps"] > 0
 
     ready = not missing and all(references["models"].values()) and references["mapdata"]["loaded"]
     return {

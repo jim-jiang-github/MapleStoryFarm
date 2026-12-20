@@ -47,6 +47,8 @@ from infra import paths as apppaths                                          # n
 
 from nav import (NavPipeline, NavGraph, Overlay, Pilot, wincap,    # noqa: E402
                  NAME_DX, NAME_DY)
+from nav.minilocator import minimap_view_norm  # noqa: E402
+from nav.minidata import navigation_root  # noqa: E402
 from nav.navgraph import (jump_dx_limit, jump_up_for, jump_shape,    # noqa: E402
                           JUMP_MIN_UP, LAND_INSET, SAMPLE, CLIMB_COST)
 from nav.pipeline import MINI_JUMP_MAX                               # noqa: E402
@@ -447,7 +449,7 @@ class NavDebugger:
     def _build_nav(self):
         self._last_localization_at = 0.0
         self.info.pop("localization", None)
-        data_dir = apppaths.mapdata_dir() / str(self.map_id)
+        data_dir = navigation_root() / str(self.map_id)
         if not (data_dir / "annotations.json").exists():
             self._log(f"地图 {self.map_id} 没有导航数据（{data_dir}），"
                       f"回退默认 {MAP_ID}；可用 /navdbg 页面继续导航")
@@ -501,7 +503,7 @@ class NavDebugger:
         map_id = str(map_id or "").strip()
         if not map_id:
             return False, "map_id 不能为空"
-        data_dir = apppaths.mapdata_dir() / map_id
+        data_dir = navigation_root() / map_id
         if not (data_dir / "annotations.json").is_file():
             return False, f"地图 {map_id} 没有导航数据（{data_dir}）；先把小地图数据复制进 mapdata"
         if self.mode == "running":
@@ -548,7 +550,7 @@ class NavDebugger:
         box = self.cfg.get("hud_box_manual")
         if not map_id:
             return False, "请先用标注工具框选小地图并匹配地图"
-        if not (apppaths.mapdata_dir() / map_id / "annotations.json").is_file():
+        if not (navigation_root() / map_id / "annotations.json").is_file():
             return False, f"地图 {map_id} 缺少 mapdata 导航数据"
         try:
             x0, y0, x1, y1 = [int(v) for v in box]
@@ -2470,50 +2472,7 @@ def _mini_view_norm(frame, cam_M=None, mini=None):
         last_st = getattr(dbg, "_last_st", None) or {}
         cam_M = (last_st.get("view_M") or dbg.info.get("cam_M")
                  or mini.get("camera_M"))
-    box = mini.get("match_hud") or mini.get("hud")
-    win = mini.get("win")
-    if not (box and win and cam_M):
-        return None
-    try:
-        arr = np.asarray(cam_M, float)
-        if arr.size == 2:
-            M = np.array([[1.0, 0.0, arr[0]],
-                          [0.0, 1.0, arr[1]]], float)
-        else:
-            M = arr.reshape(2, 3)
-    except (TypeError, ValueError):
-        return None
-    h, w = frame.shape[:2]
-    corners = ((0.0, 0.0), (float(w), 0.0), (0.0, float(h)), (float(w), float(h)))
-    world = [(M[0, 0] * sx + M[0, 1] * sy + M[0, 2],
-              M[1, 0] * sx + M[1, 1] * sy + M[1, 2]) for sx, sy in corners]
-    wx0, wx1 = min(p[0] for p in world), max(p[0] for p in world)
-    wy0, wy1 = min(p[1] for p in world), max(p[1] for p in world)
-    cx0, cy0 = nav.mini.world_to_canvas(wx0, wy0)
-    cx1, cy1 = nav.mini.world_to_canvas(wx1, wy1)
-    x0, y0, x1, y1 = [int(round(float(v))) for v in box]
-    x0, y0 = max(0, x0), max(0, y0)
-    x1, y1 = min(x1, w), min(y1, h)
-    if x1 <= x0 or y1 <= y0:
-        return None
-    crop = frame[y0:y1, x0:x1]
-    if crop.size == 0:
-        return None
-    tw, th = nav.mini._target_size(crop)
-    oh, ow = crop.shape[:2]
-    ox, oy = max(0, (ow - tw) // 2), max(0, (oh - th) // 2)
-    left = x0 + ox + (cx0 - float(win[0]))
-    right = x0 + ox + (cx1 - float(win[0]))
-    top = y0 + oy + (cy0 - float(win[1]))
-    bottom = y0 + oy + (cy1 - float(win[1]))
-    raw_l, raw_r = sorted((left, right))
-    raw_t, raw_b = sorted((top, bottom))
-    left, right = max(x0, raw_l), min(x1, raw_r)
-    top, bottom = max(y0, raw_t), min(y1, raw_b)
-    if right <= left or bottom <= top:
-        return None
-    return [round(left / w, 4), round(top / h, 4),
-            round(right / w, 4), round(bottom / h, 4)]
+    return minimap_view_norm(frame, nav.mini, mini, cam_M)
 
 
 def _draw_mini_dot(out, st, frame):
@@ -3110,7 +3069,7 @@ async def init():
 async def navdbg_maps():
     """列出 mapdata 下已有导航数据的地图，供手动切换下拉框使用。"""
     maps = []
-    root = apppaths.mapdata_dir()
+    root = navigation_root()
     if root.is_dir():
         for d in sorted(root.iterdir()):
             if not d.is_dir() or not (d / "annotations.json").is_file():

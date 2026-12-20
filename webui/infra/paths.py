@@ -303,16 +303,30 @@ def model_dir(name):
     return str((RES_DIR.parent / "models" / relative).resolve())
 
 
+def _mapdata_has_maps(candidate):
+    """Whether a mapdata root contains a basic minimap or navigation map."""
+    try:
+        return any(
+            (directory / "minimap.json").is_file()
+            or (directory / "annotations.json").is_file()
+            for directory in Path(candidate).iterdir()
+            if directory.is_dir()
+        )
+    except OSError:
+        return False
+
+
 def imported_mapdata_dir():
-    """Imported mapdata root when it contains at least one annotated map."""
+    """Imported mapdata root containing minimap and/or navigation resources.
+
+    The two resource packs merge into the same map directories, so either pack
+    activates this root. Resolution stays dynamic because resources may be
+    imported while the service is already running.
+    """
     for root in (RESOURCE_ROOT, LEGACY_RESOURCE_ROOT):
         candidate = root / "mapdata"
-        try:
-            if any((d / "annotations.json").is_file() for d in candidate.iterdir()
-                   if d.is_dir()):
-                return candidate
-        except OSError:
-            pass
+        if _mapdata_has_maps(candidate):
+            return candidate
     return None
 
 
@@ -322,6 +336,3 @@ def mapdata_dir():
     if imported is not None:
         return imported
     return RES_DIR.parent / "mapdata"
-
-
-os.environ.setdefault("MAPLE_MAPDATA_DIR", str(mapdata_dir()))

@@ -33,22 +33,47 @@
     python tools/nav_autorun.py --input soft    # 真机（须管理员，见根目录 bat）
     python test/unit_test/test_nav_autopilot.py          # 提交前自测（全绿才可提交）
 """
-from .mapdata import MapData
-from .locator import Locator
-from .minilocator import MinimapLocator
-from .charplate import CharPlate
-from .nameplate import NAME_DX, NAME_DY
-from .pipeline import NavPipeline
-from .navgraph import NavGraph, jump_feasible
-from .overlay import Overlay
-from .pilot import Pilot
-from .simworld import SimWorld, sim_reachable
-from .driver import AutoRunner
-# wincap 是平台模块：顶层 import 全部包在 try + sys.platform 判断里，
-# 非 Windows / 少装 pywin32 时只是 WIN32_OK=False，不影响 import nav。
-from . import wincap
+from importlib import import_module
+
+# Import navigation components lazily.  Minimap-only code paths import
+# ``nav.minidata``/``nav.minilocator`` without loading A*, overlays, or the
+# Windows capture adapter.
+_EXPORTS = {
+    "MapData": (".mapdata", "MapData"),
+    "Locator": (".locator", "Locator"),
+    "MinimapLocator": (".minilocator", "MinimapLocator"),
+    "CharPlate": (".charplate", "CharPlate"),
+    "NAME_DX": (".nameplate", "NAME_DX"),
+    "NAME_DY": (".nameplate", "NAME_DY"),
+    "NavPipeline": (".pipeline", "NavPipeline"),
+    "NavGraph": (".navgraph", "NavGraph"),
+    "jump_feasible": (".navgraph", "jump_feasible"),
+    "Overlay": (".overlay", "Overlay"),
+    "Pilot": (".pilot", "Pilot"),
+    "SimWorld": (".simworld", "SimWorld"),
+    "sim_reachable": (".simworld", "sim_reachable"),
+    "AutoRunner": (".driver", "AutoRunner"),
+    "wincap": (".wincap", None),
+    "driver": (".driver", None),
+    "mapdata": (".mapdata", None),
+}
 
 __all__ = ["MapData", "Locator", "MinimapLocator", "CharPlate",
            "NAME_DX", "NAME_DY",
            "NavPipeline", "NavGraph", "jump_feasible", "Overlay",
            "Pilot", "SimWorld", "sim_reachable", "AutoRunner", "wincap"]
+
+
+def __getattr__(name):
+    try:
+        module_name, attribute = _EXPORTS[name]
+    except KeyError as exc:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}") from exc
+    module = import_module(module_name, __name__)
+    value = module if attribute is None else getattr(module, attribute)
+    globals()[name] = value
+    return value
+
+
+def __dir__():
+    return sorted(set(globals()) | set(_EXPORTS) | set(__all__))
