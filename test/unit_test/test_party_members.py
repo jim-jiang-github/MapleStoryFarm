@@ -129,6 +129,10 @@ class PartyMembersTest(unittest.TestCase):
         self.assertIn('value="3"', html)
         self.assertIn('min="1"', html)
         self.assertIn("有效人数小于等于", html)
+        self.assertIn("满5分钟自动退队", html)
+        self.assertIn('id="partyLeaveTimer"', html)
+        self.assertIn("后自动退队", html)
+        self.assertIn("s.auto_leave_counting", html)
         self.assertIn("leave_below", html)
 
     def test_leave_below_defaults_to_three_and_clamps(self):
@@ -191,19 +195,24 @@ class PartyMembersTest(unittest.TestCase):
         self.assertEqual(bad.status_code, 400)
 
     def _run_auto_leave(self, counts, *, bot_on=True, enabled=False,
-                        iterations=2):
+                        times=None):
+        times = list((0.0, 300.0) if times is None else times)
         original_interval = partyinvite.MEMBER_CHECK_INTERVAL_S
         partyinvite.MEMBER_CHECK_INTERVAL_S = 0
         try:
-            runs = [False] * iterations + [True]
+            runs = [False] * len(times) + [True]
+            sequenced = isinstance(counts, (list, tuple))
             with (
                 patch.object(partyinvite, "_worker", _fake_worker(*runs)),
                 patch.object(partyinvite.screen.grabber, "window_found", True),
                 patch.object(partyinvite.screen.grabber, "snapshot",
                              return_value=object()),
+                patch.object(partyinvite.time, "monotonic", side_effect=times),
                 patch.object(partyinvite, "_lie_running", return_value=False),
                 patch.object(partyinvite, "_bot_running", return_value=bot_on),
-                patch.object(partyinvite, "party_member_counts", return_value=counts),
+                patch.object(partyinvite, "party_member_counts",
+                             side_effect=counts if sequenced else None,
+                             return_value=None if sequenced else counts),
                 patch.object(partyinvite, "leave_once",
                              return_value={"ok": True, "closed": True}) as leave,
                 patch.object(partyinvite.time, "sleep"),
@@ -215,7 +224,7 @@ class PartyMembersTest(unittest.TestCase):
         finally:
             partyinvite.MEMBER_CHECK_INTERVAL_S = original_interval
 
-    def test_auto_leaves_after_two_low_active_samples(self):
+    def test_auto_leaves_after_five_minutes_below_threshold(self):
         with partyinvite._lock:
             partyinvite._state.update(leave_below=3, auto_leaves=0)
         leave = self._run_auto_leave({"total": 6, "active": 2})
@@ -223,11 +232,55 @@ class PartyMembersTest(unittest.TestCase):
         self.assertEqual(partyinvite._state["auto_leaves"], 1)
         self.assertIsNotNone(partyinvite._state["auto_leave_last"])
 
+    def test_status_exposes_auto_leave_countdown_progress(self):
+        now = 1000.0
+        with partyinvite._lock:
+            partyinvite._state["auto_leave_low_since"] = now - 120.0
+        with patch.object(partyinvite.time, "monotonic", return_value=now):
+            data = partyinvite.status()
+        self.assertTrue(data["auto_leave_counting"])
+        self.assertEqual(data["auto_leave_elapsed_s"], 120.0)
+        self.assertEqual(data["auto_leave_remaining_s"], 180.0)
+        self.assertEqual(data["auto_leave_wait_s"], 300.0)
+
+        with partyinvite._lock:
+            partyinvite._state["auto_leave_low_since"] = None
+        with patch.object(partyinvite.time, "monotonic",
+                          side_effect=AssertionError("无需计时")):
+            data = partyinvite.status()
+        self.assertFalse(data["auto_leave_counting"])
+        self.assertEqual(data["auto_leave_remaining_s"], 300.0)
+
     def test_auto_leaves_when_active_equals_threshold(self):
         with partyinvite._lock:
             partyinvite._state.update(leave_below=3, auto_leaves=0)
         leave = self._run_auto_leave({"total": 6, "active": 3})
         leave.assert_called_once_with()
+
+    def test_auto_leave_waits_full_five_minutes(self):
+        with partyinvite._lock:
+            partyinvite._state.update(leave_below=3, auto_leaves=0)
+        not_yet = self._run_auto_leave(
+            {"total": 6, "active": 2}, times=(0.0, 299.9))
+        not_yet.assert_not_called()
+        self.assertEqual(partyinvite._state["auto_leave_low_since"], 0.0)
+
+        with partyinvite._lock:
+            partyinvite._state.update(leave_below=3, auto_leaves=0)
+        reached = self._run_auto_leave(
+            {"total": 6, "active": 2}, times=(0.0, 299.9, 300.0))
+        reached.assert_called_once_with()
+
+    def test_auto_leave_timer_resets_when_members_recover(self):
+        with partyinvite._lock:
+            partyinvite._state.update(leave_below=3, auto_leaves=0)
+        low = {"total": 6, "active": 2}
+        recovered = {"total": 6, "active": 4}
+        leave = self._run_auto_leave(
+            [low, low, recovered, low, low],
+            times=(0.0, 100.0, 200.0, 350.0, 450.0))
+        leave.assert_not_called()
+        self.assertEqual(partyinvite._state["auto_leaves"], 0)
 
     def test_auto_leave_respects_threshold_total_and_bot_state(self):
         cases = (

@@ -1095,18 +1095,18 @@
     padding: 2px 6px; border: 1px solid var(--border); border-radius: 6px;
     background: #fff; color: var(--text); font-size: 11px;
   }
-  .lierow .reconnect-hp-timer {
+  .lierow .reconnect-hp-timer, .lierow .party-leave-timer {
     display: none; align-items: center; gap: 6px; padding: 2px 8px;
     border: 1px solid #fdba74; border-radius: 999px;
     background: #fff7ed; color: #9a3412;
     font-size: 11px; font-weight: 600; white-space: nowrap;
   }
-  .lierow .reconnect-hp-timer.show { display: inline-flex; }
-  .reconnect-hp-timer .hp-track {
+  .lierow .reconnect-hp-timer.show, .lierow .party-leave-timer.show { display: inline-flex; }
+  .reconnect-hp-timer .hp-track, .party-leave-timer .hp-track {
     width: 46px; height: 4px; border-radius: 999px;
     background: #fed7aa; overflow: hidden;
   }
-  .reconnect-hp-timer .hp-track i {
+  .reconnect-hp-timer .hp-track i, .party-leave-timer .hp-track i {
     display: block; width: 0%; height: 100%; background: #f97316;
   }
   .reconnect-step {
@@ -2900,8 +2900,9 @@
           <label class="check" title="自动识别组队邀请并点击加入；开启后手动按钮会置灰"><input id="partyAuto" type="checkbox" checked>自动加入组队</label>
           <button id="partyJoinBtn" class="mini" title="识别当前画面中的组队邀请并点击一次加入按钮">加入组队</button>
           <button id="partyLeaveBtn" class="mini" title="查找社区功能面板并点击退出；找不到时按组队快捷键重试 3 次">退出组队</button>
-          <label class="party-leave-rule" title="队伍有效人数小于等于这个值时自动退出组队；挂机开启时生效">有效人数小于等于 <input id="partyLeaveBelow" type="number" min="1" max="6" step="1" value="3" aria-label="自动退出组队的有效人数阈值"> 自动退队</label>
+          <label class="party-leave-rule" title="队伍有效人数连续 5 分钟小于等于这个值时自动退出组队；挂机开启时生效">有效人数小于等于 <input id="partyLeaveBelow" type="number" min="1" max="6" step="1" value="3" aria-label="自动退出组队的有效人数阈值"> 满5分钟自动退队</label>
           <span id="partyCount" class="party-count" title="当前队伍总人数与在线有效人数（按右下角队伍血条槽统计）">队伍 0 人 · 有效 0 人</span>
+          <span id="partyLeaveTimer" class="party-leave-timer" aria-live="polite" title="有效人数连续 5 分钟低于或等于阈值后自动退出组队"><span id="partyLeaveTimerText">自动退队倒计时</span><span class="hp-track"><i id="partyLeaveTimerFill"></i></span></span>
           <span id="partyStat">待机</span>
         </div>
         <div class="lierow" id="reconnectRow">
@@ -5473,7 +5474,8 @@
   setInterval(pollLie, 1000);
 
   /* ================= 组队邀请 ================= */
-  const partyAuto = $("partyAuto"), partyJoinBtn = $("partyJoinBtn"), partyLeaveBtn = $("partyLeaveBtn"), partyLeaveBelow = $("partyLeaveBelow"), partyCount = $("partyCount"), partyStat = $("partyStat");
+  const partyAuto = $("partyAuto"), partyJoinBtn = $("partyJoinBtn"), partyLeaveBtn = $("partyLeaveBtn"), partyLeaveBelow = $("partyLeaveBelow"), partyCount = $("partyCount"), partyStat = $("partyStat"),
+    partyLeaveTimer = $("partyLeaveTimer"), partyLeaveTimerText = $("partyLeaveTimerText"), partyLeaveTimerFill = $("partyLeaveTimerFill");
   let partyState = null;
   let partyBusy = false;
   let partyLeaveBusy = false;
@@ -5503,9 +5505,29 @@
       : "队伍 — 人 · 有效 — 人";
     partyCount.classList.toggle("is-full", hasMembers && total >= 6);
     partyCount.title = "当前队伍总人数与在线有效人数（按右下角队伍血条槽统计）";
+    const counting = s.auto_leave_counting === true;
+    const elapsed = Math.max(0, Number(s.auto_leave_elapsed_s || 0));
+    const remaining = Math.max(0, Number(s.auto_leave_remaining_s || 0));
+    const wait = Math.max(0.1, Number(s.auto_leave_wait_s || 300));
+    const fmtTime = (sec) => {
+      const n = Math.max(0, Math.round(sec));
+      return String(Math.floor(n / 60)).padStart(2, "0") + ":"
+        + String(n % 60).padStart(2, "0");
+    };
+    if (partyLeaveTimer) {
+      partyLeaveTimer.classList.toggle("show", counting);
+      if (counting) {
+        partyLeaveTimerText.textContent = "已持续 " + fmtTime(elapsed)
+          + " · " + fmtTime(remaining) + " 后自动退队";
+        partyLeaveTimerFill.style.width =
+          Math.min(100, elapsed / wait * 100).toFixed(1) + "%";
+      }
+    }
     let text = s.enabled ? "自动识别中" : "待机";
     if (s.error) {
       text = "错误: " + s.error;
+    } else if (counting) {
+      text = "等待自动退队";
     } else if (!s.enabled && Number(s.last_score || 0) > 0) {
       text = "上次 " + Number(s.last_score).toFixed(3);
     }
@@ -5535,7 +5557,7 @@
     try {
       const s = await postJSON("/api/party-invite/set", { leave_below: value });
       paintParty(s);
-      toast(`有效人数小于等于 ${value} 人时自动退出组队`);
+      toast(`有效人数连续 5 分钟小于等于 ${value} 人时自动退出组队`);
     } catch (e) {
       const current = partyState ? Number(partyState.leave_below) : 3;
       partyLeaveBelow.value = String(Number.isFinite(current) ? current : 3);

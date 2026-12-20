@@ -64,7 +64,7 @@ MEMBER_SEARCH_Y0 = 0.30
 MEMBER_SEARCH_Y1 = 0.88
 MEMBER_CHECK_INTERVAL_S = 1.0
 DEFAULT_LEAVE_BELOW = 3
-AUTO_LEAVE_CONFIRM_HITS = 2
+AUTO_LEAVE_SUSTAIN_S = 300.0   # 有效人数连续低于/等于阈值满 5 分钟才自动退出
 AUTO_LEAVE_COOLDOWN_S = 30.0
 
 _lock = threading.RLock()
@@ -86,6 +86,7 @@ _state = {
     "party_member_total": 0,
     "party_members_at": None,
     "leave_below": DEFAULT_LEAVE_BELOW,
+    "auto_leave_low_since": None,
     "auto_leaves": 0,
     "auto_leave_last": None,
     "error": "",
@@ -341,7 +342,20 @@ def _refresh_members(frame, now):
 
 def status():
     with _lock:
-        return dict(_state)
+        data = dict(_state)
+    wait = float(AUTO_LEAVE_SUSTAIN_S)
+    low_since = data.get("auto_leave_low_since")
+    if low_since is None:
+        elapsed = 0.0
+        remaining = wait
+    else:
+        elapsed = max(0.0, time.monotonic() - float(low_since))
+        remaining = max(0.0, wait - elapsed)
+    data["auto_leave_counting"] = low_since is not None
+    data["auto_leave_elapsed_s"] = round(elapsed, 1)
+    data["auto_leave_remaining_s"] = round(remaining, 1)
+    data["auto_leave_wait_s"] = wait
+    return data
 
 
 def set_enabled(enabled):
@@ -858,11 +872,22 @@ def _loop():
     missing = 0
     waiting_gone = False
     next_members = 0.0
-    low_hits = 0
+    low_since = None
+    last_leave_below = None
     auto_leave_block_until = 0.0
     profile = apppaths.ACTIVE_PROFILE
+    with _lock:
+        _state["auto_leave_low_since"] = None
+
+    def set_low_since(value):
+        nonlocal low_since
+        low_since = value
+        with _lock:
+            _state["auto_leave_low_since"] = value
+
     while not _worker.stopping.is_set():
         if apppaths.PROFILE_SWITCHING:
+            set_low_since(None)
             time.sleep(0.05)
             continue
         if apppaths.ACTIVE_PROFILE != profile:
@@ -874,6 +899,7 @@ def _loop():
         bot_on = _bot_running()
         frame = None
         if not screen.grabber.window_found:
+            set_low_since(None)
             with _lock:
                 _state["party_members"] = 0
                 _state["party_member_total"] = 0
@@ -888,29 +914,39 @@ def _loop():
             except Exception:  # noqa: BLE001 人数刷新失败不影响邀请检测
                 pass
             next_members = now + MEMBER_CHECK_INTERVAL_S
-        # 有效人数连续两个采样小于等于阈值才真正退出，避免单帧误识别把队伍退掉。
+        # 有效人数连续 5 分钟小于等于阈值才真正退出，避免短暂掉人或误识别就退队。
         if counts is not None:
             if bot_on and not lie_running:
                 with _lock:
                     leave_below = int(_state.get("leave_below", DEFAULT_LEAVE_BELOW))
+                if leave_below != last_leave_below:
+                    last_leave_below = leave_below
+                    set_low_since(None)
                 below = (counts["total"] > 0
                          and counts["active"] <= leave_below)
-                low_hits = low_hits + 1 if below else 0
-                if low_hits >= AUTO_LEAVE_CONFIRM_HITS and now >= auto_leave_block_until:
-                    low_hits = 0
-                    auto_leave_block_until = now + AUTO_LEAVE_COOLDOWN_S
-                    print(f"[party] 有效人数 {counts['active']}/{counts['total']} "
-                          f"小于等于 {leave_below}，自动退出组队", flush=True)
-                    result = leave_once()
-                    if result.get("ok"):
-                        with _lock:
-                            _state["auto_leaves"] += 1
-                            _state["auto_leave_last"] = time.time()
-                            _state["error"] = ""
-                    time.sleep(0.15)
-                    continue
+                if not below:
+                    set_low_since(None)
+                else:
+                    if low_since is None:
+                        set_low_since(now)
+                    low_elapsed = now - low_since
+                    if (low_elapsed >= AUTO_LEAVE_SUSTAIN_S
+                            and now >= auto_leave_block_until):
+                        auto_leave_block_until = now + AUTO_LEAVE_COOLDOWN_S
+                        print(f"[party] 有效人数 {counts['active']}/{counts['total']} "
+                              f"连续 {low_elapsed / 60.0:.1f} 分钟小于等于 "
+                              f"{leave_below}，自动退出组队", flush=True)
+                        result = leave_once()
+                        if result.get("ok"):
+                            set_low_since(None)
+                            with _lock:
+                                _state["auto_leaves"] += 1
+                                _state["auto_leave_last"] = time.time()
+                                _state["error"] = ""
+                        time.sleep(0.15)
+                        continue
             else:
-                low_hits = 0
+                set_low_since(None)
         with _lock:
             enabled = _state["enabled"]
         if not enabled or not bot_on or lie_running:
