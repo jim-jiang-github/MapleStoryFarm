@@ -23,6 +23,7 @@
   ],
   "jump_key": "AltLeft",
   "pick_key": "KeyZ",
+  "party_leave_below": 3,
   "skills": [
     {
       "key": "ControlLeft",

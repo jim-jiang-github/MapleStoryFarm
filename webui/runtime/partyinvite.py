@@ -45,6 +45,24 @@ CLOSE_WAIT_S = 0.25
 # 右上角关闭按钮中心在退出成功模板里的位置。
 CLOSE_REL = (294.5, 9.5)
 
+# 右下角队伍条：每个成员一行血条槽，白色内边框 + 黑色外边框。
+# 槽位总数=队伍人数，其中红色填充的槽位=有效（在线）人数。离线成员只留灰色空槽。
+MEMBER_BAR_W_MIN = 45
+MEMBER_BAR_W_MAX = 90
+MEMBER_BAR_GAP_MIN = 6
+MEMBER_BAR_GAP_MAX = 10
+MEMBER_BAR_X_TOL = 4
+MEMBER_BAR_WHITE = 220
+MEMBER_BAR_DARK = 70
+MEMBER_BAR_RED_MIN = 2
+MEMBER_SEARCH_X0 = 0.85
+MEMBER_SEARCH_Y0 = 0.30
+MEMBER_SEARCH_Y1 = 0.88
+MEMBER_CHECK_INTERVAL_S = 1.0
+DEFAULT_LEAVE_BELOW = 3
+AUTO_LEAVE_CONFIRM_HITS = 2
+AUTO_LEAVE_COOLDOWN_S = 30.0
+
 _lock = threading.RLock()
 _state = {
     "enabled": True,
@@ -60,6 +78,12 @@ _state = {
     "left_panel_box": None,
     "close_clicks": 0,
     "close_last_click": None,
+    "party_members": 0,
+    "party_member_total": 0,
+    "party_members_at": None,
+    "leave_below": DEFAULT_LEAVE_BELOW,
+    "auto_leaves": 0,
+    "auto_leave_last": None,
     "error": "",
 }
 _worker = Worker("party-invite")
@@ -171,6 +195,125 @@ def match_party_left_panel(frame):
                            PANEL_SCALES, LEFT_PANEL_MATCH_DIFF_THRESH)
 
 
+def party_member_counts(frame):
+    """返回 {"total": 队伍总人数, "active": 有效在线人数}。
+
+    每个成员占一行带白色内边框、黑色外边框的血条槽。红色填充即在线，
+    哪怕只剩一点血也算有效；灰色空槽表示离线。截图里人工画的红框不会被
+    当成血条，因为它没有这种白边 + 黑边的固定结构。
+    """
+    if frame is None or min(frame.shape[:2]) < 64:
+        return {"total": 0, "active": 0}
+    height, width = frame.shape[:2]
+    full_frame = (width / max(1, height) > 1.4
+                  and (width >= 400 or height >= 300))
+    sx, sy = (width / 1366.0, height / 768.0) if full_frame else (1.0, 1.0)
+    if full_frame:
+        x0 = int(width * MEMBER_SEARCH_X0)
+        x1 = width
+        y0 = int(height * MEMBER_SEARCH_Y0)
+        y1 = int(height * MEMBER_SEARCH_Y1)
+    else:
+        x0, x1, y0, y1 = 0, width, 0, height
+    if x1 <= x0 or y1 <= y0:
+        return {"total": 0, "active": 0}
+
+
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+    white = gray[y0:y1, x0:x1] >= MEMBER_BAR_WHITE
+    dark = gray[y0:y1, x0:x1] <= MEMBER_BAR_DARK
+    red = (((hsv[:, :, 0] < 12) | (hsv[:, :, 0] > 170))
+           & (hsv[:, :, 1] > 140) & (hsv[:, :, 2] > 130))
+
+    min_w = max(1, int(round(MEMBER_BAR_W_MIN * sx)))
+    max_w = max(min_w + 1, int(round(MEMBER_BAR_W_MAX * sx)))
+    min_gap = max(2, int(round(MEMBER_BAR_GAP_MIN * sy)))
+    max_gap = max(min_gap + 1, int(round(MEMBER_BAR_GAP_MAX * sy)))
+    x_tol = max(2, int(round(MEMBER_BAR_X_TOL * sx)))
+
+    runs_by_y = []
+    white_runs = set()
+    for row_y, row in enumerate(white):
+        padded = np.concatenate(([0], row.astype(np.int8), [0]))
+        delta = np.diff(padded)
+        starts = np.where(delta == 1)[0] + x0
+        ends = np.where(delta == -1)[0] + x0
+        runs = [(int(a), int(b)) for a, b in zip(starts, ends)
+                if min_w <= b - a <= max_w]
+        if runs:
+            absolute_y = row_y + y0
+            runs_by_y.append((absolute_y, runs))
+            white_runs.update((absolute_y, a, b) for a, b in runs)
+
+    slots = []
+    for row_y, runs in runs_by_y:
+        for left, right in runs:
+            for gap in range(min_gap, max_gap + 1):
+                bottom_y = row_y + gap
+                matched = False
+                for dx_left in range(-x_tol, x_tol + 1):
+                    for dx_right in range(-x_tol, x_tol + 1):
+                        if (bottom_y, left + dx_left, right + dx_right) in white_runs:
+                            matched = True
+                            break
+                    if matched:
+                        break
+                if not matched or bottom_y + 1 >= height:
+                    continue
+                local_y = row_y - y0
+                local_bottom = bottom_y - y0
+                local_x, local_right = left - x0, right - x0
+                if local_y < 1 or local_bottom + 1 >= dark.shape[0]:
+                    continue
+                if (dark[local_y - 1, local_x:local_right].mean() > 0.7
+                        and dark[local_bottom + 1,
+                                 local_x:local_right].mean() > 0.7):
+                    slots.append((left, row_y, right - left, gap + 1))
+                    break
+
+    if not slots:
+        return {"total": 0, "active": 0}
+
+    # 所有成员条左端对齐；先按出现次数最多的 x 去掉其它 UI 的相似白条。
+    counts_by_x = {}
+    for slot in slots:
+        counts_by_x[slot[0]] = counts_by_x.get(slot[0], 0) + 1
+    dominant_x = max(counts_by_x, key=counts_by_x.get)
+    slots = [slot for slot in slots
+             if abs(slot[0] - dominant_x) <= MEMBER_BAR_X_TOL * sx]
+
+    active = 0
+    inset_x = max(1, int(round(2 * sx)))
+    inset_y = max(1, int(round(1 * sy)))
+    red_min = max(1, int(round(MEMBER_BAR_RED_MIN * sx * sy)))
+    for left, top, bar_w, bar_h in slots:
+        ix0, ix1 = left + inset_x, left + bar_w - inset_x
+        iy0, iy1 = top + inset_y, top + bar_h - inset_y
+        if ix1 <= ix0 or iy1 <= iy0:
+            continue
+        if int(red[iy0:iy1, ix0:ix1].sum()) >= red_min:
+            active += 1
+    return {"total": len(slots), "active": active}
+
+
+def count_party_members(frame):
+    """兼容旧调用：只返回有效在线人数。"""
+    return party_member_counts(frame)["active"]
+
+
+def _refresh_members(frame, now):
+    try:
+        counts = party_member_counts(frame)
+    except Exception:  # noqa: BLE001 人数识别失败不能影响自动组队
+        return None
+    with _lock:
+        _state["party_members"] = int(counts["active"])
+        _state["party_member_total"] = int(counts["total"])
+        _state["party_members_at"] = now
+    return counts
+
+
 def status():
     with _lock:
         return dict(_state)
@@ -180,6 +323,31 @@ def set_enabled(enabled):
     with _lock:
         _state["enabled"] = bool(enabled)
         _state["error"] = ""
+    return status()
+
+
+def set_leave_below(value):
+    """设置自动退队阈值（0~6 的整数）；0 表示关闭。"""
+    if isinstance(value, bool):
+        raise ValueError("自动退队阈值必须是 0~6 的整数")
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        raise ValueError("自动退队阈值必须是 0~6 的整数") from None
+    if not number.is_integer() or not 0 <= int(number) <= 6:
+        raise ValueError("自动退队阈值必须是 0~6 的整数")
+    threshold = int(number)
+    with _lock:
+        _state["leave_below"] = threshold
+        _state["error"] = ""
+    try:
+        cfg = _load_bot_cfg()
+        cfg["party_leave_below"] = threshold
+        from bot import config
+        config.save_cfg(cfg)
+    except Exception as e:  # noqa: BLE001
+        with _lock:
+            _state["error"] = f"自动退队阈值保存失败: {type(e).__name__}: {e}"
     return status()
 
 
@@ -429,6 +597,14 @@ def _load_bot_cfg():
     return config.load_cfg()
 
 
+def _load_saved_leave_below():
+    try:
+        value = int(_load_bot_cfg().get("party_leave_below", DEFAULT_LEAVE_BELOW))
+    except Exception:  # noqa: BLE001 配置损坏时退回默认值
+        return DEFAULT_LEAVE_BELOW
+    return min(6, max(0, value))
+
+
 def _party_key():
     return _load_bot_cfg().get("party_key") or "KeyP"
 
@@ -601,18 +777,68 @@ def _loop():
     hits = 0
     missing = 0
     waiting_gone = False
+    next_members = 0.0
+    low_hits = 0
+    auto_leave_block_until = 0.0
+    profile = apppaths.ACTIVE_PROFILE
     while not _worker.stopping.is_set():
         if apppaths.PROFILE_SWITCHING:
             time.sleep(0.05)
             continue
+        if apppaths.ACTIVE_PROFILE != profile:
+            profile = apppaths.ACTIVE_PROFILE
+            with _lock:
+                _state["leave_below"] = _load_saved_leave_below()
+        now = time.monotonic()
+        lie_running = _lie_running()
+        bot_on = _bot_running()
+        frame = None
+        if not screen.grabber.window_found:
+            with _lock:
+                _state["party_members"] = 0
+                _state["party_member_total"] = 0
+            time.sleep(0.15)
+            continue
+        # 组队面板人数独立刷新：即使没开自动加入、没开挂机，界面也能看到当前人数。
+        counts = None
+        if not lie_running and now >= next_members:
+            try:
+                frame = screen.grabber.snapshot()
+                counts = _refresh_members(frame, now)
+            except Exception:  # noqa: BLE001 人数刷新失败不影响邀请检测
+                pass
+            next_members = now + MEMBER_CHECK_INTERVAL_S
+        # 有效人数连续两个采样低于阈值才真正退出，避免单帧误识别把队伍退掉。
+        if counts is not None:
+            if bot_on and not lie_running:
+                with _lock:
+                    leave_below = int(_state.get("leave_below", DEFAULT_LEAVE_BELOW))
+                below = (leave_below > 0 and counts["total"] > 0
+                         and counts["active"] < leave_below)
+                low_hits = low_hits + 1 if below else 0
+                if low_hits >= AUTO_LEAVE_CONFIRM_HITS and now >= auto_leave_block_until:
+                    low_hits = 0
+                    auto_leave_block_until = now + AUTO_LEAVE_COOLDOWN_S
+                    print(f"[party] 有效人数 {counts['active']}/{counts['total']} "
+                          f"低于 {leave_below}，自动退出组队", flush=True)
+                    result = leave_once()
+                    if result.get("ok"):
+                        with _lock:
+                            _state["auto_leaves"] += 1
+                            _state["auto_leave_last"] = time.time()
+                            _state["error"] = ""
+                    time.sleep(0.15)
+                    continue
+            else:
+                low_hits = 0
         with _lock:
             enabled = _state["enabled"]
-        if (not enabled or not _bot_running() or not screen.grabber.window_found
-                or _lie_running()):
+        if not enabled or not bot_on or lie_running:
             time.sleep(0.15)
             continue
         try:
-            frame = screen.grabber.snapshot()
+            if frame is None:
+                frame = screen.grabber.snapshot()
             match = match_party_invite(frame)
             now = time.time()
             if match is not None:
@@ -660,6 +886,8 @@ def _loop():
 def start():
     if os.environ.get("MAPLE_HEADLESS") == "1":
         return
+    with _lock:
+        _state["leave_below"] = _load_saved_leave_below()
     _worker.start(_loop)
 
 

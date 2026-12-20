@@ -16,12 +16,22 @@ async def party_invite_status():
 
 @router.post("/api/party-invite/set")
 async def party_invite_set(payload: dict = Body(...)):
-    enabled = payload.get("enabled")
-    if enabled is None:
-        enabled = payload.get("on")
-    if enabled is None:
-        return JSONResponse({"error": "缺少 enabled"}, status_code=400)
-    return JSONResponse(partyinvite.set_enabled(bool(enabled)))
+    changed = False
+    if "enabled" in payload or "on" in payload:
+        enabled = payload.get("enabled", payload.get("on"))
+        if enabled is None:
+            return JSONResponse({"error": "缺少 enabled"}, status_code=400)
+        partyinvite.set_enabled(bool(enabled))
+        changed = True
+    if "leave_below" in payload:
+        try:
+            partyinvite.set_leave_below(payload["leave_below"])
+        except ValueError as e:
+            return JSONResponse({"ok": False, "msg": str(e)}, status_code=400)
+        changed = True
+    if not changed:
+        return JSONResponse({"error": "缺少 enabled 或 leave_below"}, status_code=400)
+    return JSONResponse(partyinvite.status())
 
 
 @router.post("/api/party-invite/join")

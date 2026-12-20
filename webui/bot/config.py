@@ -41,6 +41,7 @@ DEFAULTS = {
     "jump_key": "AltLeft",      # 跳跃键（跳放连招用）
     "pick_key": "KeyZ",         # 拾取键
     "party_key": "KeyP",        # 打开/关闭社区功能面板的组队键
+    "party_leave_below": 3,      # 队伍有效人数低于此值时自动退出；0 = 关闭
     # 技能列表：数量不限，顺序 = 技能使用顺序（面板上拖动排序）。
     #   key    快捷键（KeyboardEvent.code 名，空 = 还没录，决策时跳过）
     #   type   aoe 群攻 / single 单体：保留为技能类型标记，不再抢列表顺序
@@ -118,6 +119,7 @@ CLAMP = {
     "pot_sec": (0.5, 30.0),
     "dy_tol": (40, 400),
     "base_w": (0, 8192),
+    "party_leave_below": (0, 6),
 }
 
 
@@ -368,7 +370,7 @@ def clamp_cfg(raw):
         out["pot_thresholds"] = [out["hp_pct"]] * POT_SLOTS
     if missing_mp_thresholds:
         out["mp_thresholds"] = [out["mp_pct"]] * POT_SLOTS
-    for k in ("dy_tol", "base_w"):   # 像素：整数更好读
+    for k in ("dy_tol", "base_w", "party_leave_below"):   # 像素/人数：整数更好读
         out[k] = int(out[k])
     out["pick_ms"] = PICK_INTERVAL_MS
     return out

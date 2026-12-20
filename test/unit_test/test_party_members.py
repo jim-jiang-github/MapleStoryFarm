@@ -1,0 +1,241 @@
+# -*- coding: utf-8 -*-
+"""右下角队伍面板人数识别与自动组队行显示。"""
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import cv2
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[2]
+ASSETS = Path(__file__).resolve().parent / "assets"
+TEST_DATA = tempfile.TemporaryDirectory(prefix="msfarm-party-members-")
+os.environ.setdefault("MAPLE_DATA_DIR", TEST_DATA.name)
+sys.path.insert(0, str(ROOT / "webui"))
+
+from runtime import partyinvite  # noqa: E402
+from bot import config as botconfig  # noqa: E402
+from fastapi import FastAPI  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+from web.routes import partyinvite as party_route  # noqa: E402
+
+
+def _image(name):
+    image = cv2.imread(str(ASSETS / name))
+    if image is None:
+        raise AssertionError(f"测试图片不存在: {ASSETS / name}")
+    return image
+
+
+def _fake_worker(*runs):
+    values = list(runs)
+    return SimpleNamespace(stopping=SimpleNamespace(
+        is_set=lambda: values.pop(0) if values else True))
+
+
+class PartyMembersTest(unittest.TestCase):
+    def setUp(self):
+        with partyinvite._lock:
+            self._state = dict(partyinvite._state)
+
+    def tearDown(self):
+        with partyinvite._lock:
+            partyinvite._state.clear()
+            partyinvite._state.update(self._state)
+
+    def test_three_full_screenshots_count_total_and_active_members(self):
+        cases = (
+            ("party_members_6.png", 6, 6),
+            ("party_members_5.png", 5, 5),
+            ("party_members_1.png", 6, 1),
+        )
+        for name, total, active in cases:
+            with self.subTest(name=name):
+                counts = partyinvite.party_member_counts(_image(name))
+                self.assertEqual(counts, {"total": total, "active": active})
+
+    def test_cropped_panels_count_total_and_active_members(self):
+        cases = (
+            ("party_members_crop_6.png", 6, 6),
+            ("party_members_crop_5.png", 5, 5),
+            ("party_members_crop_1of6.png", 6, 1),
+            ("party_members_crop_lowhp.png", 6, 6),
+        )
+        for name, total, active in cases:
+            with self.subTest(name=name):
+                counts = partyinvite.party_member_counts(_image(name))
+                self.assertEqual(counts, {"total": total, "active": active})
+
+    def test_legacy_active_counter_matches_new_result(self):
+        frame = _image("party_members_1.png")
+        self.assertEqual(partyinvite.count_party_members(frame), 1)
+
+    def test_no_red_bars_means_zero_members(self):
+        blank = np.zeros((768, 1366, 3), np.uint8)
+        self.assertEqual(partyinvite.party_member_counts(blank),
+                         {"total": 0, "active": 0})
+        self.assertEqual(partyinvite.party_member_counts(None),
+                         {"total": 0, "active": 0})
+        for name in ("error.png", "server.png"):
+            unrelated = cv2.imread(str(ROOT / "assets" / name))
+            self.assertIsNotNone(unrelated)
+            self.assertEqual(partyinvite.party_member_counts(unrelated),
+                             {"total": 0, "active": 0}, name)
+
+    def test_refresh_members_updates_status(self):
+        frame = _image("party_members_5.png")
+        with patch.object(partyinvite, "party_member_counts",
+                          return_value={"total": 6, "active": 4}):
+            partyinvite._refresh_members(frame, 123.0)
+        data = partyinvite.status()
+        self.assertEqual(data["party_members"], 4)
+        self.assertEqual(data["party_member_total"], 6)
+        self.assertEqual(data["party_members_at"], 123.0)
+
+    def test_loop_updates_members_even_when_auto_join_is_off(self):
+        frame = _image("party_members_5.png")
+        with partyinvite._lock:
+            partyinvite._state["enabled"] = False
+            partyinvite._state["party_members"] = 0
+            partyinvite._state["party_member_total"] = 0
+        with (
+            patch.object(partyinvite, "_worker", _fake_worker(False, True)),
+            patch.object(partyinvite.screen.grabber, "window_found", True),
+            patch.object(partyinvite.screen.grabber, "snapshot", return_value=frame),
+            patch.object(partyinvite, "_lie_running", return_value=False),
+            patch.object(partyinvite, "_bot_running", return_value=False),
+            patch.object(partyinvite, "match_party_invite") as invite_match,
+            patch.object(partyinvite.time, "sleep"),
+        ):
+            partyinvite._loop()
+
+        invite_match.assert_not_called()
+        data = partyinvite.status()
+        self.assertEqual(data["party_member_total"], 5)
+        self.assertEqual(data["party_members"], 5)
+
+    def test_frontend_has_party_count_display(self):
+        html = (ROOT / "webui" / "index.html").read_text("utf-8")
+        self.assertIn('id="partyCount"', html)
+        self.assertIn("s.party_members", html)
+        self.assertIn("s.party_member_total", html)
+        self.assertIn("partyCount.textContent", html)
+        self.assertIn('id="partyLeaveBelow"', html)
+        self.assertIn('value="3"', html)
+        self.assertIn("leave_below", html)
+
+    def test_leave_below_defaults_to_three_and_clamps(self):
+        self.assertEqual(botconfig.DEFAULTS["party_leave_below"], 3)
+        template = json.loads((ROOT / "webui" / "defaults" / "botconf.json")
+                              .read_text(encoding="utf-8"))
+        self.assertEqual(template["party_leave_below"], 3)
+        self.assertEqual(botconfig.clamp_cfg({})["party_leave_below"], 3)
+        self.assertEqual(
+            botconfig.clamp_cfg({"party_leave_below": 9})["party_leave_below"], 6)
+        self.assertEqual(
+            botconfig.clamp_cfg({"party_leave_below": -2})["party_leave_below"], 0)
+
+    def test_set_leave_below_validates_and_saves(self):
+        with (
+            patch.object(partyinvite, "_load_bot_cfg",
+                         return_value={"party_key": "KeyP"}),
+            patch.object(botconfig, "save_cfg") as save,
+        ):
+            data = partyinvite.set_leave_below(4)
+        self.assertEqual(data["leave_below"], 4)
+        self.assertEqual(save.call_args.args[0]["party_leave_below"], 4)
+        for value in (-1, 7, 1.5, "bad", True):
+            with self.assertRaises(ValueError, msg=value):
+                partyinvite.set_leave_below(value)
+
+    def test_leave_below_round_trips_through_bot_config(self):
+        partyinvite.set_leave_below(4)
+        self.assertEqual(botconfig.load_cfg()["party_leave_below"], 4)
+
+    def test_start_loads_saved_leave_below(self):
+        started = []
+        worker = SimpleNamespace(start=lambda target: started.append(target))
+        with (
+            patch.dict(os.environ, {"MAPLE_HEADLESS": "0"}),
+            patch.object(partyinvite, "_worker", worker),
+            patch.object(partyinvite, "_load_saved_leave_below", return_value=5),
+        ):
+            partyinvite.start()
+        self.assertEqual(partyinvite.status()["leave_below"], 5)
+        self.assertEqual(len(started), 1)
+
+    def test_set_endpoint_updates_leave_below(self):
+        status = {"enabled": True, "leave_below": 4}
+        app = FastAPI()
+        app.include_router(party_route.router)
+        client = TestClient(app)
+        with (
+            patch.object(party_route.partyinvite, "set_leave_below", return_value=status) as setter,
+            patch.object(party_route.partyinvite, "status", return_value=status),
+        ):
+            response = client.post("/api/party-invite/set", json={"leave_below": 4})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["leave_below"], 4)
+        setter.assert_called_once_with(4)
+
+        with patch.object(party_route.partyinvite, "set_leave_below",
+                          side_effect=ValueError("阈值无效")):
+            bad = client.post("/api/party-invite/set", json={"leave_below": 9})
+        self.assertEqual(bad.status_code, 400)
+
+    def _run_auto_leave(self, counts, *, bot_on=True, enabled=False,
+                        iterations=2):
+        original_interval = partyinvite.MEMBER_CHECK_INTERVAL_S
+        partyinvite.MEMBER_CHECK_INTERVAL_S = 0
+        try:
+            runs = [False] * iterations + [True]
+            with (
+                patch.object(partyinvite, "_worker", _fake_worker(*runs)),
+                patch.object(partyinvite.screen.grabber, "window_found", True),
+                patch.object(partyinvite.screen.grabber, "snapshot",
+                             return_value=object()),
+                patch.object(partyinvite, "_lie_running", return_value=False),
+                patch.object(partyinvite, "_bot_running", return_value=bot_on),
+                patch.object(partyinvite, "party_member_counts", return_value=counts),
+                patch.object(partyinvite, "leave_once",
+                             return_value={"ok": True, "closed": True}) as leave,
+                patch.object(partyinvite.time, "sleep"),
+            ):
+                with partyinvite._lock:
+                    partyinvite._state["enabled"] = enabled
+                partyinvite._loop()
+            return leave
+        finally:
+            partyinvite.MEMBER_CHECK_INTERVAL_S = original_interval
+
+    def test_auto_leaves_after_two_low_active_samples(self):
+        with partyinvite._lock:
+            partyinvite._state.update(leave_below=3, auto_leaves=0)
+        leave = self._run_auto_leave({"total": 6, "active": 2})
+        leave.assert_called_once_with()
+        self.assertEqual(partyinvite._state["auto_leaves"], 1)
+        self.assertIsNotNone(partyinvite._state["auto_leave_last"])
+
+    def test_auto_leave_respects_threshold_total_and_bot_state(self):
+        cases = (
+            ({"total": 6, "active": 3}, True, 3),
+            ({"total": 6, "active": 2}, True, 0),
+            ({"total": 0, "active": 0}, True, 3),
+            ({"total": 6, "active": 0}, False, 3),
+        )
+        for counts, bot_on, threshold in cases:
+            with self.subTest(counts=counts, bot_on=bot_on, threshold=threshold):
+                with partyinvite._lock:
+                    partyinvite._state.update(leave_below=threshold, auto_leaves=0)
+                leave = self._run_auto_leave(counts, bot_on=bot_on)
+                leave.assert_not_called()
+                self.assertEqual(partyinvite._state["auto_leaves"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

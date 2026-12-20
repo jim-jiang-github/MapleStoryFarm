@@ -1069,6 +1069,18 @@
   .lierow label.check.option-disabled { opacity: .45; cursor: not-allowed; }
   .lierow label.check.option-disabled input { cursor: not-allowed; }
   .lierow span:last-child { margin-left: auto; color: var(--hint); }
+  .lierow .party-count {
+    padding: 1px 8px; border: 1px solid var(--border); border-radius: 999px;
+    background: #f5f5f4; color: var(--text); font-weight: 600; white-space: nowrap;
+  }
+  .lierow .party-count.is-full { color: var(--ok); border-color: #86efac; background: #f0fdf4; }
+  .lierow .party-leave-rule {
+    display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;
+  }
+  .lierow .party-leave-rule input {
+    width: 42px; padding: 2px 4px; text-align: center; font-size: 11px;
+    border: 1px solid var(--border); border-radius: 6px; background: #fff; color: var(--text);
+  }
   #lieLogPanel {
     margin-top: 8px; border: 1px solid var(--border); border-radius: 7px;
     background: #fff; overflow: hidden;
@@ -2843,6 +2855,8 @@
           <label class="check" title="自动识别组队邀请并点击加入；开启后手动按钮会置灰"><input id="partyAuto" type="checkbox" checked>自动加入组队</label>
           <button id="partyJoinBtn" class="mini" title="识别当前画面中的组队邀请并点击一次加入按钮">加入组队</button>
           <button id="partyLeaveBtn" class="mini" title="查找社区功能面板并点击退出；找不到时按组队快捷键重试 3 次">退出组队</button>
+          <label class="party-leave-rule" title="队伍有效人数低于这个值时自动退出组队；0 = 关闭，挂机开启时生效">有效人数低于 <input id="partyLeaveBelow" type="number" min="0" max="6" step="1" value="3" aria-label="自动退出组队的有效人数阈值"> 自动退队</label>
+          <span id="partyCount" class="party-count" title="当前队伍总人数与在线有效人数（按右下角队伍血条槽统计）">队伍 0 人 · 有效 0 人</span>
           <span id="partyStat">待机</span>
         </div>
       </div>
@@ -5371,7 +5385,7 @@
   setInterval(pollLie, 1000);
 
   /* ================= 组队邀请 ================= */
-  const partyAuto = $("partyAuto"), partyJoinBtn = $("partyJoinBtn"), partyLeaveBtn = $("partyLeaveBtn"), partyStat = $("partyStat");
+  const partyAuto = $("partyAuto"), partyJoinBtn = $("partyJoinBtn"), partyLeaveBtn = $("partyLeaveBtn"), partyLeaveBelow = $("partyLeaveBelow"), partyCount = $("partyCount"), partyStat = $("partyStat");
   let partyState = null;
   let partyBusy = false;
   let partyLeaveBusy = false;
@@ -5389,6 +5403,18 @@
     if (!s) return;
     partyState = s;
     partyAuto.checked = !!s.enabled;
+    const members = Number(s.party_members);
+    const total = Number(s.party_member_total);
+    const hasMembers = Number.isFinite(members) && Number.isFinite(total);
+    const leaveBelow = Number(s.leave_below);
+    if (Number.isFinite(leaveBelow) && document.activeElement !== partyLeaveBelow) {
+      partyLeaveBelow.value = String(leaveBelow);
+    }
+    partyCount.textContent = hasMembers
+      ? `队伍 ${total} 人 · 有效 ${members} 人`
+      : "队伍 — 人 · 有效 — 人";
+    partyCount.classList.toggle("is-full", hasMembers && total >= 6);
+    partyCount.title = "当前队伍总人数与在线有效人数（按右下角队伍血条槽统计）";
     let text = s.enabled ? "自动识别中" : "待机";
     if (s.error) {
       text = "错误: " + s.error;
@@ -5403,8 +5429,40 @@
     try {
       const s = await (await fetch("/api/party-invite/status", { cache: "no-store" })).json();
       paintParty(s);
-    } catch (e) { partyStat.textContent = "服务断开"; }
+    } catch (e) {
+      partyCount.textContent = "队伍 — 人 · 有效 — 人";
+      partyCount.classList.remove("is-full");
+      partyStat.textContent = "服务断开";
+    }
   }
+  async function savePartyLeaveBelow() {
+    const value = Number(partyLeaveBelow.value);
+    if (!Number.isInteger(value) || value < 0 || value > 6) {
+      toast("自动退队阈值必须是 0~6 的整数", true);
+      const current = partyState ? Number(partyState.leave_below) : 3;
+      partyLeaveBelow.value = String(Number.isFinite(current) ? current : 3);
+      return;
+    }
+    partyLeaveBelow.disabled = true;
+    try {
+      const s = await postJSON("/api/party-invite/set", { leave_below: value });
+      paintParty(s);
+      toast(value === 0 ? "已关闭自动退出组队" : `有效人数低于 ${value} 人时自动退出组队`);
+    } catch (e) {
+      const current = partyState ? Number(partyState.leave_below) : 3;
+      partyLeaveBelow.value = String(Number.isFinite(current) ? current : 3);
+      toast("自动退队设置失败: " + e.message, true);
+    } finally {
+      partyLeaveBelow.disabled = false;
+    }
+  }
+  partyLeaveBelow.addEventListener("change", savePartyLeaveBelow);
+  partyLeaveBelow.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      partyLeaveBelow.blur();
+    }
+  });
   partyAuto.addEventListener("change", async () => {
     partyAuto.disabled = true;
     try {
