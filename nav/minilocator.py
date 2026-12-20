@@ -683,6 +683,23 @@ class MinimapLocator:
                 dy = 0.5 * (u - d) / den
         return (x + dx, y + dy)
 
+    def _visible_hud_box(self, frame):
+        """Return the selected minimap box for UI and range checks.
+
+        The cropped box used for template matching can be smaller after
+        alignment. Callers that draw the minimap or compare screen ranges
+        must keep using the full configured box instead.
+        """
+        box = self._refined_box or self._manual_box
+        if box is None:
+            return None
+        h, w = frame.shape[:2]
+        x0, y0, x1, y1 = [max(0, int(round(float(v)))) for v in box]
+        x1, y1 = min(x1, w), min(y1, h)
+        if x1 <= x0 or y1 <= y0:
+            return None
+        return [x0, y0, x1, y1]
+
     def _hud_crop(self, frame, normalize=True):
         """按手动框选裁出小地图内容区；normalize=True 时归一化到参考尺寸。
 
@@ -787,7 +804,8 @@ class MinimapLocator:
                "camera_M": None, "hud": None, "win": None, "dot": None,
                "canvas": None, "source": "minimap"}
         hud, box, sx, sy = self._hud_crop(frame)
-        out["hud"] = box
+        out["hud"] = self._visible_hud_box(frame)
+        out["match_hud"] = box
         if hud is None:
             out["ms"] = (time.perf_counter() - t0) * 1000
             self.last = out

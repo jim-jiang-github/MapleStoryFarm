@@ -205,3 +205,74 @@ test("out-of-range alert follows the crossed edge and clears on return", () => {
   assert.equal(attrs["aria-hidden"], "true");
   assert.equal(raf, null);
 });
+
+test("minimap range drag handles stay below the minimap", () => {
+  const drawFn = html.slice(html.indexOf("  function drawMmZoneLine("), html.indexOf("  function drawMasks("));
+  const hitFn = html.slice(html.indexOf("  function mmRangeHit("), html.indexOf("  function mmZoneX("));
+  assert.match(html, /const MM_HANDLE_GAP = 7;/);
+  assert.match(drawFn, /const lineEnd = g\.y2 \+ MM_HANDLE_GAP;/);
+  assert.match(drawFn, /const hy = lineEnd \+ handleH \/ 2;/);
+  assert.doesNotMatch(drawFn, /const hy = g\.y2 - handleGap;/);
+  assert.match(hitFn, /g\.y2 \+ MM_HANDLE_GAP \+ MM_HANDLE_H \+ 12/);
+});
+
+test("minimap range handles render below the minimap", () => {
+  const drawFn = html.slice(html.indexOf("  function drawMmZoneLine("), html.indexOf("  function drawMasks("));
+  const calls = [];
+  const mctx = new Proxy({}, {
+    get(target, prop) {
+      if (prop in target) return target[prop];
+      return (...args) => calls.push([prop, ...args]);
+    },
+  });
+  const context = {
+    mctx,
+    mmAlertSide: null,
+    mmAlertOn: false,
+    MM_HANDLE_W: 18,
+    MM_HANDLE_H: 10,
+    MM_HANDLE_GAP: 7,
+    mmRangeBars: () => ({ x1: 10, x2: 40, y1: 5, y2: 20 }),
+  };
+  vm.createContext(context);
+  vm.runInContext(drawFn, context);
+  context.drawMmZoneLine();
+  const handles = calls.filter((call) => call[0] === "fillRect" && call[2] === 27);
+  assert.equal(handles.length, 2);
+  assert.deepEqual(handles.map((call) => call[1]), [1, 31]);
+  assert.ok(calls.some((call) => call[0] === "lineTo" && call[2] === 27));
+});
+
+
+test("minimap range is projected onto the game preview", () => {
+  const barsFn = html.slice(html.indexOf("  function mmPreviewBars()"), html.indexOf("  function mmRangeHit("));
+  const drawFn = html.slice(html.indexOf("  function drawPreviewZoneLine()"), html.indexOf("  function drawMasks("));
+  const calls = [];
+  const mctx = new Proxy({}, {
+    get(target, prop) {
+      if (prop in target) return target[prop];
+      return (...args) => calls.push([prop, ...args]);
+    },
+  });
+  const context = {
+    botCfgNow: { bot_mode: "area" },
+    mmCfgNow: { zone: [0.2, 0, 0.8, 1], view: [0.1, 0, 0.9, 1] },
+    window: { navHudBoxNorm: [0.2, 0, 0.8, 1] },
+    X: (n) => n * 1000,
+    Y: (n) => n * 500,
+    mctx,
+  };
+  vm.createContext(context);
+  vm.runInContext(barsFn + "\n" + drawFn, context);
+  context.drawPreviewZoneLine();
+  const fills = calls.filter((call) => call[0] === "fillRect");
+  assert.equal(fills.length, 1);
+  assert.ok(Math.abs(fills[0][1] - 275) < 1e-6);
+  assert.equal(fills[0][2], 0);
+  assert.ok(Math.abs(fills[0][3] - 450) < 1e-6);
+  assert.equal(fills[0][4], 500);
+  const lineTos = calls.filter((call) => call[0] === "lineTo").map((call) => [call[1], call[2]]);
+  assert.ok(lineTos.some(([x, y]) => Math.abs(x - 275) < 1e-6 && y === 500));
+  assert.ok(lineTos.some(([x, y]) => Math.abs(x - 725) < 1e-6 && y === 500));
+  assert.match(html, /drawPreviewZoneLine\(\);\s*\r?\n\s*drawMmZoneLine\(\);/);
+});

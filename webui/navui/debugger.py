@@ -2436,7 +2436,8 @@ def _mini_dot_px(frame, st):
     裁剪+缩放规则换回全分辨率屏幕像素，供遮罩层/标注层共用。
     """
     mini = st.get("mini") or {}
-    box, dot = mini.get("hud"), mini.get("dot")
+    box = mini.get("match_hud") or mini.get("hud")
+    dot = mini.get("dot")
     if not (mini.get("ok") and box and dot):
         return None
     h, w = frame.shape[:2]
@@ -2469,7 +2470,8 @@ def _mini_view_norm(frame, cam_M=None, mini=None):
         last_st = getattr(dbg, "_last_st", None) or {}
         cam_M = (last_st.get("view_M") or dbg.info.get("cam_M")
                  or mini.get("camera_M"))
-    box, win = mini.get("hud"), mini.get("win")
+    box = mini.get("match_hud") or mini.get("hud")
+    win = mini.get("win")
     if not (box and win and cam_M):
         return None
     try:

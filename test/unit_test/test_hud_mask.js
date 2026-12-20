@@ -47,13 +47,13 @@ function setup() {
   return { context, classes };
 }
 
-test("minimap range uses final backend mini_hud without an extra pixel offset", () => {
+test("runtime mini_hud cannot shrink the selected minimap box", () => {
   const { context, classes } = setup();
   context.paintHudMask(
     { hud_box_refined: [6, 72, 184, 175] },
     { mini_hud: [9, 82, 182, 173] });
   const got = Array.from(context.window.navHudBoxNorm);
-  const want = [9 / 1366, 82 / 768, 182 / 1366, 173 / 768];
+  const want = [6 / 1366, 72 / 768, 184 / 1366, 175 / 768];
   got.forEach((value, index) => assert.ok(
     Math.abs(value - want[index]) < 1e-12, `${index}: ${value} != ${want[index]}`));
   assert.equal(classes.has("ng-on"), true);

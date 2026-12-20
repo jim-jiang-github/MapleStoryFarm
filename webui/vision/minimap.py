@@ -55,6 +55,8 @@ def _nav_mini():
             mini = st.get("mini") or {}
             info = getattr(dbg, "info", {}) or {}
             hud = list(mini["hud"]) if mini.get("hud") else None
+            match_hud = (list(mini["match_hud"])
+                         if mini.get("match_hud") else hud)
             px = ([float(v) for v in info["mini_dot_px"]]
                   if info.get("mini_dot_px") else None)
             view = ([float(v) for v in info["mini_view_norm"]]
@@ -63,12 +65,12 @@ def _nav_mini():
             # 归一化坐标。统一用黄点在全画面的像素位置换算到 hud 内，
             # 否则 105 这样的像素值会被当成远超右边界，越界判断永远错。
             dot = None
-            if mini.get("ok") and hud and px and len(hud) >= 4:
-                w = float(hud[2]) - float(hud[0])
-                h = float(hud[3]) - float(hud[1])
+            if mini.get("ok") and match_hud and px and len(match_hud) >= 4:
+                w = float(match_hud[2]) - float(match_hud[0])
+                h = float(match_hud[3]) - float(match_hud[1])
                 if w > 0 and h > 0:
-                    dot = [(px[0] - float(hud[0])) / w,
-                           (px[1] - float(hud[1])) / h]
+                    dot = [(px[0] - float(match_hud[0])) / w,
+                           (px[1] - float(match_hud[1])) / h]
             return {"dot": dot, "hud": hud, "px": px, "view": view}
     except Exception:
         return {"dot": None, "hud": None, "px": None, "view": None}

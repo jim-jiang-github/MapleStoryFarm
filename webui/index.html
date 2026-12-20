@@ -3157,6 +3157,9 @@
   // canvas 放在 tileWrap 里（tile 有 overflow:hidden 会裁掉外扩部分）
   const PAD = 10;
   let mmRangeDrag = null;         // 正在拖动小地图左右蓝线
+  const MM_HANDLE_W = 18;         // 范围线底部拖动小方框
+  const MM_HANDLE_H = 10;
+  const MM_HANDLE_GAP = 7;        // 小方框与地图下沿的间距
   const X = (n) => L.ox + n * L.w;   // 归一化 x -> canvas 像素
   const Y = (n) => L.oy + n * L.h;   // 归一化 y -> canvas 像素
 
@@ -3341,13 +3344,36 @@
     return { x1, x2, y1, y2 };
   }
 
+  function mmPreviewBars() {
+    const mode = botCfgNow && botCfgNow.bot_mode;
+    if (mode !== "area" && mode !== "patrol") return null;
+    const z = mmCfgNow && mmCfgNow.zone;
+    const view = mmCfgNow && mmCfgNow.view;
+    if (!Array.isArray(z) || z.length !== 4 || !Array.isArray(view) || view.length < 4) return null;
+    const span = Number(view[2]) - Number(view[0]);
+    if (!Number.isFinite(span) || span <= 0) return null;
+    const box = window.navHudBoxNorm;
+    const hasHud = Array.isArray(box) && box.length === 4 && Number(box[2]) > Number(box[0]);
+    const hx0 = hasHud ? Number(box[0]) : 0;
+    const hw = hasHud ? Number(box[2]) - Number(box[0]) : 1;
+    const frameX = (u) => hx0 + Number(u) * hw;
+    const screenX = (u) => {
+      const fx = frameX(u);
+      const n = (fx - Number(view[0])) / span;
+      return Number.isFinite(n) && n >= 0 && n <= 1 ? X(n) : null;
+    };
+    const xs = [screenX(z[0]), screenX(z[2])].filter((x) => x !== null);
+    if (!xs.length) return null;
+    return { xs, y1: Y(0), y2: Y(1) };
+  }
+
   function mmRangeHit(e) {
     if (mmCal) return null;
     const g = mmRangeBars();
     if (!g) return null;
     const r = maskLayer.getBoundingClientRect();
     const x = e.clientX - r.left, y = e.clientY - r.top;
-    if (y < g.y1 - 20 || y > g.y2 + 20) return null;
+    if (y < g.y1 - 20 || y > g.y2 + MM_HANDLE_GAP + MM_HANDLE_H + 12) return null;
     const d1 = Math.abs(x - g.x1), d2 = Math.abs(x - g.x2);
     if (Math.min(d1, d2) > 18) return null;
     return d1 <= d2 ? "x1" : "x2";
@@ -3379,7 +3405,7 @@
 
   function drawMmZoneLine() {
     // 范围：整条蓝线负责标示边界，底部小把手负责提示可拖动。
-    // 把手放在小地图下沿，避免在中间遮住黄点；拖动命中仍覆盖整条竖线。
+    // 把手放在小地图下沿外侧，避免在中间遮住黄点；拖动命中仍覆盖整条竖线。
     const g = mmRangeBars();
     if (!g) return;
     const lo = Math.min(g.x1, g.x2), hi = Math.max(g.x1, g.x2);
@@ -3387,6 +3413,9 @@
     mctx.fillStyle = "rgba(56,189,248,.08)";
     mctx.fillRect(lo, g.y1, hi - lo, g.y2 - g.y1);
     mctx.setLineDash([]);
+    const handleW = MM_HANDLE_W, handleH = MM_HANDLE_H;
+    const lineEnd = g.y2 + MM_HANDLE_GAP;
+    const hy = lineEnd + handleH / 2;
     const edges = [
       { x: g.x1, alert: mmAlertSide === "x1" },
       { x: g.x2, alert: mmAlertSide === "x2" },
@@ -3398,20 +3427,17 @@
         : "rgba(56,189,248,.22)";
       mctx.lineWidth = hot ? 9 : 6;
       mctx.beginPath();
-      mctx.moveTo(edge.x, g.y1); mctx.lineTo(edge.x, g.y2);
+      mctx.moveTo(edge.x, g.y1); mctx.lineTo(edge.x, lineEnd);
       mctx.stroke();
       mctx.strokeStyle = edge.alert
         ? (hot ? "#ff3b3b" : "rgba(239,68,68,.35)")
         : "#38bdf8";
       mctx.lineWidth = hot ? 3 : 2;
       mctx.beginPath();
-      mctx.moveTo(edge.x, g.y1); mctx.lineTo(edge.x, g.y2);
+      mctx.moveTo(edge.x, g.y1); mctx.lineTo(edge.x, lineEnd);
       mctx.stroke();
     }
 
-    const handleW = 16, handleH = 9;
-    const handleGap = Math.max(5, Math.min(8, (g.y2 - g.y1) * 0.06));
-    const hy = g.y2 - handleGap;
     for (const edge of edges) {
       const x = edge.x;
       const hot = edge.alert && mmAlertOn;
@@ -3435,11 +3461,41 @@
     mctx.restore();
   }
 
+  function drawPreviewZoneLine() {
+    // 把小地图里的两条范围线投回游戏预览画面，方便直接看相对位置。
+    const g = mmPreviewBars();
+    if (!g) return;
+    mctx.save();
+    if (g.xs.length === 2) {
+      const lo = Math.min(g.xs[0], g.xs[1]);
+      const hi = Math.max(g.xs[0], g.xs[1]);
+      mctx.fillStyle = "rgba(56,189,248,.06)";
+      mctx.fillRect(lo, g.y1, hi - lo, g.y2 - g.y1);
+    }
+    for (const x of g.xs) {
+      mctx.setLineDash([]);
+      mctx.strokeStyle = "rgba(56,189,248,.24)";
+      mctx.lineWidth = 8;
+      mctx.beginPath();
+      mctx.moveTo(x, g.y1); mctx.lineTo(x, g.y2);
+      mctx.stroke();
+      mctx.setLineDash([10, 6]);
+      mctx.strokeStyle = "rgba(56,189,248,.88)";
+      mctx.lineWidth = 2;
+      mctx.beginPath();
+      mctx.moveTo(x, g.y1); mctx.lineTo(x, g.y2);
+      mctx.stroke();
+    }
+    mctx.setLineDash([]);
+    mctx.restore();
+  }
+
   function drawMasks() {
     if (!L.w || !L.h) return;
     mctx.clearRect(0, 0, maskLayer.clientWidth, maskLayer.clientHeight);
     if (mmCal) return;                       // 框小地图时屏蔽区/标定条全隐藏，画面保持干净
     drawBarRects();
+    drawPreviewZoneLine();
     drawMmZoneLine();
     fixedMasks.forEach((m) => {
       const x = X(m.x1), y = Y(m.y1);
@@ -8001,11 +8057,8 @@
       && cfg.hud_box_refined.length === 4;
     const hasManual = Array.isArray(cfg.hud_box_manual)
       && cfg.hud_box_manual.length === 4;
-    const box = (hasRefined || hasManual)
-      ? ((Array.isArray(info?.mini_hud) && info.mini_hud.length === 4)
-        ? info.mini_hud
-        : (hasRefined ? cfg.hud_box_refined : cfg.hud_box_manual))
-      : null;
+    const box = hasRefined ? cfg.hud_box_refined
+      : (hasManual ? cfg.hud_box_manual : null);
     const editing = typeof mmCal !== "undefined" && (mmCal === "navbox" || mmCal === "navpoint");
     if (!box || box.length !== 4 || editing) {
       window.navHudBoxNorm = null;

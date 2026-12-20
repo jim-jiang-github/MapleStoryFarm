@@ -119,6 +119,39 @@ class HudBoxRefineTest(unittest.TestCase):
                 self.assertEqual(win, (0.0, 0.0))
 
 
+
+    def test_locate_keeps_full_hud_when_match_canvas_is_inset(self):
+        frame = np.full((300, 320, 3), 35, np.uint8)
+        full_box = [6, 72, 246, 151]
+        match_box = [9, 81, 244, 149]
+        frame[72:151, 6:246] = np.random.default_rng(11).integers(
+            20, 180, (79, 240, 3), dtype=np.uint8)
+        frame[93:99, 18:24] = (60, 230, 255)
+
+        locator = MinimapLocator.__new__(MinimapLocator)
+        locator.canvas = cv2.cvtColor(
+            frame[81:149, 9:244].copy(), cv2.COLOR_BGR2GRAY)
+        locator.ch, locator.cw = locator.canvas.shape[:2]
+        locator.ref_cw, locator.ref_ch = HUD_REF_SIZE
+        locator._manual_box = list(full_box)
+        locator._refined_box = list(full_box)
+        locator._hud_patch_offset = None
+        locator._canvas_b = None
+        locator._last_win = None
+        locator._prev_dot = None
+        locator._last_dot_seen = 0.0
+        locator.dot_thr = (230, 200, 110, 6)
+        locator.scale = 1.0
+        locator.cx = locator.cy = 0.0
+        locator._bias = (0.0, 0.0)
+        locator.player_frac = (0.5, 0.5)
+        locator.last = {}
+
+        out = locator.locate(frame)
+        self.assertTrue(out["ok"], out)
+        self.assertEqual(out["hud"], full_box)
+        self.assertEqual(out["match_hud"], match_box)
+
     def test_blackforest_frame_uses_inner_edge_of_white_border(self):
         frame = cv2.imread(str(ASSETS / "hud_box_blackforest_frame.jpg"))
         self.assertIsNotNone(frame, "hud_box_blackforest_frame.jpg")
