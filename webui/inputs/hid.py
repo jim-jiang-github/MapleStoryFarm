@@ -207,8 +207,12 @@ class HidKeyboard:
             raise HidUnavailable(f"同时按了 {len(codes)} 个键，超过 HID 上限 6")
         self._write(keyboard_frame(ctrl, codes))
 
-    def set_keys(self, names, down):
-        """一次更新多个键并只发一帧；组合键可同时按下或同时松开。"""
+    def set_keys(self, names, down, force=False):
+        """一次更新多个键并只发一帧；组合键可同时按下或同时松开。
+
+        force=True 用于抬起：即使本地状态里没有这个键，也发一帧全量状态，
+        把目标机上可能残留的按下状态清掉。
+        """
         changes = set(names)
         with self._lock:
             if down:
@@ -218,8 +222,8 @@ class HidKeyboard:
                 self._down.update(changes)
             else:
                 changes.intersection_update(self._down)
-                if not changes:
-                    return      # 没按着的键不用发帧
+                if not changes and not force:
+                    return
                 self._down.difference_update(changes)
             self._flush_state()
 
@@ -227,9 +231,9 @@ class HidKeyboard:
         """sender 接口：name 见 NAMES（含可配置键名），down=True 按下。"""
         self.set_keys((name,), down)
 
-    def release_all(self):
+    def release_all(self, force=False):
         with self._lock:
-            if not self._down:
+            if not self._down and not force:
                 return
             self._down.clear()
             self._flush_state()

@@ -192,7 +192,10 @@ class Sender:
             return False, "hid"
         try:
             if hasattr(k, "set_keys"):
-                k.set_keys(names, down)
+                try:
+                    k.set_keys(names, down, force=not down)
+                except TypeError:
+                    k.set_keys(names, down)
             else:
                 for name in names:
                     k(name, down)
@@ -317,7 +320,10 @@ class Sender:
         k = self.hid
         if k is not None:
             try:
-                k.release_all()
+                try:
+                    k.release_all(force=True)
+                except TypeError:
+                    k.release_all()
             except Exception:  # noqa: BLE001
                 pass
 

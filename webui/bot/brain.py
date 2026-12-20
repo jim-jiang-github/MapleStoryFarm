@@ -291,10 +291,14 @@ class Bot:
     def _release(self, name):
         # 只抬真的按着的键：失焦时每轮都会调一次 release_all，无脑发抬起会有两个坏处
         # ——每 20ms 空转 8 次 SendInput，更糟的是你在别的窗口按着 Ctrl，会被它按掉。
-        if name in self._down:
+        if name not in self._down:
+            return True
+        ok = self._send_ok(self.sender(name, False))
+        # CH9329 的键盘帧是全量状态。抬起失败时不能把本地状态清掉，否则
+        # release_all 也认为没有键，硬件里残留的按下状态就再也收不到抬起帧。
+        if ok:
             self._down.discard(name)
-            return self._send_ok(self.sender(name, False))
-        return True
+        return ok
 
     def _tap(self, name, ms=None):
         pressed = self._press(name)
@@ -323,7 +327,8 @@ class Bot:
             active = [name for name in keys if name in self._down]
             if active:
                 released = self._send_ok(self.sender.set_keys(active, False))
-                self._down.difference_update(active)
+                if released:
+                    self._down.difference_update(active)
             else:
                 released = True
         else:
@@ -342,6 +347,10 @@ class Bot:
         if want and limit and not self._can_walk(want):
             want = 0
         if want == self._held and not force:
+            if want == 0:
+                # 本地以为松手了，但 _down 里还留着方向键时补发抬起。
+                for name in ("left", "right"):
+                    self._release(name)
             return
         if force:
             self._release("left")
@@ -373,8 +382,16 @@ class Bot:
 
     def release_all(self):
         for name in list(self._down):
-            self.sender(name, False)
-            self._down.discard(name)
+            if self._send_ok(self.sender(name, False)):
+                self._down.discard(name)
+        # 让硬件出口发一帧全零状态：即使 bot 的 _down 已失同步，
+        # CH9329 里残留的按下状态也会被这一帧清掉。
+        sender_release = getattr(self.sender, "release_all", None)
+        if sender_release is not None:
+            try:
+                sender_release()
+            except Exception:  # noqa: BLE001
+                pass
         self._held = 0
         # 空中的跳放连招一并作废：键都松了（失焦/停机/换配置），续招没有意义
         self._jcast = None
@@ -414,6 +431,11 @@ class Bot:
         if not side or (limit and not self._can_walk(side)):
             self._set_dir(0)
             return False
+        # 先松掉持续按住的方向：_tap 自己会按下再抬起，如果它跟 _held
+        # 是同一个方向，bot 的 _down 会被清掉但 _held 还以为键按着，
+        # 后续 _set_dir(0) 就不会再补发抬起帧。
+        if self._held:
+            self._set_dir(0)
         return self._tap("right" if side > 0 else "left", ms)
 
     def _air_turn(self, side, cfg=None, now=None):
@@ -425,6 +447,8 @@ class Bot:
         cfg = cfg or self.cfg
         now = time.time() if now is None else float(now)
         jump_key = cfg.get("jump_key") or "AltLeft"
+        if self._held:
+            self._set_dir(0)   # 空中点方向前先松掉持续按住的左右键
         self._tap(jump_key)
         time.sleep(tuning.AIR_TURN_DELAY_MS / 1000.0)
         ok = self._tap("right" if side > 0 else "left")

@@ -58,7 +58,7 @@ from capture import screen, window  # noqa: E402
 from infra import bootstrap  # noqa: E402
 from infra import launcher, resources, simulator_launcher, tray as service_tray  # noqa: E402
 from infra.lifecycle import ApplicationServices  # noqa: E402
-from runtime import botrun, navbridge, partyinvite, uistate, upgrade  # noqa: E402,F401
+from runtime import botrun, navbridge, partyinvite, reconnect, uistate, upgrade  # noqa: E402,F401
 from runtime import lie  # noqa: E402,F401
 from vision import (charfinder, detector, explog, masks, minimap,  # noqa: E402,F401
                     motion, render, statusbars)
@@ -143,6 +143,7 @@ def build_services(debug_frames=False):
         ("lie", lie.start, lie.stop),
         ("party", partyinvite.start, partyinvite.stop),
         ("upgrade", upgrade.start, upgrade.stop),
+        ("reconnect", reconnect.start, reconnect.stop),
     ))
 
 
