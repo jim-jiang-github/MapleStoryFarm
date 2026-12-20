@@ -147,6 +147,8 @@
   body.phone-preview #fpsBadge.collapsed .fps-stats { display: none; }
   body.phone-preview #fpsBadge.collapsed .fps-icon { display: block; font-size: 16px; }
   body.phone-preview #lieMobileHud { display: flex; }
+  /* 血条未识别时游戏处于登录/选角/异常画面，识别类叠加数据全部隐藏。 */
+  body.no-hp #navHudMask, body.no-hp #mmOutHint, body.no-hp #mmLayer { display: none !important; }
   .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--hint); }
   .dot.on { background: #22c55e; box-shadow: 0 0 0 3px rgba(34,197,94,.22); }
   .dot.off { background: #ef4444; }
@@ -646,6 +648,7 @@
   /* 识别阈值：滑块占满剩余宽度，右边跟一个当前值 */
   .row.conf { align-items: center; }
   .row.conf .v { display: flex; align-items: center; gap: 7px; flex: 1 1 auto; overflow: visible; }
+  .perf-warn { color: #dc2626; font-size: 10px; font-weight: 600; white-space: nowrap; }
   .mode-seg {
     display: inline-flex; align-items: center; padding: 2px; gap: 2px;
     border: 1px solid var(--border); border-radius: 7px; background: #f4f1ee;
@@ -1068,7 +1071,7 @@
   .lierow label.check { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
   .lierow label.check.option-disabled { opacity: .45; cursor: not-allowed; }
   .lierow label.check.option-disabled input { cursor: not-allowed; }
-  .lierow span:last-child { margin-left: auto; color: var(--hint); }
+  .lierow > span:last-child { margin-left: auto; color: var(--hint); }
   .lierow .party-count {
     padding: 1px 8px; border: 1px solid var(--border); border-radius: 999px;
     background: #f5f5f4; color: var(--text); font-weight: 600; white-space: nowrap;
@@ -1081,6 +1084,48 @@
     width: 42px; padding: 2px 4px; text-align: center; font-size: 11px;
     border: 1px solid var(--border); border-radius: 6px; background: #fff; color: var(--text);
   }
+  .lierow .reconnect-steps {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px;
+    flex: 1 1 480px; min-width: 0;
+  }
+  .lierow .reconnect-server {
+    display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
+  }
+  .lierow .reconnect-server select {
+    padding: 2px 6px; border: 1px solid var(--border); border-radius: 6px;
+    background: #fff; color: var(--text); font-size: 11px;
+  }
+  .lierow .reconnect-hp-timer {
+    display: none; align-items: center; gap: 6px; padding: 2px 8px;
+    border: 1px solid #fdba74; border-radius: 999px;
+    background: #fff7ed; color: #9a3412;
+    font-size: 11px; font-weight: 600; white-space: nowrap;
+  }
+  .lierow .reconnect-hp-timer.show { display: inline-flex; }
+  .reconnect-hp-timer .hp-track {
+    width: 46px; height: 4px; border-radius: 999px;
+    background: #fed7aa; overflow: hidden;
+  }
+  .reconnect-hp-timer .hp-track i {
+    display: block; width: 0%; height: 100%; background: #f97316;
+  }
+  .reconnect-step {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 2px 7px; border: 1px solid var(--border); border-radius: 999px;
+    background: #fafaf9; color: var(--muted); font-size: 11px; line-height: 1.5;
+    white-space: nowrap;
+  }
+  .reconnect-step-idx {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 14px; height: 14px; border-radius: 50%;
+    background: #e7e5e4; color: #57534e; font-size: 9px; font-weight: 700;
+  }
+  .reconnect-step[data-state="running"] { border-color: #7dd3fc; background: #f0f9ff; color: #0369a1; }
+  .reconnect-step[data-state="running"] .reconnect-step-idx { background: #0ea5e9; color: #fff; }
+  .reconnect-step[data-state="success"] { border-color: #86efac; background: #f0fdf4; color: #15803d; }
+  .reconnect-step[data-state="success"] .reconnect-step-idx { background: #16a34a; color: #fff; }
+  .reconnect-step[data-state="failed"] { border-color: #fca5a5; background: #fef2f2; color: #b91c1c; }
+  .reconnect-step[data-state="failed"] .reconnect-step-idx { background: #dc2626; color: #fff; }
   #lieLogPanel {
     margin-top: 8px; border: 1px solid var(--border); border-radius: 7px;
     background: #fff; overflow: hidden;
@@ -2655,7 +2700,7 @@
               </div>
               <div class="row conf">
                 <span class="k">怪物种类识别</span>
-                <span class="v"><label class="switch" title="在 YOLO 框上继续识别具体怪物名称。关闭后只保留 mob/boss 标注，并省掉这部分额外计算"><input id="speciesSwitch" type="checkbox"><span class="knob"></span></label></span>
+                <span class="v"><label class="switch" title="在 YOLO 框上继续识别具体怪物名称。开启会影响性能，可能降低识别帧率；关闭后只保留 mob/boss 标注并省掉这部分计算"><input id="speciesSwitch" type="checkbox"><span class="knob"></span></label><small class="perf-warn" title="开启会增加额外计算，可能降低识别帧率">影响性能</small></span>
               </div>
               <div class="row conf">
                 <span class="k">识别阈值</span>
@@ -2855,9 +2900,39 @@
           <label class="check" title="自动识别组队邀请并点击加入；开启后手动按钮会置灰"><input id="partyAuto" type="checkbox" checked>自动加入组队</label>
           <button id="partyJoinBtn" class="mini" title="识别当前画面中的组队邀请并点击一次加入按钮">加入组队</button>
           <button id="partyLeaveBtn" class="mini" title="查找社区功能面板并点击退出；找不到时按组队快捷键重试 3 次">退出组队</button>
-          <label class="party-leave-rule" title="队伍有效人数低于这个值时自动退出组队；0 = 关闭，挂机开启时生效">有效人数低于 <input id="partyLeaveBelow" type="number" min="0" max="6" step="1" value="3" aria-label="自动退出组队的有效人数阈值"> 自动退队</label>
+          <label class="party-leave-rule" title="队伍有效人数小于等于这个值时自动退出组队；挂机开启时生效">有效人数小于等于 <input id="partyLeaveBelow" type="number" min="1" max="6" step="1" value="3" aria-label="自动退出组队的有效人数阈值"> 自动退队</label>
           <span id="partyCount" class="party-count" title="当前队伍总人数与在线有效人数（按右下角队伍血条槽统计）">队伍 0 人 · 有效 0 人</span>
           <span id="partyStat">待机</span>
+        </div>
+        <div class="lierow" id="reconnectRow">
+          <label class="check" title="血条连续 10 秒未识别才进入异常检测；流程为服务器错误 → 账号登录 → 选择服务器 → 选择频道 → 开始游戏，血条重新识别到即确认进入游戏"><input id="reconnectAuto" type="checkbox" checked>断线重连</label>
+          <label class="reconnect-server" title="断线重连后自动选择的服务器，设置会保存">重连服务器
+            <select id="reconnectServer" aria-label="断线重连默认服务器">
+              <option value="蓝蜗牛">蓝蜗牛</option>
+              <option value="蘑菇仔">蘑菇仔</option>
+              <option value="绿水晶">绿水晶</option>
+              <option value="漂漂猪">漂漂猪</option>
+              <option value="小白兔">小白兔</option>
+              <option value="红螃蟹">红螃蟹</option>
+            </select>
+          </label>
+          <label class="reconnect-server" title="断线重连后自动选择的频道，只支持当前面板里的 1~20">重连频道
+            <select id="reconnectChannel" aria-label="断线重连默认频道">
+              <option value="1">1</option><option value="2">2</option>
+              <option value="3">3</option><option value="4">4</option>
+              <option value="5">5</option><option value="6">6</option>
+              <option value="7">7</option><option value="8">8</option>
+              <option value="9">9</option><option value="10">10</option>
+              <option value="11">11</option><option value="12">12</option>
+              <option value="13">13</option><option value="14">14</option>
+              <option value="15">15</option><option value="16">16</option>
+              <option value="17">17</option><option value="18">18</option>
+              <option value="19">19</option><option value="20">20</option>
+            </select>
+          </label>
+          <div id="reconnectSteps" class="reconnect-steps" aria-label="断线重连步骤"></div>
+          <span id="reconnectHpTimer" class="reconnect-hp-timer" aria-live="polite" title="血条连续 10 秒未识别后才会进入断线检测"><span id="reconnectHpTimerText">血条未识别</span><span class="hp-track"><i id="reconnectHpTimerFill"></i></span></span>
+          <span id="reconnectStat">待机</span>
         </div>
       </div>
     </div>
@@ -3031,7 +3106,17 @@
     || /Android.*Mobile|iPhone|iPod/i.test(navigator.userAgent);
   const mobilePreview = { get matches() { return isPhone || narrowPreview.matches; } };
   document.body.classList.toggle("phone-preview", isPhone);
+  document.body.classList.add("no-hp");
   const overlayOn = true;         // 状态条标注常开：画面上持续显示识别终点竖线
+  let hpActiveNow = false;
+  function setGameDataVisible(on) {
+    on = on === true;
+    if (on === hpActiveNow) return;
+    hpActiveNow = on;
+    document.body.classList.toggle("no-hp", !on);
+    if (typeof drawMasks === "function") drawMasks();
+    if (typeof syncMmOutAlert === "function") syncMmOutAlert();
+  }
 
   /* 画面只有一条路：MJPEG（/stream）。本地和局域网带宽充足，这条最省事、延迟最低，
      编辑屏蔽区 / 标定姿态条也靠它。
@@ -3362,7 +3447,7 @@
     const z = mmCfgNow && mmCfgNow.zone;
     const u = mmCfgNow && mmCfgNow.u;
     let side = null;
-    if (!mmCal && normalizedMode === "area" && Array.isArray(z) && z.length === 4
+    if (hpActiveNow && !mmCal && normalizedMode === "area" && Array.isArray(z) && z.length === 4
         && typeof u === "number" && Number.isFinite(u)) {
       if (u < z[0]) side = "x1";
       else if (u > z[2]) side = "x2";
@@ -3550,8 +3635,10 @@
     mctx.clearRect(0, 0, maskLayer.clientWidth, maskLayer.clientHeight);
     if (mmCal) return;                       // 框小地图时屏蔽区/标定条全隐藏，画面保持干净
     drawBarRects();
-    drawPreviewZoneLine();
-    drawMmZoneLine();
+    if (hpActiveNow) {
+      drawPreviewZoneLine();
+      drawMmZoneLine();
+    }
     fixedMasks.forEach((m) => {
       const x = X(m.x1), y = Y(m.y1);
       const w = (m.x2 - m.x1) * L.w, h = (m.y2 - m.y1) * L.h;
@@ -4334,7 +4421,8 @@
     try {
       const r = await (await fetch("/api/bars", { cache: "no-store" })).json();
       barsCfg = r.bars || {};
-      renderBars(r.display_values || r.values);
+      setGameDataVisible(r.hp_active === true);
+      renderBars(r.hp_active === true ? (r.display_values || r.values) : null);
       recordExp(r.exp_last);      // 服务端记录的最新 EXP 点（重启/刷新不丢）
       barsFail = 0;
       try { sessionStorage.removeItem("selfReload"); } catch (e) {}
@@ -5437,8 +5525,8 @@
   }
   async function savePartyLeaveBelow() {
     const value = Number(partyLeaveBelow.value);
-    if (!Number.isInteger(value) || value < 0 || value > 6) {
-      toast("自动退队阈值必须是 0~6 的整数", true);
+    if (!Number.isInteger(value) || value < 1 || value > 6) {
+      toast("自动退队阈值必须是 1~6 的整数", true);
       const current = partyState ? Number(partyState.leave_below) : 3;
       partyLeaveBelow.value = String(Number.isFinite(current) ? current : 3);
       return;
@@ -5447,7 +5535,7 @@
     try {
       const s = await postJSON("/api/party-invite/set", { leave_below: value });
       paintParty(s);
-      toast(value === 0 ? "已关闭自动退出组队" : `有效人数低于 ${value} 人时自动退出组队`);
+      toast(`有效人数小于等于 ${value} 人时自动退出组队`);
     } catch (e) {
       const current = partyState ? Number(partyState.leave_below) : 3;
       partyLeaveBelow.value = String(Number.isFinite(current) ? current : 3);
@@ -5515,6 +5603,138 @@
   });
   pollParty();
   setInterval(pollParty, 1000);
+
+  /* ================= 断线重连 ================= */
+  const reconnectAuto = $("reconnectAuto"), reconnectServer = $("reconnectServer"),
+    reconnectChannel = $("reconnectChannel"),
+    reconnectSteps = $("reconnectSteps"), reconnectStat = $("reconnectStat"),
+    reconnectHpTimer = $("reconnectHpTimer"),
+    reconnectHpTimerText = $("reconnectHpTimerText"),
+    reconnectHpTimerFill = $("reconnectHpTimerFill");
+  let reconnectState = null;
+  function paintReconnect(s) {
+    if (!s) return;
+    reconnectState = s;
+    reconnectAuto.checked = !!s.enabled;
+    if (reconnectServer) reconnectServer.value = s.server || "蓝蜗牛";
+    if (reconnectChannel) reconnectChannel.value = String(s.channel || 1);
+    const steps = Array.isArray(s.steps) ? s.steps : [];
+    if (reconnectSteps) {
+      reconnectSteps.style.display = s.enabled ? "" : "none";
+      const nodes = steps.map((step, index) => {
+        const el = document.createElement("span");
+        el.className = "reconnect-step";
+        el.dataset.state = step.state || "pending";
+        el.title = step.detail || step.label || "";
+        const idx = document.createElement("span");
+        idx.className = "reconnect-step-idx";
+        idx.textContent = step.state === "success" ? "✓"
+          : step.state === "failed" ? "✕"
+            : step.state === "running" ? "…" : String(index + 1);
+        const label = document.createElement("span");
+        label.textContent = step.label || step.key || "";
+        el.append(idx, label);
+        return el;
+      });
+      reconnectSteps.replaceChildren(...nodes);
+    }
+    const failed = steps.find((step) => step.state === "failed");
+    const running = steps.find((step) => step.state === "running");
+    const allDone = steps.length > 0 && steps.every((step) => step.state === "success");
+    const next = steps.find((step) => step.state !== "success" && step.state !== "failed");
+    const hpMissing = Number(s.hp_missing_for_s || 0);
+    const hpWait = Number(s.hp_abnormal_in_s || 0);
+    const hpThreshold = Math.max(0.1, Number(s.abnormal_threshold_s || 10));
+    const hpWaiting = !!s.enabled && !s.abnormal && hpMissing > 0;
+    const hpText = "血条未识别 " + hpMissing.toFixed(1) + "s · "
+      + Math.ceil(hpWait) + "s 后开始检测";
+    if (reconnectHpTimer) {
+      reconnectHpTimer.classList.toggle("show", hpWaiting);
+      if (hpWaiting) {
+        reconnectHpTimerText.textContent = hpText;
+        reconnectHpTimerFill.style.width =
+          Math.min(100, hpMissing / hpThreshold * 100).toFixed(1) + "%";
+      }
+    }
+    let text = s.enabled
+      ? (s.hp_active ? "等待断线 · 血条已识别" : "等待断线 · 血条未识别")
+      : "已关闭";
+    if (!s.enabled) {
+      text = "已关闭";
+    } else if (hpWaiting) {
+      text = hpText;
+    } else if (failed) {
+      text = "失败: " + failed.label + (failed.detail ? " · " + failed.detail : "");
+      if (s.retrying) text += " · " + Math.ceil(Number(s.retry_in_s) || 0) + " 秒后从头重试";
+    } else if (running) {
+      text = "进行中: " + running.label + (running.detail ? " · " + running.detail : "");
+    } else if (allDone) {
+      text = "重连完成 · 已进入游戏";
+    } else if (s.error) {
+      text = "错误: " + s.error;
+    } else if (s.flow_active) {
+      text = next ? "等待下一步: " + next.label : "等待下一步";
+    } else if (s.abnormal) {
+      text = "血条未识别，检测异常画面";
+    } else if (Number(s.clicks || 0) > 0) {
+      text = "已点击确定 " + Number(s.clicks) + " 次";
+    }
+    reconnectStat.textContent = text;
+    reconnectStat.title = s.last_box ? "上次位置 " + JSON.stringify(s.last_box) : "";
+  }
+  async function pollReconnect() {
+    try {
+      const res = await fetch("/api/reconnect/status", { cache: "no-store" });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const s = await res.json();
+      paintReconnect(s);
+    } catch (e) {
+      reconnectStat.textContent = "服务断开";
+    }
+  }
+  reconnectAuto.addEventListener("change", async () => {
+    reconnectAuto.disabled = true;
+    try {
+      const s = await postJSON("/api/reconnect/set", { enabled: reconnectAuto.checked });
+      paintReconnect(s);
+      toast(reconnectAuto.checked ? "断线重连已开启" : "断线重连已关闭");
+    } catch (e) {
+      reconnectAuto.checked = !!(reconnectState && reconnectState.enabled);
+      toast("断线重连设置失败: " + e.message, true);
+    } finally {
+      reconnectAuto.disabled = false;
+    }
+  });
+  if (reconnectServer) reconnectServer.addEventListener("change", async () => {
+    reconnectServer.disabled = true;
+    const selected = reconnectServer.value;
+    try {
+      const s = await postJSON("/api/reconnect/set", { server: selected });
+      paintReconnect(s);
+      toast("重连服务器已设为 " + selected);
+    } catch (e) {
+      reconnectServer.value = reconnectState ? reconnectState.server : "蓝蜗牛";
+      toast("重连服务器设置失败: " + e.message, true);
+    } finally {
+      reconnectServer.disabled = false;
+    }
+  });
+  if (reconnectChannel) reconnectChannel.addEventListener("change", async () => {
+    reconnectChannel.disabled = true;
+    const selected = Number(reconnectChannel.value);
+    try {
+      const s = await postJSON("/api/reconnect/set", { channel: selected });
+      paintReconnect(s);
+      toast("重连频道已设为 " + selected);
+    } catch (e) {
+      reconnectChannel.value = reconnectState ? String(reconnectState.channel || 1) : "1";
+      toast("重连频道设置失败: " + e.message, true);
+    } finally {
+      reconnectChannel.disabled = false;
+    }
+  });
+  pollReconnect();
+  setInterval(pollReconnect, 1000);
 
 /* ================= 挂机（自动打怪） =================
      后端 /api/bot 拿参数和状态；滑块拖动只改显示，停手才发请求。
@@ -7341,6 +7561,7 @@
   async function tick() {
     try {
       const s = await (await fetch("/api/stats", { cache: "no-store" })).json();
+      setGameDataVisible(s.hp_active === true);
       const found = s.window_found;
       const mini = !!s.window_minimized;      // 窗口在、只是被最小化 → 可以一键还原
       const debugFrames = !!s.debug_frames;

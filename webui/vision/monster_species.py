@@ -356,11 +356,16 @@ class _Index:
         """Read monster spawns from the imported map annotations."""
         if not map_id:
             return []
-        path = Path(apppaths.mapdata_dir()) / map_id / "annotations.json"
-        try:
-            with path.open("r", encoding="utf-8-sig") as fh:
-                doc = json.load(fh)
-        except Exception:                    # noqa: BLE001 - map data is optional
+        doc = None
+        for root in (apppaths.navdata_dir(), apppaths.mapdata_dir()):
+            path = Path(root) / map_id / "annotations.json"
+            try:
+                with path.open("r", encoding="utf-8-sig") as fh:
+                    doc = json.load(fh)
+                break
+            except Exception:                # noqa: BLE001 - map data is optional
+                continue
+        if doc is None:
             return []
         out = []
         for life in doc.get("life_points") or []:

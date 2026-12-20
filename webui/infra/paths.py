@@ -7,7 +7,8 @@
    往里写标定/配置 = 关掉程序就没了；onedir 下也在 `_internal` 里，升级解压
    覆盖就丢。可写的一律放 `%APPDATA%/MapleStoryFarm/`，其中角色配置在
    `profiles/<id>/`，运行日志在 `logs/`，测谎日志和取证在 `debug/`，
-   导入资源和开发资源统一在 `resources/models/` 与 `resources/mapdata/`。
+   导入资源和开发资源统一在 `resources/models/`、`resources/mapdata/` 与
+   `resources/navdata/`，后者只放完整寻路资源。
 2. **内置资源在 `_MEIPASS`。** html、默认配置、默认人物模板都打进去了，只读。
 3. **模型目录不能靠当前工作目录。** 快捷方式启动时 CWD 可能是 system32，
    `YOLO("models/monster_detector/cpu/best.xml")` 会找不到 —— 必须基于资源根拼绝对路径。
@@ -316,10 +317,24 @@ def _mapdata_has_maps(candidate):
         return False
 
 
+def _navdata_has_maps(candidate):
+    """Whether a navdata root contains usable full-map navigation maps."""
+    try:
+        return any(
+            (directory / "annotations.json").is_file()
+            and ((directory / "fullmap.png").is_file()
+                 or (directory / "fullmap_nobg.png").is_file())
+            for directory in Path(candidate).iterdir()
+            if directory.is_dir()
+        )
+    except OSError:
+        return False
+
+
 def imported_mapdata_dir():
     """Imported mapdata root containing minimap and/or navigation resources.
 
-    The two resource packs merge into the same map directories, so either pack
+    Legacy navigation packs share the basic map directories, so either kind
     activates this root. Resolution stays dynamic because resources may be
     imported while the service is already running.
     """
@@ -328,6 +343,35 @@ def imported_mapdata_dir():
         if _mapdata_has_maps(candidate):
             return candidate
     return None
+
+
+def imported_navdata_dir():
+    """Dedicated navigation root, with legacy combined mapdata as fallback."""
+    for root in (RESOURCE_ROOT, LEGACY_RESOURCE_ROOT):
+        candidate = root / "navdata"
+        if _navdata_has_maps(candidate):
+            return candidate
+    legacy = imported_mapdata_dir()
+    if legacy is not None and _navdata_has_maps(legacy):
+        return legacy
+    return None
+
+
+def navdata_dir():
+    """Map data root used by full navigation and map tools."""
+    configured = os.environ.get("MAPLE_NAVDATA_DIR", "").strip()
+    if configured:
+        return Path(configured)
+    configured = os.environ.get("MAPLE_MAPDATA_DIR", "").strip()
+    if configured:
+        return Path(configured)
+    imported = imported_navdata_dir()
+    if imported is not None:
+        return imported
+    source = RES_DIR.parent / "navdata"
+    if source.is_dir():
+        return source
+    return RES_DIR.parent / "mapdata"
 
 
 def mapdata_dir():

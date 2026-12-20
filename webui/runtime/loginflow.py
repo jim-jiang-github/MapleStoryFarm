@@ -16,7 +16,7 @@ import win32gui
 from capture import login_overlay, screen
 from infra import paths as apppaths
 from infra.worker import Worker
-from runtime import partyinvite
+from runtime import partyinvite, reconnect
 
 
 CHECK_INTERVAL_S = 0.5
@@ -77,6 +77,36 @@ def _click_connect(panel, rect, match):
     return point, route
 
 
+def _report_step(key, state, detail=""):
+    try:
+        reconnect.report_step(key, state, detail)
+    except Exception:  # noqa: BLE001 步骤显示失败不影响登录
+        pass
+
+
+def _report_login_error(message):
+    try:
+        reconnect.report_login_error(message)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _verify_login_to_server(hwnd, timeout=reconnect.CONNECT_VERIFY_TIMEOUT_S):
+    """确认登录窗口消失且选择服务器页面出现，才算第二步成功。"""
+    deadline = time.monotonic() + timeout
+    while True:
+        current = login_overlay.login_hwnd()
+        frame = screen.grabber.snapshot()
+        reached = reconnect.match_login_header(frame)
+        if not current and reached is not None:
+            return True, "账号登录界面已消失，已进入选择服务器页面"
+        if time.monotonic() >= deadline:
+            if current:
+                return False, "点击后登录窗口仍在"
+            return False, "登录窗口已关闭，但没有出现选择服务器页面"
+        time.sleep(reconnect.VERIFY_POLL_S)
+
+
 def _record_miss():
     with _lock:
         _state["last_score"] = 0.0
@@ -88,6 +118,10 @@ def _loop():
     while not _worker.stopping.is_set():
         if apppaths.PROFILE_SWITCHING:
             time.sleep(0.05)
+            continue
+        if (not reconnect.is_enabled() or not reconnect.is_abnormal()
+                or reconnect.is_retrying()):
+            time.sleep(0.15)
             continue
         if not screen.grabber.window_found or _lie_running():
             time.sleep(0.15)
@@ -104,13 +138,23 @@ def _loop():
             else:
                 hwnd = login_overlay.login_hwnd()
                 if not hwnd:
+                    _report_step("account_login", "running",
+                                 "已识别账号登录背景，等待 sdologin.exe 登录窗口")
                     _record_miss()
                 else:
+                    _report_step("account_login", "running",
+                                 "已找到账号登录窗口，正在确认“连接”按钮")
                     panel, rect = login_overlay.capture_login(hwnd)
                     panel_ok = login_overlay.login_panel_matched(hwnd, panel)
                     match = (login_overlay.match_connect_button(panel)
                              if panel_ok else None)
-                    if not panel_ok or match is None:
+                    if not panel_ok:
+                        _report_step("account_login", "failed",
+                                     "登录木牌模板不匹配")
+                        _record_miss()
+                    elif match is None:
+                        _report_step("account_login", "failed",
+                                     "未识别到“连接”按钮")
                         _record_miss()
                     else:
                         with _lock:
@@ -120,14 +164,29 @@ def _loop():
                             last_click = _state["last_click"]
                         if not last_click or time.time() - last_click >= CLICK_COOLDOWN_S:
                             if partyinvite._uipi_would_block_click():
+                                message = partyinvite._uipi_error_message()
+                                _report_step("account_login", "failed", message)
                                 with _lock:
-                                    _state["error"] = partyinvite._uipi_error_message()
+                                    _state["error"] = message
                             else:
+                                _report_step("account_login", "running",
+                                             f"已识别“连接”按钮 score={match[0]:.3f}；正在点击")
                                 _focus_login(hwnd)
-                                _click_connect(panel, rect, match)
+                                _point, route = _click_connect(panel, rect, match)
+                                ok, detail = _verify_login_to_server(hwnd)
+                                if ok:
+                                    _report_step(
+                                        "account_login", "success",
+                                        f"已点击连接 / {route}；{detail}")
+                                else:
+                                    _report_step("account_login", "failed", detail)
+                                    with _lock:
+                                        _state["error"] = detail
         except Exception as e:  # noqa: BLE001
+            message = f"{type(e).__name__}: {e}"
             with _lock:
-                _state["error"] = f"{type(e).__name__}: {e}"
+                _state["error"] = message
+            _report_login_error(message)
         next_check = time.monotonic() + CHECK_INTERVAL_S
 
 

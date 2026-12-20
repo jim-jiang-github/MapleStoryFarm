@@ -9,6 +9,7 @@ import re
 import shutil
 import tempfile
 import zipfile
+import hashlib
 from pathlib import Path, PurePosixPath
 
 from infra import model_catalog
@@ -18,6 +19,7 @@ from infra import paths as apppaths
 MODEL_FILES = frozenset()
 MODEL_DIRS = frozenset()
 MAPDATA_PREFIX = "mapdata/"
+NAVDATA_PREFIX = "navdata/"
 MANIFEST = "manifest.json"
 MINIMAP_FILE = "minimap.json"
 ANNOTATIONS_FILE = "annotations.json"
@@ -38,6 +40,27 @@ def models_root():
 
 def mapdata_root():
     return resource_root() / "mapdata"
+
+
+def navdata_root():
+    return resource_root() / "navdata"
+
+
+def _same_file(source, target):
+    try:
+        if source.stat().st_size != target.stat().st_size:
+            return False
+
+        def digest(path):
+            value = hashlib.sha256()
+            with path.open("rb") as handle:
+                for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                    value.update(chunk)
+            return value.digest()
+
+        return digest(source) == digest(target)
+    except OSError:
+        return False
 
 
 def _normalize(name):
@@ -76,9 +99,16 @@ def _classify(name, is_dir):
         if len(parts) < 2:
             raise ValueError("unsupported entry: " + name)
         return Path(*parts)
-    if name == "mapdata":
-        return None if is_dir else Path("mapdata") / "root"
+    if name in ("mapdata", "navdata"):
+        return None if is_dir else Path(name) / "root"
     if name.startswith(MAPDATA_PREFIX):
+        if is_dir:
+            return None
+        parts = PurePosixPath(name).parts
+        if len(parts) < 2:
+            raise ValueError("unsupported entry: " + name)
+        return Path(*parts)
+    if name.startswith(NAVDATA_PREFIX):
         if is_dir:
             return None
         parts = PurePosixPath(name).parts
@@ -172,7 +202,7 @@ def import_zip(fileobj, progress=None):
     base = resource_root()
     base.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=".resource-import-", dir=base))
-    installed = {"models": [], "mapdata": []}
+    installed = {"models": [], "mapdata": [], "navdata": []}
     try:
         with zipfile.ZipFile(fileobj) as archive:
             infos = archive.infolist()
@@ -233,22 +263,25 @@ def import_zip(fileobj, progress=None):
                     install_done += 1
                     _emit_progress(progress, "install", install_done, install_total)
 
-            staged_mapdata = staging / "mapdata"
-            if staged_mapdata.is_dir():
-                target_mapdata = mapdata_root()
-                target_mapdata.mkdir(parents=True, exist_ok=True)
-                for item in sorted(staged_mapdata.iterdir(), key=lambda p: p.name):
-                    target = target_mapdata / item.name
+            for root_name, target_root in (
+                ("mapdata", mapdata_root()), ("navdata", navdata_root()),
+            ):
+                staged_maps = staging / root_name
+                if not staged_maps.is_dir():
+                    continue
+                target_root.mkdir(parents=True, exist_ok=True)
+                for item in sorted(staged_maps.iterdir(), key=lambda p: p.name):
+                    target = target_root / item.name
                     if item.is_file():
                         os.replace(item, target)
-                        installed["mapdata"].append(item.name)
+                        installed[root_name].append(item.name)
                     elif item.is_dir():
                         _merge_map_tree(item, target, staging)
-                        installed["mapdata"].append(item.name + "/")
+                        installed[root_name].append(item.name + "/")
                     install_done += 1
                     _emit_progress(progress, "install", install_done, install_total)
 
-        if not installed["models"] and not installed["mapdata"]:
+        if not any(installed.values()):
             raise ValueError("no supported resources in zip")
         return installed
     finally:
@@ -315,6 +348,82 @@ def _has_navigation_map(directory):
                  or _usable_file(directory / "fullmap_nobg.png")))
 
 
+def _minimap_payload(directory, annotations):
+    """Synthesize a standalone minimap.json from legacy annotations."""
+    meta = _minimap_meta(annotations.get("minimap"))
+    if meta is None:
+        return None
+    image = Path(str(meta.get("file") or "").replace("\\", "/"))
+    if (not image.parts or image.is_absolute() or ".." in image.parts
+            or not _usable_file(directory / image)):
+        return None
+    payload = dict(meta)
+    payload.setdefault("map_id", directory.name)
+    if annotations.get("name") and not payload.get("name"):
+        payload["name"] = annotations["name"]
+    return json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
+
+
+def migrate_legacy_mapdata(root=None, nav_root=None):
+    """Move full-map files out of legacy combined map directories.
+
+    Existing installations keep minimap images under ``mapdata/<id>/`` and
+    put navigation annotations and panorama files under ``navdata/<id>/``.
+    The operation is idempotent. A map is only considered migrated after all
+    target files exist and match their sources; failures are reported per map
+    and leave the original files in place.
+    """
+    source_root = Path(root) if root is not None else mapdata_root()
+    target_root = Path(nav_root) if nav_root is not None else navdata_root()
+    result = {"migrated": [], "skipped": [], "failed": {}}
+    try:
+        directories = sorted(source_root.iterdir(), key=lambda path: path.name)
+    except OSError:
+        return result
+    for directory in directories:
+        if not directory.is_dir() or directory.is_symlink():
+            continue
+        if not _has_navigation_map(directory):
+            continue
+        target_dir = target_root / directory.name
+        try:
+            if target_dir.resolve() == directory.resolve():
+                result["skipped"].append(directory.name)
+                continue
+        except OSError:
+            pass
+        annotations_path = directory / ANNOTATIONS_FILE
+        fullmap = next((directory / name for name in ("fullmap.png", "fullmap_nobg.png")
+                        if _usable_file(directory / name)), None)
+        if fullmap is None:
+            continue
+        sources = (annotations_path, fullmap)
+        try:
+            target_dir.mkdir(parents=True, exist_ok=True)
+            for source in sources:
+                target = target_dir / source.name
+                if target.exists():
+                    if target.is_dir() or not _same_file(source, target):
+                        raise OSError(f"目标文件冲突：{target}")
+                else:
+                    shutil.copy2(source, target)
+            annotations = _read_json_dict(annotations_path) or {}
+            mini_payload = _minimap_payload(directory, annotations)
+            if mini_payload is not None:
+                mini_path = directory / MINIMAP_FILE
+                if mini_path.exists():
+                    if mini_path.is_dir():
+                        raise OSError(f"小地图元数据不是文件：{mini_path}")
+                else:
+                    mini_path.write_bytes(mini_payload)
+            for source in sources:
+                source.unlink()
+            result["migrated"].append(directory.name)
+        except OSError as exc:
+            result["failed"][directory.name] = str(exc)
+    return result
+
+
 def _model_roots():
     return (resource_root(), apppaths.legacy_resource_root())
 
@@ -337,38 +446,53 @@ def _model_status():
 
 def _mapdata_status():
     root = mapdata_root()
+    nav_root = navdata_root()
     annotated = 0
     navigation = 0
     usable = 0
-    try:
-        for directory in root.iterdir():
+    seen = set()
+    for base, scan_basic in ((root, True), (nav_root, False)):
+        try:
+            directories = list(base.iterdir())
+        except OSError:
+            continue
+        for directory in directories:
             if not directory.is_dir():
                 continue
+            try:
+                key = directory.resolve()
+            except OSError:
+                key = directory
+            if key in seen:
+                continue
+            seen.add(key)
             has_annotations = _usable_file(directory / ANNOTATIONS_FILE)
             if has_annotations:
                 annotated += 1
-            direct = _read_json_dict(directory / MINIMAP_FILE)
-            if direct is not None:
-                basic_ok = _minimap_assets_ok(directory, _minimap_meta(direct))
-            else:
-                # Legacy packages keep minimap metadata in annotations.json.
-                # Avoid parsing every full-map JSON at startup; their standard
-                # image name is enough to validate the required basic files.
-                basic_ok = (has_annotations
-                            and _usable_file(directory / "minimap.png"))
-            if basic_ok:
-                usable += 1
+            if scan_basic:
+                direct = _read_json_dict(directory / MINIMAP_FILE)
+                if direct is not None:
+                    basic_ok = _minimap_assets_ok(directory, _minimap_meta(direct))
+                else:
+                    # Legacy packages keep minimap metadata in annotations.json.
+                    # Avoid parsing every full-map JSON at startup; their standard
+                    # image name is enough to validate the required basic files.
+                    basic_ok = (has_annotations
+                                and _usable_file(directory / "minimap.png"))
+                if basic_ok:
+                    usable += 1
             if has_annotations and _has_navigation_map(directory):
                 navigation += 1
-    except OSError:
-        pass
     active = Path(apppaths.mapdata_dir())
     return {
         "installed": usable > 0 or annotated > 0
-        or apppaths.imported_mapdata_dir() is not None,
+        or apppaths.imported_mapdata_dir() is not None
+        or apppaths.imported_navdata_dir() is not None,
         "target_installed": usable > 0,
         "path": str(root),
         "active": str(active),
+        "navigation_path": str(nav_root),
+        "navigation_active": str(apppaths.navdata_dir()),
         "annotated_maps": annotated,
         "usable_maps": usable,
         "navigation_maps": navigation,
@@ -384,7 +508,7 @@ def validate():
     root = resource_root()
     missing = []
     issues = []
-    references = {"models": {}, "mapdata": {}}
+    references = {"models": {}, "mapdata": {}, "navdata": {}}
 
     for kind in ("monster_detector", "lie_detector"):
         entries = model_catalog.discover(kind, roots=_model_roots(), refresh=True)
@@ -450,6 +574,7 @@ def validate():
         except OSError:
             references["mapdata"]["loaded"] = False
     references["mapdata"]["navigation"] = map_status["navigation_maps"] > 0
+    references["navdata"]["loaded"] = references["mapdata"]["navigation"]
 
     ready = not missing and all(references["models"].values()) and references["mapdata"]["loaded"]
     return {

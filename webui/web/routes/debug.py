@@ -7,7 +7,7 @@
   timeline.json  约每 0.1 秒记录小地图黄点、名牌、相机、人物坐标等
   state/         各接口当下的返回：stats / bot / char / bars / mm / navdbg
   config/        配置文件与人物模板
-  mapdata/       当前地图的标注、全景图、小地图和掩码（如存在）
+  mapdata/       当前地图的标注、小地图、掩码和全景图（如存在，来自 mapdata/navdata）
   mapdata.json   地图文件导出结果、缺失和错误
   logs/          service.log / lie.log 末尾 + 寻路调试器日志
   env.json       代码版本、Python 与依赖版本、系统信息
@@ -295,31 +295,55 @@ def _export_map(z):
     elif not mid.isascii() or not mid.isdecimal():
         result["errors"]["map"] = "地图 ID 不是数字"
     else:
-        root = apppaths.mapdata_dir()
+        roots = [Path(apppaths.mapdata_dir())]
+        nav_root = Path(apppaths.navdata_dir())
+        if nav_root.resolve() not in {item.resolve() for item in roots}:
+            roots.append(nav_root)
         if directory is None:
             candidates = [
-                root / name
+                name
                 for name in dict.fromkeys((mid, mid.zfill(9), mid.lstrip("0") or "0"))
             ]
-            for candidate in candidates:
-                if (candidate / "annotations.json").is_file():
-                    directory = candidate
+            for name in candidates:
+                directory = next(
+                    (root / name for root in roots
+                     if (root / name / "annotations.json").is_file()), None)
+                if directory is not None:
                     break
             if directory is None:
-                directory = next((p for p in candidates if p.is_dir()), None)
+                directory = next(
+                    (root / name for root in roots for name in candidates
+                     if (root / name).is_dir()), None)
         if directory is None:
             result["errors"]["map"] = "找不到地图目录"
         else:
             try:
-                resolved = directory.resolve(strict=True)
-                if resolved.parent != root.resolve() or directory.is_symlink():
-                    raise ValueError("地图目录不在 mapdata 内")
+                allowed = {root.resolve() for root in roots}
+                names = dict.fromkeys((directory.name, *(
+                    mid, mid.zfill(9), mid.lstrip("0") or "0")))
+                map_dirs = []
+                for candidate in (directory, *(
+                        root / name for root in roots for name in names)):
+                    if not candidate.is_dir() or candidate.is_symlink():
+                        continue
+                    resolved = candidate.resolve(strict=True)
+                    if resolved.parent not in allowed:
+                        continue
+                    if not any(item.resolve() == resolved for item in map_dirs):
+                        map_dirs.append(candidate)
+                if directory.resolve() not in {item.resolve() for item in map_dirs}:
+                    raise ValueError("地图目录不在 mapdata/navdata 内")
                 total = 0
                 result["directory"] = directory.name
                 for name in MAP_FILES:
-                    p = directory / name
                     try:
-                        if p.is_symlink() or p.resolve().parent != resolved:
+                        p = next((item / name for item in map_dirs
+                                  if (item / name).is_file()), None)
+                        if p is None:
+                            raise FileNotFoundError(name)
+                        if (p.is_symlink()
+                                or p.resolve().parent not in {
+                                    item.resolve() for item in map_dirs}):
                             raise ValueError("文件不在地图目录内")
                         with p.open("rb") as f:
                             data = f.read(MAP_LIMIT - total + 1)

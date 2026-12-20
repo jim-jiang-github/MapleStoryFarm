@@ -30,7 +30,8 @@ def source_root(path=None):
     candidate = Path(path or SOURCE_ROOT) if (path or SOURCE_ROOT) else None
     if candidate is not None:
         return candidate
-    if (ROOT / "models").is_dir() and (ROOT / "mapdata").is_dir():
+    if ((ROOT / "models").is_dir()
+            and ((ROOT / "mapdata").is_dir() or (ROOT / "navdata").is_dir())):
         return ROOT
     return Path(apppaths.resource_root())
 
@@ -183,7 +184,9 @@ def _collect_basic_map_files(root):
 
 
 def _collect_navigation_map_files(root):
-    map_root = root / "mapdata"
+    map_root = root / "navdata"
+    if not map_root.is_dir():
+        map_root = root / "mapdata"
     if not map_root.is_dir():
         raise SystemExit(f"missing mapdata resource: {map_root}")
     files = []
@@ -202,7 +205,7 @@ def _collect_navigation_map_files(root):
                         if (directory / name).is_file()), None)
         if fullmap is None:
             continue
-        prefix = f"mapdata/{directory.name}"
+        prefix = f"navdata/{directory.name}"
         for source, archive_name in (
             (directory / "annotations.json", f"{prefix}/annotations.json"),
             (fullmap, f"{prefix}/{fullmap.name}"),
@@ -267,7 +270,7 @@ def build(output=None, root=None, navigation_output=None):
     _write_pack(nav_output, navigation_files, {
         "kind": "MapleStoryFarm navigation resources",
         "created_at": created,
-        "mapdata_files": len(navigation_files),
+        "navdata_files": len(navigation_files),
         "total_files": len(navigation_files),
     })
     return {"base": base_output, "navigation": nav_output}

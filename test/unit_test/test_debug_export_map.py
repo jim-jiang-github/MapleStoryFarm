@@ -29,10 +29,13 @@ class MapExportTests(unittest.TestCase):
         self.config.mkdir()
         self.maproot = self.root / "mapdata"
         self.maproot.mkdir()
+        self.navroot = self.root / "navdata"
+        self.navroot.mkdir()
         self.patches = [
             patch.object(debug, "ROOT", self.root),
             patch.object(debug.apppaths, "DATA_DIR", self.config),
             patch.object(debug.apppaths, "mapdata_dir", return_value=self.maproot),
+            patch.object(debug.apppaths, "navdata_dir", return_value=self.navroot),
         ]
         for p in self.patches:
             p.start()
@@ -134,6 +137,19 @@ class MapExportTests(unittest.TestCase):
         self.assertIn("minimap.png", result["errors"])
         self.assertNotIn("mapdata/1/minimap.png", files)
         self.assertEqual(files["mapdata/1/annotations.json"], b"{}")
+
+    def test_split_navigation_and_minimap_files_are_exported_together(self):
+        (self.maproot / "1").mkdir()
+        (self.maproot / "1" / "minimap.png").write_bytes(b"mini")
+        (self.navroot / "1").mkdir()
+        (self.navroot / "1" / "annotations.json").write_bytes(b"{}")
+        (self.navroot / "1" / "fullmap.png").write_bytes(b"full")
+        (self.config / "navdbg.json").write_text('{"map_id":"1"}', encoding="utf-8")
+        result, files = self.export(None)
+        self.assertEqual(result["source"], "saved")
+        self.assertEqual(files["mapdata/1/minimap.png"], b"mini")
+        self.assertEqual(files["mapdata/1/annotations.json"], b"{}")
+        self.assertEqual(files["mapdata/1/fullmap.png"], b"full")
 
     def test_build_contains_live_timeline_and_map(self):
         self.make_map("1", {"annotations.json": b"{}", "minimap.png": b"mini"})

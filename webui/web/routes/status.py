@@ -4,13 +4,13 @@ import os
 import time
 
 from fastapi.responses import JSONResponse
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Body, Request
 
 from infra import launcher
 from infra import paths as apppaths
 from capture import screen
 from capture import window
-from runtime import botrun
+from runtime import botrun, reconnect
 from vision import charfinder
 from vision import detector
 from vision import minimap
@@ -58,6 +58,29 @@ async def startup_status(request: Request):
         "motion_ready": motion.motion_state["ready"],
         "nav_available": navfeature.info().get("available", False),
     })
+
+
+@router.get("/api/reconnect/status")
+async def reconnect_status():
+    return JSONResponse(reconnect.status())
+
+
+@router.post("/api/reconnect/set")
+async def reconnect_set(payload: dict = Body(...)):
+    data = dict(payload or {})
+    if "enabled" in data or "on" in data:
+        data["enabled"] = data.get("enabled", data.get("on"))
+    elif not any(key in data for key in ("server", "channel")):
+        return JSONResponse(
+            {"ok": False, "msg": "缺少 enabled、server 或 channel"},
+            status_code=400)
+    try:
+        updated = reconnect.configure(enabled=(
+            bool(data["enabled"]) if "enabled" in data else None),
+            server=data.get("server"), channel=data.get("channel"))
+    except ValueError as e:
+        return JSONResponse({"ok": False, "msg": str(e)}, status_code=400)
+    return JSONResponse({"ok": True, **updated})
 
 
 @router.get("/api/motion")
@@ -117,6 +140,10 @@ async def stats():
         counts = dict(detector.det_state["counts"])
     dp = detector.det_progress()
     top = sorted(counts.items(), key=lambda kv: -kv[1])[:4]
+    hp_active = statusbars.hp_active()
+    bars = (dict(statusbars.bar_state.get("display_values",
+                                          statusbars.bar_state["values"]))
+            if hp_active else {kind: None for kind in statusbars.BAR_KINDS})
     return JSONResponse({
         "window_found": screen.grabber.window_found,
         "window_minimized": screen.grabber.window_minimized,
@@ -162,8 +189,8 @@ async def stats():
         "mask": detector.det_state["mask"],
         "only_mob": detector.det_state["only_mob"],
         "species": dict(detector.det_state.get("species") or {}),
-        "bars": dict(statusbars.bar_state.get("display_values",
-                                              statusbars.bar_state["values"])),
+        "bars": bars,
+        "hp_active": hp_active,
         "bars_fps": round(statusbars.bar_state["fps"], 1),
         "char": {
             "has_tpl": charfinder.char_state["tpl"] is not None,

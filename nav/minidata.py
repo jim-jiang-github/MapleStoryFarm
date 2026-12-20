@@ -19,30 +19,7 @@ ANNOTATIONS_FILE = "annotations.json"
 MINIMAP_MASK_FILE = "minimap_mask.png"
 
 
-def _mapdata_roots():
-    """Return map-data roots in priority order.
-
-    An explicit ``MAPLE_MAPDATA_DIR`` is authoritative (tests and standalone
-    tools rely on that).  Otherwise discover migrated AppData packs without
-    binding the path at import time, so a newly imported basic or navigation
-    pack is picked up dynamically.
-    """
-    configured = os.environ.get("MAPLE_MAPDATA_DIR", "").strip()
-    if configured:
-        return [Path(configured)]
-    roots = []
-    data_dir = os.environ.get("MAPLE_DATA_DIR", "").strip()
-    if data_dir:
-        roots.extend((Path(data_dir) / "resources" / "mapdata",
-                      Path(data_dir) / "mapdata"))
-        roots.append(ROOT / "mapdata")
-    else:
-        for key in ("APPDATA", "LOCALAPPDATA"):
-            base = os.environ.get(key, "").strip()
-            if base:
-                roots.extend((Path(base) / "MapleStoryFarm" / "resources" / "mapdata",
-                              Path(base) / "MapleStoryFarm" / "mapdata"))
-        roots.append(ROOT / "mapdata")
+def _unique_roots(roots):
     unique = []
     seen = set()
     for root in roots:
@@ -54,6 +31,50 @@ def _mapdata_roots():
             seen.add(key)
             unique.append(root)
     return unique
+
+
+def _roots_for(subdir):
+    """Return candidate roots for one resource subdirectory.
+
+    MAPLE_MAPDATA_DIR stays authoritative for legacy combined packs.
+    MAPLE_NAVDATA_DIR can point a standalone tool at a dedicated navigation
+    pack without changing the basic minimap root.
+    """
+    if subdir == "navdata":
+        configured = os.environ.get("MAPLE_NAVDATA_DIR", "").strip()
+        if configured:
+            return [Path(configured)]
+    configured = os.environ.get("MAPLE_MAPDATA_DIR", "").strip()
+    if configured:
+        return [Path(configured)]
+    roots = []
+    data_dir = os.environ.get("MAPLE_DATA_DIR", "").strip()
+    if data_dir:
+        roots.extend((Path(data_dir) / "resources" / subdir,
+                      Path(data_dir) / subdir))
+        roots.append(ROOT / subdir)
+    else:
+        for key in ("APPDATA", "LOCALAPPDATA"):
+            base = os.environ.get(key, "").strip()
+            if base:
+                roots.extend((Path(base) / "MapleStoryFarm" / "resources" / subdir,
+                              Path(base) / "MapleStoryFarm" / subdir))
+        roots.append(ROOT / subdir)
+    return _unique_roots(roots)
+
+
+def _mapdata_roots():
+    return _roots_for("mapdata")
+
+
+def _navdata_roots():
+    """Dedicated navigation roots first, then legacy combined mapdata roots."""
+    roots = _roots_for("navdata")
+    explicit = (os.environ.get("MAPLE_NAVDATA_DIR", "").strip()
+                or os.environ.get("MAPLE_MAPDATA_DIR", "").strip())
+    if explicit:
+        return roots
+    return _unique_roots(roots + _mapdata_roots())
 
 
 def _directory_has_minimap_marker(directory):
@@ -81,31 +102,42 @@ def _has_navigation_marker(root):
         return False
 
 
-def _active_root(marker):
-    roots = _mapdata_roots()
-    if os.environ.get("MAPLE_MAPDATA_DIR", "").strip():
+def _active_root(marker, roots=None, fallback=None, explicit=False):
+    roots = _roots_for("mapdata") if roots is None else roots
+    if explicit:
         return roots[0]
     for root in roots:
         if marker(root):
             return root
-    return ROOT / "mapdata"
+    return fallback if fallback is not None else (ROOT / "mapdata")
 
 
 def minimap_root():
     """Return the root carrying standalone or legacy minimap resources."""
-    return _active_root(_has_minimap_marker)
+    return _active_root(
+        _has_minimap_marker, _mapdata_roots(), ROOT / "mapdata",
+        explicit=bool(os.environ.get("MAPLE_MAPDATA_DIR", "").strip()))
 
 
 def navigation_root():
-    """Return the root carrying full-map navigation annotations."""
-    return _active_root(_has_navigation_marker)
+    """Return dedicated navdata first, with legacy mapdata as fallback."""
+    explicit = bool(os.environ.get("MAPLE_NAVDATA_DIR", "").strip()
+                    or os.environ.get("MAPLE_MAPDATA_DIR", "").strip())
+    return _active_root(
+        _has_navigation_marker, _navdata_roots(), ROOT / "mapdata",
+        explicit=explicit)
 
 
 def mapdata_root():
     """Backward-compatible root containing either resource kind."""
+    explicit_map = bool(os.environ.get("MAPLE_MAPDATA_DIR", "").strip())
+    parts = ((_mapdata_roots(), _navdata_roots()) if explicit_map
+             else (_navdata_roots(), _mapdata_roots()))
+    roots = _unique_roots(parts[0] + parts[1])
     return _active_root(
-        lambda root: _has_minimap_marker(root) or _has_navigation_marker(root)
-    )
+        lambda root: _has_minimap_marker(root) or _has_navigation_marker(root),
+        roots, ROOT / "mapdata",
+        explicit=explicit_map or bool(os.environ.get("MAPLE_NAVDATA_DIR", "").strip()))
 
 
 def _read_json(path):

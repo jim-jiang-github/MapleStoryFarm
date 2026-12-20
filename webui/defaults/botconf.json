@@ -23,7 +23,10 @@
   ],
   "jump_key": "AltLeft",
   "pick_key": "KeyZ",
+  "party_key": "KeyP",
   "party_leave_below": 3,
+  "reconnect_server": "蓝蜗牛",
+  "reconnect_channel": 1,
   "skills": [
     {
       "key": "ControlLeft",

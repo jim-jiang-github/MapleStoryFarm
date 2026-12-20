@@ -177,7 +177,9 @@
     STATUS.textContent = text;
 
     // 血条
-    const bars = (st.bars && typeof st.bars === "object") ? st.bars : {};
+    // 血条未识别时游戏在登录/选角等异常画面，旧读数一律不显示。
+    const bars = (st.hp_active === false || !st.bars || typeof st.bars !== "object")
+      ? {} : st.bars;
     const val = (k) => {
       const v = bars[k];
       if (v === null || v === undefined) return null;

@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""登录自动点击：背景门控、登录窗口识别与“连接”按钮点击。"""
+"""账号登录自动点击与“登录页消失且服务器页出现”过渡测试。"""
+import copy
 import os
 import sys
 import tempfile
@@ -17,7 +18,7 @@ os.environ.setdefault("MAPLE_DATA_DIR", TEST_DATA.name)
 sys.path.insert(0, str(ROOT / "webui"))
 
 from capture import login_overlay, screen  # noqa: E402
-from runtime import loginflow, partyinvite  # noqa: E402
+from runtime import loginflow, partyinvite, reconnect  # noqa: E402
 
 
 def _fake_worker(*runs):
@@ -29,7 +30,7 @@ def _fake_worker(*runs):
 class LoginFlowTest(unittest.TestCase):
     def setUp(self):
         login_overlay.reset_state()
-        self._state = dict(loginflow._state)
+        self._state = copy.deepcopy(loginflow._state)
         loginflow._state.update(
             last_score=0.0, last_box=None, clicks=0, last_click=None, error="")
         self.panel = cv2.imread(str(login_overlay.PANEL_FILE), cv2.IMREAD_UNCHANGED)
@@ -44,7 +45,8 @@ class LoginFlowTest(unittest.TestCase):
 
     def test_click_connect_maps_button_center_to_login_window_screen_point(self):
         with patch.object(partyinvite, "click_point", return_value="hid") as click:
-            point, route = loginflow._click_connect(self.panel, self.rect, self.match)
+            point, route = loginflow._click_connect(
+                self.panel, self.rect, self.match)
 
         self.assertEqual(route, "hid")
         self.assertEqual(point, (988, 594))
@@ -56,9 +58,30 @@ class LoginFlowTest(unittest.TestCase):
         self.assertEqual(loginflow._state["clicks"], 1)
         self.assertIsNotNone(loginflow._state["last_click"])
 
+    def test_verify_login_to_server_requires_window_gone_and_server_page(self):
+        cases = (
+            (77, (1.0, 0, 0, 148, 56, 1.0), False),
+            (0, None, False),
+            (0, (1.0, 0, 0, 148, 56, 1.0), True),
+        )
+        with patch.object(loginflow.screen.grabber, "snapshot",
+                          return_value=object()):
+            for hwnd, header, expected in cases:
+                with (
+                    self.subTest(hwnd=hwnd, header=header),
+                    patch.object(login_overlay, "login_hwnd", return_value=hwnd),
+                    patch.object(reconnect, "match_login_header",
+                                 return_value=header),
+                ):
+                    ok, _detail = loginflow._verify_login_to_server(
+                        77, timeout=0)
+                    self.assertEqual(ok, expected)
+
     def test_loop_skips_window_scan_outside_login_background(self):
         with (
             patch.object(loginflow, "_worker", _fake_worker(False, True)),
+            patch.object(reconnect, "is_abnormal", return_value=True),
+            patch.object(reconnect, "is_retrying", return_value=False),
             patch.object(loginflow.screen.grabber, "window_found", True),
             patch.object(loginflow, "_lie_running", return_value=False),
             patch.object(loginflow.screen.grabber, "snapshot", return_value=object()),
@@ -75,9 +98,56 @@ class LoginFlowTest(unittest.TestCase):
         click.assert_not_called()
         self.assertIsNone(loginflow._state["last_box"])
 
-    def test_loop_recognizes_login_window_and_clicks_connect_button(self):
+    def test_loop_skips_until_reconnect_enters_abnormal_mode(self):
         with (
             patch.object(loginflow, "_worker", _fake_worker(False, True)),
+            patch.object(reconnect, "is_enabled", return_value=True),
+            patch.object(reconnect, "is_abnormal", return_value=False),
+            patch.object(loginflow.screen.grabber, "window_found", True),
+            patch.object(loginflow.screen.grabber, "snapshot") as snapshot,
+            patch.object(partyinvite, "click_point") as click,
+            patch.object(loginflow.time, "sleep"),
+        ):
+            loginflow._loop()
+
+        snapshot.assert_not_called()
+        click.assert_not_called()
+
+    def test_loop_skips_while_reconnect_waits_for_retry(self):
+        with (
+            patch.object(loginflow, "_worker", _fake_worker(False, True)),
+            patch.object(reconnect, "is_enabled", return_value=True),
+            patch.object(reconnect, "is_abnormal", return_value=True),
+            patch.object(reconnect, "is_retrying", return_value=True),
+            patch.object(loginflow.screen.grabber, "window_found", True),
+            patch.object(loginflow.screen.grabber, "snapshot") as snapshot,
+            patch.object(partyinvite, "click_point") as click,
+            patch.object(loginflow.time, "sleep"),
+        ):
+            loginflow._loop()
+
+        snapshot.assert_not_called()
+        click.assert_not_called()
+
+    def test_loop_skips_when_reconnect_is_disabled(self):
+        with (
+            patch.object(loginflow, "_worker", _fake_worker(False, True)),
+            patch.object(reconnect, "is_enabled", return_value=False),
+            patch.object(loginflow.screen.grabber, "window_found", True),
+            patch.object(loginflow.screen.grabber, "snapshot") as snapshot,
+            patch.object(partyinvite, "click_point") as click,
+            patch.object(loginflow.time, "sleep"),
+        ):
+            loginflow._loop()
+
+        snapshot.assert_not_called()
+        click.assert_not_called()
+
+    def test_loop_clicks_connect_and_reports_step_success_after_transition(self):
+        with (
+            patch.object(loginflow, "_worker", _fake_worker(False, True)),
+            patch.object(reconnect, "is_abnormal", return_value=True),
+            patch.object(reconnect, "is_retrying", return_value=False),
             patch.object(loginflow.screen.grabber, "window_found", True),
             patch.object(loginflow, "_lie_running", return_value=False),
             patch.object(loginflow.screen.grabber, "snapshot", return_value=object()),
@@ -90,6 +160,9 @@ class LoginFlowTest(unittest.TestCase):
             patch.object(loginflow, "_focus_login") as focus,
             patch.object(partyinvite, "_uipi_would_block_click", return_value=False),
             patch.object(partyinvite, "click_point", return_value="hid") as click,
+            patch.object(loginflow, "_verify_login_to_server",
+                         return_value=(True, "已进入选择服务器页面")),
+            patch.object(reconnect, "report_step") as report,
             patch.object(loginflow.time, "sleep"),
         ):
             loginflow._loop()
@@ -98,11 +171,46 @@ class LoginFlowTest(unittest.TestCase):
         click.assert_called_once()
         self.assertEqual(loginflow._state["clicks"], 1)
         self.assertEqual(loginflow._state["last_score"], 1.0)
+        self.assertTrue(any(
+            call.args[:2] == ("account_login", "success")
+            for call in report.call_args_list))
+
+    def test_loop_marks_account_login_failed_when_server_page_missing(self):
+        with (
+            patch.object(loginflow, "_worker", _fake_worker(False, True)),
+            patch.object(reconnect, "is_abnormal", return_value=True),
+            patch.object(reconnect, "is_retrying", return_value=False),
+            patch.object(loginflow.screen.grabber, "window_found", True),
+            patch.object(loginflow, "_lie_running", return_value=False),
+            patch.object(loginflow.screen.grabber, "snapshot", return_value=object()),
+            patch.object(login_overlay, "is_login_background", return_value=True),
+            patch.object(login_overlay, "login_hwnd", return_value=77),
+            patch.object(login_overlay, "capture_login",
+                         return_value=(self.panel, self.rect)),
+            patch.object(login_overlay, "match_connect_button",
+                         return_value=self.match),
+            patch.object(loginflow, "_focus_login"),
+            patch.object(partyinvite, "_uipi_would_block_click", return_value=False),
+            patch.object(partyinvite, "click_point", return_value="hid"),
+            patch.object(loginflow, "_verify_login_to_server",
+                         return_value=(False, "登录窗口已关闭，但没有出现选择服务器页面")),
+            patch.object(reconnect, "report_step") as report,
+            patch.object(loginflow.time, "sleep"),
+        ):
+            loginflow._loop()
+
+        self.assertTrue(any(
+            call.args[:2] == ("account_login", "failed")
+            for call in report.call_args_list))
+        self.assertEqual(
+            loginflow._state["error"], "登录窗口已关闭，但没有出现选择服务器页面")
 
     def test_loop_does_not_double_click_during_cooldown(self):
         loginflow._state["last_click"] = time.time()
         with (
             patch.object(loginflow, "_worker", _fake_worker(False, True)),
+            patch.object(reconnect, "is_abnormal", return_value=True),
+            patch.object(reconnect, "is_retrying", return_value=False),
             patch.object(loginflow.screen.grabber, "window_found", True),
             patch.object(loginflow, "_lie_running", return_value=False),
             patch.object(loginflow.screen.grabber, "snapshot", return_value=object()),
@@ -123,6 +231,8 @@ class LoginFlowTest(unittest.TestCase):
     def test_uipi_block_records_error_without_clicking(self):
         with (
             patch.object(loginflow, "_worker", _fake_worker(False, True)),
+            patch.object(reconnect, "is_abnormal", return_value=True),
+            patch.object(reconnect, "is_retrying", return_value=False),
             patch.object(loginflow.screen.grabber, "window_found", True),
             patch.object(loginflow, "_lie_running", return_value=False),
             patch.object(loginflow.screen.grabber, "snapshot", return_value=object()),
@@ -145,6 +255,8 @@ class LoginFlowTest(unittest.TestCase):
     def test_loop_does_not_click_when_panel_template_does_not_match(self):
         with (
             patch.object(loginflow, "_worker", _fake_worker(False, True)),
+            patch.object(reconnect, "is_abnormal", return_value=True),
+            patch.object(reconnect, "is_retrying", return_value=False),
             patch.object(loginflow.screen.grabber, "window_found", True),
             patch.object(loginflow, "_lie_running", return_value=False),
             patch.object(loginflow.screen.grabber, "snapshot", return_value=object()),

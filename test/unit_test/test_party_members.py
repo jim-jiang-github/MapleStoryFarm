@@ -127,6 +127,8 @@ class PartyMembersTest(unittest.TestCase):
         self.assertIn("partyCount.textContent", html)
         self.assertIn('id="partyLeaveBelow"', html)
         self.assertIn('value="3"', html)
+        self.assertIn('min="1"', html)
+        self.assertIn("有效人数小于等于", html)
         self.assertIn("leave_below", html)
 
     def test_leave_below_defaults_to_three_and_clamps(self):
@@ -138,7 +140,7 @@ class PartyMembersTest(unittest.TestCase):
         self.assertEqual(
             botconfig.clamp_cfg({"party_leave_below": 9})["party_leave_below"], 6)
         self.assertEqual(
-            botconfig.clamp_cfg({"party_leave_below": -2})["party_leave_below"], 0)
+            botconfig.clamp_cfg({"party_leave_below": -2})["party_leave_below"], 1)
 
     def test_set_leave_below_validates_and_saves(self):
         with (
@@ -149,7 +151,7 @@ class PartyMembersTest(unittest.TestCase):
             data = partyinvite.set_leave_below(4)
         self.assertEqual(data["leave_below"], 4)
         self.assertEqual(save.call_args.args[0]["party_leave_below"], 4)
-        for value in (-1, 7, 1.5, "bad", True):
+        for value in (-1, 0, 7, 1.5, "bad", True):
             with self.assertRaises(ValueError, msg=value):
                 partyinvite.set_leave_below(value)
 
@@ -221,10 +223,16 @@ class PartyMembersTest(unittest.TestCase):
         self.assertEqual(partyinvite._state["auto_leaves"], 1)
         self.assertIsNotNone(partyinvite._state["auto_leave_last"])
 
+    def test_auto_leaves_when_active_equals_threshold(self):
+        with partyinvite._lock:
+            partyinvite._state.update(leave_below=3, auto_leaves=0)
+        leave = self._run_auto_leave({"total": 6, "active": 3})
+        leave.assert_called_once_with()
+
     def test_auto_leave_respects_threshold_total_and_bot_state(self):
         cases = (
-            ({"total": 6, "active": 3}, True, 3),
-            ({"total": 6, "active": 2}, True, 0),
+            ({"total": 6, "active": 4}, True, 3),
+            ({"total": 6, "active": 2}, True, 1),
             ({"total": 0, "active": 0}, True, 3),
             ({"total": 6, "active": 0}, False, 3),
         )
@@ -235,6 +243,48 @@ class PartyMembersTest(unittest.TestCase):
                 leave = self._run_auto_leave(counts, bot_on=bot_on)
                 leave.assert_not_called()
                 self.assertEqual(partyinvite._state["auto_leaves"], 0)
+
+    def test_party_panel_matches_six_member_screenshot(self):
+        frame = _image("party_panel_6_members.png")
+        match = partyinvite.match_party_panel(frame)
+        self.assertIsNotNone(match)
+        score, x, y, width, height, scale = match
+        self.assertGreaterEqual(score, 0.98)
+        self.assertEqual((width, height), (306, 383))
+        cx = int(round(x + partyinvite.EXIT_REL[0] * scale))
+        cy = int(round(y + partyinvite.EXIT_REL[1] * scale))
+        hsv = cv2.cvtColor(frame[cy - 6:cy + 6, cx - 18:cx + 18],
+                           cv2.COLOR_BGR2HSV)
+        self.assertGreater(float(hsv[:, :, 1].mean()), 60)
+        self.assertFalse(partyinvite._exit_button_is_grey(frame, match))
+        self.assertIsNone(partyinvite.match_party_left_panel(frame))
+
+    def test_panel_and_left_state_stay_distinct_after_masking(self):
+        panel = _image("party_panel.png")
+        left = _image("party_panel_left.png")
+        self.assertIsNotNone(partyinvite.match_party_panel(panel))
+        self.assertIsNone(partyinvite.match_party_left_panel(panel))
+        self.assertIsNotNone(partyinvite.match_party_left_panel(left))
+
+    def test_old_five_tab_and_new_six_tab_panels_both_match(self):
+        old_panel = _image("party_panel.png")
+        old_left = _image("party_panel_left.png")
+        new_live = _image("party_panel_6_members.png")
+        self.assertIsNotNone(partyinvite.match_party_panel(old_panel))
+        self.assertIsNotNone(partyinvite.match_party_panel(new_live))
+        self.assertIsNotNone(partyinvite.match_party_left_panel(old_left))
+
+        # 新版 6 标签页 + 退出成功后的灰色按钮，同样必须能识别。
+        match = partyinvite.match_party_panel(new_live)
+        self.assertIsNotNone(match)
+        _score, x, y, width, height, _scale = match
+        new_panel = new_live[y:y + height, x:x + width]
+        combined = old_left.copy()
+        combined[18:49, 3:303] = new_panel[18:49, 3:303]
+        frame = np.full((768, 1366, 3), 28, np.uint8)
+        # 把新版 6 标签栏贴到旧版退出成功图上，验证标签差异被遮罩忽略。
+        frame[120:120 + combined.shape[0], 500:500 + combined.shape[1]] = combined
+        self.assertIsNotNone(partyinvite.match_party_left_panel(frame))
 
 
 if __name__ == "__main__":

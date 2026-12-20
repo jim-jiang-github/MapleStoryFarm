@@ -57,7 +57,7 @@ class AutoClickSafetyTest(unittest.TestCase):
         upgrade._state.clear()
         upgrade._state.update(self._upgrade_state)
 
-    def test_party_loop_does_not_read_frames_while_bot_is_off(self):
+    def test_party_loop_does_not_auto_click_while_bot_is_off(self):
         worker = _fake_worker(False, True)
         with (
             patch.object(partyinvite, "_worker", worker),
@@ -70,7 +70,8 @@ class AutoClickSafetyTest(unittest.TestCase):
         ):
             partyinvite._loop()
 
-        snapshot.assert_not_called()
+        # 关挂机时仍会抓一帧刷新队伍人数，但不会识别邀请或自动加入。
+        self.assertEqual(snapshot.call_count, 1)
         click.assert_not_called()
 
     def test_offscreen_click_point_is_rejected_before_moving_mouse(self):
@@ -104,6 +105,60 @@ class AutoClickSafetyTest(unittest.TestCase):
 
         self.assertEqual(move.call_args_list[0][0], ((3222, 798),))
         self.assertEqual(move.call_args_list[1][0], ((3838, 1),))
+
+    def test_hid_absolute_move_corrects_observed_cursor_offset(self):
+        class FakeSender:
+            def __init__(self):
+                self.calls = []
+
+            def mouse_move_abs(self, x, y, width, height):
+                self.calls.append((x, y, width, height))
+                return "hid"
+
+        sender = FakeSender()
+        with (
+            patch.object(partyinvite, "_input_sender", return_value=sender),
+            patch.object(partyinvite, "_primary_screen_size",
+                         return_value=(1920, 1080)),
+            patch.object(partyinvite, "virtual_screen",
+                         return_value=(0, 0, 1920, 1080)),
+            patch.object(partyinvite, "_wait_cursor",
+                         side_effect=[(877, 332), (783, 329)]),
+        ):
+            route = partyinvite._move_cursor((783, 329))
+
+        self.assertEqual(route, "hid")
+        self.assertEqual(sender.calls, [
+            (783, 329, 1920, 1080),
+            (689, 326, 1920, 1080),
+        ])
+
+    def test_hid_absolute_move_corrects_observed_scale_error(self):
+        class FakeSender:
+            def __init__(self):
+                self.calls = []
+
+            def mouse_move_abs(self, x, y, width, height):
+                self.calls.append((x, y, width, height))
+                return "hid"
+
+        sender = FakeSender()
+        with (
+            patch.object(partyinvite, "_input_sender", return_value=sender),
+            patch.object(partyinvite, "_primary_screen_size",
+                         return_value=(1920, 1080)),
+            patch.object(partyinvite, "virtual_screen",
+                         return_value=(0, 0, 1920, 1080)),
+            patch.object(partyinvite, "_wait_cursor",
+                         side_effect=[(877, 368), (772, 325), (783, 329)]),
+        ):
+            route = partyinvite._move_cursor((783, 329))
+
+        self.assertEqual(route, "hid")
+        self.assertEqual(sender.calls[0], (783, 329, 1920, 1080))
+        self.assertEqual(sender.calls[1], (689, 290, 1920, 1080))
+        self.assertLessEqual(abs(sender.calls[2][0] - 699), 2)
+        self.assertLessEqual(abs(sender.calls[2][1] - 294), 2)
 
     def test_hid_second_monitor_point_uses_relative_frames(self):
         class FakeHid:

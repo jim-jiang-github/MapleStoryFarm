@@ -82,7 +82,7 @@ from web.routes import resources as r_resources  # noqa: E402
 from web.routes import status as r_status  # noqa: E402
 from web.routes import stream as r_stream  # noqa: E402
 
-# 寻路依赖 mapdata/ 地图数据，是可选功能：统一经 navfeature 加载，缺数据时
+# 寻路依赖 navdata/ 完整地图数据，是可选功能：统一经 navfeature 加载，缺数据时
 # 拿到的是空实现（见 navui/feature.py），其余功能照常。
 from navui import feature as navfeature  # noqa: E402
 

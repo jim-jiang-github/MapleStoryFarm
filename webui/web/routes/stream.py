@@ -42,10 +42,12 @@ async def snapshot(focus: int = 0, fresh: int = 1, bars: int = 0,
         if fresh and focus_ok:
             await asyncio.to_thread(screen.grabber.wait_fresh, stamp, 1.5)
     frame = screen.grabber.snapshot()
-    if bars:
+    hp_on = statusbars.hp_active()
+    if bars and hp_on:
         frame = await asyncio.to_thread(statusbars.bars_overlay_frame, frame)
-    frame = render.overlay_char(frame)         # 人物标记跟识别开关无关，始终画（有模板才画）
-    frame = await asyncio.to_thread(login_overlay.overlay_frame, frame)
+    if hp_on:
+        frame = render.overlay_char(frame)
+        frame = await asyncio.to_thread(login_overlay.overlay_frame, frame)
     jpg = render.encode(frame, width=(w or None), quality=(q or 92))
     # 响应头只能是 latin-1，所以这里放英文状态；中文说明走 /api/window/focus 的 JSON
     state = "skip" if not focus else ("ok" if focus_ok else "fail")
@@ -90,28 +92,36 @@ async def stream(bars: int = 0, w: int = 0, q: int = 0, nav: int = 0,
         # 26fps 上不去。改成先算好下一帧该发的时刻，耗时就补差值，能稳在 30。
         nxt = time.perf_counter()
         while True:
+            # 血条没识别到之前，画面上的识别结果都属于异常状态，一层都不画。
+            hp_on = statusbars.hp_active()
             if raw:
                 src = screen.grabber.snapshot()
-                if raw_bars and bars:
+                if hp_on and raw_bars and bars:
                     src = await asyncio.to_thread(statusbars.bars_overlay_frame, src)
-                src = await asyncio.to_thread(login_overlay.overlay_frame, src)
+                if hp_on:
+                    src = await asyncio.to_thread(login_overlay.overlay_frame, src)
                 jpg = await asyncio.to_thread(render.encode, src, width, quality)
             else:
-                with detector.det_lock:
-                    ann = detector.det_state["annotated"] if detector.det_state["enabled"] else None
-                    base = detector.det_state["base"] if ann is not None else None
+                ann = None
+                base = None
+                if hp_on:
+                    with detector.det_lock:
+                        ann = (detector.det_state["annotated"]
+                               if detector.det_state["enabled"] else None)
+                        base = detector.det_state["base"] if ann is not None else None
                 if ann is not None:
                     src = ann.copy() if charfinder.char_state["box"] is not None else ann
                 else:
                     src = screen.grabber.snapshot()
                     base = src.copy() if not bg else None
-                src = render.overlay_char(src)
-                if bars:
-                    src = await asyncio.to_thread(statusbars.bars_overlay_frame, src)
-                if nav:
-                    src = await asyncio.to_thread(navfeature.terrain_overlay, src)
-                if bg:
-                    src = await asyncio.to_thread(login_overlay.overlay_frame, src)
+                if hp_on:
+                    src = render.overlay_char(src)
+                    if bars:
+                        src = await asyncio.to_thread(statusbars.bars_overlay_frame, src)
+                    if nav:
+                        src = await asyncio.to_thread(navfeature.terrain_overlay, src)
+                    if bg:
+                        src = await asyncio.to_thread(login_overlay.overlay_frame, src)
                 if not bg:
                     jpg = await asyncio.to_thread(render.encode_annotations_only,
                                                   src, base, width, quality)

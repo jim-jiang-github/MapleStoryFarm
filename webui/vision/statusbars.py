@@ -608,16 +608,17 @@ def _bar_overlay_label(kind, val):
             else f"{BAR_LABEL[kind]} {val * 100:.1f}%")
 
 
-def _all_bars_look_unrecognized(raws, held_values):
-    """三条同时读成 0，但上一帧还有非零值，认为是切画面/识别失败。
+def _all_bars_look_unrecognized(raws):
+    """三条同时读成 0 视为整组未识别。
 
-    单条读到 0 仍然按真实读数处理；只有三条一起归零才判定为整组失效，
-    避免一条正常空槽把另外两条的有效读数一起带到旧值。
-    held_values 在测量循环里是比例，在 bar_state 里是百分数，阈值取二者都适用的小值。
+    登录/选角等画面底部边框也可能满足槽的几何判据，但三条槽都没有填充色，
+    measure_bar 会把它们全读成 0。正常游戏中 HP/MP/EXP 不会同时为 0；
+    单条为 0 仍按真实读数处理，只有三条一起归零才作废。
     """
-    if not raws or any(v is None or v > 0.001 for v in raws.values()):
+    if not all(kind in raws for kind in BAR_KINDS):
         return False
-    return any((held_values.get(kind) or 0) > 0.001 for kind in BAR_KINDS)
+    return all(raws[kind] is not None and raws[kind] <= 0.001
+               for kind in BAR_KINDS)
 
 
 def bars_overlay_frame(frame, thresh=0.5):
@@ -664,7 +665,7 @@ def bars_overlay_frame(frame, thresh=0.5):
                 raw = None
         raws[kind] = raw
         measured[kind] = (rect, limits, bounds)
-    if _all_bars_look_unrecognized(raws, held_values):
+    if _all_bars_look_unrecognized(raws):
         raws = {k: None for k in BAR_KINDS}
     for kind, (rect, limits, bounds) in measured.items():
         x1, y1, x2, y2 = bounds
@@ -724,6 +725,8 @@ bar_state = {
     "values": {k: None for k in BAR_KINDS},
     # 同一个 values 给界面和挂机共用；valid 只说明这次值是否来自当前帧成功识别。
     "valid": {k: False for k in BAR_KINDS},
+    # 最近一次成功识别到各状态条的时间；界面用 HP 的短时保持判断是否在游戏里。
+    "valid_at": {k: 0.0 for k in BAR_KINDS},
     "display_values": {k: None for k in BAR_KINDS},
     # 最近一次可信测量使用的内部边界，供黑屏/识别失败时仍能画出有效标尺。
     "inner_bounds": {k: None for k in BAR_KINDS},
@@ -744,6 +747,19 @@ bar_state = {
 from infra.worker import Worker
 
 _worker = Worker("bars")
+
+
+HP_ACTIVE_GRACE_S = 1.5
+
+
+def hp_active(grace=HP_ACTIVE_GRACE_S, now=None):
+    """最近是否识别到过 HP 血条；没识别到之前所有识别类叠加数据都应隐藏。"""
+    with bar_lock:
+        stamp = float(bar_state.get("valid_at", {}).get("hp") or 0.0)
+    if stamp <= 0.0:
+        return False
+    current = time.time() if now is None else float(now)
+    return current - stamp <= grace
 
 
 BAR_CHECK_EVERY = 20        # 每 20 帧（约 2s）做一次自检
@@ -868,7 +884,8 @@ def bars_loop():
                 bar_state["error"] = f"{kind}: {type(e).__name__}: {e}"
                 p = None
             raws[kind] = p
-        if _all_bars_look_unrecognized(raws, prev):
+        all_zero = _all_bars_look_unrecognized(raws)
+        if all_zero:
             # 整组归零且上一帧还有值：切图/错帧，全部沿用旧值。
             raws = {k: None for k in BAR_KINDS}
         for kind in BAR_KINDS:
@@ -890,9 +907,17 @@ def bars_loop():
                 kind, vals[kind], display_prev, display_samples, now)
         if profile_generation != _profile_generation:
             continue
+        now_wall = time.time()
+        valid_at = ({k: 0.0 for k in BAR_KINDS} if all_zero
+                    else dict(bar_state.get("valid_at") or {}))
+        if not all_zero:
+            for kind in BAR_KINDS:
+                if valid.get(kind):
+                    valid_at[kind] = now_wall
         with bar_lock:
             bar_state["values"] = vals
             bar_state["valid"] = valid
+            bar_state["valid_at"] = valid_at
             bar_state["display_values"] = display_vals
             bar_state["inner_bounds"] = trusted_bounds
             bar_state["inner_bounds_res"] = trusted_bounds_res

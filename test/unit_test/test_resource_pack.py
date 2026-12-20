@@ -130,14 +130,14 @@ class ResourcePackTest(unittest.TestCase):
                 self.assertEqual(meta["name"], "fakemap")
             with zipfile.ZipFile(outputs["navigation"]) as archive:
                 nav_names = set(archive.namelist())
-                self.assertIn("mapdata/001000000/annotations.json", nav_names)
-                self.assertIn("mapdata/001000000/fullmap.png", nav_names)
-                self.assertNotIn("mapdata/001000000/minimap.json", nav_names)
+                self.assertIn("navdata/001000000/annotations.json", nav_names)
+                self.assertIn("navdata/001000000/fullmap.png", nav_names)
+                self.assertNotIn("navdata/001000000/minimap.json", nav_names)
                 self.assertNotIn("models/monster_detector/cpu/best.xml", nav_names)
             # The old-format source directory is not mutated by manifest synthesis.
             self.assertFalse((root / "mapdata" / "001000000" / "minimap.json").exists())
 
-    def test_import_merges_basic_and_navigation_packs_in_both_orders(self):
+    def test_import_keeps_basic_and_navigation_packs_in_separate_roots(self):
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp)
             packs = {
@@ -147,8 +147,8 @@ class ResourcePackTest(unittest.TestCase):
                     "mapdata/001000000/minimap_mask.png": b"mask",
                 },
                 "navigation": {
-                    "mapdata/001000000/annotations.json": "{}",
-                    "mapdata/001000000/fullmap.png": b"full",
+                    "navdata/001000000/annotations.json": "{}",
+                    "navdata/001000000/fullmap.png": b"full",
                 },
             }
             for order in (("basic", "navigation"), ("navigation", "basic")):
@@ -163,10 +163,65 @@ class ResourcePackTest(unittest.TestCase):
                             buf.seek(0)
                             resources.import_zip(buf)
                         mapdir = case_root / "mapdata" / "001000000"
+                        navdir = case_root / "navdata" / "001000000"
                         self.assertTrue((mapdir / "minimap.png").is_file())
                         self.assertTrue((mapdir / "minimap_mask.png").is_file())
-                        self.assertTrue((mapdir / "annotations.json").is_file())
-                        self.assertTrue((mapdir / "fullmap.png").is_file())
+                        self.assertFalse((mapdir / "annotations.json").exists())
+                        self.assertFalse((mapdir / "fullmap.png").exists())
+                        self.assertTrue((navdir / "annotations.json").is_file())
+                        self.assertTrue((navdir / "fullmap.png").is_file())
+
+    def test_import_still_accepts_legacy_navigation_pack_in_mapdata(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp)
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as archive:
+                archive.writestr("mapdata/001000000/annotations.json", "{}")
+                archive.writestr("mapdata/001000000/fullmap.png", b"full")
+            buf.seek(0)
+            with patch.object(apppaths, "RESOURCE_ROOT", target):
+                installed = resources.import_zip(buf)
+            self.assertEqual(installed["mapdata"], ["001000000/"])
+            self.assertTrue((target / "mapdata" / "001000000" / "fullmap.png").is_file())
+
+    def test_migrate_legacy_combined_mapdata_into_navdata(self):
+        from nav import minidata
+
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            target = data / "resources"
+            mapdir = target / "mapdata" / "001000000"
+            mapdir.mkdir(parents=True)
+            (mapdir / "annotations.json").write_text(__import__("json").dumps({
+                "name": "fakemap",
+                "minimap": {
+                    "file": "minimap.png", "mask_file": "minimap_mask.png",
+                    "w": 100, "h": 50, "center_x": 10, "center_y": 20,
+                    "scale": 2, "sx": 1, "sy": 1,
+                },
+                "fullmap": {"w": 1000, "h": 600},
+                "footholds": [{"id": 1}],
+            }), encoding="utf-8")
+            (mapdir / "fullmap.png").write_bytes(b"full")
+            (mapdir / "minimap.png").write_bytes(b"mini")
+            (mapdir / "minimap_mask.png").write_bytes(b"mask")
+            with patch.object(apppaths, "RESOURCE_ROOT", target), \
+                 patch.dict(os.environ, {"MAPLE_DATA_DIR": str(data)}, clear=False):
+                os.environ.pop("MAPLE_MAPDATA_DIR", None)
+                os.environ.pop("MAPLE_NAVDATA_DIR", None)
+                result = resources.migrate_legacy_mapdata()
+                navdir = target / "navdata" / "001000000"
+                self.assertEqual(result["migrated"], ["001000000"])
+                self.assertEqual(result["failed"], {})
+                self.assertTrue((navdir / "annotations.json").is_file())
+                self.assertTrue((navdir / "fullmap.png").is_file())
+                self.assertFalse((mapdir / "annotations.json").exists())
+                self.assertFalse((mapdir / "fullmap.png").exists())
+                self.assertTrue((mapdir / "minimap.json").is_file())
+                self.assertTrue((mapdir / "minimap.png").is_file())
+                self.assertEqual(minidata.navigation_root(), target / "navdata")
+                self.assertEqual(minidata.minimap_root(), target / "mapdata")
+                self.assertEqual(resources.migrate_legacy_mapdata()["migrated"], [])
 
     def test_map_merge_failure_keeps_existing_directory_intact(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -412,6 +467,27 @@ class ResourcePackTest(unittest.TestCase):
                 self.assertEqual(result["mapdata"]["usable_maps"], 1)
                 self.assertEqual(result["mapdata"]["navigation_maps"], 0)
                 self.assertFalse(result["references"]["mapdata"]["navigation"])
+
+    def test_validate_accepts_split_basic_and_navigation_roots(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = self._complete_resource_root(Path(tmp) / "resources")
+            legacy = Path(tmp) / "legacy"
+            basic = target / "mapdata" / "001000000"
+            (basic / "minimap.json").write_text(__import__("json").dumps({
+                "file": "minimap.png", "mask_file": "minimap_mask.png",
+                "w": 100, "h": 50, "center_x": 10, "center_y": 20, "scale": 2,
+            }), encoding="utf-8")
+            nav = target / "navdata" / "001000000"
+            nav.mkdir(parents=True)
+            (basic / "annotations.json").rename(nav / "annotations.json")
+            (basic / "fullmap.png").rename(nav / "fullmap.png")
+            with patch.object(apppaths, "RESOURCE_ROOT", target), \
+                 patch.object(apppaths, "LEGACY_RESOURCE_ROOT", legacy):
+                result = resources.validate()
+                self.assertTrue(result["ready"], result["issues"])
+                self.assertEqual(result["mapdata"]["usable_maps"], 1)
+                self.assertEqual(result["mapdata"]["navigation_maps"], 1)
+                self.assertTrue(result["references"]["navdata"]["loaded"])
 
     def test_validate_rejects_navigation_only_resources(self):
         with tempfile.TemporaryDirectory() as tmp:

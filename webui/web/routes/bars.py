@@ -35,6 +35,7 @@ async def bars_get():
         "bars": statusbars.bar_snapshot(),
         "values": vals,
         "valid": valid,
+        "hp_active": statusbars.hp_active(),
         "display_values": display_vals,
         "black": black,
         "black_info": black_info,

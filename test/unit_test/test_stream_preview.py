@@ -20,6 +20,7 @@ class StreamPreviewTest(unittest.TestCase):
     def test_raw_preview_uses_capture_without_annotations(self):
         async def run():
             with (
+                patch.object(stream_route.statusbars, "hp_active", return_value=True),
                 patch.object(stream_route.screen.grabber, "snapshot", return_value="raw") as snapshot,
                 patch.object(stream_route.screen.grabber, "note_sent"),
                 patch.object(stream_route.render, "overlay_char", side_effect=AssertionError("overlay")),
@@ -39,6 +40,7 @@ class StreamPreviewTest(unittest.TestCase):
     def test_default_preview_keeps_character_overlay(self):
         async def run():
             with (
+                patch.object(stream_route.statusbars, "hp_active", return_value=True),
                 patch.dict(stream_route.detector.det_state, {"enabled": False}),
                 patch.object(stream_route.screen.grabber, "snapshot", return_value="raw"),
                 patch.object(stream_route.screen.grabber, "note_sent"),
@@ -58,6 +60,7 @@ class StreamPreviewTest(unittest.TestCase):
     def test_raw_preview_can_add_only_status_bar_annotations(self):
         async def run():
             with (
+                patch.object(stream_route.statusbars, "hp_active", return_value=True),
                 patch.object(stream_route.screen.grabber, "snapshot", return_value="raw"),
                 patch.object(stream_route.screen.grabber, "note_sent"),
                 patch.object(stream_route.render, "overlay_char", side_effect=AssertionError("character overlay")),
@@ -79,6 +82,7 @@ class StreamPreviewTest(unittest.TestCase):
             frame = unittest.mock.Mock()
             base = frame.copy.return_value
             with (
+                patch.object(stream_route.statusbars, "hp_active", return_value=True),
                 patch.dict(stream_route.detector.det_state, {"enabled": False}),
                 patch.object(stream_route.screen.grabber, "snapshot", return_value=frame),
                 patch.object(stream_route.screen.grabber, "note_sent"),
@@ -98,6 +102,7 @@ class StreamPreviewTest(unittest.TestCase):
     def test_snapshot_adds_login_overlay_before_encoding(self):
         async def run():
             with (
+                patch.object(stream_route.statusbars, "hp_active", return_value=True),
                 patch.object(stream_route.screen.grabber, "snapshot", return_value="raw"),
                 patch.object(stream_route.render, "overlay_char", return_value="annotated"),
                 patch.object(stream_route.login_overlay, "overlay_frame", return_value="login") as overlay,
@@ -107,6 +112,58 @@ class StreamPreviewTest(unittest.TestCase):
                 self.assertEqual(response.body, b"image")
                 overlay.assert_called_once_with("annotated")
                 encode.assert_called_once_with("login", width=None, quality=92)
+
+        asyncio.run(run())
+
+
+class HiddenDataPreviewTest(unittest.TestCase):
+    def test_stream_hides_every_overlay_until_hp_is_recognized(self):
+        async def run():
+            with (
+                patch.object(stream_route.statusbars, "hp_active", return_value=False),
+                patch.dict(stream_route.detector.det_state,
+                           {"enabled": True, "annotated": "stale"}),
+                patch.object(stream_route.screen.grabber, "snapshot",
+                             return_value="raw"),
+                patch.object(stream_route.screen.grabber, "note_sent"),
+                patch.object(stream_route.render, "overlay_char",
+                             side_effect=AssertionError("character overlay")),
+                patch.object(stream_route.statusbars, "bars_overlay_frame",
+                             side_effect=AssertionError("bars overlay")),
+                patch.object(stream_route.navfeature, "terrain_overlay",
+                             side_effect=AssertionError("nav overlay")),
+                patch.object(stream_route.login_overlay, "overlay_frame",
+                             side_effect=AssertionError("login overlay")),
+                patch.object(stream_route.render, "encode",
+                             return_value=b"image") as encode,
+            ):
+                response = await stream_route.stream(bars=1, nav=1)
+                await response.body_iterator.__anext__()
+                await response.body_iterator.aclose()
+                encode.assert_called_once_with(
+                    "raw", None, stream_route.settings.JPEG_STREAM_Q)
+
+        asyncio.run(run())
+
+    def test_snapshot_hides_overlays_until_hp_is_recognized(self):
+        async def run():
+            with (
+                patch.object(stream_route.statusbars, "hp_active", return_value=False),
+                patch.object(stream_route.screen.grabber, "snapshot",
+                             return_value="raw"),
+                patch.object(stream_route.render, "overlay_char",
+                             side_effect=AssertionError("character overlay")),
+                patch.object(stream_route.statusbars, "bars_overlay_frame",
+                             side_effect=AssertionError("bars overlay")),
+                patch.object(stream_route.login_overlay, "overlay_frame",
+                             side_effect=AssertionError("login overlay")),
+                patch.object(stream_route.render, "encode",
+                             return_value=b"image") as encode,
+            ):
+                response = await stream_route.snapshot(bars=1)
+                self.assertEqual(response.body, b"image")
+                encode.assert_called_once_with(
+                    "raw", width=None, quality=92)
 
         asyncio.run(run())
 

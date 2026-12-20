@@ -170,6 +170,7 @@ test("out-of-range alert follows the crossed edge and clears on return", () => {
   let raf = null;
   let drawCalls = 0;
   const context = {
+    hpActiveNow: true,
     botCfgNow: { bot_mode: "area" },
     mmCfgNow: { zone: [0.2, 0, 0.8, 1], u: 0.1 },
     mmCal: null,
@@ -204,6 +205,27 @@ test("out-of-range alert follows the crossed edge and clears on return", () => {
   assert.equal(hint.classList.contains("show"), false);
   assert.equal(attrs["aria-hidden"], "true");
   assert.equal(raf, null);
+});
+
+test("out-of-range alert stays hidden until the hp bar is recognized", () => {
+  const hint = { classList: classList(), attributes: {}, setAttribute(name, value) { this.attributes[name] = value; } };
+  const context = {
+    hpActiveNow: false,
+    botCfgNow: { bot_mode: "area" },
+    mmCfgNow: { zone: [0.2, 0, 0.8, 1], u: 0.1 },
+    mmCal: null,
+    $: (id) => id === "mmOutHint" ? hint : null,
+    drawMasks: () => {},
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame: () => {},
+  };
+  vm.createContext(context);
+  const start = html.indexOf("  let mmAlertSide = null;");
+  const end = html.indexOf("  function mmRangeBars()", start);
+  vm.runInContext(html.slice(start, end), context);
+  context.syncMmOutAlert();
+  assert.equal(vm.runInContext("mmAlertSide", context), null);
+  assert.equal(hint.classList.contains("show"), false);
 });
 
 test("minimap range drag handles stay below the minimap", () => {

@@ -59,8 +59,57 @@ class BasicMinimapResourcesTest(unittest.TestCase):
             with patch.dict(os.environ, {"MAPLE_DATA_DIR": str(data)},
                             clear=False):
                 os.environ.pop("MAPLE_MAPDATA_DIR", None)
+                os.environ.pop("MAPLE_NAVDATA_DIR", None)
                 self.assertEqual(minidata.minimap_root(), data / "resources" / "mapdata")
                 self.assertEqual(minidata.navigation_root(), data / "mapdata")
+
+    def test_dedicated_navdata_root_takes_priority(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            basic = data / "resources" / "mapdata" / "001000000"
+            basic.mkdir(parents=True)
+            (basic / "minimap.json").write_text(json.dumps({
+                "file": "minimap.png", "w": 80, "h": 40,
+                "center_x": 1, "center_y": 2, "scale": 1,
+            }), encoding="utf-8")
+            dedicated = data / "resources" / "navdata" / "001000000"
+            dedicated.mkdir(parents=True)
+            (dedicated / "annotations.json").write_text(json.dumps({
+                "fullmap": {"w": 100, "h": 100},
+                "footholds": [{"id": 1}],
+            }), encoding="utf-8")
+            (dedicated / "fullmap.png").write_bytes(b"full")
+            legacy = data / "mapdata" / "002000000"
+            legacy.mkdir(parents=True)
+            (legacy / "annotations.json").write_text(json.dumps({
+                "fullmap": {"w": 100, "h": 100},
+                "footholds": [{"id": 1}],
+            }), encoding="utf-8")
+            (legacy / "fullmap.png").write_bytes(b"full")
+            with patch.dict(os.environ, {"MAPLE_DATA_DIR": str(data)},
+                            clear=False):
+                os.environ.pop("MAPLE_MAPDATA_DIR", None)
+                os.environ.pop("MAPLE_NAVDATA_DIR", None)
+                self.assertEqual(minidata.minimap_root(), data / "resources" / "mapdata")
+                self.assertEqual(minidata.navigation_root(), data / "resources" / "navdata")
+
+    def test_explicit_navdata_env_does_not_change_minimap_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            basic = data / "resources" / "mapdata" / "001000000"
+            basic.mkdir(parents=True)
+            (basic / "minimap.json").write_text(json.dumps({
+                "file": "minimap.png", "w": 80, "h": 40,
+                "center_x": 1, "center_y": 2, "scale": 1,
+            }), encoding="utf-8")
+            nav = data / "navdata"
+            nav.mkdir()
+            with patch.dict(os.environ, {
+                    "MAPLE_DATA_DIR": str(data), "MAPLE_NAVDATA_DIR": str(nav)},
+                    clear=False):
+                os.environ.pop("MAPLE_MAPDATA_DIR", None)
+                self.assertEqual(minidata.minimap_root(), data / "resources" / "mapdata")
+                self.assertEqual(minidata.navigation_root(), nav)
 
     def test_standalone_minimap_metadata_loads_without_annotations(self):
         with tempfile.TemporaryDirectory() as tmp:

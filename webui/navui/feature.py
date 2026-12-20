@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
 """完整寻路 / 大地图匹配功能的可选加载门面。
 
-寻路这一整块（navui/debugger.py、navui/maptool.py、nav 包）依赖地图数据
-mapdata/<图号>/，而 mapdata/ 不入库：换台机器、新克隆、打包时没带上，都会缺。
+寻路这一整块（navui/debugger.py、navui/maptool.py、nav 包）依赖完整寻路资源
+navdata/<图号>/，旧版 mapdata/<图号>/ 仍可读取。mapdata/ 和 navdata/ 都不入库：
+换台机器、新克隆、打包时没带上，都会缺。
 以前 server.py 直接 import，缺了就整个服务起不来，连挂机打怪都用不了。
 
 现在统一从这里走：
@@ -163,7 +164,7 @@ def _fallback_router():
             "<body style='font:14px/1.7 system-ui;padding:24px;color:#333'>"
             "<h3>完整寻路 / 大地图匹配不可用</h3>"
             f"<p>{html.escape(reason)}</p>"
-            "<p>把寻路资源包放进 <code>mapdata/&lt;图号&gt;/</code> 后重启服务即可启用；"
+            "<p>把寻路资源包放进 <code>navdata/&lt;图号&gt;/</code> 后重启服务即可启用；"
             "基础小地图、挂机打怪等功能不受影响。</p>", status_code=503)
 
     return r

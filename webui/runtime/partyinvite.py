@@ -6,6 +6,7 @@
 """
 import ctypes
 import ctypes.wintypes
+import math
 import os
 import threading
 import time
@@ -17,7 +18,7 @@ from capture import screen, window
 from infra import paths as apppaths
 from infra.worker import Worker
 from inputs import keymap
-from inputs.screen_geometry import monitor_rect_for_point, virtual_screen
+from inputs.screen_geometry import cursor_pos, monitor_rect_for_point, virtual_screen
 
 
 ROOT = apppaths.RES_DIR.parent
@@ -36,6 +37,9 @@ LEAVE_ATTEMPTS = 3
 PANEL_OPEN_WAIT_S = 0.45
 # 绿色“退出”按钮中心在面板模板里的位置。
 EXIT_REL = (215.0, 368.5)
+# 退出前“退出”按钮是亮黄绿色，退出成功后变成灰色；用色度确认按钮已变灰。
+EXIT_BUTTON_HALF = (26.0, 10.0)
+EXIT_GREY_MAX_SATURATION = 50.0
 
 LEFT_PANEL_TEMPLATE_FILE = ROOT / "assets" / "party_panel_left_template.png"
 # 退出前后只剩底部按钮颜色不同，阈值必须更严格，避免提前关窗。
@@ -191,8 +195,29 @@ def match_party_panel(frame):
 def match_party_left_panel(frame):
     """识别退出成功后的面板：退出按钮已经变灰。"""
     template, mask = _load_left_template()
-    return _match_template(frame, template, mask,
-                           PANEL_SCALES, LEFT_PANEL_MATCH_DIFF_THRESH)
+    match = _match_template(frame, template, mask,
+                            PANEL_SCALES, LEFT_PANEL_MATCH_DIFF_THRESH)
+    if match is None or not _exit_button_is_grey(frame, match):
+        return None
+    return match
+
+
+def _exit_button_is_grey(frame, match):
+    """只在“退出”按钮已变灰时认为退队成功，避免按钮还亮着就提前关窗。"""
+    if frame is None or min(frame.shape[:2]) < 32:
+        return False
+    _score, x, y, _width, _height, scale = match
+    cx = x + EXIT_REL[0] * scale
+    cy = y + EXIT_REL[1] * scale
+    hx = max(4, int(round(EXIT_BUTTON_HALF[0] * scale)))
+    hy = max(2, int(round(EXIT_BUTTON_HALF[1] * scale)))
+    x1, x2 = max(0, int(round(cx - hx))), min(frame.shape[1], int(round(cx + hx)))
+    y1, y2 = max(0, int(round(cy - hy))), min(frame.shape[0], int(round(cy + hy)))
+    roi = frame[y1:y2, x1:x2]
+    if roi.size == 0:
+        return False
+    hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
+    return float(hsv[:, :, 1].mean()) <= EXIT_GREY_MAX_SATURATION
 
 
 def party_member_counts(frame):
@@ -327,15 +352,15 @@ def set_enabled(enabled):
 
 
 def set_leave_below(value):
-    """设置自动退队阈值（0~6 的整数）；0 表示关闭。"""
+    """设置自动退队阈值（1~6 的整数）。"""
     if isinstance(value, bool):
-        raise ValueError("自动退队阈值必须是 0~6 的整数")
+        raise ValueError("自动退队阈值必须是 1~6 的整数")
     try:
         number = float(value)
     except (TypeError, ValueError):
-        raise ValueError("自动退队阈值必须是 0~6 的整数") from None
-    if not number.is_integer() or not 0 <= int(number) <= 6:
-        raise ValueError("自动退队阈值必须是 0~6 的整数")
+        raise ValueError("自动退队阈值必须是 1~6 的整数") from None
+    if not number.is_integer() or not 1 <= int(number) <= 6:
+        raise ValueError("自动退队阈值必须是 1~6 的整数")
     threshold = int(number)
     with _lock:
         _state["leave_below"] = threshold
@@ -559,29 +584,84 @@ def _ensure_screen_point(point):
             f"[{ox},{oy},{width}x{height}]")
 
 
+def _wait_cursor(point, timeout=0.12):
+    """CH9329 写完串口后等一会儿再读光标，避免刚发完就误判失败。"""
+    deadline = time.monotonic() + timeout
+    last = None
+    while True:
+        last = cursor_pos()
+        if last is None:
+            return None
+        if abs(last[0] - point[0]) <= 3 and abs(last[1] - point[1]) <= 3:
+            return last
+        if time.monotonic() >= deadline:
+            return last
+        time.sleep(0.01)
+
+
+def _clamp_virtual_point(point):
+    ox, oy, width, height = virtual_screen()
+    return (max(ox, min(point[0], ox + width - 1)),
+            max(oy, min(point[1], oy + height - 1)))
+
+
 def _move_cursor(point):
     sender = _input_sender()
     if sender is None or not hasattr(sender, "mouse_move_abs"):
         raise RuntimeError("全局键鼠出口尚未初始化")
     width, height = _primary_screen_size()
-    route = sender.mouse_move_abs(point[0], point[1], width, height)
-    actual = ctypes.wintypes.POINT()
-    user32 = ctypes.WinDLL("user32", use_last_error=True)
-    # CH9329 写完串口后，目标机还需要几毫秒处理 USB HID 报文。
-    # 不能刚发完就立即判失败，否则硬件点击会偶发地报“没移到”。
-    last = None
-    deadline = time.monotonic() + 0.10
-    while True:
-        if not user32.GetCursorPos(ctypes.byref(actual)):
+    target = (int(point[0]), int(point[1]))
+    route = sender.mouse_move_abs(target[0], target[1], width, height)
+    actual = _wait_cursor(target)
+    if actual is None or (abs(actual[0] - target[0]) <= 3
+                          and abs(actual[1] - target[1]) <= 3):
+        return route
+    if route != "hid":
+        raise RuntimeError(
+            f"鼠标没有移到目标位置：目标 {target}，实际 {actual}")
+
+    # 硬件绝对坐标可能在目标机上存在固定偏移或比例误差。用第一次落点
+    # 做满量修正，再用两次落点拟合线性关系反算真正要发的坐标。
+    corrected = _clamp_virtual_point((
+        target[0] - (actual[0] - target[0]),
+        target[1] - (actual[1] - target[1])))
+    sender.mouse_move_abs(corrected[0], corrected[1], width, height)
+    actual2 = _wait_cursor(target)
+    if actual2 is None or (abs(actual2[0] - target[0]) <= 3
+                           and abs(actual2[1] - target[1]) <= 3):
+        return route
+    if corrected == target:
+        raise RuntimeError(
+            f"鼠标没有移到目标位置：目标 {target}，实际 {actual2}")
+
+    def solve(axis):
+        x0, x1 = target[axis], corrected[axis]
+        a0, a1 = actual[axis], actual2[axis]
+        denominator = x1 - x0
+        if not denominator:
+            return None
+        scale = (a1 - a0) / denominator
+        if not math.isfinite(scale) or abs(scale) < 0.5 or abs(scale) > 2.0:
+            return None
+        offset = a0 - scale * x0
+        return int(round((target[axis] - offset) / scale))
+
+    sx, sy = solve(0), solve(1)
+    if sx is None or sy is None:
+        raise RuntimeError(
+            f"鼠标没有移到目标位置：目标 {target}，实际 {actual2}")
+    final = _clamp_virtual_point((sx, sy))
+    if final != corrected:
+        sender.mouse_move_abs(final[0], final[1], width, height)
+        actual3 = _wait_cursor(target)
+        if actual3 is None or (abs(actual3[0] - target[0]) <= 3
+                               and abs(actual3[1] - target[1]) <= 3):
             return route
-        last = (actual.x, actual.y)
-        if abs(last[0] - point[0]) <= 3 and abs(last[1] - point[1]) <= 3:
-            return route
-        if time.monotonic() >= deadline:
-            break
-        time.sleep(0.01)
+        actual2 = actual3
+    print(f"[input] CH9329 鼠标校正后仍有偏差：目标 {target}，实际 {actual2}",
+          flush=True)
     raise RuntimeError(
-        f"鼠标没有移到目标位置：目标 {point}，实际 {last}")
+        f"鼠标没有移到目标位置：目标 {target}，实际 {actual2}")
 
 
 def _mouse_button(down):
@@ -602,7 +682,7 @@ def _load_saved_leave_below():
         value = int(_load_bot_cfg().get("party_leave_below", DEFAULT_LEAVE_BELOW))
     except Exception:  # noqa: BLE001 配置损坏时退回默认值
         return DEFAULT_LEAVE_BELOW
-    return min(6, max(0, value))
+    return min(6, max(1, value))
 
 
 def _party_key():
@@ -808,19 +888,19 @@ def _loop():
             except Exception:  # noqa: BLE001 人数刷新失败不影响邀请检测
                 pass
             next_members = now + MEMBER_CHECK_INTERVAL_S
-        # 有效人数连续两个采样低于阈值才真正退出，避免单帧误识别把队伍退掉。
+        # 有效人数连续两个采样小于等于阈值才真正退出，避免单帧误识别把队伍退掉。
         if counts is not None:
             if bot_on and not lie_running:
                 with _lock:
                     leave_below = int(_state.get("leave_below", DEFAULT_LEAVE_BELOW))
-                below = (leave_below > 0 and counts["total"] > 0
-                         and counts["active"] < leave_below)
+                below = (counts["total"] > 0
+                         and counts["active"] <= leave_below)
                 low_hits = low_hits + 1 if below else 0
                 if low_hits >= AUTO_LEAVE_CONFIRM_HITS and now >= auto_leave_block_until:
                     low_hits = 0
                     auto_leave_block_until = now + AUTO_LEAVE_COOLDOWN_S
                     print(f"[party] 有效人数 {counts['active']}/{counts['total']} "
-                          f"低于 {leave_below}，自动退出组队", flush=True)
+                          f"小于等于 {leave_below}，自动退出组队", flush=True)
                     result = leave_once()
                     if result.get("ok"):
                         with _lock:

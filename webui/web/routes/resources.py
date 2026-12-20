@@ -115,6 +115,7 @@ async def resource_status():
         "ready": bool(status["ready"]),
         "status": status,
         "restart_required_for_mapdata": bool(status["mapdata"]["installed"]),
+        "restart_required_for_navdata": bool(status["mapdata"]["navigation_maps"]),
     })
 
 
@@ -148,7 +149,7 @@ async def resource_import(request: Request, file: UploadFile = File(...)):
             pass
 
         status = resources.status()
-        if installed["mapdata"]:
+        if installed["mapdata"] or installed["navdata"]:
             # Navigation availability is decided when the process imports the
             # feature module.  A pack installed after boot must trigger the
             # launcher's normal restart path instead of silently staying off.
@@ -164,6 +165,7 @@ async def resource_import(request: Request, file: UploadFile = File(...)):
             "installed": installed,
             "status": status,
             "restart_required_for_mapdata": bool(installed["mapdata"]),
+            "restart_required_for_navdata": bool(installed["navdata"]),
             "msg": msg,
         })
     except zipfile.BadZipFile:
