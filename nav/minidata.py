@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -158,6 +159,8 @@ def _normalise_meta(raw, *, map_id=None, name=None):
         meta["name"] = name
     meta.setdefault("sx", 1.0)
     meta.setdefault("sy", 1.0)
+    meta.setdefault("bbox_x", 0.0)
+    meta.setdefault("bbox_y", 0.0)
     for key in ("w", "h", "sx", "sy", "center_x", "center_y", "scale"):
         try:
             value = float(meta[key])
@@ -168,6 +171,42 @@ def _normalise_meta(raw, *, map_id=None, name=None):
         if key in ("w", "h", "sx", "sy", "scale") and value <= 0:
             return None
         meta[key] = value
+    for key in ("bbox_x", "bbox_y"):
+        try:
+            value = float(meta[key])
+        except (KeyError, TypeError, ValueError):
+            value = 0.0
+        meta[key] = value if math.isfinite(value) else 0.0
+    return meta
+
+
+def _bbox_from_coord(coord):
+    """从 annotations.json 的 world_to_minimap 说明中恢复画布裁剪偏移。"""
+    if not isinstance(coord, dict):
+        return 0.0, 0.0
+    text = coord.get("world_to_minimap")
+    if not isinstance(text, str):
+        return 0.0, 0.0
+    match = re.search(
+        r"\)\s*\*\s*\([^)]*\)\s*-\s*\(\s*([-+]?\d+(?:\.\d+)?)\s*,\s*"
+        r"([-+]?\d+(?:\.\d+)?)\s*\)", text)
+    if not match:
+        return 0.0, 0.0
+    try:
+        return float(match.group(1)), float(match.group(2))
+    except ValueError:
+        return 0.0, 0.0
+
+
+def _fill_bbox_from_annotations(meta, map_id):
+    if not map_id or (meta.get("bbox_x") or meta.get("bbox_y")):
+        return meta
+    directories = [navigation_root() / str(map_id)]
+    annotations = _read_json(directories[0] / ANNOTATIONS_FILE)
+    bx, by = _bbox_from_coord(annotations.get("coord") if annotations else None)
+    if bx or by:
+        meta["bbox_x"] = bx
+        meta["bbox_y"] = by
     return meta
 
 
@@ -185,7 +224,7 @@ def load_minimap_meta(directory, *, map_id=None, name=None):
         meta = _normalise_meta(direct, map_id=map_id or directory.name,
                                name=name or direct.get("name"))
         if meta is not None:
-            return meta
+            return _fill_bbox_from_annotations(meta, map_id or directory.name)
     annotations = _read_json(directory / ANNOTATIONS_FILE)
     if annotations is None:
         return None
@@ -194,7 +233,7 @@ def load_minimap_meta(directory, *, map_id=None, name=None):
                            name=name or annotations.get("name"))
     if meta is not None and not meta.get("name") and annotations.get("name"):
         meta["name"] = annotations.get("name")
-    return meta
+    return _fill_bbox_from_annotations(meta, map_id or directory.name)
 
 
 def _candidate_names(map_id):

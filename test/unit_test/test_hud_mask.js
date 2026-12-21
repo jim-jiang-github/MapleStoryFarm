@@ -30,6 +30,8 @@ function setup() {
     hudView: { style: {} },
     hudBox: { style: {} },
     hudName: {},
+    zoomMapName: { textContent: "" },
+    setMiniWorldMark: () => {},
     tile: { clientWidth: 1366, clientHeight: 768 },
     hudMaskRetryTimer: null,
     hudMaskRetryCount: 0,
@@ -96,7 +98,7 @@ test("stale mini_hud is ignored after the minimap box is deleted", () => {
 test("nav-off hides navigation tools without hiding the basic minimap overlay", () => {
   assert.doesNotMatch(html, /body\.nav-off[^\n]*#navHudMask/);
   assert.match(html,
-    /body\.nav-off #navToggle, body\.nav-off #dbgDock, body\.nav-off #navGuide,/);
+    /body\.nav-off #navToggle, body\.nav-off #dbgDock,/);
   assert.match(html, /body\.nav-off #navPanel, body\.nav-off \.nav-only/);
 });
 
@@ -118,8 +120,8 @@ test("basic minimap UI remains wired when full navigation is unavailable", () =>
 
   assert.match(html, /fetch\("\/api\/mm\/setup", \{ cache: "no-store" \}\)/);
   const refresh = html.slice(
-    html.indexOf("  async function refreshHudArea()"),
-    html.indexOf("  window.refreshHudArea =", html.indexOf("  async function refreshHudArea()"))
+    html.indexOf("  async function refreshHudArea(silent = false)"),
+    html.indexOf("  window.refreshHudArea =", html.indexOf("  async function refreshHudArea(silent = false)"))
   );
   assert.match(refresh, /const detectUrl = window\.navAvailable === false[\s\S]*?"\/api\/mm\/detect_hud_box"/);
   assert.match(refresh, /d = await postJSON\(detectUrl, \{\}\)/);
@@ -129,8 +131,8 @@ test("basic minimap UI remains wired when full navigation is unavailable", () =>
 
 test("manual refresh removes the old minimap frame before reloading", async () => {
   const source = html.slice(
-    html.indexOf("  async function refreshHudArea()"),
-    html.indexOf("  window.refreshHudArea =", html.indexOf("  async function refreshHudArea()")),
+    html.indexOf("  async function refreshHudArea(silent = false)"),
+    html.indexOf("  window.refreshHudArea =", html.indexOf("  async function refreshHudArea(silent = false)")),
   );
   const desktop = { disabled: false, textContent: "刷新小地图区域" };
   const mobile = { disabled: false, textContent: "刷新小地图区域" };

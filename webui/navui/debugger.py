@@ -2830,13 +2830,24 @@ async def mini_dot():
     fh, fw = frame.shape[:2]
     nav = dbg.nav
     age = (time.perf_counter() - nav._view_t) if nav._view_t else 0.0
+    # 黄叉必须成对使用同一帧的「黄点世界坐标」和「屏幕→世界相机」。
+    # dbg.info 两项在同一次 nav.update 中写入；view_M 是给地图标注用的
+    # 平滑视窗相机，移动时会滞后，不能拿来做黄点位置校验。
+    info = dbg.info or {}
+    world = info.get("mini_world")
+    cam_M = info.get("cam_M")
+    if not (world and cam_M):
+        last_st = getattr(dbg, "_last_st", None) or {}
+        st_mini = last_st.get("mini") or {}
+        world = st_mini.get("world")
+        cam_M = last_st.get("view_M")
     mini = (nav.last or {}).get("mini") or {}
-    last_st = getattr(dbg, "_last_st", None) or {}
-    cam_M = (last_st.get("view_M") or dbg.info.get("cam_M")
-             or mini.get("camera_M"))
+    if not (world and cam_M):
+        world = mini.get("world")
+        cam_M = mini.get("camera_M")
     return JSONResponse({"ok": True,
                          "dot": [round(pos[0] / fw, 4), round(pos[1] / fh, 4)],
-                         "world": mini.get("world"),
+                         "world": world,
                          "cam_M": cam_M,
                         "win": mini.get("win"),
                         "canvas": [nav.mini.cw, nav.mini.ch],

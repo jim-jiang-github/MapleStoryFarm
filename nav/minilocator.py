@@ -530,6 +530,10 @@ class MinimapLocator:
                               cv2.COLOR_BGR2GRAY)
         cfg = {"cx": float(mm["center_x"]), "cy": float(mm["center_y"]),
                "scale": float(mm["scale"]), "hud_box": list(HUD_REF_BOX),
+               "bbox_x": float(mm.get("bbox_x") or 0.0),
+               "bbox_y": float(mm.get("bbox_y") or 0.0),
+               "sx": float(mm.get("sx") or 1.0),
+               "sy": float(mm.get("sy") or 1.0),
                "hud_ref_size": [1368, 800],
                "player_rgb": {"r_min": 230, "g_min": 200, "b_max": 110,
                               "area_min": 6},
@@ -540,6 +544,8 @@ class MinimapLocator:
         self.ch, self.cw = canvas.shape[:2]
         self.cx, self.cy = float(cfg["cx"]), float(cfg["cy"])
         self.scale = float(cfg["scale"])
+        self.bbox_x, self.bbox_y = float(cfg["bbox_x"]), float(cfg["bbox_y"])
+        self.meta_sx, self.meta_sy = float(cfg["sx"]), float(cfg["sy"])
         # 在线偏置：小地图→世界换算的系统误差（学习后由 pipeline 注入）。
         # 世界坐标 = px*scale - cx - bias；画布映射加回同一 bias，保证
         # 视窗框仍然套住黄点。
@@ -862,8 +868,14 @@ class MinimapLocator:
         # u/v 是归一化 HUD 里的黄点坐标；sx/sy 把它还原回 canvas 像素。
         px, py = win[0] + u * sx, win[1] + v * sy
         out["canvas"] = [round(px, 1), round(py, 1)]
-        wx = px * self.scale - self.cx - self._bias[0]
-        wy = py * self.scale - self.cy - self._bias[1]
+        bbox_x = getattr(self, "bbox_x", 0.0)
+        bbox_y = getattr(self, "bbox_y", 0.0)
+        meta_sx = getattr(self, "meta_sx", 1.0) or 1.0
+        meta_sy = getattr(self, "meta_sy", 1.0) or 1.0
+        wx = ((px + bbox_x) * self.scale / meta_sx
+              - self.cx - self._bias[0])
+        wy = ((py + bbox_y) * self.scale / meta_sy
+              - self.cy - self._bias[1])
         out["world"] = [round(wx, 1), round(wy, 1)]
 
         # 相机粗初值：玩家大致在画面 frac 处（实测 0.485/0.505）
@@ -882,11 +894,22 @@ class MinimapLocator:
         self._bias = (float(bx or 0.0), float(by or 0.0))
 
     def world_to_canvas(self, wx, wy):
-        return ((wx + self.cx + self._bias[0]) / self.scale,
-                (wy + self.cy + self._bias[1]) / self.scale)
+        bbox_x = getattr(self, "bbox_x", 0.0)
+        bbox_y = getattr(self, "bbox_y", 0.0)
+        meta_sx = getattr(self, "meta_sx", 1.0) or 1.0
+        meta_sy = getattr(self, "meta_sy", 1.0) or 1.0
+        return ((wx + self.cx + self._bias[0]) * meta_sx / self.scale
+                - bbox_x,
+                (wy + self.cy + self._bias[1]) * meta_sy / self.scale
+                - bbox_y)
 
     def canvas_to_world(self, px, py):
-        return px * self.scale - self.cx, py * self.scale - self.cy
+        bbox_x = getattr(self, "bbox_x", 0.0)
+        bbox_y = getattr(self, "bbox_y", 0.0)
+        meta_sx = getattr(self, "meta_sx", 1.0) or 1.0
+        meta_sy = getattr(self, "meta_sy", 1.0) or 1.0
+        return ((px + bbox_x) * self.scale / meta_sx - self.cx,
+                (py + bbox_y) * self.scale / meta_sy - self.cy)
 
 
 def minimap_view_norm(frame, locator, mini, cam_M=None):

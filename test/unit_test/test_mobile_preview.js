@@ -301,7 +301,7 @@ test("zoomed minimap uses one mode toggle below the preview and defaults to rang
 test("normal minimap view has an icon-only quick refresh button", () => {
   const mask = html.slice(
     html.indexOf('<div id="navHudMask">'),
-    html.indexOf('<div id="navGuide">'),
+    html.indexOf('<div id="skillDock"'),
   );
   assert.match(mask, /<div class="nh-box"><\/div>\s*<button id="hudQuickRefreshBtn"[^>]*aria-label="刷新小地图区域">[\s\S]*?<svg /);
   const button = mask.slice(
@@ -311,6 +311,7 @@ test("normal minimap view has an icon-only quick refresh button", () => {
   assert.doesNotMatch(button, />\s*[^<\s][^<]*<\/button>/);
   assert.match(html, /#navHudMask \.nh-refresh \{[\s\S]*?left:3px; top:4px;[\s\S]*?width:26px; height:26px;[\s\S]*?border-radius:50%;[\s\S]*?background:rgba\(30,30,32,\.82\);/);
   assert.match(html, /hudQuickRefresh\.addEventListener\("click",[\s\S]*?event\.stopPropagation\(\);[\s\S]*?refreshHudArea\(\);/);
+  assert.doesNotMatch(html, /id="navGuide"|id="maskGuide"|ngStepClick|mgLater|nav-arrow\.png/);
 });
 
 test("preview control buttons fade to 30 percent and wake for three seconds on preview input", () => {

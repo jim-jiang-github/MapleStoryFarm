@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 import sys
 import zipfile
 from datetime import datetime, timezone
@@ -144,7 +145,28 @@ def _minimap_meta(directory):
             meta["mask_file"] = mask_relative.as_posix()
         else:
             meta.pop("mask_file", None)
+        if raw is annotations.get("minimap"):
+            bx, by = _bbox_from_coord(annotations.get("coord"))
+            meta.setdefault("bbox_x", bx)
+            meta.setdefault("bbox_y", by)
         return meta
+
+
+def _bbox_from_coord(coord):
+    if not isinstance(coord, dict):
+        return 0.0, 0.0
+    text = coord.get("world_to_minimap")
+    if not isinstance(text, str):
+        return 0.0, 0.0
+    match = re.search(
+        r"\)\s*\*\s*\([^)]*\)\s*-\s*\(\s*([-+]?\d+(?:\.\d+)?)\s*,\s*"
+        r"([-+]?\d+(?:\.\d+)?)\s*\)", text)
+    if not match:
+        return 0.0, 0.0
+    try:
+        return float(match.group(1)), float(match.group(2))
+    except ValueError:
+        return 0.0, 0.0
     return None
 
 

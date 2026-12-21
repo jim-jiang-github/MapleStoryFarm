@@ -169,8 +169,8 @@
   .lie-mobile-hud .ok { color: #22c55e; }
   .lie-mobile-hud .bad { color: #ef4444; }
   @media (max-width: 720px) {
-    #tile #detDock, #tile #profileDock, #tile #skillDock, #tile #buffDock, #tile #keyDock, #tile #lieDock, #tile #navGuide,
-    #tile #maskGuide, #tile #navHudMask, #tile #mmLayer, #tile .hudstats,
+    #tile #detDock, #tile #profileDock, #tile #skillDock, #tile #buffDock, #tile #keyDock, #tile #lieDock,
+    #tile #navHudMask, #tile #mmLayer, #tile .hudstats,
     #tileWrap #maskLayer, #rangeGuide, .pot-add, .potclear, .chip-remove { display: none; }
     #fpsBadge { z-index: 60; pointer-events: auto; cursor: pointer; border-radius: 6px; }
     #fpsBadge.collapsed .fps-stats { display: none; }
@@ -178,8 +178,8 @@
     #lieMobileHud { display: flex; }
   }
   body.phone-preview #tile #detDock, body.phone-preview #tile #profileDock,
-  body.phone-preview #tile #skillDock, body.phone-preview #tile #buffDock, body.phone-preview #tile #keyDock, body.phone-preview #tile #lieDock, body.phone-preview #tile #navGuide,
-  body.phone-preview #tile #maskGuide, body.phone-preview #tile #navHudMask,
+  body.phone-preview #tile #skillDock, body.phone-preview #tile #buffDock, body.phone-preview #tile #keyDock, body.phone-preview #tile #lieDock,
+  body.phone-preview #tile #navHudMask,
   body.phone-preview #tile #mmLayer, body.phone-preview #tile .hudstats,
   body.phone-preview #tileWrap #maskLayer, body.phone-preview #rangeGuide,
   body.phone-preview .pot-add, body.phone-preview .potclear, body.phone-preview .chip-remove { display: none; }
@@ -1211,73 +1211,12 @@
     .rows { padding-left: 0; border-left: 0; padding-top: 8px; border-top: 1px solid var(--border); }
   }
 
-  /* 导航先决条件引导：只给方向箭头，不假设每张图的小地图尺寸 */
-  #navGuide { position:absolute; inset:0; z-index:35; pointer-events:none; display:none; }
-  #navGuide.ng-show { display:block; }
-  #navGuide .ng-card {
-    position:absolute; left:23%; top:29%; width:min(350px,44%);
-    background:linear-gradient(145deg, rgba(16,23,33,.96), rgba(9,13,20,.96));
-    color:#e5eef8; border:1px solid rgba(255,210,74,.24);
-    border-radius:14px; padding:14px 15px; pointer-events:auto; backdrop-filter:blur(10px);
-    box-shadow:0 18px 48px rgba(0,0,0,.42); isolation:isolate;
-  }
-  #navGuide .ng-arrow {
-    position:absolute; left:-9%; top:-30%; right:auto;
-    width:24%; min-width:72px; max-width:104px; height:auto;
-    object-fit:contain; opacity:.94; pointer-events:none; z-index:3;
-    filter:drop-shadow(0 5px 12px rgba(0,0,0,.35));
-  }
-  #navGuide .ng-card > :not(.ng-arrow) { position:relative; z-index:2; }
-  #navGuide h3 { margin:0; font-size:15px; color:#ffd24a; display:flex; gap:8px; align-items:center; padding-left:30%; }
-  #navGuide .ng-step { display:flex; gap:9px; margin-top:10px; font-size:12px; line-height:1.55; }
-  #navGuide .ng-dot { width:20px; height:20px; border-radius:50%; flex:0 0 auto; display:grid; place-items:center;
-    background:#26313e; color:#8fa3b8; font-size:11px; font-weight:800; }
-  #navGuide .ng-ok .ng-dot { background:#17a56d; color:#fff; }
-  #navGuide .ng-actions { display:flex; gap:8px; justify-content:flex-end; margin-top:14px; }
-  #navGuide button { border:0; border-radius:8px; padding:7px 11px; font-size:12px; cursor:pointer; font-weight:700; }
-  #navGuide .ng-primary { background:#ffd24a; color:#1b1405; }
-  #navGuide .ng-ghost { background:#243141; color:#dbe6f0; border:1px solid #37506b; }
-  #navGuide .ng-foot { margin-top:10px; font-size:11px; color:#8fa3b8; }
   .navlocked { opacity:.45 !important; filter:saturate(.35); cursor:not-allowed !important; }
-  #navGuide .ng-arrow { animation:ngFloat 2.1s ease-in-out infinite; }
-
-  /* 识别排除区引导：没有排除区时提示右键添加 */
-  #maskGuide { position:absolute; inset:0; z-index:36; pointer-events:none; display:none; }
-  #maskGuide.mg-show { display:block; }
-  #maskGuide .mg-card {
-    position:absolute; left:50%; top:50%; transform:translate(-50%,-50%);
-    max-width:330px; pointer-events:auto;
-    background:rgba(14,22,32,.94); border:1px solid #37506b; border-radius:12px;
-    padding:12px 14px; color:#dbe6f0; box-shadow:0 6px 20px rgba(0,0,0,.35);
-  }
-  #maskGuide .mg-arrow {
-    position:absolute; width:9%; min-width:70px; max-width:96px; height:auto;
-    object-fit:contain; opacity:.92; pointer-events:none;
-    filter:drop-shadow(0 5px 12px rgba(0,0,0,.35));
-  }
-  #maskGuide .mg-a1 { left:72%; top:22%; transform:rotate(90deg); }
-  #maskGuide .mg-a2 { left:72%; top:62%; transform:rotate(180deg); }
-  #maskGuide .mg-a3 { left:45%; top:68%; transform:rotate(225deg); }
-  #maskGuide .mg-a1 { animation:mgFloat1 2.1s ease-in-out infinite; }
-  #maskGuide .mg-a2 { animation:mgFloat2 2.1s ease-in-out infinite; }
-  #maskGuide .mg-a3 { animation:mgFloat3 2.1s ease-in-out infinite; }
-  @keyframes mgFloat1 { 0%,100% { transform:rotate(90deg) translate(0,0) } 50% { transform:rotate(90deg) translate(2%,5%) } }
-  @keyframes mgFloat2 { 0%,100% { transform:rotate(180deg) translate(0,0) } 50% { transform:rotate(180deg) translate(2%,5%) } }
-  @keyframes mgFloat3 { 0%,100% { transform:rotate(225deg) translate(0,0) } 50% { transform:rotate(225deg) translate(2%,5%) } }
-  #maskGuide h3 { margin:0 0 8px; font-size:14px; color:#ffd24a; }
-  #maskGuide .mg-step { font-size:12px; line-height:1.6; margin-top:4px; }
-  #maskGuide .mg-actions { display:flex; justify-content:flex-end; margin-top:10px; }
-  #maskGuide button {
-    border:0; border-radius:8px; padding:6px 10px; font-size:12px;
-    cursor:pointer; font-weight:700; background:#243141; color:#dbe6f0;
-    border:1px solid #37506b;
-  }
-  @keyframes ngFloat { 0%,100% { transform:translate(0,0) } 50% { transform:translate(3%,6%) } }
   /* 已保存的小地图框选遮罩：常驻显示区域和当前匹配地图 */
   #navHudMask { position:absolute; inset:0; z-index:30; pointer-events:none; display:none; }
   #navHudMask.ng-on { display:block; }
   /* 没有完整寻路资源时只收起寻路入口；基础小地图遮罩继续可用。 */
-  body.nav-off #navToggle, body.nav-off #dbgDock, body.nav-off #navGuide,
+  body.nav-off #navToggle, body.nav-off #dbgDock,
   body.nav-off #navPanel, body.nav-off .nav-only { display:none !important; }
   #navHudMask .nh-box {
     position:absolute; box-sizing:border-box; border:0;
@@ -1340,7 +1279,6 @@
   body.mm-zoom-on #view { cursor: zoom-out; }
   body.mm-zoom-on #tile #navHudMask,
   body.mm-zoom-on #tile #mmLayer,
-  body.mm-zoom-on #tile #maskGuide,
   body.mm-zoom-on #tile #mmOutHint,
   body.mm-zoom-on #tile #lieMobileHud,
   body.mm-zoom-on #tile #detDock,
@@ -1349,7 +1287,6 @@
   body.mm-zoom-on #tile #buffDock,
   body.mm-zoom-on #tile #keyDock,
   body.mm-zoom-on #tile #lieDock,
-  body.mm-zoom-on #tile #navGuide,
   body.mm-zoom-on #tile .hudstats,
   body.mm-zoom-on .preview-controls { display: none !important; }
   body.mm-zoom-on:not(.mm-zoom-area) #tileWrap #maskLayer { display: none !important; }
@@ -3346,27 +3283,6 @@
             <span class="nh-name">未匹配地图</span>
           </div>
         </div>
-        <div id="navGuide">
-          <div class="ng-card">
-            <img class="ng-arrow" src="/nav-arrow.png" alt="">
-            <h3>🎯 小地图自动识别</h3>
-            <div class="ng-step" id="ngStepClick"><span class="ng-dot">1</span><span>小地图固定在画面左上角，无需手动点选。</span></div>
-            <div class="ng-step" id="ngStepBox"><span class="ng-dot">2</span><span>点击「刷新小地图区域」自动识别边框；换图后再点一次即可。</span></div>
-            <div class="ng-step" id="ngStepMap"><span class="ng-dot">3</span><span>识别完成后会自动匹配并应用大地图。</span></div>
-            <div class="ng-foot" id="ngStatus">正在检查准备状态…</div>
-          </div>
-        </div>
-        <div id="maskGuide">
-          <img class="mg-arrow mg-a1" src="/nav-arrow.png" alt="">
-          <img class="mg-arrow mg-a2" src="/nav-arrow.png" alt="">
-          <img class="mg-arrow mg-a3" src="/nav-arrow.png" alt="">
-          <div class="mg-card">
-            <h3>💡 建议添加识别排除区</h3>
-            <div class="mg-step">右键游戏画面，选择「添加排除区域」，把小地图、聊天栏、指标面板等固定 UI 框起来。</div>
-            <div class="mg-step">框出的区域不再参与识别，可减少误识别并提升性能。</div>
-            <div class="mg-actions"><button id="mgLater">稍后再说</button></div>
-          </div>
-        </div>
         <div id="skillDock" aria-label="技能配置">
           <button id="skillDockTrigger" class="dock-icon-btn" type="button" aria-label="技能：悬停展开技能列表" aria-expanded="false" title="技能：悬停展开技能列表"><span class="dock-icon-medal mi-green"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#ico-skill"></use></svg></span><small id="skillDockCount">0</small></button>
           <div id="skillPopover">
@@ -3946,7 +3862,6 @@
   let mmCfgNow = null;            // 最近一次 /api/stats 的 mm 段
   const maskHatchPatterns = {};   // 按颜色缓存斜线纹理
   let maskOn = true;              // 与后端 det_state["mask"] 同步
-  let maskGuideDismissed = false;
   let editMode = false;           // 编辑模式：可拖动 / 缩放 / 删除选区
   let mmCal = null;               // 小地图限位编辑中："zone" / "box" / null
   let mobileRangeEditing = false; // 手机端正在预览画面里拖动两条蓝色范围线
@@ -4619,21 +4534,7 @@
   function updateMaskUI() {
     tileWrap.classList.toggle("editing", maskOn && editMode);
     drawMasks();
-    paintMaskGuide();
   }
-
-  function paintMaskGuide() {
-    const mg = document.getElementById("maskGuide");
-    if (mg) mg.classList.toggle("mg-show",
-                                !maskGuideDismissed && maskOn && masks.length === 0
-                                && (window.navSetupReady === true || window.navAvailable === false));
-  }
-  window.paintMaskGuide = paintMaskGuide;
-
-  document.getElementById("mgLater").addEventListener("click", () => {
-    maskGuideDismissed = true;
-    document.getElementById("maskGuide").classList.remove("mg-show");
-  });
 
   /* 识别与测谎各有独立入口：默认收起，悬停预览，点击固定/收起 */
   const detDock = document.getElementById("detDock");
@@ -9450,18 +9351,12 @@
 </script>
 <script>
 (() => {
-  const guide = document.getElementById("navGuide");
   const panel = document.getElementById("navPanel");
   const frame = document.getElementById("navFrame");
   const toggle = document.getElementById("navToggle");
   const close = document.getElementById("navClose");
   const lockIds = ["navToggle", "lieEnable",
                    "botToggle", "supplyToggle"];
-  function setStep(id, done, num) {
-    const el = document.getElementById(id);
-    el.classList.toggle("ng-ok", done);
-    el.querySelector(".ng-dot").textContent = done ? "✓" : String(num);
-  }
   const hudMask = document.getElementById("navHudMask");
   const hudBox = hudMask.querySelector(".nh-box");
   const hudView = hudMask.querySelector(".nh-view");
@@ -9710,7 +9605,6 @@
     if (zoomMapName) zoomMapName.textContent = "地图：未识别";
     show(false);
     syncNavStream();
-    if (window.paintMaskGuide) window.paintMaskGuide();
     setLocked(false);
     return false;
   }
@@ -9731,15 +9625,6 @@
     window.navAnnotReady = !navOff && ready && d?.setup?.ready !== false &&
                            cfg.show_annot !== false && cfg.show_frame !== false;
     syncNavStream();
-    if (window.paintMaskGuide) window.paintMaskGuide();
-    setStep("ngStepClick", true, 1);
-    setStep("ngStepBox", hasBox, 2);
-    setStep("ngStepMap", hasMap, 3);
-    document.getElementById("ngStatus").textContent = ready
-      ? "三项都已完成，小地图设置已就绪。"
-      : (hasBox ? "小地图区域已识别；正在自动匹配地图。"
-                : "点击「刷新小地图区域」自动识别左上角；换图后再点一次。");
-    guide.classList.toggle("ng-show", !navOff && !ready);
     paintHudMask(cfg, d?.info || {});
     setLocked(navOff ? false : !ready);
     return ready;
@@ -9835,8 +9720,6 @@
   window.addEventListener("nav-frame-size", () => {
     if (lastNavState) paintHudMask(lastNavState.cfg || {}, lastNavState.info || {});
   });
-  const guideArrow = document.querySelector("#navGuide .ng-arrow");
-  if (guideArrow) guideArrow.src = "/nav-arrow.png?v=" + Date.now();
   window.paintNavSetup = paintSetup;
   refreshSetup();
   setInterval(refreshSetup, 5000);

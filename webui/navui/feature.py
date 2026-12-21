@@ -34,7 +34,7 @@ navdbg = None                           # navui.debugger 模块；不可用时�
 maptool = None                          # navui.maptool 模块；不可用时为 None
 REF_SCALE = 1.0
 REF_TPL_H = 18
-NAME_DX = 26.0
+NAME_DX = 0.0
 NAME_DY = -75.0
 
 

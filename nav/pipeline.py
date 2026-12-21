@@ -170,41 +170,71 @@ class NavPipeline:
     def _clamped_camera(self, wx, wy, shape):
         """人物贴到地图边界时，相机在该轴上被钳住、位置是确定的。
 
-        返回 ((left, top), (clamp_x, clamp_y))。未被钳住的轴返回 None，
-        不能用中心假设去猜。
+        这是「没有实测相机」时的中心假设兜底。返回 ((left, top),
+        (clamp_x, clamp_y))。已有实测相机时不要用它判断钳制，否则人物
+        刚跨过居中区边界就会被提前拉到边界，黄叉在过渡帧跳一大截。
         """
-        if not self.mini_edge_on:
-            return ((0.0, 0.0), (False, False))
-        edge = float(self.mini_edge)
         h, w = shape[:2]
-        minx, miny = self.md.minx, self.md.miny
-        maxx, maxy = (minx + self.md.size[0] - edge,
-                      miny + self.md.size[1] - edge)
-        minx, miny = minx + edge, miny + edge
+        minx, miny, maxx, maxy = self._camera_limits(shape)
         raw_left, raw_top = wx - w / 2.0, wy - h / 2.0
-        left = min(max(raw_left, minx), maxx - w)
-        top = min(max(raw_top, miny), maxy - h)
+        left = min(max(raw_left, minx), maxx)
+        top = min(max(raw_top, miny), maxy)
         return ((left, top), (left != raw_left, top != raw_top))
+
+    def _camera_limits(self, shape):
+        """相机左上角的世界坐标范围，按客户端 Camera.cpp 的钳制规则。"""
+        h, w = shape[:2]
+        left, top, right, bottom = self.md.camera_bounds()
+        edge = float(self.mini_edge) if self.mini_edge_on else 0.0
+        minx, miny = left + edge, top + edge
+        maxx, maxy = right - edge - w, bottom - edge - h
+        if maxx < minx:
+            maxx = minx
+        if maxy < miny:
+            maxy = miny
+        return minx, miny, maxx, maxy
+
+    def _clamp_camera_translation(self, tx, ty, shape):
+        """只把实测相机平移量夹回合法范围，不推断人物是否在中心。"""
+        minx, miny, maxx, maxy = self._camera_limits(shape)
+        cx = min(max(float(tx), minx), maxx)
+        cy = min(max(float(ty), miny), maxy)
+        return (cx, cy), (abs(cx - float(tx)) > 0.5,
+                          abs(cy - float(ty)) > 0.5)
+
+    def _apply_measured_camera_clamp(self, cam, shape):
+        """小幅越界才夹回边界；过渡帧的大差值留给定紧跟踪自己收敛。"""
+        if cam.get("M") is None:
+            return cam
+        M = np.array(cam["M"], float)
+        (cx, cy), (out_x, out_y) = self._clamp_camera_translation(
+            M[0, 2], M[1, 2], shape)
+        changed = False
+        if out_x and abs(cx - M[0, 2]) <= CLAMP_APPLY_MAX:
+            M[0, 2] = cx
+            changed = True
+        if out_y and abs(cy - M[1, 2]) <= CLAMP_APPLY_MAX:
+            M[1, 2] = cy
+            changed = True
+        if changed:
+            self.loc.M = M
+            cam["M"] = np.round(M, 3).tolist()
+            h, w = shape[:2]
+            cam["view"] = self.loc.view_rect(w, h)
+        return cam
 
     def _model_camera_target(self, wx, gy, shape):
         """相机模型目标位置：水平跟人物，竖直跟落地面，边界钳制。"""
         h, w = shape[:2]
         fx, fy = self.mini.player_frac
-        edge = float(self.mini_edge) if self.mini_edge_on else 0.0
-        minx, miny = self.md.minx + edge, self.md.miny + edge
-        maxx, maxy = (self.md.minx + self.md.size[0] - edge - w,
-                      self.md.miny + self.md.size[1] - edge - h)
+        minx, miny, maxx, maxy = self._camera_limits(shape)
         tx = min(max(wx - fx * w, minx), maxx)
         ty = min(max(gy - fy * h, miny), maxy)
         return tx, ty
 
     def _view_camera_target(self, wx, gy, shape):
         h, w = shape[:2]
-        edge = float(self.mini_edge) if self.mini_edge_on else 0.0
-        minx = self.md.minx + edge
-        miny = self.md.miny + edge
-        maxx = self.md.minx + self.md.size[0] - edge - w
-        maxy = self.md.miny + self.md.size[1] - edge - h
+        minx, miny, maxx, maxy = self._camera_limits(shape)
         tx = min(max(wx - w / 2.0, minx), maxx)
         ty = min(max(gy - h / 2.0, miny), maxy)
         return tx, ty
@@ -258,11 +288,7 @@ class NavPipeline:
         竖直方向仍用落地面，跳跃不会把视窗拽走。
         """
         h, w = shape[:2]
-        edge = float(self.mini_edge) if self.mini_edge_on else 0.0
-        minx = self.md.minx + edge
-        miny = self.md.miny + edge
-        maxx = self.md.minx + self.md.size[0] - edge - w
-        maxy = self.md.miny + self.md.size[1] - edge - h
+        minx, miny, maxx, maxy = self._camera_limits(shape)
         if self._view_m is None or teleport:
             self._view_player_x = wx
             self._view_signal = None
@@ -396,13 +422,27 @@ class NavPipeline:
                 hint["camera_M"] = [[1.0, 0.0, round(wx - float(ax), 2)],
                                     [0.0, 1.0, round(wy - float(ay), 2)]]
             else:
-                gy = (self._ground_world[1] if self._ground_world is not None
-                      else wy)
-                (left, top), (cx, cy) = self._clamped_camera(wx, gy,
-                                                             frame.shape)
-                if cx or cy:
-                    hint["camera_M"] = [[1.0, 0.0, left],
-                                        [0.0, 1.0, top]]
+                current = self.loc.M
+                if current is None:
+                    current = getattr(self.flow, "M", None)
+                if current is None or teleport:
+                    gy = (self._ground_world[1] if self._ground_world is not None
+                          else wy)
+                    (left, top), (cx, cy) = self._clamped_camera(wx, gy,
+                                                                 frame.shape)
+                    if cx or cy:
+                        hint["camera_M"] = [[1.0, 0.0, left],
+                                            [0.0, 1.0, top]]
+                else:
+                    tx, ty = float(current[0, 2]), float(current[1, 2])
+                    (cx, cy), (out_x, out_y) = self._clamp_camera_translation(
+                        tx, ty, frame.shape)
+                    if out_x and abs(cx - tx) <= CLAMP_APPLY_MAX:
+                        tx = cx
+                    if out_y and abs(cy - ty) <= CLAMP_APPLY_MAX:
+                        ty = cy
+                    hint["camera_M"] = [[1.0, 0.0, round(tx, 2)],
+                                        [0.0, 1.0, round(ty, 2)]]
             if teleport:
                 hint = dict(hint)
                 hint["force_reseed"] = True
@@ -525,24 +565,11 @@ class NavPipeline:
             h, w = frame.shape[:2]
             cam["view"] = self.loc.view_rect(w, h)
             cam["render_offset"] = [self.cam_dx, self.cam_dy]
-        # 相机被地图边界钳住时，该轴的相机位置是唯一的，不依赖人物屏幕
-        # 分位。即使全景跟踪"成功"（重复地形可能贴着旧相机继续匹配），
-        # 也要把被钳住的轴强制修正回真实边界，否则贴边后标注会持续错位。
+        # 相机被地图边界钳住时，只允许把已经贴近边界的实测相机小幅修正回
+        # 真实边界。人物刚跨过居中区时还没贴边，旧的「人物仍在中心」假设
+        # 会把相机提前拉到边界，黄叉在交界处跳一大截。
         if not self.use_mini_camera and mini["ok"] and cam["M"] is not None:
-            wx, wy = mini["world"]
-            gy = (self._ground_world[1] if self._ground_world is not None
-                  else wy)
-            (left, top), (cx, cy) = self._clamped_camera(wx, gy, frame.shape)
-            if cx or cy:
-                M = np.array(cam["M"], float)
-                if cx:
-                    M[0, 2] = left
-                if cy:
-                    M[1, 2] = top
-                self.loc.M = M
-                cam["M"] = np.round(M, 3).tolist()
-                h, w = frame.shape[:2]
-                cam["view"] = self.loc.view_rect(w, h)
+            cam = self._apply_measured_camera_clamp(cam, frame.shape)
             if cam.get("mode") == "flow":
                 self.flow.M = self.loc.M.copy()
 

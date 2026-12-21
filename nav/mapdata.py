@@ -84,13 +84,34 @@ class MapData:
         self.minx = float(raw["minx"])
         self.miny = float(raw["miny"])
         self.size = tuple(raw["size"])
+        vr = ann.get("vr") or ann.get("view_range")
+        if isinstance(vr, dict):
+            try:
+                self.view_bounds = (float(vr["left"]), float(vr["top"]),
+                                    float(vr["right"]), float(vr["bottom"]))
+            except (KeyError, TypeError, ValueError):
+                self.view_bounds = None
+        else:
+            self.view_bounds = None
         self.footholds = raw["foothold"]
         self.ropes = raw["rope"]
         self.ladders = raw["ladder"]
         self._by_id = {int(s["id"]): s for s in self.footholds}
         xs = [v for s in self.footholds for v in (s["x1"], s["x2"])]
         ys = [v for s in self.footholds for v in (s["y1"], s["y2"])]
-        self.bounds = (min(xs), min(ys), max(xs), max(ys))
+        self.bounds = ((min(xs), min(ys), max(xs), max(ys)) if xs else
+                       (self.minx, self.miny,
+                        self.minx + self.size[0], self.miny + self.size[1]))
+        if self.view_bounds is None and self.footholds:
+            # 旧资源没有导出 VR 时按客户端兜底规则近似：
+            # Footholdtree.cpp 的 walls=(左+25, 右-25)，borders=(顶-300, 底+100)。
+            # 下边界再钳到全景图内容底边，避免把镜头推进贴图外。
+            left, top, right, bottom = self.bounds
+            content_bottom = self.miny + self.size[1]
+            vr_bottom = min(bottom + 100.0, content_bottom)
+            vr_bottom = max(vr_bottom, bottom + 10.0)
+            self.view_bounds = (left + 25.0, top - 300.0,
+                                right - 25.0, vr_bottom)
 
     # ---- 坐标换算 -------------------------------------------------------
     def w2p(self, wx, wy):
@@ -100,6 +121,17 @@ class MapData:
     def p2w(self, px, py):
         """全景图像素 -> 世界。"""
         return px + self.minx, py + self.miny
+
+    def camera_bounds(self):
+        """相机可到达的地图边界。
+
+        客户端按 WZ 的 VRLeft/Top/Right/Bottom 钳制相机；全景图可能比 VR 大，
+        直接拿全景图尺寸当边界会让贴边时相机偏移。旧资源没有 VR 时继续用全景图。
+        """
+        if self.view_bounds is not None:
+            return self.view_bounds
+        return (self.minx, self.miny,
+                self.minx + self.size[0], self.miny + self.size[1])
 
     @staticmethod
     def seg_y_at(seg, x):

@@ -20,6 +20,7 @@ from nav.minilocator import (  # noqa: E402
     hud_automatic_seed_point, hud_seed_box_from_point, refine_hud_box,
     refine_hud_content_box,
 )
+from nav.minidata import _bbox_from_coord  # noqa: E402
 
 
 HUD_REGRESSION_SHOTS = (
@@ -29,6 +30,27 @@ HUD_REGRESSION_SHOTS = (
 
 
 class HudBoxRefineTest(unittest.TestCase):
+    def test_minimap_canvas_bbox_is_included_in_world_mapping(self):
+        coord = {
+            "world_to_minimap":
+                "minimap_px = ((world + (1414.0, -949.0)) / 16.0)"
+                " * (1.0, 1.0) - (3.0, 10.0)",
+        }
+        self.assertEqual(_bbox_from_coord(coord), (3.0, 10.0))
+
+        locator = MinimapLocator.__new__(MinimapLocator)
+        locator.scale = 16.0
+        locator.cx, locator.cy = 1414.0, -949.0
+        locator.bbox_x, locator.bbox_y = 3.0, 10.0
+        locator.meta_sx = locator.meta_sy = 1.0
+        locator._bias = (0.0, 0.0)
+        wx, wy = locator.canvas_to_world(219.5, 37.4)
+        self.assertAlmostEqual(wx, 2146.0, places=1)
+        self.assertAlmostEqual(wy, 1707.4, places=1)
+        px, py = locator.world_to_canvas(wx, wy)
+        self.assertAlmostEqual(px, 219.5, places=1)
+        self.assertAlmostEqual(py, 37.4, places=1)
+
     def test_real_1366x768_frames_need_no_point_selection(self):
         cases = (
             ("hud_box_golden_island.png", [6, 69, 225, 147]),

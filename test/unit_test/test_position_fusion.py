@@ -16,7 +16,7 @@ from navui.debugger import NavDebugger
 
 from nav.flowlocator import FlowLocator
 from nav.fusion import PositionFusion
-from nav.pipeline import NavPipeline
+from nav.pipeline import CLAMP_APPLY_MAX, NavPipeline
 
 
 def mini(x=110, y=220, conf=0.9):
@@ -221,6 +221,49 @@ class CameraTests(unittest.TestCase):
         self.assertFalse(result["localization"]["safe"])
         self.assertFalse(result["cam"]["independent"])
         pipe.flow.seed.assert_not_called()
+
+
+class CameraBoundaryTests(unittest.TestCase):
+    def make_pipe(self, bounds=(0.0, 0.0, 1800.0, 1000.0), edge=0.0):
+        pipe = NavPipeline.__new__(NavPipeline)
+        pipe.mini_edge_on = edge != 0.0
+        pipe.mini_edge = edge
+        pipe.md = type("Map", (), {"camera_bounds": lambda self: bounds})()
+        pipe.loc = Mock()
+        pipe.loc.view_rect.return_value = [0, 0, 1366, 768]
+        pipe.flow = Mock()
+        return pipe
+
+    def test_camera_limits_apply_viewport_once(self):
+        pipe = self.make_pipe(edge=10.0)
+        self.assertEqual(
+            pipe._camera_limits((768, 1366, 3)),
+            (10.0, 10.0, 424.0, 222.0),
+        )
+
+    def test_small_boundary_error_is_corrected(self):
+        pipe = self.make_pipe()
+        cam = {"ok": True, "mode": "flow", "M": [[1, 0, 470], [0, 1, 220]]}
+        out = pipe._apply_measured_camera_clamp(cam, (768, 1366, 3))
+        self.assertEqual(out["M"][0][2], 434)
+        self.assertEqual(out["M"][1][2], 220)
+        np.testing.assert_array_equal(pipe.loc.M[:, 2], [434, 220])
+
+    def test_large_boundary_error_is_left_to_tracker(self):
+        pipe = self.make_pipe()
+        tx = 470.0 + CLAMP_APPLY_MAX + 10.0
+        cam = {"ok": True, "mode": "flow", "M": [[1, 0, tx], [0, 1, 220]]}
+        out = pipe._apply_measured_camera_clamp(cam, (768, 1366, 3))
+        self.assertEqual(out["M"][0][2], tx)
+        pipe.loc.M.assert_not_called()
+
+    def test_in_range_camera_is_unchanged(self):
+        pipe = self.make_pipe()
+        cam = {"ok": True, "mode": "flow", "M": [[1, 0, 5], [0, 1, 100]]}
+        out = pipe._apply_measured_camera_clamp(cam, (768, 1366, 3))
+        self.assertEqual(out["M"][0][2], 5)
+        self.assertEqual(out["M"][1][2], 100)
+        pipe.loc.M.assert_not_called()
 
 
 class SafetyTests(unittest.TestCase):
