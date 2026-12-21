@@ -2190,26 +2190,6 @@ class NavDebugger:
             bx, by, bw, bh = plate["box"]
             cv2.rectangle(out, (int(bx), int(by)),
                           (int(bx + bw), int(by + bh)), (255, 255, 0), 1)
-        mini = st.get("mini") or {}
-        name = st.get("nameplate") or {}
-        if getattr(self, "char_provider", None):
-            try:
-                name = self.char_provider() or name
-            except Exception:
-                pass
-        # 脚底十字只信名字牌识别：识别失败就不画，避免小地图粗坐标误导
-        q = None
-        if name.get("ok") and name.get("screen"):
-            q = (int(name["screen"][0]), int(name["screen"][1]))
-        if q:
-            cv2.drawMarker(out, q, (255, 0, 0), cv2.MARKER_CROSS, 20, 2)
-            cv2.putText(out, "FEET", (q[0] + 11, q[1] - 8),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 0, 0), 1)
-        # 小地图黄点推导的人物大概位置：与蓝十字同一定义（锚点），直接投影
-        if mini.get("ok") and mini.get("world"):
-            mq = p(mini["world"][0], mini["world"][1])
-            if mq:
-                cv2.drawMarker(out, mq, (0, 255, 255), cv2.MARKER_CROSS, 20, 2)
         _draw_mini_dot(out, st, frame)
 
         # 用户点图选的目标点（橙色十字）：和顶端默认目标区分开
@@ -2387,39 +2367,6 @@ def reload_profile(cfg_file):
     dbg.reload_profile(cfg_file)
 _nav_stream_ensure_t = 0.0
 _terrain_log_prev = None
-_cross_log_prev_t = 0.0
-
-
-def _log_cross_mismatch(q, mq, name, mini):
-    """蓝十字/黄十字明显不重合时记一条，用来定位是哪个链路在飘。"""
-    global _cross_log_prev_t
-    if not q or not mq:
-        return
-    dx, dy = float(mq[0] - q[0]), float(mq[1] - q[1])
-    d = math.hypot(dx, dy)
-    if d < 5.0:
-        return
-    now = time.monotonic()
-    if now - _cross_log_prev_t < 1.0:
-        return
-    _cross_log_prev_t = now
-    try:
-        bw = dbg.ov.loc.to_world(*q)
-    except Exception:
-        bw = None
-    yw = mini.get("world")
-    m = dbg.nav.mini
-    msg = (f"[cross] d={d:.1f}px dxy=({dx:.1f},{dy:.1f}) "
-           f"blue_screen={tuple(int(v) for v in q)} "
-           f"yellow_screen={tuple(round(float(v), 1) for v in mq)} "
-           f"blue_world={tuple(round(float(v), 1) for v in bw) if bw is not None else None} "
-           f"yellow_world={tuple(round(float(v), 1) for v in yw) if yw else None} "
-           f"mini_dot={mini.get('dot')} mini_canvas={mini.get('canvas')} "
-           f"mini_conf={mini.get('conf')} name_conf={name.get('conf')} "
-           f"scale={m.scale:g} cx={m.cx:g} cy={m.cy:g} bias={m._bias} "
-           f"locM={None if dbg.ov.loc.M is None else np.round(dbg.ov.loc.M, 2).tolist()}")
-    dbg._log(msg)
-    print(msg, flush=True)
 
 
 def _hud_clean_region(frame, box):
@@ -2433,35 +2380,77 @@ def _hud_clean_region(frame, box):
     return (x0, y0, x1, y1), frame[y0:y1, x0:x1].copy()
 
 
-def _mini_dot_px(frame, st):
-    """换算小地图黄点在全分辨率画面里的像素坐标。
+def _detect_mini_dot_px(frame, st=None, hud_box=None):
+    """在当前帧上直接找小地图黄点，返回全分辨率屏幕像素。
 
-    st["mini"]["dot"] 是归一化 HUD 内的坐标；这里按与 minilocator 相同的
-    裁剪+缩放规则换回全分辨率屏幕像素，供遮罩层/标注层共用。
+    这里不能复用 st["mini"]["dot"]：/stream 叠层拿到的 frame 可能比导航线程
+    的 st 新一帧，直接画旧坐标会让紫圈落后黄点。也不能调用 nav.mini._player_dot，
+    它会改 _prev_dot，影响真实定位。这里只做一次纯检测，不改任何定位状态。
     """
-    mini = st.get("mini") or {}
-    box = mini.get("match_hud") or mini.get("hud")
-    dot = mini.get("dot")
-    if not (mini.get("ok") and box and dot):
+    nav = getattr(dbg, "nav", None)
+    if frame is None or nav is None or nav.mini is None:
         return None
-    h, w = frame.shape[:2]
-    x0, y0, x1, y1 = [int(round(float(v))) for v in box]
-    x1, y1 = min(x1, w), min(y1, h)
-    crop = frame[max(0, y0):y1, max(0, x0):x1]
-    if crop.size == 0:
+    if hud_box is not None:
+        hud, box = hud_box
+    else:
+        hud, box, _, _ = nav.mini._hud_crop(frame, normalize=True)
+    if hud is None or box is None:
         return None
-    nav = dbg.nav
-    tw, th = nav.mini._target_size(crop)
-    oh, ow = crop.shape[:2]
-    ox, oy = max(0, (ow - tw) // 2), max(0, (oh - th) // 2)
-    sx = 1.0 if ow >= tw else ow / tw
-    sy = 1.0 if oh >= th else oh / th
-    u, v = float(dot[0]), float(dot[1])
-    cx = x0 + ox + u * sx
-    cy = y0 + oy + v * sy
-    if not (0 <= cx < w and 0 <= cy < h):
+    rmin, gmin, bmax, amin = getattr(nav.mini, "dot_thr", (230, 200, 110, 6))
+    b, g, r = cv2.split(hud.astype(np.int16))
+    mask = (
+        (r > max(120, rmin - 60))
+        & (g > max(120, gmin - 60))
+        & (b < min(170, bmax + 60))
+        & ((g - b) > 55)
+        & ((r - b) > 45)
+    ).astype(np.uint8)
+    if not mask.any():
+        return None
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(mask, 8)
+    cands = []
+    for i in range(1, n):
+        x, y, cw, ch, area = [int(v) for v in stats[i]]
+        if area < max(2, amin // 2) or area > 400 or cw > 28 or ch > 28:
+            continue
+        ys, xs = np.nonzero(labels[y:y + ch, x:x + cw] == i)
+        if not len(xs):
+            continue
+        gy, gx = ys + y, xs + x
+        weights = np.maximum(
+            np.minimum(r[gy, gx], g[gy, gx]) - b[gy, gx], 1)
+        u = float(np.average(gx, weights=weights))
+        v = float(np.average(gy, weights=weights))
+        cands.append((u, v, area))
+    if not cands:
+        return None
+    prior = None
+    if st is not None:
+        dot = (st.get("mini") or {}).get("dot")
+        if dot and len(dot) >= 2:
+            prior = (float(dot[0]), float(dot[1]))
+    if prior is not None:
+        near = min(cands, key=lambda c: (c[0] - prior[0]) ** 2
+                   + (c[1] - prior[1]) ** 2)
+        if (near[0] - prior[0]) ** 2 + (near[1] - prior[1]) ** 2 <= 32.0 ** 2:
+            best = near
+        else:
+            best = max(cands, key=lambda c: c[2])
+    else:
+        best = max(cands, key=lambda c: c[2])
+    u, v = best[0], best[1]
+    x0, y0, x1, y1 = [float(v) for v in box]
+    fh, fw = frame.shape[:2]
+    cx = x0 + u * (x1 - x0) / float(hud.shape[1])
+    cy = y0 + v * (y1 - y0) / float(hud.shape[0])
+    if not (0 <= cx < fw and 0 <= cy < fh):
         return None
     return (cx, cy)
+
+
+def _mini_dot_px(frame, st):
+    """兼容旧调用：在当前帧上直接找黄点，不依赖可能过期的 st 坐标。"""
+    return _detect_mini_dot_px(frame, st)
 
 
 def _mini_view_norm(frame, cam_M=None, mini=None, clip=True):
@@ -2615,45 +2604,6 @@ def _nav_terrain_overlay_full(frame):
             else:
                 out = frame.copy()
             _draw_cam_view(out, st.get("view_M"))
-            h, w = out.shape[:2]
-            pw = dbg._last_pw or st.get("player_world")
-            name = st.get("nameplate") or {}
-            mini = st.get("mini") or {}
-            if getattr(dbg, "char_provider", None):
-                try:
-                    name = dbg.char_provider() or name
-                except Exception:
-                    pass
-            q = None
-            if name.get("ok") and name.get("screen"):
-                q = (int(name["screen"][0]), int(name["screen"][1]))
-            if q and -w < q[0] < 2 * w and -h < q[1] < 2 * h:
-                cv2.drawMarker(out, q, (255, 0, 0),
-                               cv2.MARKER_CROSS, 20, 2, cv2.LINE_AA)
-            # 小地图黄点推导的人物大概位置（锚点定义，与蓝十字可比）
-            if mini.get("ok") and mini.get("world"):
-                mini_w = mini["world"]
-                bw = None
-                if q:
-                    try:
-                        bw = dbg.ov.loc.to_world(*q)
-                    except Exception:
-                        bw = None
-                # 名牌可信时用它的 x 做横向亚像素修正（黄点按小地图像素
-                # 量化，一格约 18 世界 px）；偏差过大说明名牌认错，退回黄点。
-                if bw is not None and abs(bw[0] - mini_w[0]) < 150.0:
-                    corrected_w = (float(bw[0]), float(mini_w[1]))
-                else:
-                    corrected_w = (float(mini_w[0]), float(mini_w[1]))
-                # 名牌丢失时黄叉完全独立：只用小地图，不复用蓝叉位置。
-                # 被障碍物挡住人物时，黄叉仍作为辅助定位持续存在。
-                if not q:
-                    corrected_w = (float(mini_w[0]), float(mini_w[1]))
-                mq = dbg.ov._p(*corrected_w)
-                if mq and -w < mq[0] < 2 * w and -h < mq[1] < 2 * h:
-                    cv2.drawMarker(out, mq, (0, 255, 255),
-                                   cv2.MARKER_CROSS, 20, 2, cv2.LINE_AA)
-                _log_cross_mismatch(q, mq, name, mini)
             if clean:
                 (x0, y0, x1, y1), pixels = clean
                 out[y0:y1, x0:x1] = pixels
@@ -2818,9 +2768,10 @@ async def mini_dot():
             return JSONResponse({"ok": False})
         view = view_full = view_prev = None
         try:
-            crop, box, _, _ = dbg.nav.mini._hud_crop(frame, normalize=False)
-            dot = dbg.nav.mini._player_dot(crop) if crop is not None else None
-            pos = (box[0] + dot[0], box[1] + dot[1]) if dot else None
+            hud, box, _, _ = dbg.nav.mini._hud_crop(frame, normalize=True)
+            pos = _detect_mini_dot_px(
+                frame, getattr(dbg, "_last_st", None),
+                hud_box=(hud, box))
             view = _mini_view_norm(frame)
             view_full = _mini_view_norm(frame, clip=False)
             prev_m = (getattr(dbg, "_last_st", None) or {}).get("view_before_M")

@@ -31,6 +31,7 @@ import numpy as np
 
 from .locator import Locator
 from .flowlocator import FlowLocator
+from .client_camera import ClientCamera
 from .fusion import PositionFusion
 from .minilocator import MinimapLocator
 from .nameplate import NAME_DX, NAME_DY
@@ -152,6 +153,8 @@ class NavPipeline:
         self._fusion_camera_time = None
         self._fusion_verify_time = None
         self._fusion_raw_camera = None
+        self._client_camera = ClientCamera()
+        self._client_clamp = None
 
     def set_name_offset(self, dx=None, dy=None):
         """页面调 name_dx/name_dy 时实时生效。"""
@@ -222,6 +225,66 @@ class NavPipeline:
             h, w = shape[:2]
             cam["view"] = self.loc.view_rect(w, h)
         return cam
+
+    def _advance_client_camera(self, mini, shape, teleport=False):
+        """按客户端 Camera.cpp 更新相机，得到边界钳制状态。
+
+        小地图黄点是角色中心；Camera.cpp 跟随的是 PhysicsObject::get_position()，
+        也就是脚底，所以纵向要补 anchor_dy。水平坐标两者相同。
+        """
+        if not mini.get("ok") or mini.get("world") is None:
+            self._client_clamp = None
+            return None
+        camera = getattr(self, "_client_camera", None)
+        if camera is None or getattr(self, "md", None) is None:
+            self._client_clamp = None
+            return None
+        h, w = shape[:2]
+        wx, wy = (float(v) for v in mini["world"])
+        try:
+            bounds = self._camera_limits(shape)
+            player = (wx, wy + float(getattr(self, "anchor_dy", 35.0)))
+            result = camera.advance(
+                player, bounds, w, h, time.perf_counter(), reset=teleport)
+        except (AttributeError, TypeError, ValueError):
+            # 部分独立测试和旧装配会提供不完整的地图对象；这时保持原实测
+            # 相机，不让可选的边界辅助模型影响主定位链路。
+            self._client_clamp = None
+            return None
+        self._client_clamp = result
+        return result
+
+    def _apply_client_camera_clamp(self, cam, shape):
+        """只用客户端模型修正被地图边界钳住的轴。
+
+        中间区域的实测相机保持原样；贴边时 Flow/Locator 的纹理匹配可能停在
+        边界内侧十几像素，而客户端相机已经硬性钳在边界上，黄叉因此偏离人物。
+        """
+        result = getattr(self, "_client_clamp", None)
+        if not result or cam.get("M") is None:
+            return False
+        left, _, clamped_x, _ = result
+        # 这里只修水平轴。当前小地图 y 与全景图相机 y 仍有独立标定误差，
+        # 直接套用模型纵向边界会把黄叉整体抬/压一段距离。
+        if not clamped_x:
+            return False
+        M = np.array(cam["M"], dtype=float)
+        if abs(M[0, 2] - left) <= 0.05:
+            return False
+        M[0, 2] = left
+        self.loc.M = M
+        cam["M"] = np.round(M, 3).tolist()
+        cam["view"] = self.loc.view_rect(shape[1], shape[0])
+        return True
+
+    def _apply_client_clamp_to_view(self, view_m):
+        result = getattr(self, "_client_clamp", None)
+        if not view_m or not result:
+            return view_m
+        left, _, clamped_x, _ = result
+        if clamped_x:
+            view_m[0] = left
+        return view_m
 
     def _model_camera_target(self, wx, gy, shape):
         """相机模型目标位置：水平跟人物，竖直跟落地面，边界钳制。"""
@@ -573,6 +636,14 @@ class NavPipeline:
             if cam.get("mode") == "flow":
                 self.flow.M = self.loc.M.copy()
 
+        # Camera.cpp 的边界钳制是确定值；用它修正贴边时纹理定位留下的
+        # 「边界内侧几到几十像素」误差。中间区域不改实测相机。
+        self._advance_client_camera(mini, frame.shape, teleport)
+        if not self.use_mini_camera:
+            self._apply_client_camera_clamp(cam, frame.shape)
+            if cam.get("mode") == "flow" and cam.get("M") is not None:
+                self.flow.M = self.loc.M.copy()
+
         # 人物世界坐标：小地图模式下只信黄点；名牌只用于蓝十字，
         # 两个链路互不参与对方计算。
         player_world = None
@@ -646,6 +717,7 @@ class NavPipeline:
                 else:
                     wx, wy = mini["world"]
                 view_m = self._update_view_camera(wx, wy, frame.shape, teleport)
+                view_m = self._apply_client_clamp_to_view(view_m)
         st = {
             "ok": cam["ok"],
             "ms": round((time.perf_counter() - t0) * 1000, 2),
@@ -718,6 +790,8 @@ class NavPipeline:
                 "independent": False,
                 "M": hint.get("camera_M") if hint else None,
             }
+        self._advance_client_camera(mini, frame.shape, teleport)
+        self._apply_client_camera_clamp(cam, frame.shape)
         fused = self.fusion.update(mini, name, cam, now)
         if cam.get("M") is not None:
             M = np.array(cam["M"], dtype=float)

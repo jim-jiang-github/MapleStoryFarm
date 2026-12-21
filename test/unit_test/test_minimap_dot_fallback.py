@@ -77,6 +77,27 @@ class MinimapDotFallbackTest(unittest.TestCase):
                        "dot": [0.5, 0.5]}}
         self.assertIsNone(navdebug._mini_dot_px(frame, st))
 
+    def test_purple_circle_uses_current_frame_and_does_not_mutate_detector(self):
+        from navui import debugger as navdebug
+
+        hud = np.zeros((40, 40, 3), dtype=np.uint8)
+        cv2.circle(hud, (20, 20), 4, (0, 225, 240), -1)
+        mini = types.SimpleNamespace(
+            dot_thr=(230, 200, 110, 6),
+            _prev_dot=(5.0, 5.0),
+            _hud_crop=lambda frame, normalize=True: (
+                hud, [100, 100, 140, 140], 1.0, 1.0),
+        )
+        dbg = types.SimpleNamespace(nav=types.SimpleNamespace(mini=mini))
+        frame = np.zeros((200, 200, 3), dtype=np.uint8)
+        stale_st = {"mini": {"ok": True, "dot": [5.0, 5.0]}}
+        with patch.object(navdebug, "dbg", dbg):
+            pos = navdebug._detect_mini_dot_px(frame, stale_st)
+        self.assertIsNotNone(pos)
+        self.assertAlmostEqual(pos[0], 120.0, delta=1.5)
+        self.assertAlmostEqual(pos[1], 120.0, delta=1.5)
+        self.assertEqual(mini._prev_dot, (5.0, 5.0))
+
     def test_view_projection_prefers_measured_camera_over_smooth_view(self):
         from navui import debugger as navdebug
 

@@ -732,12 +732,14 @@ test("minimap preview polling supplies world coordinates and camera transform", 
   const debuggerPy = fs.readFileSync(
     path.join(__dirname, "..", "..", "webui", "navui", "debugger.py"), "utf8",
   );
-  assert.match(html, /function setMiniWorldMark\(world, camM\)/);
-  assert.match(html, /setMiniWorldMark\(d\.ok \? d\.world : null, d\.ok \? d\.cam_M : null\)/);
+  assert.match(html, /function setMiniWorldMark\(world, camM, redraw = true\)/);
+  assert.match(html, /setMiniWorldMark\(\s*d\.ok \? d\.world : null, d\.ok \? d\.cam_M : null, false\)/);
   assert.match(html, /pollAt - lastMiniPoll < 66/);
   assert.match(html, /setInterval\(pollMiniDot, 50\)/);
   assert.match(debuggerPy, /world = info\.get\("mini_world"\)/);
   assert.match(debuggerPy, /cam_M = info\.get\("cam_M"\)/);
   assert.match(debuggerPy, /cam_M = last_st\.get\("view_M"\)/);
   assert.match(debuggerPy, /"cam_M": cam_M/);
+  assert.doesNotMatch(debuggerPy, /cv2\.drawMarker\(out, q, \(255, 0, 0\)/);
+  assert.doesNotMatch(debuggerPy, /cv2\.drawMarker\(out, mq, \(0, 255, 255\)/);
 });
