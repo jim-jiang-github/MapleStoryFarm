@@ -814,7 +814,11 @@ class MinimapLocator:
         big = max(cands, key=lambda t: t[2])
         dist = ((near[0] - pu) ** 2 + (near[1] - pv) ** 2) ** 0.5
         if dist <= 18.0:
-            best = near
+            # 连续性只能抵抗相近强度的噪声。若上一帧附近只剩一个明显更小
+            # 的黄块，而当前帧出现了完整的玩家黄点，必须允许恢复，否则会
+            # 一直锁死在地图上的黄色装饰上。
+            best = (near if near[2] * 2 >= big[2] or big[2] - near[2] <= 3
+                    else big)
         else:
             # 位移太大：可能是传送或上一帧误检，回退到最大面积候选
             best = big

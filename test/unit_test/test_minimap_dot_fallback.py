@@ -3,6 +3,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 import types
 import unittest
 from pathlib import Path
@@ -98,6 +99,69 @@ class MinimapDotFallbackTest(unittest.TestCase):
         self.assertAlmostEqual(pos[1], 120.0, delta=1.5)
         self.assertEqual(mini._prev_dot, (5.0, 5.0))
 
+    def test_display_detector_escapes_weak_yellow_decoration(self):
+        from navui import debugger as navdebug
+
+        hud = np.zeros((100, 100, 3), dtype=np.uint8)
+        # 旧位置附近是一个很小的地图黄色装饰；右侧才是完整玩家黄点。
+        cv2.circle(hud, (20, 50), 1, (0, 230, 250), -1)
+        cv2.circle(hud, (30, 50), 2, (0, 230, 250), -1)
+        mini = types.SimpleNamespace(dot_thr=(230, 200, 110, 6))
+        dbg = types.SimpleNamespace(nav=types.SimpleNamespace(mini=mini))
+        st = {"mini": {"dot": [0.2, 0.5]}}
+        with patch.object(navdebug, "dbg", dbg):
+            pos = navdebug._detect_mini_dot_px(
+                hud, st, hud_box=(hud, [0, 0, 100, 100]))
+        self.assertIsNotNone(pos)
+        self.assertAlmostEqual(pos[0], 30.0, delta=1.0)
+
+    def test_display_detector_converts_normalized_prior_to_hud_pixels(self):
+        from navui import debugger as navdebug
+
+        hud = np.zeros((100, 100, 3), dtype=np.uint8)
+        # 远处一块更大的米黄色地图纹理，不应压过旧点附近的玩家黄点。
+        cv2.circle(hud, (20, 50), 8, (90, 170, 220), -1)
+        cv2.circle(hud, (80, 50), 2, (0, 230, 250), -1)
+        mini = types.SimpleNamespace(dot_thr=(230, 200, 110, 6))
+        dbg = types.SimpleNamespace(nav=types.SimpleNamespace(mini=mini))
+        st = {"mini": {"dot": [0.8, 0.5]}}
+        with patch.object(navdebug, "dbg", dbg):
+            pos = navdebug._detect_mini_dot_px(
+                hud, st, hud_box=(hud, [0, 0, 100, 100]))
+        self.assertIsNotNone(pos)
+        self.assertAlmostEqual(pos[0], 80.0, delta=1.0)
+
+    def test_display_detector_does_not_merge_dot_with_adjacent_terrain(self):
+        from navui import debugger as navdebug
+
+        hud = np.zeros((100, 100, 3), dtype=np.uint8)
+        # 米黄色石块贴着黄点，宽松阈值会把两者连成一个块并把质心拉向左上。
+        cv2.circle(hud, (27, 50), 8, (90, 160, 210), -1)
+        cv2.circle(hud, (36, 50), 2, (0, 230, 250), -1)
+        mini = types.SimpleNamespace(dot_thr=(230, 200, 110, 6))
+        dbg = types.SimpleNamespace(nav=types.SimpleNamespace(mini=mini))
+        with patch.object(navdebug, "dbg", dbg):
+            pos = navdebug._detect_mini_dot_px(
+                hud, {"mini": {"dot": [0.36, 0.5]}},
+                hud_box=(hud, [0, 0, 100, 100]))
+        self.assertIsNotNone(pos)
+        self.assertAlmostEqual(pos[0], 36.0, delta=1.0)
+        self.assertAlmostEqual(pos[1], 50.0, delta=1.0)
+
+    def test_navigation_detector_escapes_weak_yellow_decoration(self):
+        from nav.minilocator import MinimapLocator
+
+        locator = MinimapLocator.__new__(MinimapLocator)
+        locator.dot_thr = (230, 200, 110, 6)
+        locator._prev_dot = (20.0, 50.0)
+        locator._last_dot_seen = time.perf_counter()
+        hud = np.zeros((100, 100, 3), dtype=np.uint8)
+        cv2.circle(hud, (20, 50), 2, (0, 230, 250), -1)
+        cv2.circle(hud, (30, 50), 3, (0, 230, 250), -1)
+        found = locator._player_dot(hud)
+        self.assertIsNotNone(found)
+        self.assertAlmostEqual(found[0], 30.0, delta=1.0)
+
     def test_view_projection_prefers_measured_camera_over_smooth_view(self):
         from navui import debugger as navdebug
 
@@ -125,6 +189,26 @@ class MinimapDotFallbackTest(unittest.TestCase):
         self.assertIsNotNone(view)
         self.assertAlmostEqual(view[0], 0.5, delta=0.02)
         self.assertAlmostEqual(view[2], 1.0, delta=0.02)
+
+    def test_display_view_holds_small_static_jitter(self):
+        from navui import debugger as navdebug
+
+        previous = [0.0325, 0.1439, 0.0950, 0.2064]
+        jittered = [0.0326, 0.1438, 0.0951, 0.2063]
+        self.assertEqual(
+            navdebug._stabilize_mini_view(previous, jittered), previous)
+
+    def test_display_view_smooths_slow_motion_and_snaps_large_motion(self):
+        from navui import debugger as navdebug
+
+        previous = [0.0325, 0.1439, 0.0950, 0.2064]
+        moved = [0.0330, 0.1444, 0.0955, 0.2069]
+        smoothed = navdebug._stabilize_mini_view(previous, moved)
+        self.assertGreater(smoothed[0], previous[0])
+        self.assertLess(smoothed[0], moved[0])
+
+        jumped = [0.0525, 0.1639, 0.1150, 0.2264]
+        self.assertEqual(navdebug._stabilize_mini_view(previous, jumped), jumped)
 
     def test_full_view_projection_does_not_clip_at_minimap_edge(self):
         from navui import debugger as navdebug

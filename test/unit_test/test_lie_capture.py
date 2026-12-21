@@ -38,6 +38,35 @@ class _FakePoint:
 
 
 class LieCaptureTest(unittest.TestCase):
+    def test_focus_for_lie_retries_once(self):
+        with (
+            patch.object(lie.window, "bring_to_front",
+                         side_effect=[(False, "denied"), (True, "已前置")]) as bring,
+            patch.object(lie.screen.grabber, "stamp", return_value=10.0),
+            patch.object(lie.screen.grabber, "wait_fresh") as fresh,
+            patch.object(lie.time, "sleep"),
+        ):
+            ok, message = lie._focus_game_for_lie()
+        self.assertTrue(ok)
+        self.assertEqual(message, "已前置")
+        self.assertEqual(bring.call_count, 2)
+        fresh.assert_called_once_with(10.0, 1.0)
+
+    def test_start_tracker_refuses_mouse_capture_when_focus_fails(self):
+        with (
+            patch.dict(os.environ, {"MAPLE_HEADLESS": "0"}),
+            patch.object(lie.apppaths, "PROFILE_SWITCHING", False),
+            patch.dict(lie._state, {"running": False}),
+            patch.object(lie, "_focus_game_for_lie",
+                         return_value=(False, "被系统拒绝")),
+            patch.object(lie, "_log") as log,
+        ):
+            result = lie.start_tracker()
+        self.assertFalse(result["ok"])
+        self.assertIn("被系统拒绝", result["msg"])
+        self.assertFalse(lie._state["running"])
+        log.assert_called_once()
+
     def test_tracking_cannot_start_during_profile_switch(self):
         with patch.object(lie.apppaths, "PROFILE_SWITCHING", True):
             result = lie.start_tracker()

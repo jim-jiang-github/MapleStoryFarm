@@ -2599,6 +2599,18 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
             _debug_event("白色图形出现")
         latest_meta["state"] = "tracking"
 
+        # 模型加载/等待弹窗期间用户可能又切到别的窗口。接管鼠标前再确认
+        # 一次前台，避免把点击送到错误的程序。
+        focus_ok, focus_msg = _focus_game_for_lie()
+        if not focus_ok:
+            message = "游戏窗口前置失败: " + focus_msg
+            finish = {"result": "error", "reason": message}
+            _log("鼠标接管未启动：" + message)
+            with _state_lock:
+                _state["error"] = message
+            return
+        _log("鼠标接管前已确认游戏窗口在前台：" + focus_msg)
+
         current_region = _frame_screen_region(game_frame, fallback_region)
         roi = _screen_roi_from_frame(frame_roi, source_shape, current_region)
         sx = roi["width"] / TRACK_W
@@ -2913,6 +2925,22 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
             _close_session_log()
 
 
+def _focus_game_for_lie():
+    """测谎接管鼠标前把客户端拉到最前；失败两次就拒绝盲控鼠标。"""
+    last_message = ""
+    for attempt in range(2):
+        stamp = screen.grabber.stamp()
+        ok, message = window.bring_to_front()
+        if ok:
+            if stamp > 0:
+                screen.grabber.wait_fresh(stamp, 1.0)
+            return True, str(message or "已前置")
+        last_message = str(message or "未知错误")
+        if attempt == 0:
+            time.sleep(0.2)
+    return False, last_message
+
+
 def start_tracker(reason="手动启动", abs_box=None, force=False,
                   skip_start_wait=False, wait_for_shape=False, alarm=False,
                   start_box=None):
@@ -2922,6 +2950,20 @@ def start_tracker(reason="手动启动", abs_box=None, force=False,
             return {"ok": False, "msg": "正在切换角色，请稍后再试"}
         if os.environ.get("MAPLE_HEADLESS") == "1":
             return {"ok": False, "msg": "无头自测不接管鼠标"}
+        with _state_lock:
+            if _state["running"]:
+                return {"ok": False, "msg": "测谎已经在运行"}
+        focus_ok, focus_msg = _focus_game_for_lie()
+        if not focus_ok:
+            message = "游戏窗口前置失败: " + focus_msg
+            _log("测谎未启动：" + message)
+            with _state_lock:
+                _state["error"] = message
+                # 自动检测不能每 0.3 秒重复弹 ALT/尝试抢焦点；与一次失败
+                # 的测谎结束后一样进入冷却。
+                _state["cooldown_until"] = time.time() + COOLDOWN_S
+            return {"ok": False, "msg": message}
+        _log("测谎前已前置游戏窗口：" + focus_msg)
         _stop_all_movers()          # 新测谎启动前先清干净旧的鼠标线程
         with _mouse_release_lock:
             _mouse_release_requested = False

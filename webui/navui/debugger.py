@@ -433,6 +433,7 @@ class NavDebugger:
         self._last_st = None             # 最近一次 nav.update 的状态，主页复用同一套标注逻辑
         self._last_pw = None             # 最近一次平滑后的玩家世界坐标
         self._last_feet = None
+        self._mini_view_stable = None    # 紫框显示值；范围线仍用未平滑的视窗
         self._last_localization_at = 0.0
         self.calib = {"running": False, "stage": "", "progress": "",
                       "results": {}}
@@ -985,6 +986,7 @@ class NavDebugger:
             self._last_st = None
             self._last_pw = None
             self._last_feet = None
+            self._mini_view_stable = None
             self._last_localization_at = 0.0
             self._dark_frames = 0
             self._last_grab_ts = 0.0
@@ -2398,46 +2400,71 @@ def _detect_mini_dot_px(frame, st=None, hud_box=None):
         return None
     rmin, gmin, bmax, amin = getattr(nav.mini, "dot_thr", (230, 200, 110, 6))
     b, g, r = cv2.split(hud.astype(np.int16))
-    mask = (
-        (r > max(120, rmin - 60))
-        & (g > max(120, gmin - 60))
-        & (b < min(170, bmax + 60))
-        & ((g - b) > 55)
-        & ((r - b) > 45)
+
+    def collect(mask, min_area, max_area, max_side):
+        n, labels, stats, _ = cv2.connectedComponentsWithStats(mask, 8)
+        found = []
+        for index in range(1, n):
+            x, y, cw, ch, area = [int(v) for v in stats[index]]
+            if (area < min_area or area > max_area
+                    or cw > max_side or ch > max_side):
+                continue
+            ys, xs = np.nonzero(
+                labels[y:y + ch, x:x + cw] == index)
+            if not len(xs):
+                continue
+            gy, gx = ys + y, xs + x
+            weights = np.maximum(
+                np.minimum(r[gy, gx], g[gy, gx]) - b[gy, gx], 1)
+            u = float(np.average(gx, weights=weights))
+            v = float(np.average(gy, weights=weights))
+            # 候选强度同时看黄色纯度和紧凑程度。地图里的米黄色石块面积
+            # 可能更大，但 g-b 明显更低，不能只按面积选。
+            color = float(np.average(weights))
+            compact = float(area) / max(1, cw * ch)
+            quality = (color * (1.0 + math.sqrt(area))
+                       * (0.5 + 0.5 * compact))
+            found.append((u, v, area, quality))
+        return found
+
+    # 正常玩家点先走定位线程同款的严格阈值。宽松阈值只作为兜底：
+    # 否则黄点边缘容易和旁边的米黄色岩石连成一个连通域，质心被拉偏。
+    strict = (
+        (r > rmin) & (g > gmin) & (b < bmax)
     ).astype(np.uint8)
-    if not mask.any():
-        return None
-    n, labels, stats, _ = cv2.connectedComponentsWithStats(mask, 8)
-    cands = []
-    for i in range(1, n):
-        x, y, cw, ch, area = [int(v) for v in stats[i]]
-        if area < max(2, amin // 2) or area > 400 or cw > 28 or ch > 28:
-            continue
-        ys, xs = np.nonzero(labels[y:y + ch, x:x + cw] == i)
-        if not len(xs):
-            continue
-        gy, gx = ys + y, xs + x
-        weights = np.maximum(
-            np.minimum(r[gy, gx], g[gy, gx]) - b[gy, gx], 1)
-        u = float(np.average(gx, weights=weights))
-        v = float(np.average(gy, weights=weights))
-        cands.append((u, v, area))
+    cands = collect(strict, amin, 120, 20)
+    if not cands:
+        relaxed = (
+            (r > max(120, rmin - 60))
+            & (g > max(120, gmin - 60))
+            & (b < min(170, bmax + 60))
+            & ((g - b) > 55)
+            & ((r - b) > 45)
+        ).astype(np.uint8)
+        cands = collect(relaxed, max(2, amin // 2), 400, 28)
     if not cands:
         return None
     prior = None
     if st is not None:
         dot = (st.get("mini") or {}).get("dot")
         if dot and len(dot) >= 2:
-            prior = (float(dot[0]), float(dot[1]))
+            # st.mini.dot 是归一化到 0..1 的坐标，而候选这里是 HUD 像素；
+            # 之前直接混用单位，会拿 0..1 的旧点去和几十像素的候选比，
+            # 导致紫圈经常锁到左上角的错误黄块。
+            prior = (float(dot[0]) * hud.shape[1],
+                     float(dot[1]) * hud.shape[0])
     if prior is not None:
-        near = min(cands, key=lambda c: (c[0] - prior[0]) ** 2
-                   + (c[1] - prior[1]) ** 2)
-        if (near[0] - prior[0]) ** 2 + (near[1] - prior[1]) ** 2 <= 32.0 ** 2:
-            best = near
+        local = [c for c in cands
+                 if math.hypot(c[0] - prior[0], c[1] - prior[1]) <= 32.0]
+        if local:
+            # 连续性作为评分项而不是硬锁：近处的小黄装饰可以暂时竞争，
+            # 但附近出现明显更纯、更完整的玩家黄点时会立即恢复。
+            best = max(local, key=lambda c: c[3] - 8.0 * math.hypot(
+                c[0] - prior[0], c[1] - prior[1]))
         else:
-            best = max(cands, key=lambda c: c[2])
+            best = max(cands, key=lambda c: c[3])
     else:
-        best = max(cands, key=lambda c: c[2])
+        best = max(cands, key=lambda c: c[3])
     u, v = best[0], best[1]
     x0, y0, x1, y1 = [float(v) for v in box]
     fh, fw = frame.shape[:2]
@@ -2465,6 +2492,35 @@ def _mini_view_norm(frame, cam_M=None, mini=None, clip=True):
         cam_M = (dbg.info.get("cam_M") or last_st.get("view_M")
                  or mini.get("camera_M"))
     return minimap_view_norm(frame, nav.mini, mini, cam_M, clip=clip)
+
+
+MINI_VIEW_STABLE_ALPHA = 0.35
+MINI_VIEW_STABLE_HOLD = 0.00018
+MINI_VIEW_STABLE_SNAP = 0.0030
+
+
+def _stabilize_mini_view(previous, current):
+    """稳定小地图上的紫色视窗框，不改动用于范围线的原始视窗数据。
+
+    静止时相机模板仍会有亚像素级噪声；小于约 0.25 个客户区像素的
+    波动直接保持。正常行走用自适应低通跟随，明显移动则立即贴合，
+    避免为了去抖而让视窗框明显拖尾。
+    """
+    if (not isinstance(current, (list, tuple)) or len(current) != 4
+            or not all(math.isfinite(float(v)) for v in current)):
+        return None
+    now = [float(v) for v in current]
+    if (not isinstance(previous, (list, tuple)) or len(previous) != 4
+            or not all(math.isfinite(float(v)) for v in previous)):
+        return now
+    old = [float(v) for v in previous]
+    delta = max(abs(a - b) for a, b in zip(now, old))
+    if delta <= MINI_VIEW_STABLE_HOLD:
+        return old
+    if delta >= MINI_VIEW_STABLE_SNAP:
+        return now
+    return [a + (b - a) * MINI_VIEW_STABLE_ALPHA
+            for a, b in zip(old, now)]
 
 
 def _draw_mini_dot(out, st, frame):
@@ -2772,10 +2828,13 @@ async def mini_dot():
             pos = _detect_mini_dot_px(
                 frame, getattr(dbg, "_last_st", None),
                 hud_box=(hud, box))
-            view = _mini_view_norm(frame)
+            raw_view = _mini_view_norm(frame)
+            previous = getattr(dbg, "_mini_view_stable", None)
+            view = _stabilize_mini_view(previous, raw_view)
+            dbg._mini_view_stable = view
+            view_prev = previous
+            # 范围线必须继续用实测相机，不能跟着紫框一起做显示平滑。
             view_full = _mini_view_norm(frame, clip=False)
-            prev_m = (getattr(dbg, "_last_st", None) or {}).get("view_before_M")
-            view_prev = _mini_view_norm(frame, cam_M=prev_m) if prev_m else None
         except Exception:
             return JSONResponse({"ok": False, "view": view,
                                  "view_full": view_full})
@@ -2789,8 +2848,8 @@ async def mini_dot():
     nav = dbg.nav
     age = (time.perf_counter() - nav._view_t) if nav._view_t else 0.0
     # 黄叉和范围虚线都必须用同一帧的「黄点世界坐标」和「实测相机」。
-    # view_M 是给地图标注用的平滑视窗相机，在跟随/钳制交界处会滞后，
-    # 不能拿来投影范围线或校验黄点位置。
+    # view_full 因此保留原始视窗投影；view 只给小地图紫框显示，
+    # 已单独做过轻微去抖，不影响定位、范围线或黄叉。
     info = dbg.info or {}
     world = info.get("mini_world")
     cam_M = info.get("cam_M")
