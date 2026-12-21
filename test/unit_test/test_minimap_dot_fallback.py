@@ -77,6 +77,63 @@ class MinimapDotFallbackTest(unittest.TestCase):
                        "dot": [0.5, 0.5]}}
         self.assertIsNone(navdebug._mini_dot_px(frame, st))
 
+    def test_view_projection_prefers_measured_camera_over_smooth_view(self):
+        from navui import debugger as navdebug
+
+        class Mini:
+            last = {}
+
+            @staticmethod
+            def world_to_canvas(wx, wy):
+                return wx / 2.0, wy / 2.0
+
+            @staticmethod
+            def _target_size(crop):
+                return crop.shape[1], crop.shape[0]
+
+        nav = types.SimpleNamespace(mini=Mini())
+        dbg = types.SimpleNamespace(
+            nav=nav,
+            info={"cam_M": [[1.0, 0.0, 200.0], [0.0, 1.0, 0.0]]},
+            _last_st={"view_M": [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]},
+        )
+        frame = np.zeros((100, 200, 3), dtype=np.uint8)
+        mini = {"match_hud": [0, 0, 200, 100], "win": [0, 0]}
+        with patch.object(navdebug, "dbg", dbg):
+            view = navdebug._mini_view_norm(frame, mini=mini)
+        self.assertIsNotNone(view)
+        self.assertAlmostEqual(view[0], 0.5, delta=0.02)
+        self.assertAlmostEqual(view[2], 1.0, delta=0.02)
+
+    def test_full_view_projection_does_not_clip_at_minimap_edge(self):
+        from navui import debugger as navdebug
+
+        class Mini:
+            last = {}
+
+            @staticmethod
+            def world_to_canvas(wx, wy):
+                return wx / 2.0, wy / 2.0
+
+            @staticmethod
+            def _target_size(crop):
+                return crop.shape[1], crop.shape[0]
+
+        nav = types.SimpleNamespace(mini=Mini())
+        dbg = types.SimpleNamespace(
+            nav=nav,
+            info={"cam_M": [[1.0, 0.0, -100.0], [0.0, 1.0, 0.0]]},
+            _last_st={},
+        )
+        frame = np.zeros((100, 200, 3), dtype=np.uint8)
+        mini = {"match_hud": [0, 0, 200, 100], "win": [0, 0]}
+        with patch.object(navdebug, "dbg", dbg):
+            clipped = navdebug._mini_view_norm(frame, mini=mini, clip=True)
+            full = navdebug._mini_view_norm(frame, mini=mini, clip=False)
+        self.assertAlmostEqual(clipped[0], 0.0, delta=0.02)
+        self.assertAlmostEqual(full[0], -0.25, delta=0.02)
+        self.assertAlmostEqual(full[2], 0.25, delta=0.02)
+
     def test_legacy_navdbg_state_still_supplies_mm_info(self):
         from navui import feature as navfeature
 

@@ -4111,7 +4111,15 @@
     const mode = botCfgNow && botCfgNow.bot_mode;
     if (mode !== "area" && mode !== "patrol") return null;
     const z = mmCfgNow && mmCfgNow.zone;
-    const view = mmCfgNow && mmCfgNow.view;
+    // /api/stats 只有 1Hz；范围线必须复用 mini_dot 的 15Hz 视窗结果，
+    // 否则黄叉跟得上人物、范围线却停在上一次的旧位置上。
+    const view = (Array.isArray(window.lastMiniViewFullNorm)
+      && window.lastMiniViewFullNorm.length >= 4)
+      ? window.lastMiniViewFullNorm
+      : ((Array.isArray(window.lastMiniViewNorm)
+          && window.lastMiniViewNorm.length >= 4)
+        ? window.lastMiniViewNorm
+        : (mmCfgNow && mmCfgNow.view));
     if (!Array.isArray(z) || z.length !== 4 || !Array.isArray(view) || view.length < 4) return null;
     const span = Number(view[2]) - Number(view[0]);
     if (!Number.isFinite(span) || span <= 0) return null;
@@ -9382,20 +9390,23 @@
   let miniDotBusy = false;
   let hudMaskRetryTimer = null;
   let hudMaskRetryCount = 0;
-  function setMiniWorldMark(world, camM) {
+  function setMiniWorldMark(world, camM, redraw = true) {
     const valid = Array.isArray(world) && world.length >= 2 && camM
       && Number.isFinite(Number(world[0])) && Number.isFinite(Number(world[1]));
     const next = valid
       ? { world: [Number(world[0]), Number(world[1])], cam_M: camM }
       : null;
     const signature = next ? JSON.stringify(next) : "";
-    if (signature === (window.miniWorldMarkSig || "")) return;
+    if (signature === (window.miniWorldMarkSig || "")) return false;
     window.miniWorldMarkSig = signature;
     window.miniWorldMark = next;
-    if (typeof window.drawMasks === "function") window.drawMasks();
+    if (redraw && typeof window.drawMasks === "function") window.drawMasks();
+    return true;
   }
   function resetNavMinimapView() {
     lastMiniView = null;
+    window.lastMiniViewNorm = null;
+    window.lastMiniViewFullNorm = null;
     viewA = null;
     viewB = null;
     hudView.style.display = "none";
@@ -9457,6 +9468,8 @@
     const editing = typeof mmCal !== "undefined" && mmCal === "navbox";
     if (!box || box.length !== 4 || editing) {
       window.navHudBoxNorm = null;
+      window.lastMiniViewNorm = null;
+      window.lastMiniViewFullNorm = null;
       setMiniWorldMark(null, null);
       if (window.mmZoomOn) window.setMmZoom?.(false);
       hudMask.classList.remove("ng-on");
@@ -9536,10 +9549,19 @@
       const dotUrl = window.navAvailable === false
         ? "/api/mm/dot" : "/api/navdbg/mini_dot";
       const d = await (await fetch(dotUrl, { cache: "no-store" })).json();
-      setMiniWorldMark(d.ok ? d.world : null, d.ok ? d.cam_M : null);
       const now = performance.now();
       const next = Array.isArray(d.view) ? d.view : null;
+      const nextFull = Array.isArray(d.view_full) ? d.view_full : next;
       const prev = Array.isArray(d.view_prev) ? d.view_prev : lastMiniView;
+      const moved = next && prev && next.some((v, i) => v !== prev[i]);
+      const prevFull = window.lastMiniViewFullNorm;
+      const movedFull = nextFull && prevFull
+        && nextFull.some((v, i) => v !== prevFull[i]);
+      window.lastMiniViewNorm = next;
+      window.lastMiniViewFullNorm = nextFull;
+      if (mmCfgNow && !mmRangeDrag) mmCfgNow.view = next;
+      const markChanged = setMiniWorldMark(
+        d.ok ? d.world : null, d.ok ? d.cam_M : null, false);
       if (!next) {
         // 新角色还没算出视窗时立刻收起旧角色的紫框，不要留着误导。
         lastMiniView = null;
@@ -9549,7 +9571,6 @@
         if (viewRaf) { cancelAnimationFrame(viewRaf); viewRaf = null; }
       }
       if (next) {
-        const moved = prev && next.some((v, i) => v !== prev[i]);
         viewA = moved ? prev : next;
         viewB = next;
         if (moved) {
@@ -9564,6 +9585,7 @@
         if (!viewRaf) viewRaf = requestAnimationFrame(animateMiniView);
       }
       lastMiniView = next;
+      if (markChanged || moved || movedFull || !next) drawMasks();
       lastMiniPoll = now;
       if (lastNavState?.info) lastNavState.info.mini_view_norm = lastMiniView;
       if (d.ok && Array.isArray(d.dot) && d.dot.length === 2) {

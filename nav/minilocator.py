@@ -912,7 +912,7 @@ class MinimapLocator:
                 (py + bbox_y) * self.scale / meta_sy - self.cy)
 
 
-def minimap_view_norm(frame, locator, mini, cam_M=None):
+def minimap_view_norm(frame, locator, mini, cam_M=None, clip=True):
     """Project the current game viewport into normalized minimap coordinates.
 
     This is pure minimap geometry and does not require a full map.  ``mini`` is
@@ -962,6 +962,11 @@ def minimap_view_norm(frame, locator, mini, cam_M=None):
     bottom = y0 + oy + (cy1 - float(win[1]))
     raw_l, raw_r = sorted((left, right))
     raw_t, raw_b = sorted((top, bottom))
+    if not clip:
+        if raw_r <= raw_l or raw_b <= raw_t:
+            return None
+        return [round(raw_l / w, 4), round(raw_t / h, 4),
+                round(raw_r / w, 4), round(raw_b / h, 4)]
     left, right = max(x0, raw_l), min(x1, raw_r)
     top, bottom = max(y0, raw_t), min(y1, raw_b)
     if right <= left or bottom <= top:

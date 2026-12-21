@@ -1596,7 +1596,9 @@ class NavDebugger:
                 "mini_dot_norm": ([round(mini_dot[0] / fw, 4),
                                    round(mini_dot[1] / fh, 4)]
                                   if mini_dot else None),
-                "mini_view_norm": _mini_view_norm(frame, st.get("view_M") or cam.get("M"), mini),
+                # 范围虚线投回游戏画面时要用同一帧的实测相机；view_M 是
+                # 平滑视窗相机，在跟随/钳制交界处会滞后。
+                "mini_view_norm": _mini_view_norm(frame, cam.get("M") or st.get("view_M"), mini),
                 "cam_mode": st.get("mode") or cam.get("mode"),
                 "cam_M": cam.get("M"),
                 "name_screen": name.get("screen"),
@@ -2462,7 +2464,7 @@ def _mini_dot_px(frame, st):
     return (cx, cy)
 
 
-def _mini_view_norm(frame, cam_M=None, mini=None):
+def _mini_view_norm(frame, cam_M=None, mini=None, clip=True):
     nav = getattr(dbg, "nav", None)
     if nav is None:
         return None
@@ -2470,9 +2472,10 @@ def _mini_view_norm(frame, cam_M=None, mini=None):
         mini = getattr(nav.mini, "last", {}) or {}
     if cam_M is None:
         last_st = getattr(dbg, "_last_st", None) or {}
-        cam_M = (last_st.get("view_M") or dbg.info.get("cam_M")
+        # 实测相机优先：范围线必须和游戏画面同一套相机，不能用平滑视窗相机。
+        cam_M = (dbg.info.get("cam_M") or last_st.get("view_M")
                  or mini.get("camera_M"))
-    return minimap_view_norm(frame, nav.mini, mini, cam_M)
+    return minimap_view_norm(frame, nav.mini, mini, cam_M, clip=clip)
 
 
 def _draw_mini_dot(out, st, frame):
@@ -2813,26 +2816,30 @@ async def mini_dot():
         frame = dbg.grabber.snapshot()
         if frame is None:
             return JSONResponse({"ok": False})
+        view = view_full = view_prev = None
         try:
             crop, box, _, _ = dbg.nav.mini._hud_crop(frame, normalize=False)
             dot = dbg.nav.mini._player_dot(crop) if crop is not None else None
             pos = (box[0] + dot[0], box[1] + dot[1]) if dot else None
             view = _mini_view_norm(frame)
+            view_full = _mini_view_norm(frame, clip=False)
             prev_m = (getattr(dbg, "_last_st", None) or {}).get("view_before_M")
             view_prev = _mini_view_norm(frame, cam_M=prev_m) if prev_m else None
         except Exception:
-            return JSONResponse({"ok": False, "view": view})
+            return JSONResponse({"ok": False, "view": view,
+                                 "view_full": view_full})
     if not pos:
         nav = dbg.nav
         age = (time.perf_counter() - nav._view_t) if nav._view_t else 0.0
         return JSONResponse({"ok": False, "view": view, "view_prev": view_prev,
+                             "view_full": view_full,
                              "view_age": round(age, 4), "view_dt": round(nav._view_dt, 4)})
     fh, fw = frame.shape[:2]
     nav = dbg.nav
     age = (time.perf_counter() - nav._view_t) if nav._view_t else 0.0
-    # 黄叉必须成对使用同一帧的「黄点世界坐标」和「屏幕→世界相机」。
-    # dbg.info 两项在同一次 nav.update 中写入；view_M 是给地图标注用的
-    # 平滑视窗相机，移动时会滞后，不能拿来做黄点位置校验。
+    # 黄叉和范围虚线都必须用同一帧的「黄点世界坐标」和「实测相机」。
+    # view_M 是给地图标注用的平滑视窗相机，在跟随/钳制交界处会滞后，
+    # 不能拿来投影范围线或校验黄点位置。
     info = dbg.info or {}
     world = info.get("mini_world")
     cam_M = info.get("cam_M")
@@ -2853,6 +2860,7 @@ async def mini_dot():
                         "canvas": [nav.mini.cw, nav.mini.ch],
                         "hud_box": box,
                         "view": view,
+                        "view_full": view_full,
                         "view_prev": view_prev,
                         "view_age": round(age, 4),
                         "view_dt": round(nav._view_dt, 4)})
