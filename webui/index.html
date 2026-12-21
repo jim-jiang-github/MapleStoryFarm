@@ -78,14 +78,19 @@
     backdrop-filter: blur(2px);
   }
   .preview-controls {
-    position: absolute; right: 8px; top: 8px; z-index: 60;
-    display: flex; align-items: flex-start; gap: 8px; pointer-events: none;
+    display: flex; position: absolute; right: 8px; top: 50%;
+    transform: translateY(-50%); z-index: 60; flex-direction: column;
+    align-items: flex-end; gap: 6px; pointer-events: none;
   }
   .preview-controls > button { flex: 0 0 auto; }
+  .preview-controls > #bgBtn,
+  .preview-controls > #fpsBadge {
+    position: static; left: auto; right: auto; top: auto; transform: none;
+  }
   #bgBtn {
     position: absolute; left: 8px; top: 8px; z-index: 61;
-    display: inline-flex; align-items: center; gap: 5px;
-    height: 28px; padding: 0 10px; border: 0; border-radius: 999px;
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%;
     background: rgba(30, 30, 32, .82); color: #f5f5f4;
     font-family: inherit; font-size: 12px; font-weight: 600; line-height: 1.3;
     white-space: nowrap;
@@ -93,8 +98,40 @@
   }
   #bgBtn:hover { background: rgba(60, 60, 64, .95); }
   #bgBtn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
-  #bgBtn svg { width: 16px; height: 16px; flex: none; }
+  #bgBtn svg { width: 14px; height: 14px; flex: none; }
   #bgBtn[aria-pressed="true"] .eye-off { display: none; }
+  /* 预览上的三个悬浮按钮平时淡显，操作预览时短暂恢复为完全不透明。 */
+  #tile #bgBtn,
+  #tile #fpsBadge,
+  #tile #navHudMask .nh-refresh {
+    opacity: .3;
+    transition: opacity .2s ease, background .12s, border-color .12s;
+  }
+  #tileWrap.controls-awake #tile #bgBtn,
+  #tileWrap.controls-awake #tile #fpsBadge,
+  #tileWrap.controls-awake #tile #navHudMask .nh-refresh { opacity: 1; }
+  @media (max-width: 720px) {
+    .preview-controls {
+      display: flex; position: absolute; right: 8px; top: 50%;
+      transform: translateY(-50%); z-index: 60; flex-direction: column;
+      align-items: flex-end;
+      gap: 8px; pointer-events: none;
+    }
+    .preview-controls > #bgBtn,
+    .preview-controls > #fpsBadge {
+      position: static; left: auto; right: auto; top: auto; transform: none;
+    }
+  }
+  body.phone-preview .preview-controls {
+    display: flex; position: absolute; right: 8px; top: 50%;
+    transform: translateY(-50%); z-index: 60; flex-direction: column;
+    align-items: flex-end;
+    gap: 8px; pointer-events: none;
+  }
+  body.phone-preview .preview-controls > #bgBtn,
+  body.phone-preview .preview-controls > #fpsBadge {
+    position: static; left: auto; right: auto; top: auto; transform: none;
+  }
   .fpsbadge {
     position: absolute; right: 8px; top: 50%; transform: translateY(-50%);
     z-index: 60; display: none;
@@ -111,13 +148,16 @@
   .fpsbadge .v { color: #fff; font-size: 11px; }
   .fpsbadge:hover, .fpsbadge:active { background: rgba(12,10,9,.82); }
   .fpsbadge .fps-icon { display: none; }
+  #fpsBadge.collapsed .fps-stats { display: none; }
+  #fpsBadge.collapsed .fps-icon { display: block; font-size: 14px; line-height: 1; }
   #fpsBadge.collapsed {
     display: inline-flex; align-items: center; justify-content: center;
-    height: 28px; min-width: 28px; padding: 0 8px;
+    width: 26px; min-width: 26px; height: 26px; padding: 0;
+    text-align: center;
     border-radius: 999px;
   }
   .lie-mobile-hud {
-    display: none; position: absolute; left: 8px; bottom: 8px; z-index: 60;
+    display: none; position: absolute; right: 8px; bottom: 8px; z-index: 60;
     align-items: center; gap: 10px; padding: 3px 8px; border-radius: 6px;
     background: rgba(12,10,9,.62); color: #f5f5f4;
     font-size: 11px; font-variant-numeric: tabular-nums;
@@ -134,7 +174,7 @@
     #tileWrap #maskLayer, #rangeGuide, .pot-add, .potclear, .chip-remove { display: none; }
     #fpsBadge { z-index: 60; pointer-events: auto; cursor: pointer; border-radius: 6px; }
     #fpsBadge.collapsed .fps-stats { display: none; }
-    #fpsBadge.collapsed .fps-icon { display: block; font-size: 16px; }
+    #fpsBadge.collapsed .fps-icon { display: block; font-size: 14px; }
     #lieMobileHud { display: flex; }
   }
   body.phone-preview #tile #detDock, body.phone-preview #tile #profileDock,
@@ -145,8 +185,10 @@
   body.phone-preview .pot-add, body.phone-preview .potclear, body.phone-preview .chip-remove { display: none; }
   body.phone-preview #fpsBadge { z-index: 60; pointer-events: auto; cursor: pointer; border-radius: 6px; }
   body.phone-preview #fpsBadge.collapsed .fps-stats { display: none; }
-  body.phone-preview #fpsBadge.collapsed .fps-icon { display: block; font-size: 16px; }
+  body.phone-preview #fpsBadge.collapsed .fps-icon { display: block; font-size: 14px; }
   body.phone-preview #lieMobileHud { display: flex; }
+  /* 手机端范围编辑只显示两条边界线，不弹出桌面端的全屏框选引导。 */
+  body.mobile-range-editing #tileWrap #maskLayer { display: block; pointer-events: auto; }
   /* 血条未识别时游戏处于登录/选角/异常画面，识别类叠加数据全部隐藏。 */
   body.no-hp #navHudMask, body.no-hp #mmOutHint, body.no-hp #mmLayer { display: none !important; }
   .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--hint); }
@@ -649,17 +691,6 @@
   .row.conf { align-items: center; }
   .row.conf .v { display: flex; align-items: center; gap: 7px; flex: 1 1 auto; overflow: visible; }
   .perf-warn { color: #dc2626; font-size: 10px; font-weight: 600; white-space: nowrap; }
-  .mode-seg {
-    display: inline-flex; align-items: center; padding: 2px; gap: 2px;
-    border: 1px solid var(--border); border-radius: 7px; background: #f4f1ee;
-  }
-  .mode-seg button {
-    min-width: 42px; padding: 3px 8px; border: 0; border-radius: 5px;
-    background: transparent; color: var(--muted); box-shadow: none;
-    font-size: 11.5px; line-height: 20px; cursor: pointer;
-  }
-  .mode-seg button.on { background: #fff; color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
-  .mode-seg button:focus-visible { outline: 2px solid #60a5fa; outline-offset: 1px; }
   /* 可折叠分组：所有设置收进组里，默认收起（点过的展开状态记在 localStorage）。
      收起时标题右侧还有一行状态摘要（.gsum，由轮询刷新），关键值不用展开就能看。 */
   details.group {
@@ -771,16 +802,6 @@
   .actions-toggle.disabled { opacity: .55; cursor: default; }
   .actions-toggle.disabled .switch,
   .actions-toggle.disabled .switch input { cursor: default; }
-  .bot-params {
-    display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
-    padding: 7px 10px; border: 1px solid var(--border); border-radius: 7px;
-    background: #fbfaf9; font-size: 12px; color: var(--text);
-  }
-  .bot-param { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
-  .bot-label { flex: 0 0 auto; color: var(--muted); font-weight: 600; white-space: nowrap; }
-  .bot-param > b.sub { color: var(--text); font-weight: 600; white-space: nowrap; }
-  .bot-params .mode-seg { background: #fff; }
-  .bot-params button.mini { flex: 0 0 auto; }
   .switch input:disabled + .knob { opacity: .55; }
   #calBox { display: contents; }
   #calBox[hidden] { display: none; }
@@ -1095,6 +1116,36 @@
     padding: 2px 6px; border: 1px solid var(--border); border-radius: 6px;
     background: #fff; color: var(--text); font-size: 11px;
   }
+  .lierow .revive-mode {
+    display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
+  }
+  .lierow .revive-mode select {
+    padding: 2px 6px; border: 1px solid var(--border); border-radius: 6px;
+    background: #fff; color: var(--text); font-size: 11px;
+  }
+  .lierow .channel-switch {
+    display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
+  }
+  .lierow .channel-switch select {
+    padding: 2px 6px; border: 1px solid var(--border); border-radius: 6px;
+    background: #fff; color: var(--text); font-size: 11px;
+  }
+  .lierow .unlock-password {
+    display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
+  }
+  .lierow .unlock-password input {
+    padding: 2px 6px; border: 1px solid var(--border); border-radius: 6px;
+    background: #fff; color: var(--text); font-size: 11px;
+  }
+  .lierow .unlock-password input[type="number"] { width: 44px; text-align: center; }
+  .lierow .unlock-password input[type="password"] { width: 150px; }
+  .unlock-trace {
+    margin: 6px 0 0; padding: 6px 8px; border: 1px solid var(--border);
+    border-radius: 6px; background: #f8fafc; color: #475569;
+    font: 10px/1.55 ui-monospace, SFMono-Regular, Consolas, monospace;
+    white-space: pre-wrap; max-height: 104px; overflow: auto;
+  }
+  .unlock-trace[hidden] { display: none; }
   .lierow .reconnect-hp-timer, .lierow .party-leave-timer {
     display: none; align-items: center; gap: 6px; padding: 2px 8px;
     border: 1px solid #fdba74; border-radius: 999px;
@@ -1146,10 +1197,10 @@
   @media (min-width: 861px) {
     .bars { flex: 0 0 560px; min-width: 0; }
   }
-  /* 窄屏：面板和按钮不再并排，面板铺满一行 */
-  @media (max-width: 860px) {
-    .low { flex-direction: column; }
-    .panel { flex: 1 1 auto; }
+  /* 手机宽度才上下排列；较窄的电脑窗口仍保留右侧配置区。 */
+  @media (max-width: 720px) {
+    .low { flex-direction: column; align-items: stretch; }
+    .panel { flex: 1 1 auto; width: 100%; }
   }
   @media (max-width: 560px) {
     body { padding: 16px 10px; }
@@ -1232,7 +1283,20 @@
     position:absolute; box-sizing:border-box; border:0;
     background:rgba(53,208,127,.12);
     box-shadow:inset 0 0 0 2px #35d07f, 0 0 0 2px rgba(53,208,127,.18);
+    pointer-events:auto; cursor:zoom-in;
   }
+  #navHudMask .nh-refresh {
+    position:absolute; left:3px; top:4px; z-index:2;
+    width:26px; height:26px; padding:0; border:0; border-radius:50%;
+    display:inline-flex; align-items:center; justify-content:center;
+    background:rgba(30,30,32,.82); color:#f5f5f4;
+    pointer-events:auto; cursor:pointer; backdrop-filter:blur(2px);
+  }
+  #navHudMask .nh-refresh:hover { background:rgba(60,60,64,.95); }
+  #navHudMask .nh-refresh:focus-visible { outline:2px solid #fff; outline-offset:2px; }
+  #navHudMask .nh-refresh svg { width:14px; height:14px; flex:none; }
+  #navHudMask .nh-refresh.busy svg { animation:nhRefreshSpin .8s linear infinite; }
+  @keyframes nhRefreshSpin { to { transform:rotate(360deg); } }
   #navHudMask .nh-view {
     position:absolute; display:none; box-sizing:border-box; border:0;
     background:rgba(192,38,255,.10);
@@ -1253,6 +1317,73 @@
     margin-top:-6px;
   }
   #navHudMask .nh-name { color:#8ef0bd; max-width:180px; overflow:hidden; text-overflow:ellipsis; }
+  /* 手机端只显示当前小地图的绿色识别框，隐藏视窗、黄点和地图名，避免遮住画面。 */
+  @media (max-width: 720px) {
+    #tile #navHudMask.ng-on { display:block; }
+    #tile #navHudMask .nh-view,
+    #tile #navHudMask .nh-dot,
+    #tile #navHudMask .nh-tag { display:none !important; }
+  }
+  body.phone-preview #tile #navHudMask.ng-on { display:block; }
+  body.phone-preview #tile #navHudMask .nh-view,
+  body.phone-preview #tile #navHudMask .nh-dot,
+  body.phone-preview #tile #navHudMask .nh-tag { display:none !important; }
+  /* 点击绿色小地图框切换放大预览；手机和桌面端行为一致。 */
+  @media (max-width: 720px) {
+    #tile #navHudMask.ng-on .nh-box {
+      pointer-events: auto; cursor: zoom-in;
+    }
+  }
+  body.phone-preview #tile #navHudMask.ng-on .nh-box {
+    pointer-events: auto; cursor: zoom-in;
+  }
+  body.mm-zoom-on #view { cursor: zoom-out; }
+  body.mm-zoom-on #tile #navHudMask,
+  body.mm-zoom-on #tile #mmLayer,
+  body.mm-zoom-on #tile #maskGuide,
+  body.mm-zoom-on #tile #mmOutHint,
+  body.mm-zoom-on #tile #lieMobileHud,
+  body.mm-zoom-on #tile #detDock,
+  body.mm-zoom-on #tile #profileDock,
+  body.mm-zoom-on #tile #skillDock,
+  body.mm-zoom-on #tile #buffDock,
+  body.mm-zoom-on #tile #keyDock,
+  body.mm-zoom-on #tile #lieDock,
+  body.mm-zoom-on #tile #navGuide,
+  body.mm-zoom-on #tile .hudstats,
+  body.mm-zoom-on .preview-controls { display: none !important; }
+  body.mm-zoom-on:not(.mm-zoom-area) #tileWrap #maskLayer { display: none !important; }
+  body.mm-zoom-area #tileWrap #maskLayer { display: block; pointer-events: auto; }
+  /* 放大后的范围把手更大，单独预留底部空间，避免被 canvas 下沿裁切。 */
+  body.mm-zoom-area #tileWrap { padding-bottom: 42px; }
+  /* 放大查看小地图时，把定点/范围和刷新入口放在预览下方。 */
+  #mmZoomTools {
+    display: none; width: 100%; gap: 7px; box-sizing: border-box;
+  }
+  body.mm-zoom-on #mmZoomTools { display: flex; }
+  #mmZoomTools { justify-content: flex-start; align-items: center; }
+  .mm-zoom-toggle {
+    display: inline-flex; align-items: center; justify-content: center; gap: 9px;
+    flex: none;
+    min-height: 34px; padding: 6px 12px; border: 1px solid var(--border);
+    border-radius: 8px; background: #fbfaf9; color: var(--muted);
+    font-size: 12px; cursor: pointer; user-select: none;
+  }
+  .mm-zoom-map-name {
+    display: none; flex: 0 1 auto; min-width: 0;
+    min-height: 34px; padding: 6px 10px; box-sizing: border-box;
+    border: 1px solid var(--border); border-radius: 8px;
+    background: #fbfaf9; color: #475569;
+    font-size: 12px; font-weight: 650; line-height: 1.4;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  @media (max-width: 720px) {
+    .mm-zoom-map-name { display: inline-block; }
+  }
+  body.phone-preview .mm-zoom-map-name { display: inline-block; }
+  .mm-zoom-toggle .mode-name { transition: color .15s, font-weight .15s; }
+  .mm-zoom-toggle.range #mmZoomAreaLabel { color: #0284c7; font-weight: 700; }
+  .mm-zoom-toggle:not(.range) #mmZoomFixedLabel { color: var(--text); font-weight: 700; }
   /* 范围框选引导：固定遮罩覆盖整页，只在识别到的小地图位置留出洞口 */
   #rangeGuide { position:fixed; inset:0; z-index:72; display:none; pointer-events:none; }
   #rangeGuide.rg-show { display:block; }
@@ -1758,20 +1889,189 @@
     .startup-card { padding:24px 20px 20px; }
     .startup-title { margin-top:24px; font-size:20px; }
   }
+  /* 立即展示的设备状态页：覆盖旧启动页样式，资源检查只在后台进行。 */
+  #startupLoading { background:radial-gradient(circle at 18% 12%, rgba(216,244,231,.94), transparent 30%), radial-gradient(circle at 86% 84%, rgba(226,239,246,.74), transparent 32%), linear-gradient(145deg,#f2f7f5,#f8faf9 50%,#eef4f2); color:#18231f; }
+  .startup-card { width:min(680px,100%); padding:26px 30px 24px; border:1px solid rgba(255,255,255,.95); border-radius:26px; background:rgba(255,255,255,.94); box-shadow:0 30px 80px rgba(37,72,57,.13),0 8px 24px rgba(37,72,57,.07); backdrop-filter:blur(18px); }
+  .startup-card [hidden] { display:none !important; }
+  body.startup-resume-pending { overflow:auto; }
+  body.startup-resume-pending #startupLoading { display:none !important; }
+  body.startup-resume-pending.app-loading > :not(#startupLoading):not(script):not(style) {
+    visibility:visible;
+    pointer-events:auto;
+  }
+  .startup-brand { justify-content:space-between; gap:14px; }
+  .startup-brand-left { display:flex; align-items:center; gap:12px; }
+  .startup-mark { width:40px; height:40px; border-radius:12px; background:linear-gradient(150deg,#26332e,#111a17); box-shadow:0 8px 18px rgba(24,41,34,.19); font-size:17px; }
+  .startup-brand span { margin-top:3px; color:#93a09b; font-size:10px; letter-spacing:.08em; }
+  .startup-device-state { display:inline-flex; align-items:center; gap:7px; padding:7px 11px; border-radius:999px; background:#f4f7f6; border:1px solid rgba(43,82,67,.1); color:#6d7a75; font-size:11px; font-weight:700; white-space:nowrap; }
+  .startup-device-state i { width:7px; height:7px; border-radius:50%; background:#aab4af; box-shadow:0 0 0 4px rgba(160,174,167,.12); }
+  body[data-device="connected"] .startup-device-state { background:#ecf8f2; border-color:rgba(23,139,91,.13); color:#0e7650; }
+  body[data-device="connected"] .startup-device-state i { background:#26b879; box-shadow:0 0 0 4px rgba(38,184,121,.12); }
+  .startup-eyebrow { display:flex; align-items:center; gap:8px; margin-top:25px; color:#678078; font-size:11px; font-weight:750; letter-spacing:.12em; }
+  .startup-eyebrow::before { content:""; width:16px; height:2px; border-radius:2px; background:#4ca981; }
+  .startup-title { margin-top:10px; font-size:29px; line-height:1.22; font-weight:850; letter-spacing:-.04em; }
+  .startup-copy { min-height:22px; margin-top:8px; color:#64716c; font-size:13px; line-height:1.65; }
+  .startup-device-stage { position:relative; height:192px; margin-top:19px; overflow:hidden; display:grid; place-items:center; border-radius:20px; border:1px solid rgba(43,93,73,.1); background:radial-gradient(ellipse at 50% 64%, rgba(103,202,155,.19), transparent 46%), linear-gradient(155deg,#f6fbf8,#eef7f3 58%,#f8fbfa); }
+  .startup-device-stage::before { content:""; position:absolute; inset:0; opacity:.35; background-image:radial-gradient(rgba(48,98,77,.18) .7px,transparent .7px); background-size:14px 14px; mask-image:linear-gradient(to bottom,transparent,#000 25%,#000 78%,transparent); }
+  .startup-stage-grid { position:absolute; left:50%; top:50%; width:460px; height:460px; transform:translate(-50%,-50%); border-radius:50%; border:1px solid rgba(40,107,79,.07); pointer-events:none; }
+  .startup-device-art { position:relative; z-index:1; width:min(490px,88%); height:178px; }
+  body[data-device="checking"] .startup-device-art, body[data-device="missing"] .startup-device-art { display:none; }
+  .startup-empty-bay { display:none; position:relative; z-index:1; width:min(430px,82%); height:112px; border:1.5px dashed rgba(91,112,104,.35); border-radius:17px; background:rgba(255,255,255,.35); place-items:center; text-align:center; }
+  body[data-device="checking"] .startup-empty-bay, body[data-device="missing"] .startup-empty-bay { display:grid; }
+  .startup-empty-icon { width:48px; height:24px; margin:0 auto 12px; position:relative; border:1.5px dashed rgba(98,117,109,.34); border-radius:6px; }
+  .startup-empty-icon::after { content:""; position:absolute; left:8px; right:8px; top:50%; height:4px; border-top:1.5px dashed rgba(98,117,109,.3); border-bottom:1.5px dashed rgba(98,117,109,.3); transform:translateY(-50%); }
+  .startup-empty-bay strong { display:block; color:#77847f; font-size:13px; font-weight:700; }
+  .startup-empty-bay span { display:block; margin-top:6px; color:#a0aaa6; font-size:11px; }
+  .startup-device-meta { display:flex; align-items:center; justify-content:space-between; gap:16px; margin-top:15px; }
+  .startup-device-name { display:flex; align-items:center; gap:9px; font-size:14px; font-weight:800; }
+  .startup-verified { width:17px; height:17px; display:inline-grid; place-items:center; border-radius:50%; color:#fff; background:#24ae74; }
+  body[data-device="checking"] .startup-verified, body[data-device="missing"] .startup-verified { display:none; }
+  .startup-device-desc { margin:5px 0 0; color:#78847f; font-size:11.5px; line-height:1.55; }
+  .startup-connection-tag { flex:none; padding:7px 10px; border-radius:9px; background:#f3f7f5; border:1px solid rgba(43,82,67,.08); color:#5f716a; font-size:11px; font-weight:700; font-variant-numeric:tabular-nums; }
+  body[data-device="missing"] .startup-connection-tag { color:#8c837a; background:#f7f4f0; }
+  .startup-auto-note { margin-top:9px; color:#909b97; font-size:11px; text-align:center; }
+  .startup-progress { margin-top:15px; }
+  .startup-meta { color:#7b8782; font-size:10.5px; }
+  .startup-detail { display:none; }
+  .startup-footer { display:flex; align-items:center; gap:12px; margin-top:18px; padding-top:16px; border-top:1px solid rgba(38,75,60,.09); }
+  .startup-footer-icon { width:36px; height:36px; flex:none; display:grid; place-items:center; border-radius:10px; background:#edf5f2; color:#497266; }
+  .startup-footer-copy { flex:1; min-width:0; }
+  .startup-footer-copy b { display:block; color:#34453f; font-size:12px; }
+  .startup-footer-copy span { display:block; margin-top:4px; color:#8d9995; font-size:10.5px; line-height:1.45; }
+  .startup-optional-nav { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:9px 11px; border-radius:10px; background:#f5f5f4; color:#57534e; font-size:10.5px; line-height:1.5; }
+  .startup-optional-nav button { appearance:none; border:1px solid #d6d3d1; border-radius:8px; padding:6px 9px; background:#fff; color:#292524; font-size:10.5px; font-weight:700; cursor:pointer; white-space:nowrap; }
+  .startup-optional-nav button:hover:not(:disabled) { border-color:#22c55e; color:#15803d; }
+  .startup-resources { margin-top:18px; padding:15px; border-radius:13px; background:#fffbeb; border:1px solid #fde68a; color:#78350f; }
+  .startup-missing { margin:12px 0 0; padding:10px 12px 10px 28px; max-height:130px; overflow:auto; border-radius:9px; background:rgba(255,255,255,.72); color:#7f1d1d; font:11px/1.7 ui-monospace, SFMono-Regular, Consolas, monospace; }
+  .startup-resource-actions { margin-top:13px; }
+  .startup-resource-button { padding:9px 14px; }
+  .startup-resource-progress { margin-top:13px; padding:10px 11px; }
+  .startup-resource-progress .startup-track { height:7px; }
+  .startup-resource-progress .startup-meta { margin-top:7px; }
+  .startup-resource-status { margin-top:9px; font-size:11.5px; }
+  .startup-resource-path { margin-top:9px; }
+  .startup-error { margin-top:11px; padding:9px 11px; font-size:11.5px; }
+  @media (max-width:480px) {
+    body.app-loading #startupLoading { padding:14px; align-items:start; }
+    .startup-card { padding:22px 18px 20px; border-radius:22px; }
+    .startup-title { margin-top:22px; font-size:23px; }
+    .startup-device-stage { height:170px; }
+    .startup-device-art { width:106%; height:165px; }
+    .startup-device-desc { max-width:250px; }
+    .startup-connection-tag { display:none; }
+  }
 </style>
 <link rel="stylesheet" href="/static/profiles.css">
 </head>
-<body class="app-loading">
+<body class="app-loading" data-device="checking">
+<script>
+  (() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem("webuiEnteredInstanceV1") || "null");
+      const navEntry = performance.getEntriesByType
+        ? performance.getEntriesByType("navigation")[0] : null;
+      const reloading = !!(navEntry && navEntry.type === "reload");
+      if (reloading || (saved && saved.instance)) {
+        document.body.classList.add("startup-resume-pending");
+        window.__msfResumeSnapshot = true;
+        window.__msfResumeFromReload = reloading;
+      }
+    } catch (_) { /* 隐私模式 */ }
+  })();
+</script>
 <div id="lieAlertScreenGlow" aria-hidden="true"></div>
 <div id="startupLoading" role="status" aria-live="polite" aria-busy="true">
   <div class="startup-card">
     <div class="startup-brand">
-      <div class="startup-mark" aria-hidden="true">M</div>
-      <div><b>MapleStory Farm</b><span>WebUI 启动</span></div>
+      <div class="startup-brand-left">
+        <div class="startup-mark" aria-hidden="true">M</div>
+        <div><b>MapleStory Farm</b><span>WEBUI · 启动准备</span></div>
+      </div>
+      <div class="startup-device-state"><i></i><span id="deviceStateText">正在检测设备</span></div>
     </div>
-    <div class="startup-title" id="startupTitle">正在准备功能界面</div>
-    <div class="startup-copy" id="startupCopy">正在连接本地服务…</div>
-    <div class="startup-progress" id="startupProgress">
+
+    <div class="startup-eyebrow">自动检测</div>
+    <div class="startup-title" id="startupTitle">连接你的输入设备</div>
+    <div class="startup-copy" id="startupCopy">正在检查是否已接入 CH9329F…</div>
+
+    <div class="startup-device-stage" id="deviceStage" aria-label="外接设备连接状态">
+      <div class="startup-stage-grid"></div>
+      <svg class="startup-device-art" viewBox="0 0 540 230" role="img" aria-label="CH9329F 外接设备">
+        <defs>
+          <linearGradient id="startupCable" x1="0" x2="1">
+            <stop offset="0" stop-color="#303b38"/><stop offset=".5" stop-color="#1f2825"/><stop offset="1" stop-color="#3a4541"/>
+          </linearGradient>
+          <linearGradient id="startupUsb" x1="0" x2="0" y1="0" y2="1">
+            <stop offset="0" stop-color="#e9efed"/><stop offset=".35" stop-color="#b9c4c0"/><stop offset="1" stop-color="#8f9b97"/>
+          </linearGradient>
+          <linearGradient id="startupModule" x1="0" x2="1" y1="0" y2="1">
+            <stop offset="0" stop-color="#35433e"/><stop offset=".45" stop-color="#202d29"/><stop offset="1" stop-color="#131d1a"/>
+          </linearGradient>
+          <filter id="startupShadow" x="-40%" y="-50%" width="190%" height="210%">
+            <feDropShadow dx="0" dy="12" stdDeviation="10" flood-color="#153d30" flood-opacity=".22"/>
+          </filter>
+        </defs>
+        <ellipse cx="279" cy="181" rx="138" ry="10" fill="#143e30" opacity=".16"/>
+        <path d="M351 117 C402 117 459 103 493 106 C518 108 528 112 539 112" fill="none" stroke="url(#startupCable)" stroke-width="10" stroke-linecap="round"/>
+        <path d="M353 114 C402 114 459 100 493 103 C518 105 528 109 539 109" fill="none" stroke="#63706c" stroke-width="2.2" stroke-linecap="round" opacity=".7"/>
+        <g filter="url(#startupShadow)">
+          <rect x="90" y="74" width="270" height="101" rx="17" fill="url(#startupModule)" stroke="#5b6c65" stroke-width="2"/>
+          <rect x="95" y="78" width="260" height="91" rx="13" fill="none" stroke="rgba(255,255,255,.12)" stroke-width="1.2"/>
+        </g>
+        <g transform="translate(478 91)">
+          <rect width="48" height="29" rx="5" fill="url(#startupUsb)" stroke="#76837e" stroke-width="1.5"/>
+          <rect x="8" y="5" width="34" height="7" rx="2" fill="#59655f" opacity=".52"/>
+          <rect x="8" y="18" width="34" height="6" rx="2" fill="#59655f" opacity=".38"/>
+        </g>
+        <g>
+          <rect x="64" y="88" width="34" height="25" rx="4" fill="#17211e" stroke="#687771" stroke-width="2"/>
+          <rect x="61" y="92" width="10" height="17" rx="2" fill="#aab6b1"/>
+          <rect x="64" y="135" width="34" height="25" rx="4" fill="#17211e" stroke="#687771" stroke-width="2"/>
+          <rect x="61" y="139" width="10" height="17" rx="2" fill="#aab6b1"/>
+        </g>
+        <rect x="116" y="91" width="83" height="58" rx="7" fill="#1a2622" stroke="rgba(255,255,255,.11)"/>
+        <text x="126" y="110" fill="#dbe7e2" font-size="9" font-family="Arial,sans-serif" font-weight="700" letter-spacing="1.1">USB HID</text>
+        <text x="126" y="128" fill="#7f938a" font-size="7.2" font-family="Arial,sans-serif" letter-spacing=".7">EXTERNAL</text>
+        <text x="126" y="140" fill="#7f938a" font-size="7.2" font-family="Arial,sans-serif" letter-spacing=".7">INPUT MODULE</text>
+        <g>
+          <rect x="217" y="95" width="78" height="55" rx="6" fill="#0d1513" stroke="#50625b" stroke-width="1.5"/>
+          <circle cx="226" cy="104" r="2.2" fill="#7f918a"/>
+          <text x="235" y="122" text-anchor="middle" fill="#ced8d4" font-size="11.5" font-family="Arial,sans-serif" font-weight="700" letter-spacing=".6">CH9329F</text>
+          <text x="256" y="136" text-anchor="middle" fill="#667a72" font-size="6.5" font-family="Arial,sans-serif" letter-spacing=".8">USB · HID</text>
+          <path d="M222 143v-4h6v4M228 143v-3h6v3M234 143v-4h5v4M239 143v-3h6v3M245 143v-4h5v4M250 143v-3h6v3M256 143v-4h5v4M261 143v-3h6v3M267 143v-4h5v4M272 143v-3h6v3" fill="none" stroke="#5c6d66" stroke-width="1.1"/>
+        </g>
+        <g>
+          <circle cx="318" cy="97" r="5.2" fill="#18352b" stroke="#62766e" stroke-width="1"/>
+          <circle cx="318" cy="97" r="2.8" fill="#43e59e"/>
+          <circle cx="318" cy="97" r="7" fill="none" stroke="#43e59e" opacity=".22"/>
+          <path d="M310 123h25M310 130h18M310 137h23" stroke="#708079" stroke-width="2" stroke-linecap="round" opacity=".7"/>
+        </g>
+        <g fill="#87948f" opacity=".78">
+          <circle cx="101" cy="85" r="2.1"/><circle cx="349" cy="85" r="2.1"/>
+          <circle cx="101" cy="164" r="2.1"/><circle cx="349" cy="164" r="2.1"/>
+        </g>
+        <path d="M300 159h36" stroke="#1a6f52" stroke-width="3" stroke-linecap="round" opacity=".9"/>
+        <text x="119" y="165" fill="#6e8078" font-size="6.6" font-family="Arial,sans-serif" letter-spacing=".8">WIRED HID ADAPTER</text>
+      </svg>
+      <div class="startup-empty-bay">
+        <div>
+          <div class="startup-empty-icon"></div>
+          <strong id="emptyTitle">正在检测外接设备</strong>
+          <span id="emptyCopy">检测完成后会自动选择输入方式</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="startup-device-meta" id="deviceMeta">
+      <div>
+        <div class="startup-device-name"><span id="deviceName">正在检测输入设备</span><span class="startup-verified" aria-label="已验证"><svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.5 6.2 4.8 8.4 9.4 3.7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span></div>
+        <p class="startup-device-desc" id="deviceDesc">系统会自动识别当前可用的输入方式。</p>
+      </div>
+      <div class="startup-connection-tag" id="connectionTag">检测中</div>
+    </div>
+    <div class="startup-auto-note" id="autoNote">正在自动选择连接方式…</div>
+
+    <div class="startup-progress" id="startupProgress" hidden>
       <div class="startup-track" role="progressbar" aria-label="WebUI 加载进度"
            aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
         <div class="startup-fill" id="startupFill"></div>
@@ -1780,8 +2080,10 @@
         <span class="startup-percent" id="startupPercent">0%</span>
         <span id="startupTiming">正在记录首次启动耗时</span>
       </div>
-      <div class="startup-detail" id="startupDetail">首次运行会记录初始化时间，后续启动按历史耗时估算进度。</div>
+      <div class="startup-detail" id="startupDetail"></div>
     </div>
+    <div id="startupModes" hidden></div>
+
     <div class="startup-resources" id="startupResources" hidden>
       <div class="startup-resource-head">
         <b id="startupResourceTitle">资源文件不完整</b>
@@ -1805,28 +2107,26 @@
       <div class="startup-resource-status" id="resourceImportStatus" role="status" hidden></div>
       <div class="startup-resource-path" id="startupResourcePath"></div>
     </div>
-    <div class="startup-modes" id="startupModes" hidden>
-      <button class="startup-mode" type="button" data-mode="normal">
-        <span class="startup-mode-copy"><b>CH9329F 硬件输入</b><span>必须连接 CH9329F 模块 · 更安全，无需管理员权限 · 没有硬件请选择「软件模拟键鼠」</span></span>
-        <span class="startup-mode-enter">进入</span>
-      </button>
-      <button class="startup-mode" type="button" data-mode="admin">
-        <span class="startup-mode-copy"><b>软件模拟键鼠</b><span>由本机软件模拟键鼠 · 需要管理员权限（会弹出 UAC）</span></span>
-        <span class="startup-mode-enter">进入</span>
-      </button>
-      <button class="startup-mode" type="button" data-mode="debug">
-        <span class="startup-mode-copy"><b>调试模式</b><span>启动视频模拟器和调试服务</span></span>
-        <span class="startup-mode-enter">进入</span>
-      </button>
-      <div class="startup-optional-nav" id="startupOptionalNav" hidden>
-        <span>基础小地图已就绪；需要自动寻路和大地图匹配时再导入寻路包。</span>
-        <button id="startupOptionalNavButton" type="button">导入寻路包</button>
+
+    <footer class="startup-footer" id="startupFooter" hidden>
+      <div class="startup-footer-icon" aria-hidden="true">
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none">
+          <path d="M4.5 6.8 12 3l7.5 3.8L12 10.6 4.5 6.8Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+          <path d="m4.5 11.8 7.5 3.8 7.5-3.8M4.5 16.6l7.5 3.7 7.5-3.7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
       </div>
+      <div class="startup-footer-copy">
+        <b>基础小地图已就绪</b>
+        <span>需要自动寻路和大地图匹配时，再导入寻路包。</span>
+      </div>
+    </footer>
+    <div class="startup-optional-nav" id="startupOptionalNav" hidden>
+      <span>还可以补充寻路资源，启用大地图匹配。</span>
+      <button id="startupOptionalNavButton" type="button">导入寻路包</button>
     </div>
     <div class="startup-error" id="startupModeError" role="alert" hidden></div>
   </div>
-</div>
-<script>
+</div><script>
 (() => {
   "use strict";
   const root = document.getElementById("startupLoading");
@@ -1856,8 +2156,19 @@
   const copy = document.getElementById("startupCopy");
   const detail = document.getElementById("startupDetail");
   const progressbar = root.querySelector('[role="progressbar"]');
+  const deviceStateText = document.getElementById("deviceStateText");
+  const deviceStage = document.getElementById("deviceStage");
+  const deviceMeta = document.getElementById("deviceMeta");
+  const deviceName = document.getElementById("deviceName");
+  const deviceDesc = document.getElementById("deviceDesc");
+  const connectionTag = document.getElementById("connectionTag");
+  const emptyTitle = document.getElementById("emptyTitle");
+  const emptyCopy = document.getElementById("emptyCopy");
+  const autoNote = document.getElementById("autoNote");
+  const startupFooter = document.getElementById("startupFooter");
   const HISTORY_KEY = "webuiStartupDurationsV1";
   const RECORDED_KEY = "webuiStartupRecordedInstanceV1";
+  const RESUME_KEY = "webuiEnteredInstanceV1";
   const SWITCH_HISTORY_KEY = "webuiModeSwitchDurationsV1";
   const SWITCH_RECORDED_KEY = "webuiModeSwitchRecordedInstanceV1";
   const SWITCH_START_PERCENT = 12;
@@ -1865,9 +2176,10 @@
   const DEFAULT_EXPECTED_MS = 20000;
   const OPTIONAL_GRACE_MS = 30000;
   const SWITCH_TIMEOUT_MS = 180000;
+  const AUTO_SPLASH_MS = 1200;
   const MODE_LABELS = {
     normal: "CH9329F 硬件输入",
-    admin: "软件模拟键鼠",
+    admin: "软件注入",
     debug: "调试模式",
   };
   const startedAt = performance.now();
@@ -1884,6 +2196,12 @@
   let backend = null;
   let backendFailed = false;
   let debugModeAvailable = true;
+  const startupNarrow = window.matchMedia("(max-width: 720px)");
+  function isMobileStartupView() {
+    return startupNarrow.matches
+      || !!(navigator.userAgentData && navigator.userAgentData.mobile)
+      || /Android.*Mobile|iPhone|iPod/i.test(navigator.userAgent || "");
+  }
   let legacyBackend = false;
   let rendererReady = false;
   let finished = false;
@@ -1893,6 +2211,8 @@
   let latestResourceStatus = null;
   let resourceChecking = false;
   let resourceImporting = false;
+  let resourcePickerOpen = false;
+  let resourcePickerFocusTimer = 0;
   let resourceImportPollTimer = 0;
   let resourceImportPollGeneration = 0;
   let selectedMode = null;
@@ -1901,6 +2221,10 @@
   let switchBaseline = null;
   let switchStartedAt = 0;
   let switchProgressTimer = 0;
+  let autoChoicePending = false;
+  let autoChoicePromise = null;
+  let resumeSaved = null;
+  let resumePending = false;
 
   function readHistory(key = HISTORY_KEY) {
     try {
@@ -1928,13 +2252,20 @@
 
   function switchProgress(elapsed) {
     const ratio = switchExpectedMs > 0 ? elapsed / switchExpectedMs : 1;
-    return Math.min(SWITCH_END_PERCENT,
-      SWITCH_START_PERCENT + ratio * (SWITCH_END_PERCENT - SWITCH_START_PERCENT));
+    const end = startupInputBlocked() ? 100 : SWITCH_END_PERCENT;
+    return Math.min(end,
+      SWITCH_START_PERCENT + ratio * (end - SWITCH_START_PERCENT));
   }
 
   function switchTimingText(elapsed) {
     return (elapsed / 1000).toFixed(1) + "s / 预计 "
       + (switchExpectedMs / 1000).toFixed(1) + "s";
+  }
+
+  function startupBlockText() {
+    if (resourcePickerOpen) return "等待选择寻路包";
+    if (resourceImporting) return "等待寻路包导入完成";
+    return "";
   }
 
   function stopSelectedModeProgress() {
@@ -1951,7 +2282,8 @@
     const elapsed = performance.now() - switchStartedAt;
     paint(switchProgress(elapsed));
     const text = switchTimingText(elapsed);
-    timing.textContent = switchAwaitingResponse ? text : "已等待 " + text;
+    timing.textContent = startupBlockText()
+      || (switchAwaitingResponse ? text : "已等待 " + text);
   }
 
   function startSelectedModeProgress() {
@@ -2008,6 +2340,11 @@
     stopSelectedModeProgress();
     finished = true;
     recordDuration(backend && backend.instance);
+    try {
+      localStorage.setItem(RESUME_KEY, JSON.stringify({
+        instance: (backend && backend.instance) || location.host,
+      }));
+    } catch (_) { /* 隐私模式 */ }
     progress.hidden = false;
     modes.hidden = true;
     resourcePanel.hidden = true;
@@ -2031,6 +2368,31 @@
     return !!(rendererReady && detectorDone && (allRequired || graceReady));
   }
 
+  function startupInputBlocked() {
+    return resourcePickerOpen || resourceImporting;
+  }
+
+  function waitForStartupBlocker() {
+    return new Promise((resolve) => {
+      const check = () => {
+        if (!startupInputBlocked()) {
+          resolve();
+          return;
+        }
+        setTimeout(check, 100);
+      };
+      check();
+    });
+  }
+
+  function maybeFinishAfterImport() {
+    if (finished || switching || startupInputBlocked()
+        || !backendReady(performance.now() - startedAt)) return;
+    if (selectedMode || ["normal", "admin", "debug"].includes(backend && backend.launch_mode)) {
+      finish();
+    }
+  }
+
   function setModeButtonsDisabled(disabled) {
     for (const button of modeButtons) button.disabled = disabled;
   }
@@ -2038,6 +2400,113 @@
   function showModeError(message) {
     modeError.textContent = message || "";
     modeError.hidden = !message;
+  }
+
+  function finishResume() {
+    if (!resumePending) return;
+    resumePending = false;
+    finished = true;
+    try {
+      localStorage.setItem(RESUME_KEY, JSON.stringify({
+        instance: (backend && backend.instance) || location.host,
+      }));
+    } catch (_) { /* 隐私模式 */ }
+    root.remove();
+    document.body.classList.remove("startup-resume-pending");
+    window.__msfResumeSnapshot = false;
+  }
+
+  function cancelResume() {
+    if (!resumePending) return;
+    resumePending = false;
+    window.__msfResumeSnapshot = false;
+    root.hidden = false;
+    document.body.classList.remove("app-ready", "startup-resume-pending");
+    document.body.classList.add("app-loading");
+    renderDevice("checking");
+  }
+
+  function showDeviceArea() {
+    deviceStage.hidden = false;
+    deviceMeta.hidden = false;
+    autoNote.hidden = false;
+  }
+
+  function renderDevice(kind, port = "", note = "") {
+    document.body.dataset.device = kind;
+    if (kind === "connected") {
+      deviceStateText.textContent = "设备已连接";
+      copy.textContent = "已识别到 CH9329F，将以硬件输入自动进入。";
+      deviceName.textContent = "CH9329F 外接设备";
+      deviceDesc.textContent = "设备已接入本机，键鼠操作将通过此硬件发送。";
+      connectionTag.textContent = port ? port + " · 已就绪" : "已就绪";
+      emptyTitle.textContent = "等待接入外接设备";
+      emptyCopy.textContent = "插入设备后将自动完成检测";
+      autoNote.textContent = note || "检测完成，正在自动进入 CH9329F 硬件输入…";
+      return;
+    }
+    if (kind === "missing") {
+      deviceStateText.textContent = "未检测到设备";
+      copy.textContent = "未检测到 CH9329F，将以软件注入自动进入。";
+      deviceName.textContent = "未检测到 CH9329F";
+      deviceDesc.textContent = "系统会自动采用当前可用的软件注入方式。";
+      connectionTag.textContent = "尚未连接";
+      emptyTitle.textContent = "等待接入外接设备";
+      emptyCopy.textContent = "未接入时将自动使用软件注入";
+      autoNote.textContent = note || "检测完成，正在自动进入软件注入…";
+      return;
+    }
+    deviceStateText.textContent = "正在检测设备";
+    copy.textContent = "正在检查是否已接入 CH9329F…";
+    deviceName.textContent = "正在检测输入设备";
+    deviceDesc.textContent = "系统会自动识别当前可用的输入方式。";
+    connectionTag.textContent = "检测中";
+    emptyTitle.textContent = "正在检测外接设备";
+    emptyCopy.textContent = "检测完成后会自动选择输入方式";
+    autoNote.textContent = "正在自动选择连接方式…";
+  }
+
+  async function probeDevice() {
+    if (autoChoicePromise) return autoChoicePromise;
+    renderDevice("checking");
+    autoChoicePromise = (async () => {
+      try {
+        const response = await rawFetch("/api/launcher/input-device", { cache: "no-store" });
+        let data = {};
+        try { data = await response.json(); } catch (_) { /* 保留状态码错误 */ }
+        if (!response.ok || data.ok === false) {
+          throw new Error(data.error || ("设备探测失败（" + response.status + "）"));
+        }
+        return { available: !!data.available, port: data.port || "" };
+      } catch (_) {
+        return { available: false, port: "", error: true };
+      }
+    })();
+    return autoChoicePromise;
+  }
+
+  async function startAutoChoice() {
+    if (finished || switching || selectedMode || autoChoicePending) return;
+    autoChoicePending = true;
+    try {
+      const displayWait = new Promise((resolve) => setTimeout(
+        resolve, Math.max(0, AUTO_SPLASH_MS - (performance.now() - startedAt))));
+      const values = await Promise.all([
+        probeDevice(),
+        displayWait,
+        waitForStartupBlocker(),
+      ]);
+      if (finished || switching || selectedMode) return;
+      const device = values[0];
+      renderDevice(device.available ? "connected" : "missing", device.port);
+      showDeviceArea();
+      startupFooter.hidden = false;
+      const navigationMaps = latestResourceStatus?.mapdata?.navigation_maps;
+      optionalNavPanel.hidden = !(resourcesReady && navigationMaps === 0);
+      chooseMode(device.available ? "normal" : "admin");
+    } finally {
+      autoChoicePending = false;
+    }
   }
 
   function setResourceImportStatus(message) {
@@ -2139,16 +2608,6 @@
     chooserShown = true;
     selectedMode = null;
     resetResourceImportProgress();
-    progress.hidden = false;
-    modes.hidden = true;
-    resourcePanel.hidden = true;
-    root.setAttribute("aria-busy", "true");
-    title.textContent = "正在校验资源文件";
-    copy.textContent = "正在检查模型权重和地图数据是否完整…";
-    showModeError("");
-    detail.textContent = "资源校验通过后才会显示启动模式。";
-    timing.textContent = "资源校验";
-    paint(Math.max(lastProgress, 8), "正在检查资源文件…", "模型和地图文件必须齐全才能进入功能。");
   }
 
   function showResourceGate(payload, message) {
@@ -2163,14 +2622,20 @@
     resourcesReady = false;
     chooserShown = true;
     selectedMode = null;
+    autoChoicePending = false;
     progress.hidden = true;
     modes.hidden = true;
+    deviceStage.hidden = true;
+    deviceMeta.hidden = true;
+    autoNote.hidden = true;
+    startupFooter.hidden = true;
+    optionalNavPanel.hidden = true;
     resourcePanel.hidden = false;
     root.setAttribute("aria-busy", "false");
     title.textContent = "需要导入资源数据包";
     copy.textContent = message || "必要资源不完整，请先导入发布时提供的数据包。";
     resourceTitle.textContent = "缺少 " + issues.length + " 项必要资源";
-    resourceCopy.textContent = "导入的 zip 会解压到下方目录，校验通过后即可继续选择启动模式。";
+    resourceCopy.textContent = "导入的 zip 会解压到下方目录，校验通过后会自动进入。";
     resourceMissing.replaceChildren();
     for (const issue of issues) {
       const item = document.createElement("li");
@@ -2192,34 +2657,40 @@
       debugModeAvailable = backend.debug_available;
     }
     const debugButton = modeButtons.find((button) => button.dataset.mode === "debug");
-    if (debugButton) debugButton.hidden = !debugModeAvailable;
+    if (debugButton) debugButton.hidden = !debugModeAvailable || isMobileStartupView();
+  }
+  if (typeof startupNarrow.addEventListener === "function") {
+    startupNarrow.addEventListener("change", syncStartupModeAvailability);
   }
 
   function startupModeDetail() {
-    return debugModeAvailable
+    return debugModeAvailable && !isMobileStartupView()
       ? "「CH9329F 硬件输入」必须连接模块，无需管理员权限。没有硬件请选择「软件模拟键鼠」，该模式需要管理员权限。调试模式会启动视频模拟器。"
-      : "「CH9329F 硬件输入」必须连接模块，无需管理员权限。没有硬件请选择「软件模拟键鼠」，该模式需要管理员权限。打包版本不显示调试模式。";
+      : (isMobileStartupView()
+        ? "「CH9329F 硬件输入」必须连接模块，无需管理员权限。没有硬件请选择「软件模拟键鼠」，该模式需要管理员权限。"
+        : "「CH9329F 硬件输入」必须连接模块，无需管理员权限。没有硬件请选择「软件模拟键鼠」，该模式需要管理员权限。打包版本不显示调试模式。");
   }
 
   function showModeChooser(message) {
     if (finished || switching) return;
+    if (message) {
+      showModeError(message);
+      return;
+    }
     stopSelectedModeProgress();
     resourcesReady = true;
     chooserShown = true;
     selectedMode = null;
     progress.hidden = true;
     resourcePanel.hidden = true;
-    modes.hidden = false;
+    modes.hidden = true;
     const navigationMaps = latestResourceStatus?.mapdata?.navigation_maps;
     optionalNavPanel.hidden = !(resourcesReady && navigationMaps === 0);
     root.setAttribute("aria-busy", "false");
-    title.textContent = "选择启动方式";
-    copy.textContent = "请选择本次启动方式";
     timing.textContent = "本地服务已就绪";
-    syncStartupModeAvailability();
-    detail.textContent = startupModeDetail();
-    setModeButtonsDisabled(false);
     showModeError(message);
+    showDeviceArea();
+    startAutoChoice();
   }
 
   async function checkResources() {
@@ -2249,6 +2720,43 @@
     }
   }
 
+  function finishNavigationPicker(selected) {
+    if (!resourcePickerOpen) return;
+    resourcePickerOpen = false;
+    clearTimeout(resourcePickerFocusTimer);
+    resourcePickerFocusTimer = 0;
+    if (selected) return;
+    resourcePackInput.value = "";
+    autoNote.hidden = false;
+    autoNote.textContent = "已取消导入寻路包，继续进入页面。";
+    maybeFinishAfterImport();
+  }
+
+  function openNavigationPicker() {
+    if (finished || resourcePickerOpen || resourceImporting) return;
+    resourcePickerOpen = true;
+    autoNote.hidden = false;
+    autoNote.textContent = "请选择寻路资源包；取消后将直接进入页面。";
+    resourcePackInput.value = "";
+    window.addEventListener("focus", () => {
+      clearTimeout(resourcePickerFocusTimer);
+      resourcePickerFocusTimer = setTimeout(() => {
+        if (resourcePickerOpen
+            && !(resourcePackInput.files && resourcePackInput.files.length)) {
+          finishNavigationPicker(false);
+        }
+      }, 350);
+    }, { once: true });
+    resourcePackInput.click();
+  }
+
+  function handleResourcePackPicked() {
+    const hasFile = !!(resourcePackInput.files && resourcePackInput.files.length);
+    if (resourcePickerOpen) finishNavigationPicker(hasFile);
+    if (!hasFile) return;
+    importResourcePack();
+  }
+
   async function importResourcePack() {
     if (resourceImporting) return;
     const file = resourcePackInput.files && resourcePackInput.files[0];
@@ -2256,12 +2764,15 @@
     const optionalNavigationImport = resourcesReady;
     resourceImporting = true;
     resourceImportButton.disabled = true;
+    optionalNavPanel.hidden = true;
     if (optionalNavigationImport) {
       resourcePanel.hidden = false;
       modes.hidden = true;
       title.textContent = "导入可选寻路资源包";
       resourceTitle.textContent = "寻路资源包（可选）";
-      resourceCopy.textContent = "导入成功后即可选择启动方式，自动寻路与大地图匹配会一并启用。";
+      resourceCopy.textContent = "导入成功后会自动启用自动寻路与大地图匹配，不影响当前启动流程。";
+      autoNote.hidden = false;
+      autoNote.textContent = "正在导入寻路包，完成后自动进入页面。";
       resourceMissing.replaceChildren();
       startupResourcePath.textContent = latestResourceStatus?.root
         ? "目标目录：" + latestResourceStatus.root : "";
@@ -2281,8 +2792,15 @@
       setResourceImportProgress(100, "资源导入完成");
       setResourceImportStatus("");
       if (payload.ready || status.ready) {
-        showModeChooser();
-        copy.textContent = "资源数据包已导入并通过校验，请选择本次启动方式。";
+        if (optionalNavigationImport) {
+          resourcePanel.hidden = true;
+          showDeviceArea();
+          autoNote.hidden = false;
+          autoNote.textContent = "寻路资源包已导入并启用，正在进入页面。";
+        } else if (!selectedMode && !switching) {
+          showModeChooser();
+          copy.textContent = "资源数据包已导入并通过校验，正在自动进入。";
+        }
       } else {
         showResourceGate(payload, "数据包已导入，但仍有必要文件缺失。");
         setResourceImportStatus(payload.msg || "请检查缺失列表并重新导入完整数据包。");
@@ -2290,8 +2808,12 @@
     } catch (error) {
       stopResourceImportPolling();
       if (optionalNavigationImport) {
-        showModeChooser(error && error.message
-          ? "寻路资源包导入失败：" + error.message : "寻路资源包导入失败");
+        resourcePanel.hidden = true;
+        showDeviceArea();
+        autoNote.hidden = false;
+        autoNote.textContent = error && error.message
+          ? "寻路资源包导入失败，即将进入页面：" + error.message
+          : "寻路资源包导入失败，即将进入页面。";
         return;
       }
       resourcePanel.hidden = false;
@@ -2309,24 +2831,35 @@
       resourceImporting = false;
       resourceImportButton.disabled = false;
       resourcePackInput.value = "";
+      maybeFinishAfterImport();
     }
   }
 
   function showProgress(heading, message, note) {
     chooserShown = false;
     modes.hidden = true;
-    resourcePanel.hidden = true;
+    const importingOptionalNavigation = resourceImporting && resourcesReady;
+    resourcePanel.hidden = !resourceImporting;
     progress.hidden = false;
+    const navigationMaps = latestResourceStatus?.mapdata?.navigation_maps;
+    optionalNavPanel.hidden = !(
+      resourcesReady && !resourceImporting && navigationMaps === 0
+    );
     root.setAttribute("aria-busy", "true");
-    title.textContent = heading;
+    title.textContent = importingOptionalNavigation ? "正在导入寻路资源包" : heading;
     showModeError("");
     paint(Math.max(lastProgress, 8), message, note);
+    if (importingOptionalNavigation) {
+      copy.textContent = "正在等待寻路包加载完成，完成后自动进入页面。";
+    }
   }
 
   async function chooseMode(mode) {
     if (finished || switching || !Object.prototype.hasOwnProperty.call(MODE_LABELS, mode)) return;
-    if (mode === "debug" && !debugModeAvailable) {
-      showModeError("打包版本不提供调试模式，请使用 start.bat 启动源码服务。");
+    if (mode === "debug" && (!debugModeAvailable || isMobileStartupView())) {
+      showModeError(isMobileStartupView()
+        ? "手机查看页面不提供调试模式，请在电脑端选择。"
+        : "打包版本不提供调试模式，请使用 start.bat 启动源码服务。");
       return;
     }
     if (!resourcesReady) {
@@ -2342,7 +2875,7 @@
     lastProgress = SWITCH_START_PERCENT;
     chooserShown = false;
     setModeButtonsDisabled(true);
-    const heading = "正在切换到" + MODE_LABELS[mode];
+    const heading = "正在进入" + MODE_LABELS[mode];
     const initialMessage = mode === "admin"
       ? "正在请求管理员权限，请确认 Windows UAC 弹窗…"
       : (mode === "debug" ? "正在启动视频模拟器和调试服务…" : "正在进入 CH9329F 硬件输入…");
@@ -2371,7 +2904,7 @@
         switching = false;
         switchAwaitingResponse = false;
         switchBaseline = null;
-        if (backendReady(performance.now() - startedAt)) finish();
+        if (!startupInputBlocked() && backendReady(performance.now() - startedAt)) finish();
         return;
       }
       switchAwaitingResponse = false;
@@ -2407,6 +2940,7 @@
   }
 
   function renderLoadingState(elapsed) {
+    if (!backend || backend.launch_mode === "chooser") return;
     const virtual = Math.min(94, 4 + elapsed / expectedMs * 90);
     let message = "正在连接本地服务…";
     let note = history.length
@@ -2453,7 +2987,7 @@
             ? "正在加载模型、捕获和功能模块，完成后会自动进入主控制台。"
             : "启动请求返回后会自动等待新服务接管端口。";
           paint(switchValue, startingMessage, startingNote);
-          timing.textContent = switchTiming;
+          timing.textContent = startupBlockText() || switchTiming;
         } else if (backend && backend.instance !== switchBaseline && launchMode === selectedMode) {
           window.location.reload();
           return;
@@ -2472,16 +3006,16 @@
           paint(switchValue,
             waitingAdmin ? "正在请求管理员权限，请确认 UAC 弹窗…" : "正在启动调试服务…",
             "新服务接管端口后会自动进入" + MODE_LABELS[selectedMode] + "。");
-          timing.textContent = "已等待 " + switchTiming;
+          timing.textContent = startupBlockText() || "已等待 " + switchTiming;
         }
       }
 
       if (!finished && !switching) {
         if (ready) {
           if (selectedMode) {
-            finish();
+            if (!startupInputBlocked()) finish();
           } else if (["normal", "admin", "debug"].includes(launchMode)) {
-            finish();
+            if (!startupInputBlocked()) finish();
           } else if (!chooserShown) {
             showModeChooser();
           }
@@ -2494,6 +3028,13 @@
             showProgress(heading, "正在加载" + MODE_LABELS[selectedMode] + "…", "加载完成后进入主控制台。");
             const selectedElapsed = performance.now() - switchStartedAt;
             timing.textContent = "已等待 " + switchTimingText(selectedElapsed);
+          } else if (launchMode === "normal" || launchMode === "admin" || launchMode === "debug") {
+            renderDevice(launchMode === "normal" ? "connected" : "missing", "",
+              "正在准备功能界面…");
+            showDeviceArea();
+            startupFooter.hidden = false;
+            const navigationMaps = latestResourceStatus?.mapdata?.navigation_maps;
+            optionalNavPanel.hidden = !(resourcesReady && navigationMaps === 0);
           } else {
             renderLoadingState(elapsed);
           }
@@ -2524,6 +3065,16 @@
       backendFailed = true;
       delay = 1500;
     }
+    if (resumePending && backend) {
+      const sameInstance = !!(resumeSaved && backend.instance === resumeSaved.instance);
+      const alreadyEntered = !!backend.launch_mode
+        && backend.launch_mode !== "chooser";
+      if (sameInstance || (window.__msfResumeFromReload && alreadyEntered)) {
+        finishResume();
+      } else {
+        cancelResume();
+      }
+    }
     const navAvailable = backend && backend.nav_available;
     if (backend && !navAvailable) required.set("/api/navdbg/state", true);
     if (chooserShown && !switching && !selectedMode) delay = 1000;
@@ -2534,11 +3085,22 @@
     button.addEventListener("click", () => chooseMode(button.dataset.mode));
   }
   resourceImportButton.addEventListener("click", () => resourcePackInput.click());
-  optionalNavButton.addEventListener("click", () => resourcePackInput.click());
-  resourcePackInput.addEventListener("change", () => importResourcePack());
+  optionalNavButton.addEventListener("click", openNavigationPicker);
+  resourcePackInput.addEventListener("change", handleResourcePackPicked);
+  resourcePackInput.addEventListener("cancel", () => finishNavigationPicker(false));
   window.startupLoading = {
     rendererReady() { rendererReady = true; },
   };
+  try {
+    resumeSaved = JSON.parse(localStorage.getItem(RESUME_KEY) || "null");
+  } catch (_) { /* 隐私模式 */ }
+  resumePending = !!(window.__msfResumeFromReload
+    || (resumeSaved && resumeSaved.instance));
+  if (resumePending) {
+    root.hidden = true;
+    document.body.classList.remove("app-loading");
+    document.body.classList.add("app-ready");
+  }
   poll();
 })();
 </script>
@@ -2627,19 +3189,20 @@
       <div class="tile" id="tile">
         <img id="view" alt="游戏画面预览" />
         <div class="badge"><span class="dot" id="dot"></span><span id="badge">等待画面</span></div>
-        <button id="bgBtn" type="button" aria-label="显示游戏画面" aria-pressed="false" title="切换游戏画面；关闭时只显示标注，不影响识别和挂机">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="eye-off" d="M4 4l16 16"/></svg>
-          <span id="bgBtnLabel">画面 关</span>
-        </button>
-        <button type="button" class="fpsbadge" id="fpsBadge" title="游戏画面录制帧率、YOLO识别帧率、WebUI渲染帧率、帧延迟" aria-label="收起帧率信息" aria-expanded="true">
-          <span class="fps-icon" aria-hidden="true">◉</span>
-          <span class="fps-stats">
-            <span class="r"><span class="k">游戏画面录制帧率</span><span class="v" id="capFps">—</span></span>
-            <span class="r"><span class="k">YOLO识别帧率</span><span class="v" id="detLiveFps">—</span></span>
-            <span class="r"><span class="k">WebUI渲染帧率</span><span class="v" id="pushFps">—</span></span>
-            <span class="r"><span class="k">帧延迟</span><span class="v" id="fpsAge">—</span></span>
-          </span>
-        </button>
+        <div class="preview-controls">
+          <button id="bgBtn" type="button" aria-label="显示游戏画面" aria-pressed="false" title="切换游戏画面；关闭时只显示标注，不影响识别和挂机">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="eye-off" d="M4 4l16 16"/></svg>
+          </button>
+          <button type="button" class="fpsbadge" id="fpsBadge" title="游戏画面录制帧率、YOLO识别帧率、WebUI渲染帧率、帧延迟" aria-label="收起帧率信息" aria-expanded="true">
+            <span class="fps-icon" aria-hidden="true">◉</span>
+            <span class="fps-stats">
+              <span class="r"><span class="k">游戏画面录制帧率</span><span class="v" id="capFps">—</span></span>
+              <span class="r"><span class="k">YOLO识别帧率</span><span class="v" id="detLiveFps">—</span></span>
+              <span class="r"><span class="k">WebUI渲染帧率</span><span class="v" id="pushFps">—</span></span>
+              <span class="r"><span class="k">帧延迟</span><span class="v" id="fpsAge">—</span></span>
+            </span>
+          </button>
+        </div>
         <div class="lie-mobile-hud" id="lieMobileHud" title="测谎成功与失败次数" aria-label="测谎成功与失败次数">
           <span class="r"><span class="k">成功</span><span class="v ok" id="lieMobileSuccess">0</span></span>
           <span class="r"><span class="k">失败</span><span class="v bad" id="lieMobileFail">0</span></span>
@@ -2774,6 +3337,9 @@
         <div id="mmLayer"><div id="mmSel"></div></div>
         <div id="navHudMask">
           <div class="nh-box"></div>
+          <button id="hudQuickRefreshBtn" class="nh-refresh" type="button" title="刷新小地图区域" aria-label="刷新小地图区域">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
+          </button>
           <div class="nh-view"></div>
           <div class="nh-dot"></div>
           <div class="nh-tag">
@@ -2783,9 +3349,9 @@
         <div id="navGuide">
           <div class="ng-card">
             <img class="ng-arrow" src="/nav-arrow.png" alt="">
-            <h3>🎯 先完成小地图设置</h3>
-            <div class="ng-step" id="ngStepClick"><span class="ng-dot">1</span><span>在游戏画面上 <b>点击右键</b>，选择「点选小地图位置」。</span></div>
-            <div class="ng-step" id="ngStepBox"><span class="ng-dot">2</span><span>在小地图内部任意位置点一下，自动识别整块地图区域。</span></div>
+            <h3>🎯 小地图自动识别</h3>
+            <div class="ng-step" id="ngStepClick"><span class="ng-dot">1</span><span>小地图固定在画面左上角，无需手动点选。</span></div>
+            <div class="ng-step" id="ngStepBox"><span class="ng-dot">2</span><span>点击「刷新小地图区域」自动识别边框；换图后再点一次即可。</span></div>
             <div class="ng-step" id="ngStepMap"><span class="ng-dot">3</span><span>识别完成后会自动匹配并应用大地图。</span></div>
             <div class="ng-foot" id="ngStatus">正在检查准备状态…</div>
           </div>
@@ -2840,6 +3406,15 @@
       <canvas id="maskLayer" class="masklay"></canvas>
     </div>
 
+    <div id="mmZoomTools" aria-label="小地图控制">
+      <label id="mmZoomModeToggle" class="mm-zoom-toggle range" title="关闭为定点挂机，打开为范围挂机">
+        <span id="mmZoomFixedLabel" class="mode-name">定点挂机</span>
+        <span class="switch"><input id="mmZoomRangeToggle" type="checkbox" checked aria-label="范围挂机"><span class="knob"></span></span>
+        <span id="mmZoomAreaLabel" class="mode-name">范围挂机</span>
+      </label>
+      <div id="mmZoomMapName" class="mm-zoom-map-name">地图：未识别</div>
+    </div>
+
 
     <div class="low">
       <div class="panel">
@@ -2883,19 +3458,6 @@
             <button id="autoBtn" title="在画面底部自动找三条血/蓝/经验条；自动模式下换客户端、换分辨率会自己重新定位">自动定位</button>
           </span>
         </div>
-        <div class="bot-params" aria-label="挂机参数">
-          <div class="bot-param"><span class="bot-label">按键出口</span><b class="sub" id="inputNow" title="输入方式由启动页选择">—</b></div>
-          <div class="bot-param"><span class="bot-label">模式</span><span id="botModeSeg" class="mode-seg" role="radiogroup" aria-label="模式">
-            <button type="button" data-bot-mode="fixed" role="radio" aria-checked="true" title="站在原地不追怪，只攻击范围内的目标">定点</button>
-            <button type="button" data-bot-mode="area" role="radio" aria-checked="false" title="在小地图两条蓝色竖线之间追怪；无怪时在左右范围内往返。两条线可以直接拖动。">范围</button>
-          </span></div>
-          <div id="mmRangeRow" class="bot-param" style="display:none">
-            <span class="bot-label">范围</span>
-            <button id="mmBtn" class="mini" type="button" title="点击后自动切到「范围」模式，在小地图里按下并左右拖动，松手即用按下的 X 和松手的 X 作为左右边界。已有两条蓝线可直接拖动。只限制左右，不限制上下。Esc 取消。">圈范围</button>
-          </div>
-          <div class="bot-param" style="display:none"><input id="hpRange" class="rng" type="range" min="10" max="95" step="5" value="40" title="血量低于这个百分比就喝药；读不到血量时不会瞎按"><b id="hpVal">40%</b></div>
-          <div class="bot-param" style="display:none"><input id="mpRange" class="rng" type="range" min="10" max="95" step="5" value="30" title="蓝量低于这个百分比就喝蓝药；读不到蓝量时不会瞎按"><b id="mpVal">30%</b></div>
-        </div>
         <div class="lierow" id="partyRow">
           <label class="check" title="自动识别组队邀请并点击加入；开启后手动按钮会置灰"><input id="partyAuto" type="checkbox" checked>自动加入组队</label>
           <button id="partyJoinBtn" class="mini" title="识别当前画面中的组队邀请并点击一次加入按钮">加入组队</button>
@@ -2931,10 +3493,43 @@
               <option value="19">19</option><option value="20">20</option>
             </select>
           </label>
+          <label class="reconnect-server" title="断线重连时选择账号列表里的第几个账号，再点击连接；设置会保存">登录账号
+            <select id="reconnectAccount" aria-label="断线重连登录账号">
+              <option value="1">第 1 个</option>
+              <option value="2">第 2 个</option>
+              <option value="3">第 3 个</option>
+              <option value="4">第 4 个</option>
+              <option value="5">第 5 个</option>
+            </select>
+          </label>
           <div id="reconnectSteps" class="reconnect-steps" aria-label="断线重连步骤"></div>
           <span id="reconnectHpTimer" class="reconnect-hp-timer" aria-live="polite" title="血条连续 10 秒未识别后才会进入断线检测"><span id="reconnectHpTimerText">血条未识别</span><span class="hp-track"><i id="reconnectHpTimerFill"></i></span></span>
           <span id="reconnectStat">待机</span>
         </div>
+        <div class="lierow" id="channelSwitchRow">
+          <label class="channel-switch" title="在游戏内点击右下角菜单 → 切换频道，选择目标频道后确认；设置会保存">切换频道
+            <select id="switchChannel" aria-label="游戏内切换频道目标频道">
+              <option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option><option value="9">9</option><option value="10">10</option><option value="11">11</option><option value="12">12</option><option value="13">13</option><option value="14">14</option><option value="15">15</option><option value="16">16</option><option value="17">17</option><option value="18">18</option><option value="19">19</option><option value="20">20</option><option value="21">21</option><option value="22">22</option><option value="23">23</option><option value="24">24</option><option value="25">25</option><option value="26">26</option><option value="27">27</option><option value="28">28</option><option value="29">29</option><option value="30">30</option>
+            </select>
+          </label>
+          <button id="channelSwitchBtn" class="mini" type="button" title="识别游戏右下角菜单并切换到所选频道">切换频道</button>
+          <span id="channelSwitchStat">待机</span>
+        </div>
+        <div class="lierow" id="reviveRow">
+          <label class="revive-mode" title="出现死亡弹窗时自动处理：回城复活点击「取消」，原地复活点击「确定」；设置会保存">死亡复活
+            <select id="reviveMode" aria-label="死亡时复活方式">
+              <option value="town" selected>回城复活（取消）</option>
+              <option value="here">原地复活（确定）</option>
+            </select>
+          </label>
+          <span id="reviveStat">等待死亡弹窗</span>
+        </div>
+        <div class="lierow" id="autoUnlockRow">
+          <label class="unlock-password" title="Windows 登录密码只保存在本机数据目录，接口不会回显；失去焦点时保存，留空表示不修改">Windows 密码 <input id="autoUnlockPassword" type="password" autocomplete="off" placeholder="已设置时留空"></label>
+          <button id="autoUnlockNow" class="mini" type="button" title="仅在点击时用当前输入模式输入密码解锁，不会自动重试">立即解锁</button>
+          <span id="autoUnlockStat">未配置密码</span>
+        </div>
+        <pre id="autoUnlockTrace" class="unlock-trace" hidden aria-live="polite"></pre>
       </div>
     </div>
   </div>
@@ -2972,7 +3567,7 @@
     <div style="display:flex;align-items:center;justify-content:space-between;padding:10px 14px;border-bottom:1px solid #334155">
       <b style="color:#dbe6f0">自动寻路 · 已整合</b>
       <div style="display:flex;align-items:center;gap:8px">
-        <button id="hudRefreshBtn" type="button" title="按已点选的小地图位置重新识别区域并匹配大地图" style="background:#243141;border:1px solid #37506b;color:#dbe6f0;border-radius:7px;padding:6px 10px;cursor:pointer">刷新小地图区域</button>
+        <button id="hudRefreshBtn" type="button" title="自动识别左上角小地图并重新匹配大地图" style="background:#243141;border:1px solid #37506b;color:#dbe6f0;border-radius:7px;padding:6px 10px;cursor:pointer">刷新小地图区域</button>
         <button id="navClose" type="button" style="background:#243141;border:1px solid #37506b;color:#dbe6f0;border-radius:7px;padding:6px 10px;cursor:pointer">收起</button>
       </div>
     </div>
@@ -3133,6 +3728,9 @@
   }
   let curStreamW = 0;
   window.navEnabled = true;
+  window.unlockPreviewOn = false;
+  window.mmZoomOn = false;
+  window.mmZoomBox = null;
   let showGame = mobilePreview.matches;
   try {
     const saved = localStorage.getItem("showGame");
@@ -3141,19 +3739,64 @@
 
   function streamURL() {
     curStreamW = wantStreamW();
-    const hidden = !showGame && !window.mmCalOn;
+    const unlockLive = window.unlockPreviewOn === true;
+    const zoomBox = !unlockLive && window.mmZoomOn === true
+      && Array.isArray(window.mmZoomBox) && window.mmZoomBox.length === 4
+      && window.mmZoomBox.every(Number.isFinite)
+      && window.mmZoomBox[2] > window.mmZoomBox[0]
+      && window.mmZoomBox[3] > window.mmZoomBox[1]
+      ? window.mmZoomBox : null;
+    const zoomOn = !!zoomBox;
+    const hidden = !zoomOn && !unlockLive && !showGame && !window.mmCalOn;
     // 只隐藏底图，不降低标注分辨率和 JPEG 质量。
     const quality = 90;
     // 用 window.navAnnotReady 而不是 lastNavStreamReady：初始 refresh() 比导航
     // 区块的 let 声明先执行，直接引用局部变量会抛 TDZ 错误，整个流就没图了。
-    const navQ = (!mobilePreview.matches && window.navEnabled !== false
+    const navQ = (!unlockLive && !zoomOn && !mobilePreview.matches && window.navEnabled !== false
       && (window.navAnnotReady || window.navHudBoxNorm)
       && !(typeof mmCal !== "undefined" && Boolean(mmCal)) ? "&nav=1" : "");
+    const rawQ = zoomOn
+      ? "&raw=1&crop=" + zoomBox.map((v) => Number(v).toFixed(6)).join(",")
+      : (unlockLive || (mobilePreview.matches && !hidden) ? "&raw=1&raw_bars=1" : "");
     return "/stream?w=" + curStreamW + "&q=" + quality
       + "&bg=" + (hidden ? 0 : 1)
-      + (mobilePreview.matches && !hidden ? "&raw=1&raw_bars=1" : "")
-      + "&t=" + Date.now() + (overlayOn ? "&bars=1" : "") + navQ;
+      + rawQ + "&t=" + Date.now()
+      + (!zoomOn && overlayOn ? "&bars=1" : "") + navQ;
   }
+
+  function setMmZoom(on, box) {
+    const valid = Array.isArray(box) && box.length === 4
+      && box.every(Number.isFinite) && box[2] > box[0] && box[3] > box[1];
+    const next = Boolean(on && valid);
+    const nextBox = next ? box.slice() : null;
+    const current = window.mmZoomBox;
+    const same = window.mmZoomOn === next && (!next
+      || (Array.isArray(current)
+        && nextBox.every((v, i) => Math.abs(v - current[i]) < 1e-4)));
+    if (same) return next;
+    window.mmZoomOn = next;
+    window.mmZoomBox = nextBox;
+    window.mmZoomSwitchSeq = (window.mmZoomSwitchSeq || 0) + 1;
+    const zoomSeq = window.mmZoomSwitchSeq;
+    document.body.classList.toggle("mm-zoom-on", next);
+    if (typeof document.body.classList.contains === "function") {
+      document.body.classList.toggle("mm-zoom-area", next
+        && document.body.classList.contains("bot-area-mode"));
+    }
+    if (typeof layoutLayer === "function") layoutLayer();
+    refresh(true);
+    // MJPEG 切换源时偶尔不会补发 load；连续重排几次，等新流尺寸解码出来并纠正比例。
+    if (typeof setTimeout === "function") {
+      for (const delay of [120, 400, 1000, 2000]) {
+        setTimeout(() => {
+          if (zoomSeq !== window.mmZoomSwitchSeq) return;
+          if (typeof layoutLayer === "function") layoutLayer();
+        }, delay);
+      }
+    }
+    return next;
+  }
+  window.setMmZoom = setMmZoom;
 
   /* 「导出调试包」：服务端记录约 10 秒现场，这里只负责下载 */
   document.getElementById("exportBtn").addEventListener("click", async (ev) => {
@@ -3192,9 +3835,11 @@
   (() => {
     const btn = document.getElementById("bgBtn");
     const paint = () => {
-      document.getElementById("bgBtnLabel").textContent = "画面 " + (showGame ? "开" : "关");
       btn.classList.toggle("on", showGame);
       btn.setAttribute("aria-pressed", String(showGame));
+      btn.setAttribute("aria-label", showGame ? "隐藏游戏画面" : "显示游戏画面");
+      btn.title = showGame ? "隐藏游戏画面；只显示标注，不影响识别和挂机"
+                           : "显示游戏画面";
     };
     paint();
     btn.addEventListener("click", () => {
@@ -3211,9 +3856,22 @@
      的 <img> 压根不触发 load，于是连接好端端的，6 秒后自己切到 1.8 秒一张，
      本地看着就成了幻灯片。宁可不兜底：真断了刷新页面重连。 */
   let refreshToken = 0;
+  let resumeSnapshotPending = window.__msfResumeSnapshot === true;
   function refresh(force = false) {
     const token = ++refreshToken;
     const url = streamURL();
+    if (resumeSnapshotPending) {
+      resumeSnapshotPending = false;
+      const showStream = () => {
+        view.removeEventListener("load", showStream);
+        view.removeEventListener("error", showStream);
+        if (token === refreshToken) view.src = url;
+      };
+      view.addEventListener("load", showStream, { once: true });
+      view.addEventListener("error", showStream, { once: true });
+      view.src = "/api/frame.jpg?t=" + Date.now();
+      return;
+    }
     if (!force) { view.src = url; return; }
     // img 正在放 multipart/x-mixed-replace 时直接换 src 不一定断开旧连接。
     view.removeAttribute("src");
@@ -3243,10 +3901,19 @@
     if (!document.hidden && previewWasHidden) resumePreviewAfterForeground();
   });
   narrowPreview.addEventListener("change", () => refresh(true));
+  function syncFpsDefaultCollapsed() {
+    const badge = $("fpsBadge");
+    const collapsed = true;
+    badge.classList.toggle("collapsed", collapsed);
+    badge.setAttribute("aria-expanded", String(!collapsed));
+    badge.setAttribute("aria-label", collapsed ? "展开帧率信息" : "收起帧率信息");
+  }
+  syncFpsDefaultCollapsed();
+  narrowPreview.addEventListener("change", syncFpsDefaultCollapsed);
   $("fpsBadge").addEventListener("click", (event) => {
-    if (!mobilePreview.matches) return;
     const badge = event.currentTarget;
     const collapsed = badge.classList.toggle("collapsed");
+    if (badge.style) badge.style.display = collapsed ? "inline-flex" : "block";
     badge.setAttribute("aria-expanded", String(!collapsed));
     badge.setAttribute("aria-label", collapsed ? "展开帧率信息" : "收起帧率信息");
   });
@@ -3254,6 +3921,16 @@
   /* ========== 排除区域：半透明遮罩 · 双击编辑 · 右键菜单 · 角上删除 ========== */
   const tile = $("tile");
   const tileWrap = $("tileWrap");
+  let previewControlsWakeTimer = 0;
+  function wakePreviewControls() {
+    tileWrap.classList.add("controls-awake");
+    clearTimeout(previewControlsWakeTimer);
+    previewControlsWakeTimer = setTimeout(() => {
+      tileWrap.classList.remove("controls-awake");
+      previewControlsWakeTimer = 0;
+    }, 3000);
+  }
+  tileWrap.addEventListener("pointerdown", wakePreviewControls);
   const maskLayer = $("maskLayer");
   const mctx = maskLayer.getContext("2d");
   const ctxMenu = $("ctxMenu");
@@ -3272,6 +3949,8 @@
   let maskGuideDismissed = false;
   let editMode = false;           // 编辑模式：可拖动 / 缩放 / 删除选区
   let mmCal = null;               // 小地图限位编辑中："zone" / "box" / null
+  let mobileRangeEditing = false; // 手机端正在预览画面里拖动两条蓝色范围线
+  let mobileRangeDraft = null;    // 手机端尚未保存的小地图范围 [x1,y1,x2,y2]
   let selId = null;               // 当前选中的区域
   let drag = null;                // {mode:"new"|"move"|"resize", ...}
   let addArmed = false;           // 右键"添加"后置位：下一次拖拽强制画新框
@@ -3338,8 +4017,23 @@
     L.w = w; L.h = h;
     L.ox = PAD + Math.round((bw - w) / 2);
     L.oy = PAD + Math.round((bh - h) / 2);
+    // 小地图坐标以画面内容区为基准；出现黑边或临时比例变化时不能按整个 tile 算。
+    const navMask = $("navHudMask");
+    if (navMask) {
+      const contentLeft = Math.round((bw - w) / 2);
+      const contentTop = Math.round((bh - h) / 2);
+      navMask.style.left = contentLeft + "px";
+      navMask.style.top = contentTop + "px";
+      navMask.style.width = w + "px";
+      navMask.style.height = h + "px";
+      navMask.style.right = "auto";
+      navMask.style.bottom = "auto";
+    }
     // canvas 比 tile 四周各大一圈 PAD，tileWrap 有空余不裁剪，贴边把手也能收到事件
-    const cw = bw + 2 * PAD, ch = bh + 2 * PAD;
+    const zoomArea = window.mmZoomOn === true
+      && document.body.classList.contains("mm-zoom-area");
+    const bottomPad = zoomArea ? MM_HANDLE_GAP + 26 + 8 : PAD;
+    const cw = bw + 2 * PAD, ch = bh + PAD + bottomPad;
     maskLayer.style.width = cw + "px";
     maskLayer.style.height = ch + "px";
     // 用实测矩形定位（tileWrap 有 padding + 负 margin，offsetLeft 不再可靠）
@@ -3448,7 +4142,10 @@
     const z = mmCfgNow && mmCfgNow.zone;
     const u = mmCfgNow && mmCfgNow.u;
     let side = null;
-    if (hpActiveNow && !mmCal && normalizedMode === "area" && Array.isArray(z) && z.length === 4
+    if (hpActiveNow && !mmCal
+        && (typeof mobileRangeEditing === "undefined" || !mobileRangeEditing)
+        && normalizedMode === "area"
+        && Array.isArray(z) && z.length === 4
         && typeof u === "number" && Number.isFinite(u)) {
       if (u < z[0]) side = "x1";
       else if (u > z[2]) side = "x2";
@@ -3474,8 +4171,12 @@
 
   function mmRangeBars() {
     const mode = botCfgNow && botCfgNow.bot_mode;
-    if (mode !== "area" && mode !== "patrol") return null;
-    const z = mmCfgNow && mmCfgNow.zone;
+    const mobileEditing = typeof mobileRangeEditing !== "undefined"
+      && mobileRangeEditing;
+    const z = mobileEditing && Array.isArray(mobileRangeDraft)
+      ? mobileRangeDraft
+      : (mmCfgNow && mmCfgNow.zone);
+    if (!mobileEditing && mode !== "area" && mode !== "patrol") return null;
     if (!Array.isArray(z) || z.length !== 4 || !mmMapBox()) return null;
     const r = mmFrameOfZone(z);
     if (!r) return null;
@@ -3483,6 +4184,12 @@
     const y1 = Y(r[1]), y2 = Y(r[3]);
     if (![x1, x2, y1, y2].every(Number.isFinite) || Math.abs(x2 - x1) < 4) return null;
     return { x1, x2, y1, y2 };
+  }
+
+  function mmRangeZone() {
+    if (typeof mobileRangeEditing !== "undefined" && mobileRangeEditing
+        && Array.isArray(mobileRangeDraft)) return mobileRangeDraft;
+    return mmCfgNow && mmCfgNow.zone;
   }
 
   function mmPreviewBars() {
@@ -3512,15 +4219,20 @@
     if (mmCal) return null;
     const g = mmRangeBars();
     if (!g) return null;
+    const zoomed = typeof window !== "undefined" && window.mmZoomOn === true;
     const r = maskLayer.getBoundingClientRect();
     const x = e.clientX - r.left, y = e.clientY - r.top;
-    if (y < g.y1 - 20 || y > g.y2 + MM_HANDLE_GAP + MM_HANDLE_H + 12) return null;
+    if (y < g.y1 - 20
+        || y > g.y2 + MM_HANDLE_GAP + MM_HANDLE_H + 12 + (zoomed ? 16 : 0)) return null;
     const d1 = Math.abs(x - g.x1), d2 = Math.abs(x - g.x2);
-    if (Math.min(d1, d2) > 18) return null;
+    const hitHalf = zoomed ? 36
+      : ((typeof mobileRangeEditing !== "undefined" && mobileRangeEditing) ? 28 : 18);
+    if (Math.min(d1, d2) > hitHalf) return null;
     return d1 <= d2 ? "x1" : "x2";
   }
 
   function mmZoneX(normX) {
+    if (typeof window !== "undefined" && window.mmZoomOn === true) return clamp01(normX);
     const b = mmMapBox();
     if (!b || b[2] <= b[0]) return clamp01(normX);
     return clamp01((normX - b[0]) / (b[2] - b[0]));
@@ -3531,14 +4243,26 @@
     const d = mmRangeDrag;
     mmRangeDrag = null;
     maskLayer.style.cursor = "default";
-    const z = mmCfgNow && mmCfgNow.zone;
+    const mobileEditing = typeof mobileRangeEditing !== "undefined"
+      && mobileRangeEditing;
+    const z = mobileEditing ? mobileRangeDraft : (mmCfgNow && mmCfgNow.zone);
     if (!save || !z || (d.start && z.every((v, i) => Math.abs(v - d.start[i]) < 1e-4))) {
+      if (mobileEditing && d.start) mobileRangeDraft = d.start.slice();
+      drawMasks();
+      return;
+    }
+    if (mobileEditing) {
+      saveMobileRangeDraft();
       drawMasks();
       return;
     }
     postJSON("/api/mm/zone", { zone: z.slice() })
       .then((res) => {
         if (!res || !res.ok) throw new Error((res && res.msg) || "保存失败");
+        const saved = Array.isArray(res.zone) && res.zone.length === 4
+          ? res.zone.slice() : z.slice();
+        mmCfgNow = Object.assign({}, mmCfgNow || {}, { zone: saved });
+        drawMasks();
         toast("范围已更新");
       })
       .catch((e) => toast((e && e.message) || "范围保存失败", true));
@@ -3550,11 +4274,13 @@
     const g = mmRangeBars();
     if (!g) return;
     const lo = Math.min(g.x1, g.x2), hi = Math.max(g.x1, g.x2);
+    const zoomed = typeof window !== "undefined" && window.mmZoomOn === true;
     mctx.save();
     mctx.fillStyle = "rgba(56,189,248,.08)";
     mctx.fillRect(lo, g.y1, hi - lo, g.y2 - g.y1);
     mctx.setLineDash([]);
-    const handleW = MM_HANDLE_W, handleH = MM_HANDLE_H;
+    const handleW = zoomed ? 48 : MM_HANDLE_W;
+    const handleH = zoomed ? 26 : MM_HANDLE_H;
     const lineEnd = g.y2 + MM_HANDLE_GAP;
     const hy = lineEnd + handleH / 2;
     const edges = [
@@ -3592,11 +4318,13 @@
                       handleW - 1, handleH - 1);
       mctx.strokeStyle = "#f0f9ff";
       mctx.lineWidth = 1;
+      const arrowHalf = zoomed ? 8 : 4;
+      const arrowRise = zoomed ? 4 : 2;
       mctx.beginPath();
-      mctx.moveTo(x - 4, hy); mctx.lineTo(x - 1.5, hy - 2);
-      mctx.moveTo(x - 4, hy); mctx.lineTo(x - 1.5, hy + 2);
-      mctx.moveTo(x + 4, hy); mctx.lineTo(x + 1.5, hy - 2);
-      mctx.moveTo(x + 4, hy); mctx.lineTo(x + 1.5, hy + 2);
+      mctx.moveTo(x - arrowHalf, hy); mctx.lineTo(x - arrowHalf / 2.7, hy - arrowRise);
+      mctx.moveTo(x - arrowHalf, hy); mctx.lineTo(x - arrowHalf / 2.7, hy + arrowRise);
+      mctx.moveTo(x + arrowHalf, hy); mctx.lineTo(x + arrowHalf / 2.7, hy - arrowRise);
+      mctx.moveTo(x + arrowHalf, hy); mctx.lineTo(x + arrowHalf / 2.7, hy + arrowRise);
       mctx.stroke();
     }
     mctx.restore();
@@ -3631,14 +4359,69 @@
     mctx.restore();
   }
 
+  function drawMiniWorldCross() {
+    if (!window.navHudBoxNorm) return;
+    const mark = window.miniWorldMark;
+    if (!mark || !Array.isArray(mark.world) || mark.world.length < 2
+        || !mark.cam_M) return;
+    const wx = Number(mark.world[0]), wy = Number(mark.world[1]);
+    if (!Number.isFinite(wx) || !Number.isFinite(wy)) return;
+    const [fw, fh] = frameSize();
+    if (!fw || !fh) return;
+    const rawCam = mark.cam_M;
+    let sx, sy;
+    if (Array.isArray(rawCam) && rawCam.length === 2 && !Array.isArray(rawCam[0])) {
+      // 当前定位管线常返回相机左上角 [x, y]，等价于单位矩阵的平移量。
+      const camX = Number(rawCam[0]), camY = Number(rawCam[1]);
+      if (!Number.isFinite(camX) || !Number.isFinite(camY)) return;
+      sx = wx - camX;
+      sy = wy - camY;
+    } else {
+      const values = Array.isArray(rawCam[0]) ? rawCam.flat() : rawCam;
+      if (!Array.isArray(values) || values.length < 6) return;
+      const [a, b, c, d, e, f] = values.map(Number);
+      const det = a * e - b * d;
+      if (!Number.isFinite(det) || Math.abs(det) < 1e-6) return;
+      const dx = wx - c, dy = wy - f;
+      sx = (e * dx - b * dy) / det;
+      sy = (-d * dx + a * dy) / det;
+    }
+    if (!Number.isFinite(sx) || !Number.isFinite(sy)) return;
+    const x = L.ox + (sx / fw) * L.w;
+    const y = L.oy + (sy / fh) * L.h;
+    if (x < L.ox - 20 || x > L.ox + L.w + 20
+        || y < L.oy - 20 || y > L.oy + L.h + 20) return;
+    const r = 9;
+    mctx.save();
+    mctx.lineCap = "round";
+    for (const [color, width] of [["rgba(15,23,42,.8)", 5], ["#fbbf24", 2.4]]) {
+      mctx.strokeStyle = color;
+      mctx.lineWidth = width;
+      mctx.beginPath();
+      mctx.moveTo(x - r, y - r); mctx.lineTo(x + r, y + r);
+      mctx.moveTo(x - r, y + r); mctx.lineTo(x + r, y - r);
+      mctx.stroke();
+    }
+    mctx.restore();
+  }
+
   function drawMasks() {
     if (!L.w || !L.h) return;
     mctx.clearRect(0, 0, maskLayer.clientWidth, maskLayer.clientHeight);
+    if (typeof mobileRangeEditing !== "undefined" && mobileRangeEditing) {
+      drawMmZoneLine();
+      return;
+    }
+    if (typeof window !== "undefined" && window.mmZoomOn === true) {
+      drawMmZoneLine();
+      return;
+    }
     if (mmCal) return;                       // 框小地图时屏蔽区/标定条全隐藏，画面保持干净
     drawBarRects();
     if (hpActiveNow) {
       drawPreviewZoneLine();
       drawMmZoneLine();
+      drawMiniWorldCross();
     }
     fixedMasks.forEach((m) => {
       const x = X(m.x1), y = Y(m.y1);
@@ -3736,6 +4519,7 @@
       mctx.setLineDash([]);
     }
   }
+  window.drawMasks = drawMasks;
 
   function toNorm(e) {
     const r = maskLayer.getBoundingClientRect();
@@ -3818,13 +4602,14 @@
   }
 
   let toastTimer = null;
-  function toast(txt, bad) {
+  function toast(txt, bad, duration = 1800) {
     const el = $("toast");
     el.textContent = txt;
     el.style.background = bad ? "rgba(185,28,28,.92)" : "rgba(28,25,23,.9)";
     el.classList.add("show");
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.remove("show"), 1800);
+    if (duration > 0)
+      toastTimer = setTimeout(() => el.classList.remove("show"), duration);
   }
 
   const profilePanel = createProfilePanel({
@@ -4500,22 +5285,17 @@
 
   function openCtx(x, y, hitId) {
     ctxHitId = hitId;
-    const overHud = lastCtxPoint && window.navHudBoxNorm
-      && lastCtxPoint.x >= window.navHudBoxNorm[0] && lastCtxPoint.x <= window.navHudBoxNorm[2]
-      && lastCtxPoint.y >= window.navHudBoxNorm[1] && lastCtxPoint.y <= window.navHudBoxNorm[3];
-    const items = overHud && window.navHudHasBox
-      ? [{ act: "navhud", label: "重新点选小地图位置" },
-         { act: "navdel", label: "删除小地图匹配和点选", danger: true }]
-      : [
-          { act: "navhud", label: window.navHudHasBox ? "重新点选小地图位置" : "点选小地图位置" },
-          { act: "add", label: "添加排除区域" },
-          ...(hitId ? [
-            { act: "edit", label: "编辑此选区" },
-            { act: "del", label: "删除此选区", danger: true },
-          ] : []),
-          { sep: true },
-          { act: "toggle", label: `排除检测：${maskOn ? "开" : "关"}` },
-        ];
+    const items = [
+      { act: "hudrefresh", label: "刷新小地图" },
+      { sep: true },
+      { act: "add", label: "添加排除区域" },
+      ...(hitId ? [
+        { act: "edit", label: "编辑此选区" },
+        { act: "del", label: "删除此选区", danger: true },
+      ] : []),
+      { sep: true },
+      { act: "toggle", label: `排除检测：${maskOn ? "开" : "关"}` },
+    ];
     ctxMenu.innerHTML = items.map((it) => it.sep ? "<hr/>"
       : `<button data-act="${it.act}"${it.danger ? ' class="danger"' : ""}>${it.label}</button>`).join("");
     ctxMenu.classList.add("open");
@@ -4529,11 +5309,12 @@
     if (!btn) return;
     const act = btn.dataset.act, hitId = ctxHitId;
     closeCtx();
-    if (act === "navhud") {
-      window.dispatchEvent(new Event("nav-guide-step1"));
-      startMmCal("navpoint");
-    } else if (act === "navdel") {
-      window.dispatchEvent(new Event("nav-del-map"));
+    if (act === "hudrefresh") {
+      if (typeof window.refreshHudArea === "function") {
+        await window.refreshHudArea();
+      } else {
+        toast("小地图功能尚未就绪", true);
+      }
     } else if (act === "add") {
       addArmed = true;
       if (!maskOn) await setMaskOn(true);
@@ -4578,10 +5359,15 @@
     if (rangeSide) {
       e.preventDefault();
       maskLayer.setPointerCapture(e.pointerId);
-      const z = mmCfgNow && mmCfgNow.zone;
+      const z = mmRangeZone();
       mmRangeDrag = { side: rangeSide, pointerId: e.pointerId,
                       start: z ? z.slice() : null };
       maskLayer.style.cursor = "ew-resize";
+      return;
+    }
+    if (window.mmZoomOn === true) {
+      e.preventDefault();
+      window.setMmZoom?.(false);
       return;
     }
     if (!maskOn && !barCal) return;
@@ -4630,11 +5416,16 @@
     if (mmRangeDrag) {
       if (mmRangeDrag.pointerId !== e.pointerId) return;
       const p = toNorm(e);
-      const z = mmCfgNow && mmCfgNow.zone;
+      const z = mmRangeZone();
       if (z && z.length === 4) {
         const x = Math.round(mmZoneX(p.x) * 1000) / 1000;
-        if (mmRangeDrag.side === "x1") z[0] = Math.max(0, Math.min(x, z[2] - 0.02));
-        else z[2] = Math.min(1, Math.max(x, z[0] + 0.02));
+        const minSpan = typeof mobileRangeEditing !== "undefined"
+          && mobileRangeEditing ? 0.03 : 0.02;
+        if (mmRangeDrag.side === "x1") {
+          z[0] = Math.max(0, Math.min(x, z[2] - minSpan));
+        } else {
+          z[2] = Math.min(1, Math.max(x, z[0] + minSpan));
+        }
         drawMasks();
       }
       return;
@@ -4723,6 +5514,7 @@
       return;
     }
     if (e.key === "Escape") {
+      if (mobileRangeEditing) { closeMobileRangeEditor(); return; }
       if (mmCal) { stopMmCal(false); return; }
       if (barCal) { cancelBarCal(); return; }
       if (ctxMenu.classList.contains("open")) { closeCtx(); return; }
@@ -4784,6 +5576,10 @@
     const [fw, fh] = frameSize();
     if (fw && (fw !== lastNW || fh !== lastNH)) layoutLayer();
     window.dispatchEvent(new Event("nav-frame-size"));
+  });
+  view.addEventListener("click", () => {
+    if (window.mmZoomOn !== true) return;
+    setMmZoom(false);
   });
 
   // 画面断了通常就两种：窗口没了、窗口被最小化。最小化时角标变可点，
@@ -5628,7 +6424,7 @@
 
   /* ================= 断线重连 ================= */
   const reconnectAuto = $("reconnectAuto"), reconnectServer = $("reconnectServer"),
-    reconnectChannel = $("reconnectChannel"),
+    reconnectChannel = $("reconnectChannel"), reconnectAccount = $("reconnectAccount"),
     reconnectSteps = $("reconnectSteps"), reconnectStat = $("reconnectStat"),
     reconnectHpTimer = $("reconnectHpTimer"),
     reconnectHpTimerText = $("reconnectHpTimerText"),
@@ -5640,6 +6436,7 @@
     reconnectAuto.checked = !!s.enabled;
     if (reconnectServer) reconnectServer.value = s.server || "蓝蜗牛";
     if (reconnectChannel) reconnectChannel.value = String(s.channel || 1);
+    if (reconnectAccount) reconnectAccount.value = String(s.account || 1);
     const steps = Array.isArray(s.steps) ? s.steps : [];
     if (reconnectSteps) {
       reconnectSteps.style.display = s.enabled ? "" : "none";
@@ -5755,8 +6552,212 @@
       reconnectChannel.disabled = false;
     }
   });
+  if (reconnectAccount) reconnectAccount.addEventListener("change", async () => {
+    reconnectAccount.disabled = true;
+    const selected = Number(reconnectAccount.value);
+    try {
+      const s = await postJSON("/api/reconnect/set", { account: selected });
+      paintReconnect(s);
+      toast("重连登录账号已设为第 " + selected + " 个");
+    } catch (e) {
+      reconnectAccount.value = reconnectState ? String(reconnectState.account || 1) : "1";
+      toast("登录账号设置失败: " + e.message, true);
+    } finally {
+      reconnectAccount.disabled = false;
+    }
+  });
   pollReconnect();
   setInterval(pollReconnect, 1000);
+
+  /* ================= 游戏内切换频道 ================= */
+  const switchChannel = $("switchChannel"), channelSwitchBtn = $("channelSwitchBtn"),
+    channelSwitchStat = $("channelSwitchStat");
+  let channelSwitchState = null;
+  function paintChannelSwitch(s) {
+    if (!s) return;
+    channelSwitchState = s;
+    if (switchChannel) switchChannel.value = String(s.channel || 1);
+    if (channelSwitchBtn) channelSwitchBtn.disabled = !!s.busy;
+    let text = "待机";
+    if (s.busy) {
+      text = "正在切换频道…";
+    } else if (s.error) {
+      text = "失败: " + s.error;
+    } else if (Number(s.clicks || 0) > 0) {
+      text = "已切换到频道 " + Number(s.channel) + " · 等待下次操作";
+    }
+    if (channelSwitchStat) {
+      channelSwitchStat.textContent = text;
+      channelSwitchStat.title = s.last_action ? "上次动作 " + s.last_action : "";
+    }
+  }
+  async function pollChannelSwitch() {
+    try {
+      const res = await fetch("/api/channel-switch/status", { cache: "no-store" });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      paintChannelSwitch(await res.json());
+    } catch (e) {
+      if (channelSwitchStat) channelSwitchStat.textContent = "服务断开";
+    }
+  }
+  if (switchChannel) switchChannel.addEventListener("change", async () => {
+    switchChannel.disabled = true;
+    const selected = Number(switchChannel.value);
+    try {
+      const s = await postJSON("/api/channel-switch/set", { channel: selected });
+      paintChannelSwitch(s);
+      toast("目标频道已设为 " + selected);
+    } catch (e) {
+      switchChannel.value = channelSwitchState ? String(channelSwitchState.channel || 1) : "1";
+      toast("频道设置失败: " + e.message, true);
+    } finally {
+      switchChannel.disabled = false;
+    }
+  });
+  if (channelSwitchBtn) channelSwitchBtn.addEventListener("click", async () => {
+    channelSwitchBtn.disabled = true;
+    if (channelSwitchStat) channelSwitchStat.textContent = "正在切换频道…";
+    try {
+      const s = await postJSON("/api/channel-switch/switch", { channel: Number(switchChannel.value) });
+      paintChannelSwitch(s);
+      if (!s.ok) toast("切换频道失败: " + (s.msg || s.error || "未知错误"), true);
+    } catch (e) {
+      if (channelSwitchStat) channelSwitchStat.textContent = "切换失败: " + e.message;
+      toast("切换频道失败: " + e.message, true);
+    } finally {
+      if (channelSwitchState) channelSwitchBtn.disabled = !!channelSwitchState.busy;
+      else channelSwitchBtn.disabled = false;
+    }
+  });
+  pollChannelSwitch();
+  setInterval(pollChannelSwitch, 1000);
+
+  /* ================= 死亡自动复活 ================= */
+  const reviveMode = $("reviveMode"), reviveStat = $("reviveStat");
+  let reviveState = null;
+  function paintRevive(s) {
+    if (!s) return;
+    reviveState = s;
+    if (reviveMode) reviveMode.value = s.mode === "here" ? "here" : "town";
+    let text = "等待死亡弹窗";
+    if (s.error) {
+      text = "错误: " + s.error;
+    } else if (s.dialog_open) {
+      text = s.mode === "here" ? "识别到死亡弹窗 · 原地复活（确定）" : "识别到死亡弹窗 · 回城复活（取消）";
+    } else if (Number(s.clicks || 0) > 0) {
+      text = "已自动复活 " + Number(s.clicks) + " 次 · 等待死亡弹窗";
+    }
+    if (reviveStat) {
+      reviveStat.textContent = text;
+      reviveStat.title = s.last_box ? "上次位置 " + JSON.stringify(s.last_box) : "";
+    }
+  }
+  async function pollRevive() {
+    try {
+      const res = await fetch("/api/revive/status", { cache: "no-store" });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      paintRevive(await res.json());
+    } catch (e) {
+      if (reviveStat) reviveStat.textContent = "服务断开";
+    }
+  }
+  if (reviveMode) reviveMode.addEventListener("change", async () => {
+    reviveMode.disabled = true;
+    const selected = reviveMode.value;
+    try {
+      const s = await postJSON("/api/revive/set", { mode: selected });
+      paintRevive(s);
+      toast(selected === "here" ? "死亡后原地复活（点击确定）" : "死亡后回城复活（点击取消）");
+    } catch (e) {
+      reviveMode.value = reviveState ? reviveState.mode : "town";
+      toast("复活方式设置失败: " + e.message, true);
+    } finally {
+      reviveMode.disabled = false;
+    }
+  });
+  pollRevive();
+  setInterval(pollRevive, 1000);
+
+  /* ================= 锁屏手动解锁 ================= */
+  const autoUnlockPassword = $("autoUnlockPassword"),
+    autoUnlockNow = $("autoUnlockNow"),
+    autoUnlockStat = $("autoUnlockStat"),
+    autoUnlockTrace = $("autoUnlockTrace");
+  let autoUnlockState = null;
+  function paintAutoUnlock(s) {
+    if (!s) return;
+    autoUnlockState = s;
+    const wantUnlockPreview = !!(s.locked || s.busy);
+    if (window.unlockPreviewOn !== wantUnlockPreview) {
+      window.unlockPreviewOn = wantUnlockPreview;
+      refresh(true);
+    }
+    if (autoUnlockPassword) {
+      autoUnlockPassword.placeholder = s.configured ? "已设置，留空不改" : "未设置，请输入";
+    }
+    let text = s.configured ? "等待锁屏" : "未配置密码";
+    if (s.busy) text = s.step || "解锁中…";
+    else if (s.error) text = "失败: " + s.error;
+    else if (s.locked && s.preview_error) text = "锁屏抓图失败: " + s.preview_error;
+    else if (s.locked) text = s.configured ? "已锁屏 · 可手动解锁" : "已锁屏 · 未配置密码";
+    else if (s.last_result === "success") text = "已解锁";
+    if (autoUnlockStat) {
+      autoUnlockStat.textContent = text;
+      autoUnlockStat.title = s.route === "none" ? "输入出口尚未初始化" : "当前输入出口：" + s.route;
+    }
+    if (autoUnlockNow) {
+      autoUnlockNow.disabled = !!s.busy;
+      autoUnlockNow.textContent = s.busy ? "解锁中…" : "立即解锁";
+    }
+    if (autoUnlockTrace) {
+      const trace = Array.isArray(s.trace) ? s.trace : [];
+      const lines = trace.slice(-40).map((item) => {
+        if (typeof item === "string") return item;
+        return "[" + (item.time || "--:--:--") + "] " + (item.message || "");
+      });
+      autoUnlockTrace.hidden = lines.length === 0;
+      autoUnlockTrace.textContent = lines.join("\n");
+      autoUnlockTrace.scrollTop = autoUnlockTrace.scrollHeight;
+    }
+  }
+  async function pollAutoUnlock() {
+    try {
+      const res = await fetch("/api/autounlock/status", { cache: "no-store" });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      paintAutoUnlock(await res.json());
+    } catch (e) {
+      if (autoUnlockStat) autoUnlockStat.textContent = "服务断开";
+    }
+  }
+  async function saveAutoUnlock() {
+    const pwd = autoUnlockPassword.value;
+    if (!pwd) return;
+    try {
+      const s = await postJSON("/api/autounlock/set", { password: pwd });
+      paintAutoUnlock(s);
+      autoUnlockPassword.value = "";
+    } catch (e) {
+      toast("保存解锁密码失败: " + e.message, true);
+    }
+  }
+  if (autoUnlockPassword) autoUnlockPassword.addEventListener("blur", saveAutoUnlock);
+  if (autoUnlockNow) autoUnlockNow.addEventListener("click", async () => {
+    autoUnlockNow.disabled = true;
+    autoUnlockNow.textContent = "解锁中…";
+    try {
+      const r = await postJSON("/api/autounlock/unlock", {});
+      await pollAutoUnlock();
+      toast(r.ok ? "解锁成功" : ("解锁失败: " + (r.msg || "未知原因")), !r.ok);
+    } catch (e) {
+      toast("解锁失败: " + e.message, true);
+    } finally {
+      autoUnlockNow.disabled = false;
+      autoUnlockNow.textContent = "立即解锁";
+      pollAutoUnlock();
+    }
+  });
+  pollAutoUnlock();
+  setInterval(pollAutoUnlock, 1000);
 
 /* ================= 挂机（自动打怪） =================
      后端 /api/bot 拿参数和状态；滑块拖动只改显示，停手才发请求。
@@ -6293,35 +7294,61 @@
       btn.classList.toggle("on", active);
       btn.setAttribute("aria-checked", active ? "true" : "false");
     });
-    const mmRow = $("mmRangeRow");
-    if (mmRow) mmRow.style.display = cur === "fixed" ? "none" : "";
+    const zoomRangeToggle = $("mmZoomRangeToggle");
+    if (zoomRangeToggle) zoomRangeToggle.checked = cur === "area";
+    const zoomModeToggle = $("mmZoomModeToggle");
+    if (zoomModeToggle) zoomModeToggle.classList.toggle("range", cur === "area");
+    const zoomArea = cur === "area" && window.mmZoomOn === true;
+    const zoomAreaChanged = document.body.classList.contains("mm-zoom-area") !== zoomArea;
+    document.body.classList.toggle("bot-area-mode", cur === "area");
+    document.body.classList.toggle("mm-zoom-area", zoomArea);
     // 切到定点时，正在圈的范围立即结束，不能留下不可见的框选层。
-    if (cur === "fixed" && window.mmCalOn && typeof stopMmCal === "function")
+    const mobileEditing = typeof mobileRangeEditing !== "undefined"
+      && mobileRangeEditing;
+    if (cur === "fixed" && !mobileEditing && window.mmCalOn
+        && typeof stopMmCal === "function")
       stopMmCal(false);
     if (typeof paintMm === "function") paintMm();
+    if (zoomAreaChanged && typeof layoutLayer === "function") layoutLayer();
+    drawMasks();
+  }
+  async function switchBotMode(mode) {
+    if (!mode || (botCfgNow && botCfgNow.bot_mode === mode)) return;
+    const controls = [...document.querySelectorAll("[data-bot-mode], #mmZoomRangeToggle")];
+    controls.forEach((item) => { item.disabled = true; });
+    try {
+      const cfg = await setBot({ bot_mode: mode });
+      botCfgNow = cfg;
+      paintBotMode(cfg);
+      if (mode === "fixed" && typeof mobileRangeEditing !== "undefined"
+          && mobileRangeEditing
+          && typeof closeMobileRangeEditor === "function")
+        closeMobileRangeEditor();
+      if (mode === "area") {
+        toast(mobilePreview.matches
+          ? "已切换到范围巡逻模式"
+          : (cfg.mm_zone && cfg.mm_zone.length
+            ? "已切到范围；可直接拖动小地图上的两条蓝线"
+            : "已切到范围；请点「圈范围」划定左右边界"));
+      } else if (mode === "fixed" && mobilePreview.matches) {
+        toast("已切换到定点模式");
+      }
+    } catch (e) {
+      botFail(e);
+      paintBotMode(botCfgNow);
+    } finally {
+      controls.forEach((item) => { item.disabled = false; });
+    }
   }
   document.querySelectorAll("[data-bot-mode]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const mode = btn.dataset.botMode;
-      if (!mode || (botCfgNow && botCfgNow.bot_mode === mode)) return;
-      const buttons = [...document.querySelectorAll("[data-bot-mode]")];
-      buttons.forEach((item) => { item.disabled = true; });
-      try {
-        const cfg = await setBot({ bot_mode: mode });
-        botCfgNow = cfg;
-        paintBotMode(cfg);
-        if (mode === "area") {
-          toast(cfg.mm_zone && cfg.mm_zone.length
-            ? "已切到范围；可直接拖动小地图上的两条蓝线"
-            : "已切到范围；请点「圈范围」划定左右边界");
-        }
-      } catch (e) {
-        botFail(e);
-      } finally {
-        buttons.forEach((item) => { item.disabled = false; });
-      }
-    });
+    btn.addEventListener("click", () => switchBotMode(btn.dataset.botMode));
   });
+  const zoomRangeToggle = $("mmZoomRangeToggle");
+  if (zoomRangeToggle) {
+    zoomRangeToggle.addEventListener("change", () => {
+      switchBotMode(zoomRangeToggle.checked ? "area" : "fixed");
+    });
+  }
   function paintSupplyToggle(cfg) {
     const toggle = $("supplyToggle");
     const wrap = $("supplyWrap");
@@ -7437,17 +8464,6 @@
         || (r.cfg.on && !r.foreground ? "只有游戏窗口在前台时才能发按键：切回游戏就会自己继续" : "");
       $("botWrap").title = (st.act ? `当前：${st.act}${st.target ? ` · ${st.target}` : ""}\n` : "") + warn;
 
-      // 全局键鼠出口：显示实际正在使用的通道，严格 CH9329 不可用时不能伪装成软件。
-      const inp = r.input || {};
-      const nm = inp.now || "—";
-      const route = inp.route || inp.mode || "";
-      let short = "软件";
-      if (nm.startsWith("CH9329F ")) short = nm.slice(8);
-      else if (route === "hid") short = "CH9329不可用";
-      else if (inp.err && inp.mode === "auto") short = "软件·回退";
-      $("inputNow").textContent = short;
-      $("inputNow").className = "sub" + (inp.err ? " warn" : "");
-      $("inputNow").title = `所选 ${inp.mode || "?"} · 当前 ${route || "?"}\n${inp.err || nm}`;
     } catch (e) {
       /* 页面断开时保持上一次显示 */
     }
@@ -7596,7 +8612,10 @@
       const pushFps = Number(s.stream_fps || 0);
       const fpsAge = Number(s.frame_age_ms || 0);
       const detLiveFps = Number(s.det_fps || 0);
-      $("fpsBadge").style.display = found ? "block" : "none";
+      const fpsBadge = $("fpsBadge");
+      fpsBadge.style.display = found
+        ? (fpsBadge.classList.contains("collapsed") ? "inline-flex" : "block")
+        : "none";
       $("detLiveFps").textContent = !s.detect_enabled
         ? "—"
         : (s.detect_loading ? "加载中" : detLiveFps.toFixed(1) + " FPS");
@@ -7608,11 +8627,21 @@
       const simulatorSourceOpt = captureSourceSel.querySelector("option[value=simulator]");
       if (simulatorSourceOpt) simulatorSourceOpt.hidden = !debugFrames;
       const debugSourceLabel = s.capture_mode === "debug_simulator" ? "模拟器截图" : "调试图片";
+      const locked = !!s.desktop_locked;
+      const lockCaptureError = locked && s.locked_capture_error;
+      const desktop = locked || s.capture_mode === "desktop";
       $("badge").textContent = found
         ? (debugFrames ? debugSourceLabel : (stalled ? "抓屏失败" : "实时"))
-        : (mini ? "窗口最小化" : "无信号");
+        : (locked ? (lockCaptureError ? "锁屏抓图失败" : "锁屏画面")
+          : (desktop ? "桌面画面" : (mini ? "窗口最小化" : "无信号")));
       // 窗口标题 / 报错信息改成角标上的悬浮提示，页面上不再占一行文字
-      $("badge").title = debugFrames
+      $("badge").title = locked
+        ? (lockCaptureError
+          ? "无法抓取锁屏画面：" + lockCaptureError
+          : "电脑已锁屏，正在预览锁屏画面")
+        : desktop
+        ? "游戏窗口未找到，正在预览桌面画面"
+        : debugFrames
         ? debugSourceLabel + " " + s.debug_frame_index + "/" + s.debug_frame_count + " · " + s.debug_frame
         : (found && !stalled)
         ? `窗口「${s.window_title}」· ${s.capture_mode === "window" ? "窗口直读（原生像素）" : "屏幕抓取"}`
@@ -7717,7 +8746,9 @@
   function paintMm(m) {
     if (m) {
       // 拖动竖线时，轮询回来的旧范围不能把界面上的临时位置覆盖掉。
-      if (mmRangeDrag && mmCfgNow && mmCfgNow.zone) m.zone = mmCfgNow.zone.slice();
+      if (mmRangeDrag && !mobileRangeEditing && mmCfgNow && mmCfgNow.zone) {
+        m.zone = mmCfgNow.zone.slice();
+      }
       mmCfgNow = m;
     }
     syncMmOutAlert();
@@ -7731,6 +8762,7 @@
       ? b : null;
   }
   function mmFrameOfZone(z) {
+    if (typeof window !== "undefined" && window.mmZoomOn === true) return [z[0], 0, z[2], 1];
     const b = mmMapBox();
     if (!b) return null;
     return [b[0] + z[0] * (b[2] - b[0]), b[1],
@@ -7742,6 +8774,66 @@
     const bw = b[2] - b[0];
     return [(r[0] - b[0]) / bw, 0,
             (r[2] - b[0]) / bw, 1];
+  }
+
+  function openMobileRangeEditor() {
+    if (!mmMapBox()) {
+      toast("还没识别到小地图，等导航定位出来再调范围", true);
+      return;
+    }
+    const z = mmCfgNow && Array.isArray(mmCfgNow.zone) && mmCfgNow.zone.length === 4
+      ? mmCfgNow.zone : [0, 0, 1, 1];
+    const rawLeft = Number(z[0]);
+    const rawRight = Number(z[2]);
+    let left = Number.isFinite(rawLeft) ? Math.round(rawLeft * 100) : 0;
+    let right = Number.isFinite(rawRight) ? Math.round(rawRight * 100) : 100;
+    left = Math.max(0, Math.min(97, left));
+    right = Math.max(left + 3, Math.min(100, right));
+    mobileRangeEditing = true;
+    mobileRangeDraft = [left / 100, 0, right / 100, 1];
+    document.body.classList.add("mobile-range-editing");
+    window.mmCalOn = true;
+    if (!showGame) refresh();
+    syncMmOutAlert();
+    mmBtnPaint();
+    drawMasks();
+  }
+
+  function closeMobileRangeEditor() {
+    if (!mobileRangeEditing) return;
+    mobileRangeEditing = false;
+    mobileRangeDraft = null;
+    document.body.classList.remove("mobile-range-editing");
+    window.mmCalOn = Boolean(mmCal);
+    if (!showGame) refresh();
+    syncMmOutAlert();
+    mmBtnPaint();
+    drawMasks();
+  }
+
+  let mobileRangeSaveSeq = 0;
+  async function saveMobileRangeDraft() {
+    if (!mobileRangeEditing || !Array.isArray(mobileRangeDraft)) return;
+    const draft = mobileRangeDraft.slice();
+    if (draft[2] - draft[0] < 0.03) {
+      toast("左右范围太小，请拉大一点", true);
+      return;
+    }
+    const seq = ++mobileRangeSaveSeq;
+    try {
+      const res = await postJSON("/api/mm/zone", { zone: draft });
+      if (seq !== mobileRangeSaveSeq) return;
+      const saved = res && Array.isArray(res.zone) && res.zone.length === 4
+        ? res.zone.slice() : draft;
+      mmCfgNow = Object.assign({}, mmCfgNow || {}, { zone: saved });
+      if (mobileRangeEditing && !mmRangeDrag) mobileRangeDraft = saved.slice();
+      drawMasks();
+      toast("挂机范围已更新");
+    } catch (e) {
+      if (seq === mobileRangeSaveSeq) {
+        toast((e && e.message) || "范围保存失败", true);
+      }
+    }
   }
 
   /* 范围框选引导：整页压暗，只露出小地图；所有定位都跟随实际屏幕矩形。 */
@@ -7890,31 +8982,16 @@
   }
 
   function mmBtnPaint() {
-    $("mmBtn").textContent = mmCal === "zone" ? "取消" : "圈范围";
-    $("mmBtn").classList.toggle("on", mmCal === "zone");
-  }
-
-  let hudLocating = false;
-  async function locateHudFromPoint(point) {
-    if (hudLocating) return null;
-    hudLocating = true;
-    toast("正在识别小地图区域…");
-    try {
-      const size = window.lastFrameSize ? window.lastFrameSize() : [lastNW, lastNH];
-      const fw = size[0], fh = size[1];
-      if (!fw || !fh) throw new Error("画面尺寸还没准备好");
-      const detectUrl = window.navAvailable === false
-        ? "/api/mm/detect_hud_box" : "/api/maptool/detect_hud_box";
-      const d = await postJSON(detectUrl, {
-        point: [point[0] * fw, point[1] * fh],
-        frame: [fw, fh]
-      });
-      if (!d || !Array.isArray(d.box)) throw new Error("没有返回小地图区域");
-      if (window.navAvailable !== false && window.mmAutoMatch) await window.mmAutoMatch();
-      if (window.refreshNavSetup) window.refreshNavSetup();
-      return d;
-    } finally {
-      hudLocating = false;
+    const mmBtn = $("mmBtn");
+    if (mmBtn) {
+      mmBtn.textContent = mmCal === "zone" ? "取消" : "圈范围";
+      mmBtn.classList.toggle("on", mmCal === "zone");
+    }
+    const mobileBtn = $("mobileRangeBtn");
+    if (mobileBtn) {
+      mobileBtn.textContent = mobileRangeEditing ? "完成范围" : "调整挂机范围";
+      mobileBtn.classList.toggle("on", mobileRangeEditing);
+      mobileBtn.setAttribute("aria-pressed", mobileRangeEditing ? "true" : "false");
     }
   }
 
@@ -7927,21 +9004,19 @@
     mmCal = mode;
     window.mmCalOn = true;
     if (!showGame) refresh();
-    mmRectNorm = (mode === "navbox" || mode === "navpoint") ? null
+    mmRectNorm = mode === "navbox" ? null
       : ((mmCfgNow && mmCfgNow.zone && mmCfgNow.zone.length === 4) ? mmFrameOfZone(mmCfgNow.zone) : null);
     maskLayer.style.pointerEvents = "none";    // 屏蔽区不接收事件也不再显示
     syncMmOutAlert();
     drawMasks();                               // mmCal 早退 → 叠加全清掉
     mmLayer.style.display = "block";
-    if (mode === "navbox" || mode === "navpoint") $("navHudMask").classList.remove("ng-on");
+    if (mode === "navbox") $("navHudMask").classList.remove("ng-on");
     mmBtnPaint();
     syncNavStream();
     paintMmSel();
-    toast(mode === "navpoint"
-      ? "在小地图内部任意位置点一下，自动向外识别整块地图区域"
-      : (mode === "navbox"
-        ? "在预览上拖一个框，只圈小地图深色内容区；松手后自动保存"
-        : "在小地图里按下并左右拖动，松手即用左右位置作为范围；只限制左右，Esc 取消"));
+    toast(mode === "navbox"
+      ? "在预览上拖一个框，只圈小地图深色内容区；松手后自动保存"
+      : "在小地图里按下并左右拖动，松手即用左右位置作为范围；只限制左右，Esc 取消");
     if (mode === "zone") showRangeGuide();
   }
 
@@ -8012,9 +9087,31 @@
     return [Math.max(0, Math.min(1, (e.clientX - b.left) / b.width)),
             Math.max(0, Math.min(1, (e.clientY - b.top) / b.height))];
   }
-  mmLayer.addEventListener("mousedown", (e) => {
-    if (e.button !== 0 || !mmCal) return;
-    e.preventDefault();
+  let mmPointerId = null;
+  function mmPointerMatches(e) {
+    return mmPointerId === null || e.pointerId === undefined
+      || e.pointerId === mmPointerId;
+  }
+  function mmCapturePointer(pointerId) {
+    mmPointerId = pointerId === undefined ? null : pointerId;
+    if (mmPointerId !== null && mmLayer.setPointerCapture) {
+      try { mmLayer.setPointerCapture(mmPointerId); } catch (_) {}
+    }
+  }
+  function mmReleasePointer() {
+    const pointerId = mmPointerId;
+    mmPointerId = null;
+    if (pointerId !== null && mmLayer.releasePointerCapture) {
+      try {
+        if (!mmLayer.hasPointerCapture || mmLayer.hasPointerCapture(pointerId)) {
+          mmLayer.releasePointerCapture(pointerId);
+        }
+      } catch (_) {}
+    }
+  }
+  mmLayer.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || !mmCal || e.isPrimary === false) return;
+    if (e.cancelable) e.preventDefault();
     const p = mmEvtPos(e);
     if (mmCal === "zone") {
       const box = mmMapBox();
@@ -8023,23 +9120,21 @@
         toast("请从识别到的小地图范围内按下", true);
         return;
       }
+      mmCapturePointer(e.pointerId);
       const x = Math.max(box[0], Math.min(box[2], p[0]));
       mmDragFrom = [x, box[1]];
       mmRectNorm = [x, box[1], x, box[3]];
       paintMmSel();
       return;
     }
-    if (mmCal === "navpoint") {
-      stopMmCal(false);
-      locateHudFromPoint(p).catch((e) => toast((e && e.message) || "识别失败", true));
-      return;
-    }
+    mmCapturePointer(e.pointerId);
     mmDragFrom = p;
     mmRectNorm = [p[0], p[1], p[0], p[1]];
     paintMmSel();
   });
-  window.addEventListener("mousemove", (e) => {
-    if (!mmDragFrom || !mmCal) return;
+  window.addEventListener("pointermove", (e) => {
+    if (!mmDragFrom || !mmCal || !mmPointerMatches(e)) return;
+    if (e.cancelable) e.preventDefault();
     const p = mmEvtPos(e);
     if (mmCal === "zone") {
       const box = mmMapBox();
@@ -8053,9 +9148,18 @@
     }
     paintMmSel();
   });
-  window.addEventListener("mouseup", () => {
-    if ((mmCal === "zone" || mmCal === "navbox") && mmDragFrom) stopMmCal(true);
+  window.addEventListener("pointerup", (e) => {
+    if (!mmPointerMatches(e)) return;
+    const hadDrag = !!mmDragFrom;
+    mmReleasePointer();
+    if (hadDrag && (mmCal === "zone" || mmCal === "navbox")) stopMmCal(true);
     mmDragFrom = null;
+  });
+  window.addEventListener("pointercancel", (e) => {
+    if (!mmPointerMatches(e)) return;
+    mmReleasePointer();
+    mmDragFrom = null;
+    if (mmCal === "zone" || mmCal === "navbox") stopMmCal(false);
   });
   async function fetchNavSetupState() {
     let nav = null;
@@ -8079,8 +9183,20 @@
     const d = await fetchNavSetupState();
     if (window.paintNavSetup) window.paintNavSetup(d);
   }
+  window.refreshNavSetup = refreshNavSetup;
 
-  $("mmBtn").addEventListener("click", async () => {
+  async function toggleMmZoneCal() {
+    if (mobilePreview.matches) {
+      if (mobileRangeEditing) {
+        closeMobileRangeEditor();
+        return;
+      }
+      if (window.mmZoomOn && typeof window.setMmZoom === "function") {
+        window.setMmZoom(false);
+      }
+      openMobileRangeEditor();
+      return;
+    }
     if (mmCal === "zone") {
       stopMmCal(false);
       return;
@@ -8097,7 +9213,9 @@
       }
     }
     startMmCal("zone");
-  });
+  }
+  if ($("mmBtn")) $("mmBtn").addEventListener("click", toggleMmZoneCal);
+  if ($("mobileRangeBtn")) $("mobileRangeBtn").addEventListener("click", toggleMmZoneCal);
   tick();
   setInterval(tick, 1000);
 
@@ -8349,6 +9467,15 @@
   const hudView = hudMask.querySelector(".nh-view");
   const hudDot = hudMask.querySelector(".nh-dot");
   const hudName = hudMask.querySelector(".nh-name");
+  const zoomMapName = document.getElementById("mmZoomMapName");
+  hudBox.addEventListener("click", (event) => {
+    if (typeof window.setMmZoom !== "function") return;
+    const box = window.navHudBoxNorm;
+    if (!Array.isArray(box) || box.length !== 4) return;
+    event.preventDefault();
+    event.stopPropagation();
+    window.setMmZoom(window.mmZoomOn !== true, box);
+  });
   let lastNavState = null;
   let lastMiniView = null;
   let viewA = null;
@@ -8358,9 +9485,20 @@
   let viewRaf = null;
   let lastMiniPoll = 0;
   let miniDotBusy = false;
-  let guideRightClicked = false;
   let hudMaskRetryTimer = null;
   let hudMaskRetryCount = 0;
+  function setMiniWorldMark(world, camM) {
+    const valid = Array.isArray(world) && world.length >= 2 && camM
+      && Number.isFinite(Number(world[0])) && Number.isFinite(Number(world[1]));
+    const next = valid
+      ? { world: [Number(world[0]), Number(world[1])], cam_M: camM }
+      : null;
+    const signature = next ? JSON.stringify(next) : "";
+    if (signature === (window.miniWorldMarkSig || "")) return;
+    window.miniWorldMarkSig = signature;
+    window.miniWorldMark = next;
+    if (typeof window.drawMasks === "function") window.drawMasks();
+  }
   function resetNavMinimapView() {
     lastMiniView = null;
     viewA = null;
@@ -8421,9 +9559,11 @@
       && cfg.hud_box_manual.length === 4;
     const box = hasRefined ? cfg.hud_box_refined
       : (hasManual ? cfg.hud_box_manual : null);
-    const editing = typeof mmCal !== "undefined" && (mmCal === "navbox" || mmCal === "navpoint");
+    const editing = typeof mmCal !== "undefined" && mmCal === "navbox";
     if (!box || box.length !== 4 || editing) {
       window.navHudBoxNorm = null;
+      setMiniWorldMark(null, null);
+      if (window.mmZoomOn) window.setMmZoom?.(false);
       hudMask.classList.remove("ng-on");
       hudDot.style.display = "none";
       hudView.style.display = "none";
@@ -8431,6 +9571,7 @@
       viewB = null;
       if (viewRaf) { cancelAnimationFrame(viewRaf); viewRaf = null; }
       hudMaskRetryCount = 0;
+      if (zoomMapName) zoomMapName.textContent = "地图：未识别";
       return;
     }
     // 框选坐标按原始游戏帧保存；流会被网页宽度压缩，不能拿流尺寸算比例
@@ -8450,6 +9591,14 @@
     hudBox.style.top = (y0 * 100) + "%";
     hudBox.style.width = ((x1 - x0) * 100) + "%";
     hudBox.style.height = ((y1 - y0) * 100) + "%";
+    // 快速刷新按钮贴在小地图区域左上角外侧；底部靠近预览时向下收，避免被画面裁掉。
+    const quickRefresh = hudMask.querySelector(".nh-refresh");
+    if (quickRefresh && typeof tile !== "undefined" && tile.clientWidth && tile.clientHeight) {
+      const mw = hudMask.clientWidth || tile.clientWidth;
+      const mh = hudMask.clientHeight || tile.clientHeight;
+      quickRefresh.style.left = Math.max(0, Math.min(mw - 26, x0 * mw)) + "px";
+      quickRefresh.style.top = Math.max(3, y0 * mh - 30) + "px";
+    }
     const tag = hudMask.querySelector(".nh-tag");
     tag.style.display = "flex";
     tag.style.left = "auto";
@@ -8465,10 +9614,15 @@
       hudDot.style.display = "none";
     }
     const parts = [info?.map_street, info?.map_name].filter(Boolean);
-    hudName.textContent = cfg.map_id
+    const mapName = cfg.map_id
       ? (parts.length ? parts.join(" · ") : "已匹配地图")
       : "未匹配地图";
+    hudName.textContent = mapName;
+    if (zoomMapName) {
+      zoomMapName.textContent = cfg.map_id ? "地图：" + mapName : "地图：未识别";
+    }
     window.navHudBoxNorm = [x0, y0, x1, y1];
+    if (window.mmZoomOn) window.setMmZoom?.(true, window.navHudBoxNorm);
     hudMask.classList.add("ng-on");
     if (mmCal === "zone") paintRangeGuide();
     paintMiniView(lastMiniView || info?.mini_view_norm);
@@ -8478,13 +9632,16 @@
     if (!hudMask.classList.contains("ng-on")) return;
     if (document.hidden || miniDotBusy) return;
     const pollAt = performance.now();
-    if (pollAt - lastMiniPoll < 200) return;   // 5Hz 足够画小地图视窗，别把连接池打满
+    // 黄叉用于核对人物位置，5Hz 会把黄点的像素台阶再合并成明显的大跳。
+    // 按 15Hz 拉取；接口较慢时由 miniDotBusy 自动跳过，不堆积请求。
+    if (pollAt - lastMiniPoll < 66) return;
     lastMiniPoll = pollAt;
     miniDotBusy = true;
     try {
       const dotUrl = window.navAvailable === false
         ? "/api/mm/dot" : "/api/navdbg/mini_dot";
       const d = await (await fetch(dotUrl, { cache: "no-store" })).json();
+      setMiniWorldMark(d.ok ? d.world : null, d.ok ? d.cam_M : null);
       const now = performance.now();
       const next = Array.isArray(d.view) ? d.view : null;
       const prev = Array.isArray(d.view_prev) ? d.view_prev : lastMiniView;
@@ -8522,6 +9679,7 @@
         hudDot.style.display = "none";
       }
     } catch (e) {
+      setMiniWorldMark(null, null);
       hudDot.style.display = "none";
       hudView.style.display = "none";
     } finally {
@@ -8539,7 +9697,7 @@
       if (!b) continue;
       b.disabled = locked;
       b.classList.toggle("navlocked", locked);
-      b.title = locked ? "先右键点选小地图位置并匹配大地图" : b.dataset.title || "";
+      b.title = locked ? "先刷新小地图并匹配大地图" : b.dataset.title || "";
     }
   }
   /* 服务端没有地图数据：寻路整块停用。入口全部收起，其它按钮不再等「小地图就绪」。 */
@@ -8549,6 +9707,7 @@
     window.navHudBoxNorm = null;
     window.navSetupReady = false;
     window.navAnnotReady = false;
+    if (zoomMapName) zoomMapName.textContent = "地图：未识别";
     show(false);
     syncNavStream();
     if (window.paintMaskGuide) window.paintMaskGuide();
@@ -8567,21 +9726,19 @@
       || (Array.isArray(cfg.hud_box_manual) && cfg.hud_box_manual.length === 4);
     const hasMap = Boolean(cfg.map_id);
     window.navHudHasBox = hasBox;
-    const step1 = guideRightClicked || hasBox;
-    const ready = navOff ? (step1 && hasBox) : (step1 && hasBox && hasMap);
+    const ready = navOff ? hasBox : (hasBox && hasMap);
     window.navSetupReady = ready && !navOff;
     window.navAnnotReady = !navOff && ready && d?.setup?.ready !== false &&
                            cfg.show_annot !== false && cfg.show_frame !== false;
     syncNavStream();
     if (window.paintMaskGuide) window.paintMaskGuide();
-    setStep("ngStepClick", step1, 1);
+    setStep("ngStepClick", true, 1);
     setStep("ngStepBox", hasBox, 2);
     setStep("ngStepMap", hasMap, 3);
-    document.getElementById("ngStatus").textContent = !step1
-      ? "右键打开菜单；选择「点选小地图位置」。"
-      : (ready ? "三项都已完成，小地图设置已就绪。"
-               : (hasBox ? "小地图区域已识别；正在自动匹配大地图。"
-                         : "已选择点选；在小地图内部任意位置点一下。"));
+    document.getElementById("ngStatus").textContent = ready
+      ? "三项都已完成，小地图设置已就绪。"
+      : (hasBox ? "小地图区域已识别；正在自动匹配地图。"
+                : "点击「刷新小地图区域」自动识别左上角；换图后再点一次。");
     guide.classList.toggle("ng-show", !navOff && !ready);
     paintHudMask(cfg, d?.info || {});
     setLocked(navOff ? false : !ready);
@@ -8602,59 +9759,120 @@
   toggle.addEventListener("click", () => { if (!toggle.disabled) show(panel.hidden); });
   close.addEventListener("click", () => show(false));
   const hudRefresh = document.getElementById("hudRefreshBtn");
-  hudRefresh.addEventListener("click", async () => {
-    const oldText = hudRefresh.textContent;
-    hudRefresh.disabled = true;
-    hudRefresh.textContent = "刷新中…";
+  const mobileHudRefresh = document.getElementById("mobileRefreshHudBtn");
+  let hudRefreshBusy = false;
+  async function refreshHudArea(silent = false) {
+    if (hudRefreshBusy) return;
+    hudRefreshBusy = true;
+    // 重新识别前先撤掉旧绿框，避免旧区域继续盖在新画面上让人误判。
+    if (window.mmZoomOn) window.setMmZoom?.(false);
+    window.navHudBoxNorm = null;
+    if (typeof document !== "undefined" && typeof document.getElementById === "function") {
+      const oldHud = document.getElementById("navHudMask");
+      if (oldHud) oldHud.classList.remove("ng-on");
+    }
+    const oldText = hudRefresh ? hudRefresh.textContent : "";
+    const oldMobileText = mobileHudRefresh ? mobileHudRefresh.textContent : "";
+    const quickRefresh = typeof document !== "undefined"
+      ? document.getElementById("hudQuickRefreshBtn") : null;
+    if (hudRefresh) {
+      hudRefresh.disabled = true;
+      hudRefresh.textContent = "刷新中…";
+    }
+    if (mobileHudRefresh) {
+      mobileHudRefresh.disabled = true;
+      mobileHudRefresh.textContent = "刷新中…";
+    }
+    if (quickRefresh) {
+      quickRefresh.disabled = true;
+      quickRefresh.classList.add("busy");
+    }
+    if (!silent && window.toast) window.toast("正在刷新小地图区域…", false, 0);
     try {
       const detectUrl = window.navAvailable === false
         ? "/api/mm/detect_hud_box" : "/api/maptool/detect_hud_box";
       const d = await postJSON(detectUrl, {});
       if (!d || !Array.isArray(d.box)) throw new Error("没有返回小地图区域");
-      if (window.navAvailable !== false && window.mmAutoMatch) await window.mmAutoMatch();
+      if (window.navAvailable !== false && window.mmAutoMatch) {
+        await window.mmAutoMatch(silent);
+      }
       await refreshSetup();
-      if (window.toast) window.toast(window.navAvailable === false
-        ? "小地图区域已刷新" : "小地图区域和地图匹配已刷新");
+      if (!silent && window.toast) window.toast(window.navAvailable === false
+        ? "小地图区域已自动刷新" : "小地图区域和地图匹配已自动刷新");
+      return d;
     } catch (e) {
-      if (window.toast) window.toast((e && e.message) || "刷新失败，请先点选小地图位置", true);
+      if (!silent && window.toast) {
+        window.toast((e && e.message) || "刷新小地图失败", true);
+      }
+      return null;
     } finally {
-      hudRefresh.disabled = false;
-      hudRefresh.textContent = oldText;
+      hudRefreshBusy = false;
+      if (hudRefresh) {
+        hudRefresh.disabled = false;
+        hudRefresh.textContent = oldText;
+      }
+      if (mobileHudRefresh) {
+        mobileHudRefresh.disabled = false;
+        mobileHudRefresh.textContent = oldMobileText;
+      }
+      if (quickRefresh) {
+        quickRefresh.disabled = false;
+        quickRefresh.classList.remove("busy");
+      }
     }
-  });
-  window.addEventListener("nav-guide-step1", () => {
-    guideRightClicked = true;
-    refreshSetup();
-  });
+  }
+  window.refreshHudArea = refreshHudArea;
+  if (hudRefresh) hudRefresh.addEventListener("click", refreshHudArea);
+  if (mobileHudRefresh) mobileHudRefresh.addEventListener("click", refreshHudArea);
+  const hudQuickRefresh = document.getElementById("hudQuickRefreshBtn");
+  if (hudQuickRefresh) {
+    hudQuickRefresh.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      refreshHudArea();
+    });
+  }
   window.addEventListener("nav-frame-size", () => {
     if (lastNavState) paintHudMask(lastNavState.cfg || {}, lastNavState.info || {});
   });
   const guideArrow = document.querySelector("#navGuide .ng-arrow");
   if (guideArrow) guideArrow.src = "/nav-arrow.png?v=" + Date.now();
-  window.addEventListener("nav-del-map", async () => {
-    try {
-      guideRightClicked = false;
-      const hudUrl = window.navAvailable === false ? "/api/mm/hud_box" : "/api/navdbg/hud_box";
-      const r = await fetch(hudUrl, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ box: null }), cache: "no-store"
-      });
-      const d = await r.json().catch(() => ({}));
-      if (!r.ok || !d.ok) throw new Error(d.msg || "删除失败");
-      if (lastNavState && d.cfg) {
-        paintSetup({ ...lastNavState, cfg: d.cfg });
-      } else {
-        await refreshSetup();
-      }
-      if (window.toast) window.toast(d.msg || "已删除地图匹配，请重新匹配");
-    } catch (e) {
-      if (window.toast) window.toast(e.message || "删除失败", true);
-    }
-  });
+  window.paintNavSetup = paintSetup;
   refreshSetup();
   setInterval(refreshSetup, 5000);
-  setInterval(pollMiniDot, 200);
-  window.paintNavSetup = paintSetup;
+  setInterval(pollMiniDot, 50);
+
+  // 启动完成且游戏窗口有帧后自动匹配一次地图。此前只有手动点刷新才会匹配，
+  // 页面却已经提示“正在自动匹配”，所以这里补上真正的自动执行。
+  let startupMapMatchAttempts = 0;
+  let startupMapMatchDone = false;
+  let startupMapMatchReadyAt = 0;
+  async function tryStartupMapMatch() {
+    if (startupMapMatchDone || startupMapMatchAttempts >= 3) return;
+    if (!document.body.classList.contains("app-ready")) return;
+    if (!startupMapMatchReadyAt) startupMapMatchReadyAt = performance.now();
+    if (performance.now() - startupMapMatchReadyAt < 3000) return;
+    if (window.mmZoomOn) return;
+    if (window.navAvailable === false
+        || typeof window.refreshHudArea !== "function"
+        || typeof window.mmAutoMatch !== "function") return;
+    try {
+      const [startupStatus, state] = await Promise.all([
+        fetch("/api/startup", { cache: "no-store" }).then((r) => r.json()),
+        fetch("/api/navdbg/state", { cache: "no-store" }).then((r) => r.json()),
+      ]);
+      const capture = startupStatus && startupStatus.capture;
+      if (!capture || !capture.window_found || !capture.frame_ready) return;
+      if (state && state.cfg && state.cfg.map_id) {
+        startupMapMatchDone = true;
+        return;
+      }
+      startupMapMatchAttempts += 1;
+      const matched = await window.refreshHudArea(true);
+      if (matched) startupMapMatchDone = true;
+    } catch (e) { /* 服务重启或抓帧未就绪，下次再试 */ }
+  }
+  setInterval(tryStartupMapMatch, 2500);
 })();
 </script>
 
@@ -8703,7 +9921,7 @@
     const d = await (await fetch("/api/navdbg/state", { cache: "no-store" })).json();
     const b = d?.cfg?.hud_box_manual;
     hudBox = Array.isArray(b) && b.length === 4 ? b.slice() : null;
-    if (!hudBox) say("还没有识别小地图区域；请先在主页预览上右键点选小地图位置。", true);
+    if (!hudBox) say("还没有识别小地图区域；请先点击「刷新小地图区域」。", true);
   }
 
   async function loadFrame() {
@@ -8723,7 +9941,7 @@
   }
 
   async function match() {
-    if (!hudBox) { say("请先点选小地图位置。", true); return; }
+    if (!hudBox) { say("请先刷新小地图区域。", true); return; }
     setBusy(true);
     cands.innerHTML = '<div class="hint">正在比对 mapdata 指纹…</div>';
     say("正在比对地图指纹…");
@@ -8774,10 +9992,10 @@
   }
 
   let mmAutoMatching = false;
-  window.mmAutoMatch = async () => {
+  window.mmAutoMatch = async (silent = false) => {
     if (mmAutoMatching) return;
     mmAutoMatching = true;
-    if (window.toast) window.toast("正在匹配大地图…");
+    if (!silent && window.toast) window.toast("正在匹配大地图…");
     try {
       await loadState();
       if (!hudBox) throw new Error("小地图区域丢失");
@@ -8791,10 +10009,12 @@
       if (!r.ok || !d.ok) throw new Error(d.msg || d.result?.msg || "匹配失败");
       const cs = (d.result?.candidates || []).slice()
         .sort((a, b) => (b.conf || 0) - (a.conf || 0));
-      if (!cs.length) throw new Error("没有匹配到候选地图，请重新点选小地图位置");
+      if (!cs.length) throw new Error("没有匹配到候选地图，请重新刷新小地图区域");
       const best = cs[0];
       await apply(best);
-      if (window.toast) window.toast(`已自动匹配：${best.name || best.map_id}`);
+      if (!silent && window.toast) {
+        window.toast(`已自动匹配：${best.name || best.map_id}`);
+      }
     } finally {
       mmAutoMatching = false;
     }

@@ -321,6 +321,15 @@ class BasicMinimapRouteTest(unittest.TestCase):
         self.assertEqual(setup["mode"], "basic")
         self.assertEqual(setup["cfg"]["hud_box_refined"], [6, 69, 225, 147])
 
+    def test_hud_refresh_is_automatic_for_1366x768(self):
+        response = self.client.post("/api/mm/detect_hud_box", json={})
+        self.assertEqual(response.status_code, 200, response.text)
+        data = response.json()
+        self.assertTrue(data["ok"])
+        self.assertTrue(data["automatic"])
+        self.assertEqual(data["box"], [6, 69, 225, 147])
+        self.assertEqual(data["point"], [100, 110])
+
     def test_manual_hud_box_and_clear_routes_work_without_navigation(self):
         response = self.client.post("/api/mm/hud_box", json={
             "box": [10, 20, 210, 150],

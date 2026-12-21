@@ -58,15 +58,18 @@ from capture import screen, window  # noqa: E402
 from infra import bootstrap  # noqa: E402
 from infra import launcher, resources, simulator_launcher, tray as service_tray  # noqa: E402
 from infra.lifecycle import ApplicationServices  # noqa: E402
-from runtime import (botrun, loginflow, navbridge, partyinvite, reconnect,  # noqa: E402,F401
-                     uistate, upgrade)
+from runtime import (autounlock, botrun, channelswitch, loginflow,  # noqa: E402,F401
+                     navbridge, partyinvite,
+                     reconnect, revive, uistate, upgrade)
 from runtime import lie  # noqa: E402,F401
 from vision import (charfinder, detector, explog, masks, minimap,  # noqa: E402,F401
                     motion, render, statusbars)
 from web import app as webapp  # noqa: E402
 from web.routes import bars as r_bars  # noqa: E402
+from web.routes import autounlock as r_autounlock  # noqa: E402
 from web.routes import bot as r_bot  # noqa: E402
 from web.routes import char as r_char  # noqa: E402
+from web.routes import channelswitch as r_channelswitch  # noqa: E402
 from web.routes import debug as r_debug  # noqa: E402
 from web.routes import detect as r_detect  # noqa: E402
 from web.routes import input_test as r_input_test
@@ -79,6 +82,7 @@ from web.routes import minimap as r_minimap  # noqa: E402
 from web.routes import pages as r_pages  # noqa: E402
 from web.routes import profiles as r_profiles  # noqa: E402
 from web.routes import resources as r_resources  # noqa: E402
+from web.routes import revive as r_revive  # noqa: E402
 from web.routes import status as r_status  # noqa: E402
 from web.routes import stream as r_stream  # noqa: E402
 
@@ -146,6 +150,8 @@ def build_services(debug_frames=False):
         ("upgrade", upgrade.start, upgrade.stop),
         ("login", loginflow.start, loginflow.stop),
         ("reconnect", reconnect.start, reconnect.stop),
+        ("revive", revive.start, revive.stop),
+        ("autounlock", autounlock.start, autounlock.stop),
     ))
 
 
@@ -163,7 +169,8 @@ def create_app(services, *, auto_start=True):
     for module in (
         r_pages, r_status, r_bars, r_detect, r_input_test, r_launcher, r_bot, r_minimap,
         r_masks, r_char, r_stream, r_debug, r_lie, r_profiles, r_partyinvite, r_upgrade,
-        r_resources,
+        r_channelswitch,
+        r_resources, r_revive, r_autounlock,
     ):
         app.include_router(module.router)
     return app

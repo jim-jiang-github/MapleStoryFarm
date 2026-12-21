@@ -13,13 +13,14 @@ assert.ok(start >= 0 && end > start, "paintHudMask source must exist");
 function setup() {
   const classes = new Set();
   const tag = { style: {} };
+  const refresh = { style: {} };
   const hudMask = {
     classList: {
       add: (name) => classes.add(name),
       remove: (name) => classes.delete(name),
       contains: (name) => classes.has(name),
     },
-    querySelector: () => tag,
+    querySelector: (selector) => selector === ".nh-refresh" ? refresh : tag,
   };
   const context = {
     window: { lastClientSize: [1366, 768] },
@@ -29,6 +30,7 @@ function setup() {
     hudView: { style: {} },
     hudBox: { style: {} },
     hudName: {},
+    tile: { clientWidth: 1366, clientHeight: 768 },
     hudMaskRetryTimer: null,
     hudMaskRetryCount: 0,
     mmCal: null,
@@ -44,11 +46,11 @@ function setup() {
   };
   vm.createContext(context);
   vm.runInContext(html.slice(start, end), context);
-  return { context, classes };
+  return { context, classes, refresh };
 }
 
 test("runtime mini_hud cannot shrink the selected minimap box", () => {
-  const { context, classes } = setup();
+  const { context, classes, refresh } = setup();
   context.paintHudMask(
     { hud_box_refined: [6, 72, 184, 175] },
     { mini_hud: [9, 82, 182, 173] });
@@ -57,6 +59,8 @@ test("runtime mini_hud cannot shrink the selected minimap box", () => {
   got.forEach((value, index) => assert.ok(
     Math.abs(value - want[index]) < 1e-12, `${index}: ${value} != ${want[index]}`));
   assert.equal(classes.has("ng-on"), true);
+  assert.equal(refresh.style.left, "6px");
+  assert.equal(refresh.style.top, "42px");
 });
 
 test("minimap range falls back to refined box without expanding it by 2px", () => {
@@ -101,7 +105,8 @@ test("basic minimap UI remains wired when full navigation is unavailable", () =>
     html.indexOf("  function openCtx("),
     html.indexOf("  ctxMenu.addEventListener(", html.indexOf("  function openCtx("))
   );
-  assert.match(openCtx, /\{ act: "navhud", label:/);
+  assert.match(openCtx, /\{ act: "hudrefresh", label: "刷新小地图" \}/);
+  assert.doesNotMatch(openCtx, /navhud|navdel|点选小地图/);
   assert.doesNotMatch(openCtx, /window\.navAvailable === false\s*\? \[\]/);
 
   const poll = html.slice(
@@ -112,7 +117,68 @@ test("basic minimap UI remains wired when full navigation is unavailable", () =>
   assert.match(poll, /window\.navAvailable === false[\s\S]*?"\/api\/mm\/dot"/);
 
   assert.match(html, /fetch\("\/api\/mm\/setup", \{ cache: "no-store" \}\)/);
-  assert.match(html, /const detectUrl = window\.navAvailable === false[\s\S]*?"\/api\/mm\/detect_hud_box"/);
+  const refresh = html.slice(
+    html.indexOf("  async function refreshHudArea()"),
+    html.indexOf("  window.refreshHudArea =", html.indexOf("  async function refreshHudArea()"))
+  );
+  assert.match(refresh, /const detectUrl = window\.navAvailable === false[\s\S]*?"\/api\/mm\/detect_hud_box"/);
+  assert.match(refresh, /d = await postJSON\(detectUrl, \{\}\)/);
+  assert.doesNotMatch(refresh, /\bpoint\s*:/);
   assert.match(html, /const hudUrl = window\.navAvailable === false \? "\/api\/mm\/hud_box"/);
+});
+
+test("manual refresh removes the old minimap frame before reloading", async () => {
+  const source = html.slice(
+    html.indexOf("  async function refreshHudArea()"),
+    html.indexOf("  window.refreshHudArea =", html.indexOf("  async function refreshHudArea()")),
+  );
+  const desktop = { disabled: false, textContent: "刷新小地图区域" };
+  const mobile = { disabled: false, textContent: "刷新小地图区域" };
+  const quick = { disabled: false, classList: {
+    values: new Set(),
+    add(name) { this.values.add(name); },
+    remove(name) { this.values.delete(name); },
+  } };
+  const hudMask = {
+    visible: true,
+    classList: { remove(name) { if (name === "ng-on") this.owner.visible = false; } },
+  };
+  hudMask.classList.owner = hudMask;
+  const toasts = [];
+  const requests = [];
+  let hiddenDuringRequest = false;
+  const context = {
+    hudRefreshBusy: false,
+    hudRefresh: desktop,
+    mobileHudRefresh: mobile,
+    postJSON: async (url, body) => {
+      hiddenDuringRequest = hudMask.visible === false;
+      requests.push([url, body]);
+      return { ok: true, box: [6, 72, 256, 171] };
+    },
+    document: {
+      getElementById: (id) => ({ hudQuickRefreshBtn: quick, navHudMask: hudMask })[id] || null,
+    },
+    refreshSetup: async () => {},
+    window: {
+      navAvailable: false,
+      navHudBoxNorm: [0.1, 0.1, 0.2, 0.2],
+      toast: (...args) => toasts.push(args),
+    },
+  };
+  vm.createContext(context);
+  vm.runInContext(source, context);
+  await context.refreshHudArea();
+  assert.equal(hiddenDuringRequest, true);
+  assert.equal(context.window.navHudBoxNorm, null);
+  assert.equal(requests[0][0], "/api/mm/detect_hud_box");
+  assert.deepEqual(Object.keys(requests[0][1]), []);
+  assert.deepEqual(Array.from(toasts[0]), ["正在刷新小地图区域…", false, 0]);
+  assert.deepEqual(Array.from(toasts.at(-1)), ["小地图区域已自动刷新"]);
+  assert.equal(desktop.disabled, false);
+  assert.equal(mobile.disabled, false);
+  assert.equal(mobile.textContent, "刷新小地图区域");
+  assert.equal(quick.disabled, false);
+  assert.equal(quick.classList.values.has("busy"), false);
 });
 

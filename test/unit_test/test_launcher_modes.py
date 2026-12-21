@@ -101,6 +101,54 @@ class LauncherModeTests(unittest.TestCase):
         with self.assertRaises(launcher.LaunchError):
             launcher.activate_mode("packaging")
 
+    def test_input_device_probe_uses_configured_port_or_scans(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from web.routes import launcher as launcher_route
+
+        app = FastAPI()
+        app.include_router(launcher_route.router)
+        with TestClient(app) as client:
+            with patch.object(
+                launcher_route.botrun.game_bot, "snapshot",
+                return_value=({"hid_port": "COM5"}, {}),
+            ), patch.object(launcher_route.hidinput, "probe", return_value=True) as probe:
+                configured = client.get("/api/launcher/input-device").json()
+            probe.assert_called_once_with("COM5")
+            self.assertEqual(configured, {
+                "ok": True, "available": True, "port": "COM5",
+                "configured_port": "COM5",
+            })
+
+            with patch.object(
+                launcher_route.botrun.game_bot, "snapshot",
+                return_value=({"hid_port": ""}, {}),
+            ), patch.object(launcher_route.hidinput, "find_port", return_value="COM7") as find:
+                scanned = client.get("/api/launcher/input-device").json()
+            find.assert_called_once_with()
+            self.assertEqual(scanned, {
+                "ok": True, "available": True, "port": "COM7",
+                "configured_port": "",
+            })
+
+    def test_frame_snapshot_returns_current_jpeg(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from web.routes import status as status_route
+
+        app = FastAPI()
+        app.include_router(status_route.router)
+        with patch.object(
+            status_route.screen.grabber, "snapshot", return_value=object(),
+        ), patch.object(
+            status_route.render, "encode", return_value=b"jpeg",
+        ) as encode, TestClient(app) as client:
+            response = client.get("/api/frame.jpg")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["content-type"], "image/jpeg")
+        self.assertEqual(response.content, b"jpeg")
+        encode.assert_called_once()
+
     def test_admin_mode_requests_uac_and_restarts_service(self):
         calls = {}
 

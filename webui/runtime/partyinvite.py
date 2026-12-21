@@ -588,6 +588,11 @@ def _park_point(point=None):
     return (max(0, width - 2), 1)
 
 
+def park_cursor(point=None):
+    """把光标停到点击所在的显示器右上角，避免继续遮挡画面。"""
+    return _move_cursor(_park_point(point))
+
+
 def _ensure_screen_point(point):
     """拒绝虚拟桌面之外的点击目标。"""
     ox, oy, width, height = virtual_screen()
@@ -793,7 +798,7 @@ def _record_click(kind, x, y, width, height, route):
         pass
 
 
-def click_point(point, kind, frame_point=None, frame=None, focus=True):
+def click_point(point, kind, frame_point=None, frame=None, focus=True, park=True):
     """用挂机当前鼠标出口点击一次；point 是屏幕坐标。"""
     if point is None:
         raise RuntimeError("无法把按钮映射到屏幕坐标")
@@ -811,7 +816,8 @@ def click_point(point, kind, frame_point=None, frame=None, focus=True):
     _mouse_button(False)
 
     time.sleep(0.02)
-    _move_cursor(_park_point(point))
+    if park:
+        park_cursor(point)
 
     _record_click(kind, x, y, width, height, route)
     return route

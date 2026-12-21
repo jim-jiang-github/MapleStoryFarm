@@ -12,7 +12,7 @@
      实测与 ORB 全局重定位的真值只差 3px（1/5 个小地图像素）。
   5. 由「玩家大致在画面中心」反推出相机 M 的初值，交给 Locator 做局部精确跟踪。
 
-HUD 小地图内容区只使用页面手动框选的区域；没有框选时不做定位。
+HUD 小地图内容区由刷新按钮自动识别并保存；没有识别结果时不做定位。
 """
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ from .minidata import load_minimap, load_minimap_meta, minimap_dir  # noqa: E402
 # 窗口偏移先验搜索半径（canvas px）。窗口移动速度 = 人物速度/小地图缩放，
 # 24px 半径 ≈ 384 世界像素/帧，正常移动/跳跃足够；超出就退回全图搜。
 MINI_PRIOR_PAD = 24
-# 手动框选自动对齐：从点选位置向外扩散，优先找到包含小地图的连续白边外框。
+# 小地图框自动对齐：从种子位置向外扩散，优先找到连续白边外框。
 HUD_WHITE_THR = 210
 HUD_TEXTURE_QUIET_VAR = 20.0
 HUD_TEXTURE_QUIET_RUN = 4
@@ -39,6 +39,35 @@ HUD_REF_SIZE = (HUD_REF_BOX[2] - HUD_REF_BOX[0],
 HUD_BORDER_SCAN_X = HUD_REF_SIZE[0] + 32
 HUD_BORDER_SCAN_Y = HUD_REF_SIZE[1] + 32
 HUD_POINT_SEED_SIZE = 8
+# 小地图固定在游戏画面左上角。这个位置取自已验证的 1366x768 实机帧，
+# 作为自动搜索种子；路由会在不同分辨率下按比例换算。
+HUD_AUTO_SEED_FRAC = (100.0 / 1366.0, 110.0 / 768.0)
+
+
+def hud_automatic_seed_box(frame):
+    """返回左上角小地图的自动搜索种子框，不再依赖用户点选。"""
+    if frame is None:
+        return None
+    try:
+        height, width = frame.shape[:2]
+    except (AttributeError, ValueError):
+        return None
+    if width <= 0 or height <= 0:
+        return None
+    point = [
+        int(round(width * HUD_AUTO_SEED_FRAC[0])),
+        int(round(height * HUD_AUTO_SEED_FRAC[1])),
+    ]
+    return hud_seed_box_from_point(point, frame)
+
+
+def hud_automatic_seed_point(frame):
+    """返回自动种子框中心，用于状态和兼容旧的种子字段。"""
+    box = hud_automatic_seed_box(frame)
+    if box is None:
+        return None
+    return [int(round((box[0] + box[2]) / 2.0)),
+            int(round((box[1] + box[3]) / 2.0))]
 
 
 def refine_hud_box(frame, box, ref_size=HUD_REF_SIZE,

@@ -2475,6 +2475,11 @@ def _click_confirm(x, y, frame_point=None, frame_size=None):
     finally:
         if pressed:
             sender.mouse_button(False)
+    try:
+        from runtime import partyinvite
+        partyinvite.park_cursor((int(x), int(y)))
+    except Exception as e:  # noqa: BLE001
+        _log("确认点击后光标归位失败：" + type(e).__name__ + ": " + str(e))
     frame_text = "frame=" + str(frame_point) + " frame_size=" + str(frame_size)
     _log("结束对话框确认点击 screen=(" + str(int(x)) + "," + str(int(y)) + ") "
          + frame_text + " " + _mouse_output_log(route))

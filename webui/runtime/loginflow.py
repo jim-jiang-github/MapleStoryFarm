@@ -21,6 +21,11 @@ from runtime import partyinvite, reconnect
 
 CHECK_INTERVAL_S = 0.5
 CLICK_COOLDOWN_S = 10.0
+# 登录木牌账号列表（模板 442x404）：第 1 行中心约 y=69.5，往下每行 25px。
+ACCOUNT_ROW_X = 200.0
+ACCOUNT_ROW_Y = 69.5
+ACCOUNT_ROW_STEP = 25.0
+ACCOUNT_CLICK_DELAY_S = 0.2
 
 _lock = threading.RLock()
 _state = {
@@ -28,6 +33,8 @@ _state = {
     "last_box": None,
     "clicks": 0,
     "last_click": None,
+    "account_clicks": 0,
+    "last_account_click": None,
     "error": "",
 }
 _worker = Worker("login-connect")
@@ -57,15 +64,38 @@ def _focus_login(hwnd):
     time.sleep(0.05)
 
 
+def _panel_point(panel, rect, cx, cy):
+    """把登录窗口自身坐标换算成当前屏幕坐标。"""
+    sx = rect["width"] / max(1, panel.shape[1])
+    sy = rect["height"] / max(1, panel.shape[0])
+    return (int(round(rect["left"] + cx * sx)),
+            int(round(rect["top"] + cy * sy)))
+
+
+def _click_account(panel, rect, account):
+    """点击账号列表第 account 行；序号从顶部开始，1~5。"""
+    if account not in reconnect.ACCOUNT_NUMBERS:
+        raise ValueError("登录账号序号必须是 1~5 的整数")
+    cx = ACCOUNT_ROW_X
+    cy = ACCOUNT_ROW_Y + (account - 1) * ACCOUNT_ROW_STEP
+    point = _panel_point(panel, rect, cx, cy)
+    route = partyinvite.click_point(
+        point, "login-account", frame_point=(cx, cy), frame=panel, focus=False)
+    with _lock:
+        _state["account_clicks"] += 1
+        _state["last_account_click"] = time.time()
+        _state["error"] = ""
+    print(f"[login] 选择第 {account} 个账号 ({point[0]}, {point[1]}) / {route}",
+          flush=True)
+    return point, route
+
+
 def _click_connect(panel, rect, match):
     """把登录窗口里的按钮位置换算成屏幕坐标并点击一次。"""
     _score, x, y, width, height, _scale = match
     cx = x + width / 2.0
     cy = y + height / 2.0
-    sx = rect["width"] / max(1, panel.shape[1])
-    sy = rect["height"] / max(1, panel.shape[0])
-    point = (int(round(rect["left"] + cx * sx)),
-             int(round(rect["top"] + cy * sy)))
+    point = _panel_point(panel, rect, cx, cy)
     route = partyinvite.click_point(
         point, "login-connect", frame_point=(cx, cy), frame=panel, focus=False)
     with _lock:
@@ -169,15 +199,21 @@ def _loop():
                                 with _lock:
                                     _state["error"] = message
                             else:
-                                _report_step("account_login", "running",
-                                             f"已识别“连接”按钮 score={match[0]:.3f}；正在点击")
+                                account = reconnect.selected_account()
+                                _report_step(
+                                    "account_login", "running",
+                                    f"已识别“连接”按钮 score={match[0]:.3f}；"
+                                    f"正在选择第 {account} 个账号并点击连接")
                                 _focus_login(hwnd)
+                                _click_account(panel, rect, account)
+                                time.sleep(ACCOUNT_CLICK_DELAY_S)
                                 _point, route = _click_connect(panel, rect, match)
                                 ok, detail = _verify_login_to_server(hwnd)
                                 if ok:
                                     _report_step(
                                         "account_login", "success",
-                                        f"已点击连接 / {route}；{detail}")
+                                        f"已选择第 {account} 个账号并点击连接 / "
+                                        f"{route}；{detail}")
                                 else:
                                     _report_step("account_login", "failed", detail)
                                     with _lock:

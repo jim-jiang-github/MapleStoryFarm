@@ -549,7 +549,7 @@ class NavDebugger:
         map_id = str(self.cfg.get("map_id") or "").strip()
         box = self.cfg.get("hud_box_manual")
         if not map_id:
-            return False, "请先用标注工具框选小地图并匹配地图"
+            return False, "请先刷新小地图并匹配地图"
         if not (navigation_root() / map_id / "annotations.json").is_file():
             return False, f"地图 {map_id} 缺少 mapdata 导航数据"
         try:
@@ -558,7 +558,7 @@ class NavDebugger:
         except (TypeError, ValueError):
             ready = False
         if not ready:
-            return False, "请先用标注工具保存小地图框选区域"
+            return False, "请先刷新小地图区域"
         return True, ""
 
     def ensure(self):
@@ -2831,8 +2831,13 @@ async def mini_dot():
     nav = dbg.nav
     age = (time.perf_counter() - nav._view_t) if nav._view_t else 0.0
     mini = (nav.last or {}).get("mini") or {}
+    last_st = getattr(dbg, "_last_st", None) or {}
+    cam_M = (last_st.get("view_M") or dbg.info.get("cam_M")
+             or mini.get("camera_M"))
     return JSONResponse({"ok": True,
                          "dot": [round(pos[0] / fw, 4), round(pos[1] / fh, 4)],
+                         "world": mini.get("world"),
+                         "cam_M": cam_M,
                         "win": mini.get("win"),
                         "canvas": [nav.mini.cw, nav.mini.ch],
                         "hud_box": box,
@@ -3120,7 +3125,7 @@ async def navdbg_clear_map():
         dbg.err = "已删除地图匹配，请重新匹配"
         try:
             _save_cfg(dbg._cfg_file, dbg.cfg)
-            msg = "已删除地图匹配；框选区域保留，重新框选后会自动匹配"
+            msg = "已删除地图匹配；小地图区域保留，刷新后会重新匹配"
         except OSError as e:                                  # noqa: BLE001
             msg = f"已删除内存中的地图匹配，但保存失败：{e}"
     state = dbg.state()
@@ -3169,7 +3174,7 @@ async def navdbg_set_hud_box(request: Request):
                 dbg.info[key] = None
             dbg.info["mini_ok"] = False
             dbg.map_id = ""
-            dbg._halt("删除小地图框选，等待重新匹配")
+            dbg._halt("删除小地图区域，等待刷新")
             dbg.nav = None
             dbg.graph = None
             dbg.ov = None
@@ -3181,8 +3186,8 @@ async def navdbg_set_hud_box(request: Request):
             dbg.trail.clear()
             dbg._auto_plan_done = False
             dbg.goal = None
-            dbg.err = "已删除小地图框选，请重新框选并匹配地图"
-            msg = "已删除小地图框选，请重新框选并匹配地图"
+            dbg.err = "已删除小地图区域，请点击刷新小地图"
+            msg = "已删除小地图区域，请点击刷新小地图"
         else:
             try:
                 x0, y0, x1, y1 = [int(v) for v in box]
@@ -3195,7 +3200,7 @@ async def navdbg_set_hud_box(request: Request):
             dbg.cfg["hud_box_frame"] = frame_size
             dbg.cfg["map_id"] = ""
             dbg.map_id = ""
-            dbg._halt("重新框选小地图，等待重新匹配")
+            dbg._halt("刷新小地图，等待重新匹配")
             dbg.nav = None
             dbg.graph = None
             dbg.ov = None
@@ -3207,12 +3212,12 @@ async def navdbg_set_hud_box(request: Request):
             dbg.trail.clear()
             dbg._auto_plan_done = False
             dbg.goal = None
-            dbg.err = "已保存框选，请重新匹配地图"
-            msg = "已保存框选，请重新匹配地图"
+            dbg.err = "已保存小地图区域，请重新匹配地图"
+            msg = "已保存小地图区域，请重新匹配地图"
         try:
             _save_cfg(dbg._cfg_file, dbg.cfg)
         except OSError as e:
-            err = f"框选保存失败：{e}"
+            err = f"小地图区域保存失败：{e}"
     state = dbg.state()
     return JSONResponse({"ok": not err, "msg": err or msg,
                          "cfg": state.get("cfg")})

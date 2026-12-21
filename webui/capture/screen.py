@@ -5,6 +5,7 @@ import json
 import threading
 import time
 from pathlib import Path
+from ctypes import wintypes
 
 import cv2
 import mss
@@ -121,6 +122,157 @@ def grab_window(hwnd, region=None):
         u32.ReleaseDC(hwnd, hdc)
 
 
+def _input_desktop_locked():
+    """当前输入桌面是不是锁屏界面（Winlogon）。"""
+    u32 = ctypes.windll.user32
+    desk = u32.OpenInputDesktop(0, False, 0x0001)
+    if not desk:
+        return True
+    try:
+        name = ctypes.create_unicode_buffer(256)
+        length = wintypes.DWORD()
+        if not u32.GetUserObjectInformationW(
+                desk, 2, name, 512, ctypes.byref(length)):
+            return False
+        return name.value.lower() != "default"
+    finally:
+        u32.CloseDesktop(desk)
+
+
+def _open_input_desktop(u32):
+    """打开当前输入桌面；优先申请完整权限，必要时退回只读。"""
+    for access in (0x10000000, 0x000F01FF, 0x0001):
+        desk = u32.OpenInputDesktop(0, False, access)
+        if desk:
+            return desk
+    return None
+
+
+_LOCK_CAPTURE_GUARD = threading.Lock()
+_LOCK_CAPTURE_FAILED_AT = 0.0
+_LOCK_CAPTURE_WORKER_UNTIL = 0.0
+_LOCK_CAPTURE_ERROR = ""
+
+
+def _set_lock_capture_error(message):
+    global _LOCK_CAPTURE_ERROR
+    _LOCK_CAPTURE_ERROR = str(message or "")
+
+
+def lock_capture_error():
+    """最近一次锁屏安全桌面抓取失败的原因。"""
+    return _LOCK_CAPTURE_ERROR
+
+
+def _capture_input_desktop_frame():
+    """在当前线程切到输入桌面并抓一帧；调用线程不能持有窗口或钩子。"""
+    u32, gdi = ctypes.windll.user32, ctypes.windll.gdi32
+    desk = _open_input_desktop(u32)
+    if not desk:
+        _set_lock_capture_error("无法打开锁屏安全桌面（OpenInputDesktop 失败）")
+        return None
+    old_desk = u32.GetThreadDesktop(ctypes.windll.kernel32.GetCurrentThreadId())
+    if not old_desk or not u32.SetThreadDesktop(desk):
+        _set_lock_capture_error("无法切换到锁屏安全桌面（SetThreadDesktop 失败）")
+        u32.CloseDesktop(desk)
+        return None
+    hdc = bmp = mdc = old_bmp = None
+    try:
+        width = max(1, int(u32.GetSystemMetrics(0)))
+        height = max(1, int(u32.GetSystemMetrics(1)))
+        hdc = u32.GetDC(0)
+        if not hdc:
+            _set_lock_capture_error("无法获取锁屏画面 DC")
+            return None
+        mdc = gdi.CreateCompatibleDC(hdc)
+        bmp = gdi.CreateCompatibleBitmap(hdc, width, height)
+        if not mdc or not bmp:
+            _set_lock_capture_error("无法创建锁屏画面缓冲区")
+            return None
+        old_bmp = gdi.SelectObject(mdc, bmp)
+        # CAPTUREBLT 把锁屏界面的分层窗口也带进画面。
+        if not gdi.BitBlt(mdc, 0, 0, width, height, hdc, 0, 0, 0x40CC0020):
+            _set_lock_capture_error("BitBlt 抓取锁屏画面失败")
+            return None
+        bi = _BmpHeader(biSize=ctypes.sizeof(_BmpHeader), biWidth=width,
+                        biHeight=-height, biPlanes=1, biBitCount=32,
+                        biCompression=0)
+        buf = (ctypes.c_char * (width * height * 4))()
+        if not gdi.GetDIBits(mdc, bmp, 0, height, buf, ctypes.byref(bi), 0):
+            _set_lock_capture_error("GetDIBits 读取锁屏画面失败")
+            return None
+        frame = np.frombuffer(buf, np.uint8).reshape(
+            height, width, 4)[:, :, :3].copy()
+        if int(frame[::8, ::8].max()) < 8:
+            _set_lock_capture_error("锁屏画面为全黑，系统可能阻止了安全桌面抓取")
+            return None
+        _set_lock_capture_error("")
+        return frame
+    except Exception as e:  # noqa: BLE001
+        _set_lock_capture_error(f"抓取锁屏画面异常: {type(e).__name__}: {e}")
+        return None
+    finally:
+        if mdc and old_bmp:
+            gdi.SelectObject(mdc, old_bmp)
+        if bmp:
+            gdi.DeleteObject(bmp)
+        if mdc:
+            gdi.DeleteDC(mdc)
+        if hdc:
+            u32.ReleaseDC(0, hdc)
+        if old_desk:
+            u32.SetThreadDesktop(old_desk)
+        u32.CloseDesktop(desk)
+
+
+def _capture_input_desktop_on_worker():
+    """抓屏线程已绑定窗口/钩子时，用干净临时线程切安全桌面。"""
+    result = []
+
+    def run():
+        try:
+            frame = _capture_input_desktop_frame()
+            if frame is not None:
+                result.append(frame)
+        except Exception:  # noqa: BLE001
+            pass
+
+    thread = threading.Thread(
+        target=run, name="locked-screen-capture", daemon=True)
+    thread.start()
+    thread.join(0.8)
+    return result[0] if result else None
+
+
+def grab_locked_screen():
+    """切到 Winlogon 桌面抓锁屏画面；普通屏幕抓屏拿不到安全桌面。
+
+    mss 绑定的是创建时的 Default 桌面，锁屏时仍只能拿到黑帧。优先在抓屏线程
+    直接切输入桌面；如果该线程持有窗口/钩子导致 SetThreadDesktop 失败，再换一个
+    临时干净线程抓。抓到的画面包含锁屏界面和密码输入框。
+    """
+    global _LOCK_CAPTURE_FAILED_AT, _LOCK_CAPTURE_WORKER_UNTIL
+    now = time.monotonic()
+    with _LOCK_CAPTURE_GUARD:
+        if now - _LOCK_CAPTURE_FAILED_AT < 0.25:
+            return None
+        use_worker = now < _LOCK_CAPTURE_WORKER_UNTIL
+    frame = None if use_worker else _capture_input_desktop_frame()
+    if frame is None:
+        if not use_worker:
+            with _LOCK_CAPTURE_GUARD:
+                _LOCK_CAPTURE_WORKER_UNTIL = time.monotonic() + 5.0
+        frame = _capture_input_desktop_on_worker()
+    if frame is None:
+        with _LOCK_CAPTURE_GUARD:
+            _LOCK_CAPTURE_FAILED_AT = time.monotonic()
+        if not lock_capture_error():
+            _set_lock_capture_error("无法抓取锁屏安全桌面画面")
+    else:
+        _set_lock_capture_error("")
+    return frame
+
+
 class Grabber:
     """持续抓取游戏客户区，保留最新一帧供 Web 层取用。"""
 
@@ -132,6 +284,8 @@ class Grabber:
         self.frame = placeholder()
         self.window_found = False
         self.window_minimized = False
+        self.desktop_mode = False
+        self.locked_capture_error = ""
         self.client_size = (0, 0)
         self.capture_fps = 0.0
         self.stream_fps = 0.0
@@ -166,6 +320,8 @@ class Grabber:
             self.prefer = "window"
         self.mode = self.prefer
         self.window_found = False
+        self.desktop_mode = False
+        self.locked_capture_error = ""
         self.error = ""
         self.capture_fps = 0.0
         self.win_fails = 0
@@ -261,6 +417,10 @@ class Grabber:
 
     def _grab(self, sct, hwnd, region):
         """按 prefer 抓游戏窗口 DC 或屏幕上的固定 1366x768 区域。"""
+        # 锁屏是系统状态，和游戏窗口是否存在无关：一旦锁屏就抓屏幕，
+        # 不拿游戏窗口的旧帧/黑屏冒充当前画面。
+        if _input_desktop_locked():
+            return self._grab_desktop(sct)
         if self.prefer == "game_shot":
             try:
                 ghwnd = window.find_game_window()
@@ -274,15 +434,13 @@ class Grabber:
             except Exception as e:  # noqa: BLE001
                 self.win_error = f"{type(e).__name__}: {e}"
                 self.error = f"抓屏失败｜游戏截图：{self.win_error}"
-                time.sleep(0.2)
-                return None
+                return self._grab_desktop(sct)
 
         if self.prefer == "window":
             ghwnd = window.find_game_window()
             if not ghwnd:
                 self.error = "未找到游戏窗口"
-                time.sleep(0.2)
-                return None
+                return self._grab_desktop(sct)
             # 低延迟优先：直接抓窗口客户区所在的屏幕位置（桌面合成器即时输出）。
             # BitBlt 窗口 DC 对 DirectX 游戏要经 GDI 重定向，滞后 1~2 个合成周期。
             region = window.game_client_region(ghwnd)
@@ -308,8 +466,7 @@ class Grabber:
             except Exception as e:  # noqa: BLE001
                 self.win_error = (self.win_error + "｜" if self.win_error else "") + f"窗口：{type(e).__name__}: {e}"
                 self.error = f"抓屏失败｜{self.win_error}"
-                time.sleep(0.2)
-                return None
+                return self._grab_desktop(sct)
 
         if self.prefer == "screen":
             try:
@@ -323,6 +480,38 @@ class Grabber:
         self.error = f"未知抓屏模式：{self.prefer}"
         time.sleep(0.2)
         return None
+
+    def _grab_desktop(self, sct):
+        """游戏窗口不在或已锁屏时抓主屏，让预览仍有当前画面。"""
+        locked = _input_desktop_locked()
+        if locked:
+            # mss 绑定的是创建时的 Default 桌面；锁屏在 Winlogon 安全桌面，
+            # 必须切线程桌面直接 BitBlt，才能看到登录框和密码圆点。
+            secure = grab_locked_screen()
+            if secure is not None and int(secure[::8, ::8].max()) >= 8:
+                self.locked_capture_error = ""
+                self.error = ""
+                return secure, "locked"
+            self.locked_capture_error = (
+                lock_capture_error() or "无法抓取锁屏安全桌面画面")
+            self.error = f"锁屏画面抓取失败：{self.locked_capture_error}"
+        try:
+            monitors = getattr(sct, "monitors", None) or []
+            if len(monitors) > 1:
+                monitor = monitors[1]
+            elif monitors:
+                monitor = monitors[0]
+            else:
+                monitor = {"left": 0, "top": 0, "width": 1920, "height": 1080}
+            raw = sct.grab(monitor)
+            frame = np.asarray(raw)[:, :, :3].copy()
+            return frame, "locked" if locked else "desktop"
+        except Exception as e:  # noqa: BLE001
+            self.error = f"抓屏失败｜桌面：{type(e).__name__}: {e}"
+            if locked:
+                return placeholder(b"LOCKED"), "locked"
+            time.sleep(0.2)
+            return None
 
     def run(self):
         if self.debug_frames is not None:
@@ -421,13 +610,21 @@ class Grabber:
 
                 with self.lock:
                     self.frame = frame
-                    self.window_found = True
+                    # 桌面/锁屏帧不是游戏画面：window_found 必须为 False，
+                    # 否则断线重连、挂机、识别会拿桌面帧继续跑。
+                    self.window_found = mode not in ("desktop", "locked")
+                    self.desktop_mode = mode in ("desktop", "locked")
+                    if mode != "locked":
+                        self.locked_capture_error = ""
                     self.window_minimized = False
                     # 客户区尺寸以实际抓到的帧为准：窗口抓取给原生像素，屏幕抓取给 DPI 拉伸后的尺寸。
                     self.client_size = (frame.shape[1], frame.shape[0])
                     self.mode = mode
                     self.last_frame_ts = time.time()
-                    self.error = ""
+                    if mode == "locked" and self.locked_capture_error:
+                        self.error = f"锁屏画面抓取失败：{self.locked_capture_error}"
+                    else:
+                        self.error = ""
                 count += 1
                 dt = time.perf_counter() - t0
                 if dt >= 1.0:

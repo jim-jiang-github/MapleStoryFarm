@@ -192,7 +192,9 @@ test("optional navigation pack can be imported after the basic pack", () => {
   assert.match(html, /id="startupOptionalNavButton"[^>]*>导入寻路包<\/button>/);
   assert.match(html, /latestResourceStatus\?\.mapdata\?\.navigation_maps/);
   assert.match(html, /optionalNavPanel\.hidden = !\(resourcesReady && navigationMaps === 0\)/);
-  assert.match(html, /optionalNavButton\.addEventListener\("click", \(\) => resourcePackInput\.click\(\)\)/);
+  assert.equal(html.includes('optionalNavButton.addEventListener("click", openNavigationPicker)'), true);
+  assert.equal(html.includes('resourcePackInput.addEventListener("change", handleResourcePackPicked)'), true);
+  assert.equal(html.includes('resourcePackInput.addEventListener("cancel"'), true);
 });
 
 test("normal startup waits for the initialization request before checking restarts", () => {
@@ -212,6 +214,23 @@ test("normal startup waits for the initialization request before checking restar
     poll.indexOf("backend.instance !== switchBaseline"),
   );
   assert.match(poll, /window\.location\.reload\(\)/);
+});
+
+test("startup device screen appears first and selects the input mode automatically", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "index.html"), "utf8");
+  assert.equal(html.includes('id="deviceStage"'), true);
+  assert.equal(html.includes('M2.5 6.2 4.8 8.4 9.4 3.7'), true);
+  assert.equal(html.includes("const AUTO_SPLASH_MS = 1200"), true);
+  assert.equal(html.includes("async function startAutoChoice()"), true);
+  assert.equal(html.includes('chooseMode(device.available ? "normal" : "admin")'), true);
+  assert.equal(html.includes('rawFetch("/api/launcher/input-device"'), true);
+  assert.equal(html.includes("waitForStartupBlocker()"), true);
+  assert.equal(html.includes("if (!startupInputBlocked()) finish();"), true);
+  assert.equal(html.includes("function openNavigationPicker()"), true);
+  assert.equal(html.includes("function finishNavigationPicker(selected)"), true);
+  assert.equal(html.includes("maybeFinishAfterImport();"), true);
+  assert.equal(html.includes("const end = startupInputBlocked() ? 100 : SWITCH_END_PERCENT"), true);
+  assert.equal(html.includes("function startupBlockText()"), true);
 });
 
 test("cancel deletion does not change any profile", async () => {
@@ -400,12 +419,17 @@ test("mode switch progress advances using its own recorded duration", () => {
     SWITCH_START_PERCENT: 12,
     SWITCH_END_PERCENT: 94,
     switchExpectedMs: 40000,
+    startupInputBlocked: () => false,
   };
   const progress = vm.runInNewContext(match[0] + "\nswitchProgress;", context);
   assert.equal(progress(0), 12);
   assert.equal(progress(20000), 53);
   assert.equal(progress(40000), 94);
   assert.equal(progress(120000), 94);
+  context.startupInputBlocked = () => true;
+  assert.equal(progress(20000), 56);
+  assert.equal(progress(40000), 100);
+  assert.equal(progress(120000), 100);
   assert.match(html, /SWITCH_HISTORY_KEY = "webuiModeSwitchDurationsV1"/);
   assert.match(html, /const switchHistory = readHistory\(SWITCH_HISTORY_KEY\)/);
   assert.match(html, /switchHistory\[switchHistory\.length - 1\]/);
@@ -413,6 +437,39 @@ test("mode switch progress advances using its own recorded duration", () => {
   assert.match(html, /paint\(switchValue, startingMessage, startingNote\)/);
   assert.match(html, /switchProgressTimer = setInterval\(paintSelectedModeProgress, 100\)/);
   assert.match(html, /function paintSelectedModeProgress\(\)/);
+});
+
+test("minimap controls align left and mobile shows the recognized map name", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "index.html"), "utf8");
+  assert.equal(html.includes("#mmZoomTools { justify-content: flex-start; align-items: center; }"), true);
+  assert.equal(html.includes('id="mmZoomMapName"'), true);
+  assert.equal(html.includes(".mm-zoom-map-name { display: inline-block; }"), true);
+  assert.equal(html.includes("body.phone-preview .mm-zoom-map-name { display: inline-block; }"), true);
+  assert.equal(html.includes('zoomMapName.textContent = cfg.map_id ? "地图：" + mapName : "地图：未识别"'), true);
+});
+
+test("map matching runs automatically after the app is ready", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "index.html"), "utf8");
+  assert.equal(html.includes("async function tryStartupMapMatch()"), true);
+  assert.equal(html.includes('document.body.classList.contains("app-ready")'), true);
+  assert.equal(html.includes("capture.window_found || !capture.frame_ready"), true);
+  assert.equal(html.includes("const matched = await window.refreshHudArea(true);"), true);
+  assert.equal(html.includes("async function refreshHudArea(silent = false)"), true);
+  assert.equal(html.includes("window.mmAutoMatch = async (silent = false)"), true);
+  assert.equal(html.includes("setInterval(tryStartupMapMatch, 2500)"), true);
+});
+
+test("reloading the same service resumes the preview without the startup overlay", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "index.html"), "utf8");
+  assert.equal(html.includes('const RESUME_KEY = "webuiEnteredInstanceV1"'), true);
+  assert.equal(html.includes('document.body.classList.add("startup-resume-pending")'), true);
+  assert.equal(html.includes("body.startup-resume-pending #startupLoading"), true);
+  assert.equal(html.includes("function finishResume()"), true);
+  assert.equal(html.includes("function cancelResume()"), true);
+  assert.equal(html.includes("window.__msfResumeFromReload = reloading;"), true);
+  assert.equal(html.includes("resumeSaved && backend.instance === resumeSaved.instance"), true);
+  assert.equal(html.includes("let resumeSnapshotPending = window.__msfResumeSnapshot === true;"), true);
+  assert.equal(html.includes('view.src = "/api/frame.jpg?t=" + Date.now();'), true);
 });
 
 test("skill dock is an icon-only crossed-swords button", () => {
@@ -499,9 +556,9 @@ test("lie settings are a separate dock with profile-scoped counters", () => {
   assert.doesNotMatch(html, /id="lieDebug"/);
 });
 
-test("mobile preview shows lie success and failure counts at lower left", () => {
+test("mobile preview shows lie success and failure counts at lower right", () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "index.html"), "utf8");
-  assert.match(html, /\.lie-mobile-hud \{[\s\S]*?position: absolute; left: 8px; bottom: 8px;[\s\S]*?background: rgba\(12,10,9,\.62\)/);
+  assert.match(html, /\.lie-mobile-hud \{[\s\S]*?position: absolute; right: 8px; bottom: 8px;[\s\S]*?background: rgba\(12,10,9,\.62\)/);
   assert.match(html, /\.lie-mobile-hud \.ok \{ color: #22c55e; \}/);
   assert.match(html, /\.lie-mobile-hud \.bad \{ color: #ef4444; \}/);
   assert.match(html, /#lieMobileHud \{ display: flex; \}/);
@@ -511,12 +568,13 @@ test("mobile preview shows lie success and failure counts at lower left", () => 
   assert.match(html, /lieMobileFail\.textContent = failureText/);
 });
 
-test("minimap setup uses one point and exposes a refresh button", () => {
+test("minimap setup is automatic and only exposes a refresh command", () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "index.html"), "utf8");
   assert.match(html, /id="hudRefreshBtn"/);
-  assert.match(html, /startMmCal\("navpoint"\)/);
+  assert.match(html, /\{ act: "hudrefresh", label: "刷新小地图" \}/);
   assert.match(html, /\/api\/maptool\/detect_hud_box/);
-  assert.match(html, /点选小地图位置/);
+  assert.doesNotMatch(html, /点选小地图位置/);
+  assert.doesNotMatch(html, /startMmCal\("navpoint"\)/);
   assert.doesNotMatch(html, /选择「框选小地图区域」/);
 });
 
@@ -592,21 +650,92 @@ test("output fps selects are capped by the capture fps", () => {
   assert.match(statusPy, /detector\.clamp_max_fps_to_capture\(cfg\["capture_fps_limit"\]\)/);
 });
 
-test("preview buttons share the same collapsed height", () => {
+test("picture eye button is compact and FPS button keeps its collapsed shape", () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "index.html"), "utf8");
-  assert.match(html, /#bgBtn \{[^}]*height: 28px; padding: 0 10px;/);
-  assert.match(html, /#fpsBadge\.collapsed \{[^}]*height: 28px; min-width: 28px;/);
+  assert.match(html, /#bgBtn \{[^}]*width: 26px; height: 26px; padding: 0;[^}]*border-radius: 50%;/);
+  assert.match(html, /#fpsBadge\.collapsed \{[^}]*width: 26px; min-width: 26px; height: 26px;/);
   assert.match(html, /#fpsBadge\.collapsed \{[^}]*border-radius: 999px;/);
 });
 
 test("packaged builds hide debug mode and debug panel sits below the console", () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "index.html"), "utf8");
   assert.match(html, /backend\.debug_available/);
-  assert.match(html, /debugButton\.hidden = !debugModeAvailable/);
-  assert.match(html, /mode === "debug" && !debugModeAvailable/);
+  assert.match(html, /debugButton\.hidden = !debugModeAvailable \|\| isMobileStartupView\(\)/);
+  assert.match(html, /mode === "debug" && \(!debugModeAvailable \|\| isMobileStartupView\(\)\)/);
+  assert.match(html, /function isMobileStartupView\(\) \{[\s\S]*?startupNarrow\.matches[\s\S]*?userAgentData\.mobile[\s\S]*?Android\.\*Mobile\|iPhone\|iPod/);
   assert.match(html, /\.startup-mode\[hidden\] \{ display:none; \}/);
   const note = html.indexOf('<p class="note">');
   const debugPanel = html.indexOf('id="debugToolsPanel"');
   const navPanel = html.indexOf('id="navPanel"');
   assert.ok(note > 0 && debugPanel > note && debugPanel < navPanel);
+});
+
+test("minimap player position is projected onto the preview as a yellow cross", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "index.html"), "utf8");
+  const match = html.match(/function drawMiniWorldCross\(\) \{[\s\S]*?\n  \}/);
+  assert.ok(match, "preview should define the minimap world-position cross");
+
+  const strokes = [];
+  let strokePath = [];
+  const mctx = {
+    save() {}, restore() {},
+    beginPath() { strokePath = []; },
+    moveTo(x, y) { strokePath.push([x, y]); },
+    lineTo(x, y) { strokePath.push([x, y]); },
+    stroke() {
+      strokes.push({ color: this.strokeStyle, width: this.lineWidth, path: strokePath.slice() });
+    },
+  };
+  const context = {
+    window: {
+      navHudBoxNorm: [0, 0, 1, 1],
+      miniWorldMark: {
+        world: [500, 300],
+        cam_M: [[1, 0, 0], [0, 1, 10]],
+      },
+    },
+    frameSize: () => [1000, 500],
+    L: { ox: 100, oy: 20, w: 500, h: 250 },
+    mctx,
+  };
+  vm.runInNewContext(`${match[0]}; drawMiniWorldCross();`, context);
+
+  assert.equal(strokes.length, 2);
+  assert.equal(strokes[0].color, "rgba(15,23,42,.8)");
+  assert.equal(strokes[1].color, "#fbbf24");
+  assert.deepEqual(strokes[1].path, [
+    [341, 156], [359, 174],
+    [341, 174], [359, 156],
+  ]);
+
+  // 定位管线实际返回的是相机左上角 [x, y]，也要能正常换算。
+  strokes.length = 0;
+  context.window.miniWorldMark = {
+    world: [500, 300],
+    cam_M: [0, 10],
+  };
+  vm.runInNewContext(`${match[0]}; drawMiniWorldCross();`, context);
+  assert.equal(strokes.length, 2);
+  assert.deepEqual(strokes[1].path, [
+    [341, 156], [359, 174],
+    [341, 174], [359, 156],
+  ]);
+
+  strokes.length = 0;
+  context.window.navHudBoxNorm = null;
+  vm.runInNewContext(`${match[0]}; drawMiniWorldCross();`, context);
+  assert.equal(strokes.length, 0, "removing the minimap should also hide the cross");
+});
+
+test("minimap preview polling supplies world coordinates and camera transform", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "index.html"), "utf8");
+  const debuggerPy = fs.readFileSync(
+    path.join(__dirname, "..", "..", "webui", "navui", "debugger.py"), "utf8",
+  );
+  assert.match(html, /function setMiniWorldMark\(world, camM\)/);
+  assert.match(html, /setMiniWorldMark\(d\.ok \? d\.world : null, d\.ok \? d\.cam_M : null\)/);
+  assert.match(html, /pollAt - lastMiniPoll < 66/);
+  assert.match(html, /setInterval\(pollMiniDot, 50\)/);
+  assert.match(debuggerPy, /"world": mini\.get\("world"\)/);
+  assert.match(debuggerPy, /"cam_M": cam_M/);
 });

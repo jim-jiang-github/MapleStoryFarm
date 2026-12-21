@@ -21,7 +21,8 @@ from capture import screen
 from infra import jsonstore
 from infra import paths as apppaths
 from nav.minidata import load_minimap_meta, minimap_dir, minimap_root
-from nav.minilocator import (HUD_REF_SIZE, hud_seed_box_from_point,
+from nav.minilocator import (HUD_REF_SIZE, hud_automatic_seed_box,
+                             hud_automatic_seed_point, hud_seed_box_from_point,
                              refine_hud_content_box)
 
 from runtime import botrun
@@ -219,22 +220,21 @@ async def mm_dot():
 def _detect_hud_sync(body):
     cfg = _load_cfg()
     has_point = body.get("point") is not None
-    raw_point = body.get("point") if has_point else cfg.get("hud_seed_point")
-    point = _as_point(raw_point)
-    if point is None:
-        return JSONResponse(
-            {"ok": False, "msg": "请先在预览画面上点选小地图内部位置"},
-            status_code=400)
-    source_size = body.get("frame") if has_point else cfg.get("hud_seed_frame")
-    if not has_point and source_size is None:
-        source_size = cfg.get("hud_box_frame")
     frame = _current_frame()
     if frame is None:
         return JSONResponse({"ok": False, "msg": "当前没有可用画面"}, status_code=400)
-    current_point = _scale_point(point, frame, source_size)
-    seed = hud_seed_box_from_point(current_point, frame=frame)
+    if has_point:
+        point = _as_point(body.get("point"))
+        if point is None:
+            return JSONResponse(
+                {"ok": False, "msg": "指定的坐标无效"}, status_code=400)
+        current_point = _scale_point(point, frame, body.get("frame"))
+        seed = hud_seed_box_from_point(current_point, frame=frame)
+    else:
+        seed = hud_automatic_seed_box(frame)
+        current_point = hud_automatic_seed_point(frame)
     if seed is None:
-        return JSONResponse({"ok": False, "msg": "点选位置不在当前画面内"},
+        return JSONResponse({"ok": False, "msg": "当前画面尺寸无效"},
                             status_code=400)
     refined = _as_box(refine_hud_content_box(
         frame, seed,
@@ -242,18 +242,17 @@ def _detect_hud_sync(body):
         scan_y=HUD_REF_SIZE[1] + 32))
     if refined is None:
         return JSONResponse(
-            {"ok": False, "msg": "没有找到小地图白色边框，请点在深色地图内容区"},
+            {"ok": False, "msg": "左上角没有找到小地图白色边框"},
             status_code=400)
     if refined[2] - refined[0] < 80 or refined[3] - refined[1] < 40:
         return JSONResponse(
-            {"ok": False, "msg": "识别出的区域太小，请点在深色地图内容区"},
+            {"ok": False, "msg": "识别出的左上角小地图区域太小"},
             status_code=400)
     frame_size = _frame_size(frame)
     match = _identify_basic_map(frame, refined)
-    old_map_id = str(cfg.get("map_id") or "").strip()
-    if match and match.get("map_id"):
-        cfg["map_id"] = str(match["map_id"])
+    matched_map_id = str(match.get("map_id") or "") if match else ""
     cfg.update({
+        "map_id": matched_map_id,
         "hud_box_manual": refined,
         "hud_box_frame": frame_size,
         "hud_seed_point": [int(round(v)) for v in current_point],
@@ -264,12 +263,15 @@ def _detect_hud_sync(body):
     except OSError as exc:
         return JSONResponse({"ok": False, "msg": f"保存失败：{exc}"}, status_code=500)
     minimap.reload_profile()
+    print(f"[minimap] 自动刷新 box={refined} point={[int(round(v)) for v in current_point]} "
+          f"map={matched_map_id or '-'} automatic={not has_point}", flush=True)
     return JSONResponse({
         "ok": True, "box": refined, "source_box": seed,
         "point": [int(round(v)) for v in current_point],
         "frame": frame_size,
-        "map_id": cfg.get("map_id") or old_map_id,
+        "map_id": matched_map_id,
         "match": match,
+        "automatic": not has_point,
     })
 
 

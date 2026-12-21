@@ -27,6 +27,9 @@
   "party_leave_below": 3,
   "reconnect_server": "蓝蜗牛",
   "reconnect_channel": 1,
+  "reconnect_account": 1,
+  "revive_mode": "town",
+  "switch_channel": 1,
   "skills": [
     {
       "key": "ControlLeft",
@@ -55,7 +58,7 @@
   "buffs": [],
   "pick": true,
   "pick_ms": 200,
-  "bot_mode": "fixed",
+  "bot_mode": "area",
   "move": true,
   "patrol": false,
   "dy_tol": 150,

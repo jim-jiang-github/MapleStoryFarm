@@ -53,6 +53,9 @@ def _asset(name):
 class ReconnectTest(unittest.TestCase):
     def setUp(self):
         self._saved_state = copy.deepcopy(reconnect._state)
+        self._focus_patch = patch.object(
+            reconnect, "_focus_game_for_flow", return_value=(True, "已前置"))
+        self._focus_mock = self._focus_patch.start()
         login_overlay.reset_state()
         reconnect._state.clear()
         reconnect._state.update({
@@ -61,6 +64,9 @@ class ReconnectTest(unittest.TestCase):
             "server_clicks": 0,
             "last_server_click": None,
             "channel": reconnect.DEFAULT_CHANNEL,
+            "account": reconnect.DEFAULT_ACCOUNT,
+            "account_clicks": 0,
+            "last_account_click": None,
             "channel_clicks": 0,
             "last_channel_click": None,
             "channel_confirm_clicks": 0,
@@ -83,6 +89,7 @@ class ReconnectTest(unittest.TestCase):
         })
 
     def tearDown(self):
+        self._focus_patch.stop()
         login_overlay.reset_state()
         reconnect._state.clear()
         reconnect._state.update(self._saved_state)
@@ -162,6 +169,7 @@ class ReconnectTest(unittest.TestCase):
             self.assertTrue(data["enabled"])
             self.assertEqual(data["server"], "蓝蜗牛")
             self.assertEqual(data["channel"], 1)
+            self.assertEqual(data["account"], 1)
             data = reconnect.set_enabled(False)
             self.assertFalse(data["enabled"])
             data = reconnect.set_enabled(True)
@@ -211,6 +219,21 @@ class ReconnectTest(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 reconnect.set_channel(bad)
 
+    def test_account_setting_validates_and_persists(self):
+        with (
+            patch.object(botconfig, "load_cfg", return_value={}),
+            patch.object(botconfig, "save_cfg") as save,
+            patch.object(reconnect, "_bot_on", return_value=False),
+            patch.object(partyinvite, "input_route", return_value="hid"),
+        ):
+            data = reconnect.set_account(3)
+        self.assertEqual(data["account"], 3)
+        save.assert_called_once()
+        self.assertEqual(save.call_args.args[0]["reconnect_account"], 3)
+        for bad in (0, 6, True, "x"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                reconnect.set_account(bad)
+
     def test_server_coordinates_are_normalized(self):
         self.assertEqual(set(reconnect.SERVER_POINTS), set(reconnect.SERVER_NAMES))
         for name, (x, y) in reconnect.SERVER_POINTS.items():
@@ -236,7 +259,7 @@ class ReconnectTest(unittest.TestCase):
         with patch.object(status_route.reconnect, "configure",
                           return_value={"enabled": False}) as configure:
             response = asyncio.run(status_route.reconnect_set({"enabled": False}))
-        configure.assert_called_once_with(enabled=False, server=None, channel=None)
+        configure.assert_called_once_with(enabled=False, server=None, channel=None, account=None)
         self.assertEqual(response.status_code, 200)
         self.assertFalse(json.loads(response.body)["enabled"])
 
@@ -245,7 +268,7 @@ class ReconnectTest(unittest.TestCase):
             response = asyncio.run(
                 status_route.reconnect_set({"server": "蘑菇仔"}))
         configure.assert_called_once_with(
-            enabled=None, server="蘑菇仔", channel=None)
+            enabled=None, server="蘑菇仔", channel=None, account=None)
         self.assertEqual(json.loads(response.body)["server"], "蘑菇仔")
 
         with patch.object(status_route.reconnect, "configure",
@@ -253,8 +276,16 @@ class ReconnectTest(unittest.TestCase):
             response = asyncio.run(
                 status_route.reconnect_set({"channel": 20}))
         configure.assert_called_once_with(
-            enabled=None, server=None, channel=20)
+            enabled=None, server=None, channel=20, account=None)
         self.assertEqual(json.loads(response.body)["channel"], 20)
+
+        with patch.object(status_route.reconnect, "configure",
+                          return_value={"account": 3}) as configure:
+            response = asyncio.run(
+                status_route.reconnect_set({"account": 3}))
+        configure.assert_called_once_with(
+            enabled=None, server=None, channel=None, account=3)
+        self.assertEqual(json.loads(response.body)["account"], 3)
 
         with patch.object(status_route.reconnect, "configure",
                           side_effect=ValueError("服务器无效")):
@@ -271,6 +302,11 @@ class ReconnectTest(unittest.TestCase):
         self.assertIn('id="reconnectChannel"', html)
         self.assertIn('<option value="1">1</option>', html)
         self.assertIn('<option value="20">20</option>', html)
+        self.assertIn('id="reconnectAccount"', html)
+        self.assertIn('<option value="1">第 1 个</option>', html)
+        self.assertIn('<option value="5">第 5 个</option>', html)
+        self.assertIn("/api/reconnect/set", html)
+        self.assertIn("{ account: selected }", html)
         self.assertIn('id="reconnectSteps"', html)
         self.assertIn("checked>断线重连", html)
         self.assertIn("/api/reconnect/status", html)
@@ -768,6 +804,26 @@ class ReconnectTest(unittest.TestCase):
         self.assertEqual(reconnect._state["steps"][0]["state"], "success")
         self.assertTrue(reconnect._state["flow_active"])
 
+    def test_loop_focuses_game_before_snapshot(self):
+        events = []
+        self._focus_mock.side_effect = (
+            lambda: events.append("focus") or (True, "已前置"))
+        reconnect._state["abnormal"] = True
+        with (
+            patch.object(reconnect, "_worker", _fake_worker(False, True)),
+            patch.object(reconnect, "_hp_valid", return_value=False),
+            patch.object(reconnect.screen.grabber, "window_found", True),
+            patch.object(reconnect, "_lie_running", return_value=False),
+            patch.object(
+                reconnect.screen.grabber, "snapshot",
+                side_effect=lambda: events.append("snapshot") or object()),
+            patch.object(reconnect, "match_disconnect", return_value=None),
+            patch.object(reconnect, "_track_pages"),
+            patch.object(reconnect.time, "sleep"),
+        ):
+            reconnect._loop()
+        self.assertEqual(events[:2], ["focus", "snapshot"])
+
     def test_loop_does_not_click_when_bot_is_still_on(self):
         events = []
         match = (0.99, 10, 20, 340, 205, 1.0)
@@ -957,6 +1013,48 @@ class ReconnectTest(unittest.TestCase):
         self.assertFalse(reconnect._state["flow_active"])
         self.assertTrue(all(step["state"] == "success"
                             for step in reconnect._state["steps"]))
+
+
+class ReconnectFocusTest(unittest.TestCase):
+    def setUp(self):
+        self._saved_state = copy.deepcopy(reconnect._state)
+        reconnect._state.clear()
+        reconnect._state.update({
+            "enabled": True,
+            "focus_ok": False,
+            "focus_msg": "",
+            "last_focus": None,
+            "error": "",
+            "steps": reconnect._new_steps(),
+            "hp_missing_since": None,
+        })
+
+    def tearDown(self):
+        reconnect._state.clear()
+        reconnect._state.update(self._saved_state)
+
+    def test_focus_game_uses_bring_to_front_and_throttles(self):
+        with patch.object(
+            reconnect.window, "bring_to_front",
+            return_value=(True, "已前置"),
+        ) as focus:
+            ok, msg = reconnect._focus_game_for_flow()
+            ok2, _msg2 = reconnect._focus_game_for_flow()
+        self.assertTrue(ok)
+        self.assertEqual(msg, "已前置")
+        self.assertTrue(ok2)
+        focus.assert_called_once()
+        self.assertTrue(reconnect._state["focus_ok"])
+
+    def test_focus_failure_is_visible_in_status(self):
+        with patch.object(
+            reconnect.window, "bring_to_front",
+            return_value=(False, "前置被拒绝"),
+        ):
+            ok, msg = reconnect._focus_game_for_flow(force=True)
+        self.assertFalse(ok)
+        self.assertEqual(msg, "前置被拒绝")
+        self.assertIn("前置被拒绝", reconnect.status()["error"])
 
 
 if __name__ == "__main__":

@@ -3,7 +3,7 @@
 import os
 import time
 
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from fastapi import APIRouter, Body, Request
 
 from infra import launcher
@@ -11,10 +11,12 @@ from infra import paths as apppaths
 from capture import screen
 from capture import window
 from runtime import botrun, reconnect
+from runtime import autounlock
 from vision import charfinder
 from vision import detector
 from vision import minimap
 from vision import motion
+from vision import render
 from vision import statusbars
 import bot as botmod
 from navui import feature as navfeature
@@ -60,6 +62,18 @@ async def startup_status(request: Request):
     })
 
 
+@router.get("/api/frame.jpg")
+async def frame_snapshot():
+    """页面刷新时先显示一张当前帧快照，MJPEG 流接上后再替换。"""
+    frame = screen.grabber.snapshot()
+    if frame is None:
+        return Response(status_code=503)
+    jpg = render.encode(frame, width=1366, quality=90)
+    if not jpg:
+        return Response(status_code=503)
+    return Response(content=jpg, media_type="image/jpeg")
+
+
 @router.get("/api/reconnect/status")
 async def reconnect_status():
     return JSONResponse(reconnect.status())
@@ -70,14 +84,15 @@ async def reconnect_set(payload: dict = Body(...)):
     data = dict(payload or {})
     if "enabled" in data or "on" in data:
         data["enabled"] = data.get("enabled", data.get("on"))
-    elif not any(key in data for key in ("server", "channel")):
+    elif not any(key in data for key in ("server", "channel", "account")):
         return JSONResponse(
-            {"ok": False, "msg": "缺少 enabled、server 或 channel"},
+            {"ok": False, "msg": "缺少 enabled、server、channel 或 account"},
             status_code=400)
     try:
         updated = reconnect.configure(enabled=(
             bool(data["enabled"]) if "enabled" in data else None),
-            server=data.get("server"), channel=data.get("channel"))
+            server=data.get("server"), channel=data.get("channel"),
+            account=data.get("account"))
     except ValueError as e:
         return JSONResponse({"ok": False, "msg": str(e)}, status_code=400)
     return JSONResponse({"ok": True, **updated})
@@ -146,6 +161,8 @@ async def stats():
             if hp_active else {kind: None for kind in statusbars.BAR_KINDS})
     return JSONResponse({
         "window_found": screen.grabber.window_found,
+        "desktop_locked": autounlock.is_locked(),
+        "locked_capture_error": screen.grabber.locked_capture_error,
         "window_minimized": screen.grabber.window_minimized,
         "client_size": list(screen.grabber.client_size),
         "capture_mode": screen.grabber.mode,

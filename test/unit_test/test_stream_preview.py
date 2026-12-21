@@ -8,6 +8,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import numpy as np
+
 ROOT = Path(__file__).resolve().parents[2]
 TEST_DATA = tempfile.TemporaryDirectory()
 os.environ["MAPLE_DATA_DIR"] = TEST_DATA.name
@@ -17,6 +19,28 @@ from web.routes import stream as stream_route
 
 
 class StreamPreviewTest(unittest.TestCase):
+    def test_crop_preview_encodes_only_minimap_region_at_target_width(self):
+        async def run():
+            source = np.zeros((100, 200, 3), np.uint8)
+            source[20:80, 20:100] = 180
+            source[0:20, :] = 10
+            with (
+                patch.object(stream_route.statusbars, "hp_active", return_value=False),
+                patch.object(stream_route.screen.grabber, "snapshot", return_value=source),
+                patch.object(stream_route.screen.grabber, "note_sent"),
+                patch.object(stream_route.render, "encode", return_value=b"image") as encode,
+            ):
+                response = await stream_route.stream(
+                    raw=1, w=320, crop="0.1,0.2,0.5,0.8")
+                frame = await response.body_iterator.__anext__()
+                await response.body_iterator.aclose()
+            self.assertIn(b"image", frame)
+            encoded = encode.call_args.args[0]
+            self.assertEqual(encoded.shape, (240, 320, 3))
+            self.assertTrue(np.all(encoded == 180))
+
+        asyncio.run(run())
+
     def test_raw_preview_uses_capture_without_annotations(self):
         async def run():
             with (

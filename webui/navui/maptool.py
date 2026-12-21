@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""手动小地图标注工具：抓帧 → 框选 HUD → 白边吸附 → 匹配 nav/data 大地图。"""
+"""小地图刷新工具：抓帧 → 自动定位左上角 HUD → 白边吸附 → 匹配大地图。"""
 from __future__ import annotations
 
 import asyncio
@@ -23,18 +23,18 @@ if str(_WEBUI) not in sys.path:
     sys.path.insert(0, str(_WEBUI))
 from infra import jsonstore                                      # noqa: E402
 from infra import paths as apppaths                                          # noqa: E402
-from nav.mapdata import fullmap_path                             # noqa: E402
-from nav.minidata import navigation_root                          # noqa: E402
+from nav.minidata import (has_minimap, has_navigation,             # noqa: E402
+                          minimap_dir, navigation_dir, navigation_root)
 from nav.mapid import MapIdentifier                               # noqa: E402
 from nav.minimatch import (content_box_candidates,                 # noqa: E402
                            identify_map)
 from capture import screen                                       # noqa: E402
-from nav.minilocator import (HUD_REF_SIZE, hud_seed_box_from_point,  # noqa: E402
+from nav.minilocator import (HUD_REF_SIZE, hud_automatic_seed_box,   # noqa: E402
+                             hud_automatic_seed_point, hud_seed_box_from_point,
                              refine_hud_content_box)
 
 PAGE = _WEBUI / "maptool.html"
 CFG_FILE = apppaths.DATA_DIR / "navdbg.json"
-MAP_FILES = ("annotations.json", "minimap.png")
 router = APIRouter()
 app = FastAPI(title="MapleStory Farm Map Tool", docs_url=None, redoc_url=None)
 _mapid = None
@@ -133,6 +133,8 @@ def _sync_refined_box(box, *, seed_point=None, seed_frame=None, frame=None):
     box = [int(v) for v in box]
     cfg = _load_cfg()
     cfg["hud_box_manual"] = box
+    # 刷新小地图可能发生在换图之后；旧地图匹配不能继续沿用。
+    cfg["map_id"] = ""
     if seed_point is not None:
         cfg["hud_seed_point"] = [int(round(v)) for v in seed_point]
         cfg["hud_seed_frame"] = ([int(v) for v in seed_frame]
@@ -150,12 +152,26 @@ def _sync_refined_box(box, *, seed_point=None, seed_frame=None, frame=None):
         if dbg is not None and getattr(dbg, "grabber", None) is not None:
             with dbg.lock:
                 dbg.cfg["hud_box_manual"] = box
+                dbg.cfg["hud_box_frame"] = cfg.get("hud_box_frame")
+                dbg.cfg["map_id"] = ""
+                dbg.map_id = ""
                 if seed_point is not None:
                     dbg.cfg["hud_seed_point"] = [int(round(v)) for v in seed_point]
                     dbg.cfg["hud_seed_frame"] = ([int(v) for v in seed_frame]
                                                  if seed_frame is not None else None)
-                if dbg.nav is not None:
-                    dbg.nav.set_hud_box(box)
+                dbg._halt("小地图已刷新，等待重新匹配")
+                dbg.nav = None
+                dbg.graph = None
+                dbg.ov = None
+                dbg.stab = None
+                dbg.steps = []
+                dbg.ids = []
+                dbg.step_i = 0
+                dbg.route = None
+                dbg.trail.clear()
+                dbg._auto_plan_done = False
+                dbg.goal = None
+                dbg.err = "小地图已刷新，等待重新匹配"
             return
     except Exception:                                         # noqa: BLE001
         pass
@@ -187,9 +203,9 @@ def _identify_best_crop(frame, box, mapid=None, stop_at=0.80):
 
 
 def _has_new_format(map_id):
-    d = navigation_root() / str(map_id)
-    return (all((d / name).is_file() for name in MAP_FILES)
-            and fullmap_path(d).is_file())
+    """导航数据与小地图数据可以拆在两个根目录，分别检查实际文件位置。"""
+    return (has_navigation(navigation_dir(map_id))
+            and has_minimap(minimap_dir(map_id)))
 
 
 @router.get("/maptool", response_class=HTMLResponse)
@@ -218,21 +234,23 @@ async def frame():
 def _detect_hud_box_sync(d):
     cfg = _load_cfg()
     has_point = d.get("point") is not None
-    raw_point = d.get("point") if has_point else cfg.get("hud_seed_point")
-    point = _as_point(raw_point)
-    if point is None:
-        return JSONResponse(
-            {"ok": False, "msg": "请先在预览画面上点选小地图内部位置"}, status_code=400)
-    src_size = d.get("frame") if has_point else cfg.get("hud_seed_frame")
-    if not has_point and src_size is None:
-        src_size = cfg.get("hud_box_frame")
     img, err = _current_frame()
     if err:
         return JSONResponse({"ok": False, "msg": err}, status_code=400)
-    current_point = _scale_point(point, img, src_size)
-    seed = hud_seed_box_from_point(current_point, frame=img)
+    if has_point:
+        point = _as_point(d.get("point"))
+        if point is None:
+            return JSONResponse(
+                {"ok": False, "msg": "指定的坐标无效"}, status_code=400)
+        current_point = _scale_point(point, img, d.get("frame"))
+        seed = hud_seed_box_from_point(current_point, frame=img)
+    else:
+        # 小地图位置固定在左上角。刷新时直接使用当前帧的比例种子，
+        # 不要求用户点画面，也不沿用可能来自旧分辨率的坐标。
+        seed = hud_automatic_seed_box(img)
+        current_point = hud_automatic_seed_point(img)
     if seed is None:
-        return JSONResponse({"ok": False, "msg": "点选位置不在当前画面内"}, status_code=400)
+        return JSONResponse({"ok": False, "msg": "当前画面尺寸无效"}, status_code=400)
     frame_size = _frame_size(img)
     refined = _as_box(refine_hud_content_box(
         img, seed,
@@ -240,15 +258,17 @@ def _detect_hud_box_sync(d):
         scan_y=HUD_REF_SIZE[1] + 32))
     if refined is None:
         return JSONResponse(
-            {"ok": False, "msg": "没有找到小地图白色边框，请点在深色地图内容区"}, status_code=400)
+            {"ok": False, "msg": "左上角没有找到小地图白色边框"}, status_code=400)
     if refined[2] - refined[0] < 80 or refined[3] - refined[1] < 40:
         return JSONResponse(
-            {"ok": False, "msg": "识别出的区域太小，请点在深色地图内容区"}, status_code=400)
+            {"ok": False, "msg": "识别出的左上角小地图区域太小"}, status_code=400)
     _sync_refined_box(refined, seed_point=current_point,
                       seed_frame=frame_size, frame=img)
+    print(f"[minimap] 自动刷新 box={refined} point={current_point} "
+          f"automatic={not has_point}", flush=True)
     return JSONResponse({"ok": True, "box": refined, "source_box": seed,
                          "point": [int(round(v)) for v in current_point],
-                         "frame": frame_size})
+                         "frame": frame_size, "automatic": not has_point})
 
 
 @router.post("/api/maptool/detect_hud_box")
@@ -262,7 +282,7 @@ async def detect_hud_box(request: Request):
 def _match_sync(d):
     box = _as_box(d.get("box"))
     if box is None:
-        return JSONResponse({"ok": False, "msg": "请先框选小地图深色内容区"}, status_code=400)
+        return JSONResponse({"ok": False, "msg": "请先刷新小地图区域"}, status_code=400)
     img, err = _current_frame()
     if err:
         return JSONResponse({"ok": False, "msg": err}, status_code=400)
@@ -275,6 +295,7 @@ def _match_sync(d):
     match_box = refined or box
     if match_box != box:
         _sync_refined_box(match_box)
+        cfg = _load_cfg()
     cfg["hud_box_frame"] = _frame_size(img)
     _save_cfg(cfg)
     try:
@@ -391,7 +412,7 @@ async def set_hud_box(request: Request):
                     navdbg_module.dbg.cfg["hud_seed_point"] = None
                     navdbg_module.dbg.cfg["hud_seed_frame"] = None
                 navdbg_module.dbg.cfg["map_id"] = ""
-                navdbg_module.dbg._halt("重新框选小地图，等待重新匹配")
+                navdbg_module.dbg._halt("刷新小地图，等待重新匹配")
                 navdbg_module.dbg.nav = None
                 navdbg_module.dbg.graph = None
                 navdbg_module.dbg.ov = None
@@ -403,10 +424,10 @@ async def set_hud_box(request: Request):
                 navdbg_module.dbg.trail.clear()
                 navdbg_module.dbg._auto_plan_done = False
                 navdbg_module.dbg.goal = None
-                navdbg_module.dbg.err = "已保存框选，请重新匹配地图"
+                navdbg_module.dbg.err = "已保存小地图区域，请重新匹配地图"
     except Exception:                                        # noqa: BLE001
         pass
-    return JSONResponse({"ok": True, "box": box, "msg": "已保存框选，请重新匹配地图"})
+    return JSONResponse({"ok": True, "box": box, "msg": "已保存小地图区域，请重新匹配地图"})
 
 
 app.include_router(router)

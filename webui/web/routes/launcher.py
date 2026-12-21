@@ -6,6 +6,8 @@ from fastapi import APIRouter, Body, Request
 from fastapi.responses import JSONResponse
 
 from infra import launcher, paths as apppaths, resources
+from inputs import hid as hidinput
+from runtime import botrun
 
 
 router = APIRouter()
@@ -32,6 +34,28 @@ def _local_request(request):
         if parsed.scheme not in ("http", "https") or not _is_loopback(parsed.hostname):
             return False
     return True
+
+
+def _input_device_status():
+    """只读探测当前是否接了会应答 CH9329 协议的串口设备。"""
+    config, _status = botrun.game_bot.snapshot()
+    configured_port = str(config.get("hid_port") or "").strip()
+    if configured_port:
+        port = configured_port if hidinput.probe(configured_port) else ""
+    else:
+        port = hidinput.find_port() or ""
+    return {
+        "ok": True,
+        "available": bool(port),
+        "port": port,
+        "configured_port": configured_port,
+    }
+
+
+@router.get("/api/launcher/input-device")
+def input_device():
+    """首屏启动动画用：这里只探测硬件，不启动任何服务和输入。"""
+    return JSONResponse(_input_device_status())
 
 
 @router.post("/api/launcher/start")

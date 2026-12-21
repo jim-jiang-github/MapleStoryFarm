@@ -32,7 +32,8 @@ class LoginFlowTest(unittest.TestCase):
         login_overlay.reset_state()
         self._state = copy.deepcopy(loginflow._state)
         loginflow._state.update(
-            last_score=0.0, last_box=None, clicks=0, last_click=None, error="")
+            last_score=0.0, last_box=None, clicks=0, last_click=None,
+            account_clicks=0, last_account_click=None, error="")
         self.panel = cv2.imread(str(login_overlay.PANEL_FILE), cv2.IMREAD_UNCHANGED)
         self.assertIsNotNone(self.panel)
         self.rect = {"left": 766, "top": 376, "width": 442, "height": 404}
@@ -57,6 +58,21 @@ class LoginFlowTest(unittest.TestCase):
         self.assertFalse(click.call_args.kwargs["focus"])
         self.assertEqual(loginflow._state["clicks"], 1)
         self.assertIsNotNone(loginflow._state["last_click"])
+
+    def test_click_account_maps_selected_row_to_login_window_screen_point(self):
+        with patch.object(partyinvite, "click_point", return_value="hid") as click:
+            point, route = loginflow._click_account(
+                self.panel, self.rect, 2)
+
+        self.assertEqual(route, "hid")
+        self.assertEqual(point, (966, 470))
+        click.assert_called_once()
+        self.assertEqual(click.call_args.args[0], (966, 470))
+        self.assertEqual(click.call_args.args[1], "login-account")
+        self.assertEqual(click.call_args.kwargs["frame_point"], (200.0, 94.5))
+        self.assertFalse(click.call_args.kwargs["focus"])
+        self.assertEqual(loginflow._state["account_clicks"], 1)
+        self.assertIsNotNone(loginflow._state["last_account_click"])
 
     def test_verify_login_to_server_requires_window_gone_and_server_page(self):
         cases = (
@@ -168,12 +184,50 @@ class LoginFlowTest(unittest.TestCase):
             loginflow._loop()
 
         focus.assert_called_once_with(77)
-        click.assert_called_once()
+        self.assertEqual(click.call_count, 2)
+        self.assertEqual(
+            [call.args[1] for call in click.call_args_list],
+            ["login-account", "login-connect"])
+        self.assertEqual(loginflow._state["account_clicks"], 1)
         self.assertEqual(loginflow._state["clicks"], 1)
         self.assertEqual(loginflow._state["last_score"], 1.0)
         self.assertTrue(any(
             call.args[:2] == ("account_login", "success")
             for call in report.call_args_list))
+
+    def test_loop_uses_configured_account_index_before_connect(self):
+        with (
+            patch.object(loginflow, "_worker", _fake_worker(False, True)),
+            patch.object(reconnect, "is_abnormal", return_value=True),
+            patch.object(reconnect, "is_retrying", return_value=False),
+            patch.object(reconnect, "selected_account", return_value=3),
+            patch.object(loginflow.screen.grabber, "window_found", True),
+            patch.object(loginflow, "_lie_running", return_value=False),
+            patch.object(loginflow.screen.grabber, "snapshot", return_value=object()),
+            patch.object(login_overlay, "is_login_background", return_value=True),
+            patch.object(login_overlay, "login_hwnd", return_value=77),
+            patch.object(login_overlay, "capture_login",
+                         return_value=(self.panel, self.rect)),
+            patch.object(login_overlay, "match_connect_button",
+                         return_value=self.match),
+            patch.object(loginflow, "_focus_login"),
+            patch.object(partyinvite, "_uipi_would_block_click", return_value=False),
+            patch.object(partyinvite, "click_point", return_value="hid") as click,
+            patch.object(loginflow, "_verify_login_to_server",
+                         return_value=(True, "已进入选择服务器页面")),
+            patch.object(reconnect, "report_step") as report,
+            patch.object(loginflow.time, "sleep"),
+        ):
+            loginflow._loop()
+
+        self.assertEqual(
+            [call.args[1] for call in click.call_args_list],
+            ["login-account", "login-connect"])
+        self.assertEqual(
+            click.call_args_list[0].kwargs["frame_point"], (200.0, 119.5))
+        self.assertTrue(any(
+            "第 3 个账号" in str(call.args[2])
+            for call in report.call_args_list if len(call.args) > 2))
 
     def test_loop_marks_account_login_failed_when_server_page_missing(self):
         with (

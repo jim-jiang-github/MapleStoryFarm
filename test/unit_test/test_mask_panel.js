@@ -109,6 +109,7 @@ test("fixed and user masks use separate gray and red hatch patterns", () => {
     X: (v) => v * 100,
     Y: (v) => v * 100,
     mmCal: null,
+    hpActiveNow: true,
     botCfgNow: {},
     mmCfgNow: null,
     drawBarRects() {},

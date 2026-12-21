@@ -44,6 +44,9 @@ DEFAULTS = {
     "party_leave_below": 3,      # 队伍有效人数连续 5 分钟小于等于此值时自动退出
     "reconnect_server": "蓝蜗牛", # 断线重连后默认选择的服务器
     "reconnect_channel": 1,      # 断线重连后默认选择的频道（1~20）
+    "reconnect_account": 1,      # 断线重连登录时选择第几个已保存账号（1~5）
+    "revive_mode": "town",       # 死亡复活：town=回城(取消)，here=原地(确定)
+    "switch_channel": 1,         # 游戏内切换频道的目标频道（1~30）
     # 技能列表：数量不限，顺序 = 技能使用顺序（面板上拖动排序）。
     #   key    快捷键（KeyboardEvent.code 名，空 = 还没录，决策时跳过）
     #   type   aoe 群攻 / single 单体：保留为技能类型标记，不再抢列表顺序
@@ -86,7 +89,7 @@ DEFAULTS = {
     #   fixed = 原地不动，只对技能范围内的目标左右转向攻击
     #   area  = 范围：在 mm_zone 两条竖线之间追怪，无怪时左右往返
     # 旧的 patrol / patrol=true 会迁移成 area，默认两条竖线覆盖整张小地图。
-    "bot_mode": "fixed",
+    "bot_mode": "area",
     # 下面两项只用于读取旧配置；运行时行为统一由 bot_mode 决定。
     "move": True,
     "patrol": False,
@@ -114,6 +117,7 @@ ENUMS = {"pot_key": _KEY_NAMES, "mp_key": _KEY_NAMES,
          "party_key": tuple(keymap.CODE_VK),
          "reconnect_server": ("蓝蜗牛", "蘑菇仔", "绿水晶",
                               "漂漂猪", "小白兔", "红螃蟹"),
+         "revive_mode": ("town", "here"),
          "bot_mode": ("fixed", "area", "patrol"),
          "input": ("auto", "hid", "soft")}
 
@@ -125,6 +129,8 @@ CLAMP = {
     "base_w": (0, 8192),
     "party_leave_below": (1, 6),
     "reconnect_channel": (1, 20),
+    "reconnect_account": (1, 5),
+    "switch_channel": (1, 30),
 }
 
 
@@ -376,7 +382,7 @@ def clamp_cfg(raw):
     if missing_mp_thresholds:
         out["mp_thresholds"] = [out["mp_pct"]] * POT_SLOTS
     for k in ("dy_tol", "base_w", "party_leave_below",
-              "reconnect_channel"):   # 像素/人数/频道：整数更好读
+              "reconnect_channel", "reconnect_account"):   # 像素/人数/频道/账号：整数更好读
         out[k] = int(out[k])
     out["pick_ms"] = PICK_INTERVAL_MS
     return out

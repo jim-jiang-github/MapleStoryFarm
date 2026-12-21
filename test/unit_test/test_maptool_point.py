@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 
@@ -46,6 +47,20 @@ def _border_frame():
     frame[y0 - 2:y1 + 2, x0 - 2:x0 + 2] = white
     frame[y0 - 2:y1 + 2, x1:x1 + 2] = white
     frame[y1 + 5:y1 + 7, x0 - 2:x1 + 2] = white
+    return frame
+
+
+def _automatic_border_frame():
+    """1366x768 画面，左上角小地图覆盖自动种子的 (100, 110)。"""
+    frame = np.full((768, 1366, 3), 40, np.uint8)
+    x0, y0, x1, y1 = 10, 70, 225, 150
+    frame[y0:y1, x0:x1] = np.random.default_rng(12).integers(
+        30, 160, (y1 - y0, x1 - x0, 3), dtype=np.uint8)
+    white = (255, 255, 255)
+    frame[y0 - 2:y0 + 2, x0 - 2:x1 + 2] = white
+    frame[y1:y1 + 2, x0 - 2:x1 + 2] = white
+    frame[y0 - 2:y1 + 2, x0 - 2:x0 + 2] = white
+    frame[y0 - 2:y1 + 2, x1:x1 + 2] = white
     return frame
 
 
@@ -88,6 +103,26 @@ class DetectHudBoxTest(unittest.TestCase):
         self.maptool._current_frame = self.old_frame
         self.maptool.urllib.request.urlopen = self.old_urlopen
 
+    def test_split_navigation_and_minimap_roots_are_accepted(self):
+        nav_dir = Path(self.tmp.name) / "navdata" / "1"
+        mini_dir = Path(self.tmp.name) / "mapdata" / "1"
+        nav_dir.mkdir(parents=True, exist_ok=True)
+        mini_dir.mkdir(parents=True, exist_ok=True)
+        (nav_dir / "annotations.json").write_text(json.dumps({
+            "fullmap": {"minx": 0, "miny": 0, "s": 1, "w": 10, "h": 10},
+            "footholds": [{"id": 1, "prev": None, "next": None,
+                           "layer": 0, "world": [0, 0, 5, 0]}],
+        }), encoding="utf-8")
+        (nav_dir / "fullmap.png").write_bytes(b"full")
+        (mini_dir / "minimap.json").write_text(json.dumps({
+            "file": "minimap.png", "w": 10, "h": 10, "sx": 1, "sy": 1,
+            "center_x": 5, "center_y": 5, "scale": 1,
+        }), encoding="utf-8")
+        (mini_dir / "minimap.png").write_bytes(b"mini")
+        with patch.object(self.maptool, "navigation_dir", return_value=nav_dir), \
+             patch.object(self.maptool, "minimap_dir", return_value=mini_dir):
+            self.assertTrue(self.maptool._has_new_format("1"))
+
     def _call(self, body):
         response = asyncio.run(self.maptool.detect_hud_box(_Request(body)))
         self.assertEqual(response.status_code, 200, response.body)
@@ -104,11 +139,22 @@ class DetectHudBoxTest(unittest.TestCase):
         self.assertEqual(cfg["hud_seed_point"], [170, 125])
         self.assertEqual(cfg["hud_seed_frame"], [360, 300])
 
-    def test_refresh_without_point_reuses_saved_seed(self):
-        first = self._call({"point": [170, 125], "frame": [360, 300]})
-        second = self._call({})
-        self.assertEqual(first["box"], second["box"])
-        self.assertEqual(second["point"], [170, 125])
+    def test_refresh_without_point_uses_1366x768_automatic_seed(self):
+        frame = _automatic_border_frame()
+        self.maptool._current_frame = lambda: (frame, None)
+        data = self._call({})
+        self.assertTrue(data["ok"])
+        self.assertTrue(data["automatic"])
+        self.assertEqual(data["point"], [100, 110])
+        self.assertLessEqual(data["box"][0], 12)
+        self.assertGreaterEqual(data["box"][2], 223)
+
+    def test_auto_refresh_page_has_no_point_selection_controls(self):
+        html = (ROOT / "webui" / "maptool.html").read_text(encoding="utf-8")
+        self.assertIn('id="btnRefresh"', html)
+        self.assertIn("detect_hud_box',{}", html)
+        for legacy in ('id="btnSave"', 'id="btnMatch"', "mousedown", "点选小地图"):
+            self.assertNotIn(legacy, html)
 
 
     def test_detect_uses_content_box_refiner(self):

@@ -85,6 +85,7 @@ class LieEndConfirmClickTest(unittest.TestCase):
             patch.object(lie, "_primary_screen_size", return_value=(1920, 1080)),
             patch.object(lie, "_mouse_output_log", return_value="route=hid"),
             patch.object(lie, "_log"),
+            patch("runtime.partyinvite.park_cursor") as park,
             patch.object(lie.time, "sleep",
                          side_effect=lambda _: calls.append("sleep")),
         ):
@@ -97,6 +98,7 @@ class LieEndConfirmClickTest(unittest.TestCase):
             "sleep",
             ("button", False),
         ])
+        park.assert_called_once_with((910, 580))
 
 
 if __name__ == "__main__":

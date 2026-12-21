@@ -21,7 +21,9 @@ class Sender:
     soft = 软件输入，要求服务以管理员权限运行才能稳定写入提权游戏。
     auto = 有 CH9329 时用硬件，没有或运行中掉线时回落到软件。
 
-    界面选中的出口会统一控制挂机、测谎、组队、升级等自动化操作。
+    界面选中的出口会统一控制挂机、测谎、组队、升级等自动化操作。自动解锁
+    期间可用 begin_exclusive 独占出口，其他来源的按下和鼠标操作会被拦住，
+    松开操作和 release_all 仍放行，解锁结束后自动恢复。
     """
 
     RETRY_SEC = 5.0
@@ -38,6 +40,8 @@ class Sender:
         self._retry_thread = None
         self._retry_stop = threading.Event()
         self._started = False
+        self._exclusive_lock = threading.RLock()
+        self._exclusive_owner = ""
         if not defer_start:
             self.start()
 
@@ -140,6 +144,25 @@ class Sender:
                     except Exception:  # noqa: BLE001
                         pass
 
+    def begin_exclusive(self, owner):
+        """暂停其他自动输入；同一所有者可重入，其他所有者会失败。"""
+        owner = str(owner or "").strip()
+        if not owner:
+            raise ValueError("输入独占必须有所有者")
+        with self._exclusive_lock:
+            if self._exclusive_owner and self._exclusive_owner != owner:
+                return False
+            self._exclusive_owner = owner
+            return True
+
+    def end_exclusive(self, owner):
+        """释放自动输入独占；只允许释放自己持有的独占。"""
+        with self._exclusive_lock:
+            if self._exclusive_owner == str(owner or ""):
+                self._exclusive_owner = ""
+                return True
+            return False
+
     def configure(self, mode, port):
         """切换出口；配置没变时不重连串口。"""
         port = port or ""
@@ -234,98 +257,113 @@ class Sender:
         self.err = ""
         return True, "soft"
 
-    def set_keys(self, names, down):
+    def set_keys(self, names, down, force=False):
         """同一输入出口批量按下/松开多个键；CH9329 与 SendInput 都只发一帧。"""
-        keys = []
-        for name in names:
-            if name and name not in keys:
-                keys.append(name)
-        if not keys:
-            return True, self.active_route()
-        route = self.active_route()
-        if route == "hid":
-            return self._hid_keys(keys, down)
-        return self._soft_keys(keys, down)
+        with self._exclusive_lock:
+            if down and self._exclusive_owner and not force:
+                self.err = "自动输入已暂停：正在解锁屏幕"
+                return False, self.active_route()
+            keys = []
+            for name in names:
+                if name and name not in keys:
+                    keys.append(name)
+            if not keys:
+                return True, self.active_route()
+            route = self.active_route()
+            if route == "hid":
+                return self._hid_keys(keys, down)
+            return self._soft_keys(keys, down)
 
-    def __call__(self, name, down):
-        route = self.active_route()
-        if route == "hid":
-            return self._hid_key(name, down)
-        return self._soft_key(name, down)
+    def __call__(self, name, down, force=False):
+        with self._exclusive_lock:
+            if down and self._exclusive_owner and not force:
+                self.err = "自动输入已暂停：正在解锁屏幕"
+                return False, self.active_route()
+            route = self.active_route()
+            if route == "hid":
+                return self._hid_key(name, down)
+            return self._soft_key(name, down)
 
-    def mouse_move_abs(self, x, y, width, height):
+    def mouse_move_abs(self, x, y, width, height, force=False):
         """把光标移到屏幕绝对坐标。"""
-        route = self.active_route()
-        if route == "hid":
-            k = self.hid
-            if k is None or not self._hid_alive(k):
-                message = self.err or "CH9329 鼠标不可用，请检查串口和硬件连接"
-                if k is not None:
-                    self._drop_hid(message)
-                if self.mode == "hid":
-                    raise RuntimeError(message)
-            else:
-                try:
-                    primary = primary_monitor_rect()
-                    if primary is not None and not point_in_rect(x, y, primary):
-                        # CH9329 的绝对帧只映射到主显示器。第二屏必须用相对帧
-                        # 从当前光标推过去，否则坐标会被折回主屏。
-                        delta = hid_mouse_delta(x, y)
-                        if delta is None:
-                            raise RuntimeError("无法读取当前光标位置")
-                        k.move_mouse_rel(delta[0], delta[1])
-                    else:
-                        mx, my, mw, mh = hid_mouse_coords(x, y)
-                        k.move_mouse_abs(mx, my, mw, mh)
-                    self.err = ""
-                    return "hid"
-                except Exception as e:  # noqa: BLE001
-                    self._drop_hid(f"CH9329 鼠标移动失败: {e}")
+        with self._exclusive_lock:
+            if self._exclusive_owner and not force:
+                raise RuntimeError("自动鼠标已暂停：正在解锁屏幕")
+            route = self.active_route()
+            if route == "hid":
+                k = self.hid
+                if k is None or not self._hid_alive(k):
+                    message = self.err or "CH9329 鼠标不可用，请检查串口和硬件连接"
+                    if k is not None:
+                        self._drop_hid(message)
                     if self.mode == "hid":
-                        raise RuntimeError(self.err) from e
-        if sendinput.move_mouse_abs(int(x), int(y)) < 1:
-            self.err = "软件鼠标移动被系统拦下：请改用 CH9329F 硬件输入，或选择「软件模拟键鼠」并确认 UAC"
-            raise RuntimeError(self.err)
-        self.err = ""
-        return "soft"
+                        raise RuntimeError(message)
+                else:
+                    try:
+                        primary = primary_monitor_rect()
+                        if primary is not None and not point_in_rect(x, y, primary):
+                            # CH9329 的绝对帧只映射到主显示器。第二屏必须用相对帧
+                            # 从当前光标推过去，否则坐标会被折回主屏。
+                            delta = hid_mouse_delta(x, y)
+                            if delta is None:
+                                raise RuntimeError("无法读取当前光标位置")
+                            k.move_mouse_rel(delta[0], delta[1])
+                        else:
+                            mx, my, mw, mh = hid_mouse_coords(x, y)
+                            k.move_mouse_abs(mx, my, mw, mh)
+                        self.err = ""
+                        return "hid"
+                    except Exception as e:  # noqa: BLE001
+                        self._drop_hid(f"CH9329 鼠标移动失败: {e}")
+                        if self.mode == "hid":
+                            raise RuntimeError(self.err) from e
+            if sendinput.move_mouse_abs(int(x), int(y)) < 1:
+                self.err = "软件鼠标移动被系统拦下：请改用 CH9329F 硬件输入，或选择「软件模拟键鼠」并确认 UAC"
+                raise RuntimeError(self.err)
+            self.err = ""
+            return "soft"
 
-    def mouse_button(self, down):
+    def mouse_button(self, down, force=False):
         """按下或抬起鼠标左键。"""
-        route = self.active_route()
-        if route == "hid":
-            k = self.hid
-            if k is None or not self._hid_alive(k):
-                message = self.err or "CH9329 鼠标不可用，请检查串口和硬件连接"
-                if k is not None:
-                    self._drop_hid(message)
-                if self.mode == "hid":
-                    raise RuntimeError(message)
-            else:
-                try:
-                    k.send_mouse_button(bool(down))
-                    self.err = ""
-                    return "hid"
-                except Exception as e:  # noqa: BLE001
-                    self._drop_hid(f"CH9329 鼠标按键失败: {e}")
+        with self._exclusive_lock:
+            if down and self._exclusive_owner and not force:
+                raise RuntimeError("自动鼠标已暂停：正在解锁屏幕")
+            route = self.active_route()
+            if route == "hid":
+                k = self.hid
+                if k is None or not self._hid_alive(k):
+                    message = self.err or "CH9329 鼠标不可用，请检查串口和硬件连接"
+                    if k is not None:
+                        self._drop_hid(message)
                     if self.mode == "hid":
-                        raise RuntimeError(self.err) from e
-        if sendinput.send_mouse_button(bool(down)) < 1:
-            action = "按下" if down else "抬起"
-            self.err = f"软件鼠标左键{action}失败：请改用 CH9329F 硬件输入，或选择「软件模拟键鼠」并确认 UAC"
-            raise RuntimeError(self.err)
-        self.err = ""
-        return "soft"
+                        raise RuntimeError(message)
+                else:
+                    try:
+                        k.send_mouse_button(bool(down))
+                        self.err = ""
+                        return "hid"
+                    except Exception as e:  # noqa: BLE001
+                        self._drop_hid(f"CH9329 鼠标按键失败: {e}")
+                        if self.mode == "hid":
+                            raise RuntimeError(self.err) from e
+            if sendinput.send_mouse_button(bool(down)) < 1:
+                action = "按下" if down else "抬起"
+                self.err = f"软件鼠标左键{action}失败：请改用 CH9329F 硬件输入，或选择「软件模拟键鼠」并确认 UAC"
+                raise RuntimeError(self.err)
+            self.err = ""
+            return "soft"
 
     def release_all(self):
-        k = self.hid
-        if k is not None:
-            try:
+        with self._exclusive_lock:
+            k = self.hid
+            if k is not None:
                 try:
-                    k.release_all(force=True)
-                except TypeError:
-                    k.release_all()
-            except Exception:  # noqa: BLE001
-                pass
+                    try:
+                        k.release_all(force=True)
+                    except TypeError:
+                        k.release_all()
+                except Exception:  # noqa: BLE001
+                    pass
 
     def describe(self):
         route = self.active_route()

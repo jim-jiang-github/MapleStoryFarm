@@ -16,7 +16,8 @@ os.environ.setdefault("MAPLE_DATA_DIR", tempfile.mkdtemp(prefix="msfarm-hud-box-
 sys.path.insert(0, str(ROOT))
 
 from nav.minilocator import (  # noqa: E402
-    HUD_REF_SIZE, MinimapLocator, hud_seed_box_from_point, refine_hud_box,
+    HUD_REF_SIZE, MinimapLocator, hud_automatic_seed_box,
+    hud_automatic_seed_point, hud_seed_box_from_point, refine_hud_box,
     refine_hud_content_box,
 )
 
@@ -28,6 +29,22 @@ HUD_REGRESSION_SHOTS = (
 
 
 class HudBoxRefineTest(unittest.TestCase):
+    def test_real_1366x768_frames_need_no_point_selection(self):
+        cases = (
+            ("hud_box_golden_island.png", [6, 69, 225, 147]),
+            ("hud_box_river_frame.png", [6, 72, 225, 143]),
+            ("hud_box_blackforest_frame.jpg", [6, 72, 136, 186]),
+        )
+        for filename, expected in cases:
+            with self.subTest(filename=filename):
+                frame = cv2.imread(str(ASSETS / filename))
+                self.assertIsNotNone(frame, filename)
+                point = hud_automatic_seed_point(frame)
+                self.assertEqual(point, [100, 110])
+                box = refine_hud_content_box(
+                    frame, hud_automatic_seed_box(frame))
+                self.assertEqual(box, expected)
+
     def test_point_expands_to_outer_white_border_not_internal_line(self):
         frame = np.full((300, 360, 3), 40, np.uint8)
         x0, y0, x1, y1 = 50, 70, 238, 206

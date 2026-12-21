@@ -16,7 +16,7 @@ import time
 import cv2
 import numpy as np
 
-from capture import login_overlay, screen
+from capture import login_overlay, screen, window
 from infra import paths as apppaths
 from infra.worker import Worker
 from runtime import partyinvite
@@ -48,6 +48,7 @@ CHANNEL_BEIGE_MIN_RATIO = 0.50
 CHANNEL_BEIGE_LOW = (5, 25, 150)
 CHANNEL_BEIGE_HIGH = (40, 110, 255)
 CHECK_INTERVAL_S = 30.0
+FOCUS_COOLDOWN_S = 2.0
 NORMAL_POLL_S = 0.25
 FLOW_POLL_S = 1.0
 RETRY_POLL_S = 0.25
@@ -83,6 +84,8 @@ SERVER_CLICK_COOLDOWN_S = 10.0
 SERVER_VERIFY_TIMEOUT_S = 8.0
 CHANNEL_NUMBERS = tuple(range(1, 21))
 DEFAULT_CHANNEL = 1
+ACCOUNT_NUMBERS = tuple(range(1, 6))
+DEFAULT_ACCOUNT = 1
 CHANNEL_COLUMNS = (555.0, 648.0, 741.0, 834.0)
 CHANNEL_ROWS = (380.0, 411.0, 442.0, 473.0, 504.0)
 CHANNEL_POINTS = {
@@ -144,6 +147,15 @@ def _load_saved_channel():
     return min(20, max(1, value))
 
 
+def _load_saved_account():
+    try:
+        from bot import config
+        value = int(config.load_cfg().get("reconnect_account", DEFAULT_ACCOUNT))
+    except Exception:  # noqa: BLE001 配置损坏时仍用列表第一个账号
+        return DEFAULT_ACCOUNT
+    return min(ACCOUNT_NUMBERS[-1], max(ACCOUNT_NUMBERS[0], value))
+
+
 _lock = threading.RLock()
 _state = {
     "enabled": True,
@@ -151,6 +163,9 @@ _state = {
     "server_clicks": 0,
     "last_server_click": None,
     "channel": _load_saved_channel(),
+    "account": _load_saved_account(),
+    "account_clicks": 0,
+    "last_account_click": None,
     "channel_clicks": 0,
     "last_channel_click": None,
     "channel_confirm_clicks": 0,
@@ -169,6 +184,9 @@ _state = {
     "hp_missing_since": None,
     "retry_at": None,
     "retry_count": 0,
+    "focus_ok": False,
+    "focus_msg": "",
+    "last_focus": None,
     "steps": _new_steps(),
 }
 _worker = Worker("reconnect")
@@ -701,6 +719,8 @@ def _track_pages(frame, dialog_match=None):
                 "channel_select",
                 f"已识别频道选择页，等待重试频道 {selected_channel}")
             return
+        if not _focus_before_click("channel_select"):
+            return
         if partyinvite._uipi_would_block_click():
             message = partyinvite._uipi_error_message()
             _set_step("channel_select", "failed", message)
@@ -750,6 +770,8 @@ def _track_pages(frame, dialog_match=None):
             _mark_step_running("start_game",
                                "已识别角色选择页，等待重试“开始游戏”")
             return
+        if not _focus_before_click("start_game"):
+            return
         if partyinvite._uipi_would_block_click():
             message = partyinvite._uipi_error_message()
             _set_step("start_game", "failed", message)
@@ -790,6 +812,8 @@ def _track_pages(frame, dialog_match=None):
                 and time.time() - last_server_click < SERVER_CLICK_COOLDOWN_S):
             _mark_step_running(
                 "server_select", f"已识别服务器页，等待重试 {selected_server}")
+            return
+        if not _focus_before_click("server_select"):
             return
         if partyinvite._uipi_would_block_click():
             message = partyinvite._uipi_error_message()
@@ -903,6 +927,9 @@ def _restart_flow_locked():
     _state["error"] = ""
     _state["last_score"] = 0.0
     _state["last_box"] = None
+    _state["last_focus"] = None
+    _state["focus_ok"] = False
+    _state["focus_msg"] = ""
 
 
 def _check_retry():
@@ -926,8 +953,14 @@ def _set_hp_missing_since(stamp):
         _state["hp_missing_since"] = stamp
 
 
-def configure(enabled=None, server=None, channel=None):
-    """更新断线重连开关、服务器和频道；选择写入 botconf 持久化。"""
+def selected_account():
+    """断线重连登录时使用的账号序号，从账号列表顶部算起。"""
+    with _lock:
+        return int(_state.get("account") or DEFAULT_ACCOUNT)
+
+
+def configure(enabled=None, server=None, channel=None, account=None):
+    """更新断线重连开关、服务器、频道和登录账号；选择写入 botconf 持久化。"""
     if server is not None and server not in SERVER_NAMES:
         raise ValueError("服务器必须是 " + "、".join(SERVER_NAMES))
     if channel is not None:
@@ -939,6 +972,15 @@ def configure(enabled=None, server=None, channel=None):
             raise ValueError("频道必须是 1~20 的整数") from None
         if channel not in CHANNEL_POINTS:
             raise ValueError("频道必须是 1~20 的整数")
+    if account is not None:
+        if isinstance(account, bool):
+            raise ValueError("登录账号序号必须是 1~5 的整数")
+        try:
+            account = int(account)
+        except (TypeError, ValueError):
+            raise ValueError("登录账号序号必须是 1~5 的整数") from None
+        if account not in ACCOUNT_NUMBERS:
+            raise ValueError("登录账号序号必须是 1~5 的整数")
     with _lock:
         if enabled is not None:
             _state["enabled"] = bool(enabled)
@@ -955,12 +997,16 @@ def configure(enabled=None, server=None, channel=None):
             _state["server"] = server
         if channel is not None:
             _state["channel"] = channel
+        if account is not None:
+            _state["account"] = account
         _state["error"] = ""
     updates = {}
     if server is not None:
         updates["reconnect_server"] = server
     if channel is not None:
         updates["reconnect_channel"] = channel
+    if account is not None:
+        updates["reconnect_account"] = account
     if updates:
         try:
             from bot import config
@@ -981,12 +1027,52 @@ def set_channel(channel):
     return configure(channel=channel)
 
 
+def set_account(account):
+    return configure(account=account)
+
+
 def _lie_running():
     try:
         from runtime import lie
         return bool(lie._state.get("running"))
     except Exception:  # noqa: BLE001
         return False
+
+
+def _desktop_busy():
+    """锁屏/桌面预览时没有游戏画面，所有断线判断都必须暂停。"""
+    return bool(getattr(screen.grabber, "desktop_mode", False))
+
+
+def _focus_game_for_flow(force=False):
+    """重连前像挂机一样把游戏窗口拉到前台，失败也要记在步骤里。"""
+    now = time.time()
+    with _lock:
+        last = _state.get("last_focus")
+        if (not force and last is not None
+                and now - float(last) < FOCUS_COOLDOWN_S):
+            return bool(_state.get("focus_ok")), str(_state.get("focus_msg") or "")
+        _state["last_focus"] = now
+    ok, msg = window.bring_to_front()
+    with _lock:
+        _state["focus_ok"] = bool(ok)
+        _state["focus_msg"] = str(msg or "")
+        if not ok:
+            _state["error"] = f"游戏窗口前置失败: {msg}"
+        elif str(_state.get("error") or "").startswith("游戏窗口前置失败:"):
+            _state["error"] = ""
+    return bool(ok), str(msg or "")
+
+
+def _focus_before_click(step_key):
+    """每次点击前确认游戏在前台；失败直接写入该步骤，不盲点。"""
+    ok, msg = _focus_game_for_flow()
+    if not ok:
+        message = f"游戏窗口前置失败: {msg}"
+        _set_step(step_key, "failed", message)
+        with _lock:
+            _state["error"] = message
+    return ok
 
 
 def _hp_valid():
@@ -1019,6 +1105,9 @@ def _enter_abnormal():
         _state["retry_count"] = 0
         _state["last_score"] = 0.0
         _state["last_box"] = None
+        _state["last_focus"] = None
+        _state["focus_ok"] = False
+        _state["focus_msg"] = ""
     print(f"[reconnect] 血条连续 {HP_LOST_ENTER_ABNORMAL_S:g} 秒未识别，"
           f"进入异常检测模式", flush=True)
 
@@ -1055,7 +1144,7 @@ def _loop():
             continue
         with _lock:
             enabled = _state["enabled"]
-        if (not enabled or not screen.grabber.window_found
+        if (not enabled or _desktop_busy() or not screen.grabber.window_found
                 or _lie_running()):
             hp_missing_since = None
             _set_hp_missing_since(None)
@@ -1099,6 +1188,7 @@ def _loop():
             time.sleep(0.15)
             continue
         try:
+            _focus_game_for_flow()
             frame = screen.grabber.snapshot()
             match = match_disconnect(frame)
             if match is None:
@@ -1147,7 +1237,9 @@ def _loop():
                         _state["error"] = message
                 if (stop_ok and (not last_click
                                  or time.time() - last_click >= CLICK_COOLDOWN_S)):
-                    if partyinvite._uipi_would_block_click():
+                    if not _focus_before_click("error_dialog"):
+                        pass
+                    elif partyinvite._uipi_would_block_click():
                         message = partyinvite._uipi_error_message()
                         _set_step("error_dialog", "failed", message)
                         with _lock:

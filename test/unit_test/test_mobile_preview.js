@@ -82,6 +82,23 @@ test("phone preview requests a raw frame without changing the desktop stream", (
   assert.match(url, /[?&]bg=0(&|$)/);
   assert.match(url, /[?&]w=1366(&|$)/);
   assert.match(url, /[?&]q=90(&|$)/);
+  context.window.unlockPreviewOn = true;
+  url = context.streamURL();
+  assert.match(url, /[?&]raw=1(&|$)/);
+  assert.match(url, /[?&]bg=1(&|$)/);
+  assert.doesNotMatch(url, /[?&]nav=1(&|$)/);
+  context.window.unlockPreviewOn = false;
+  context.window.mmZoomOn = true;
+  context.window.mmZoomBox = [0.1, 0.2, 0.5, 0.6];
+  url = context.streamURL();
+  assert.match(url, /[?&]raw=1(&|$)/);
+  assert.match(url, /[?&]crop=0\.100000,0\.200000,0\.500000,0\.600000(&|$)/);
+  assert.match(url, /[?&]bg=1(&|$)/);
+  assert.doesNotMatch(url, /[?&]raw_bars=1(&|$)/);
+  assert.doesNotMatch(url, /[?&]bars=1(&|$)/);
+  assert.doesNotMatch(url, /[?&]nav=1(&|$)/);
+  context.window.mmZoomOn = false;
+  context.window.mmZoomBox = null;
   context.window.mmCalOn = true;
   url = context.streamURL();
   assert.match(url, /[?&]raw=1(&|$)/);
@@ -96,7 +113,7 @@ test("phone preview requests a raw frame without changing the desktop stream", (
   assert.match(url, /[?&]nav=1(&|$)/);
 });
 
-test("picture toggle is top-left, FPS badge is right-middle, and switch state is preserved", () => {
+test("picture toggle is icon-only, top-left, and switch state is preserved", () => {
   const preview = html.slice(
     html.indexOf('<img id="view"'),
     html.indexOf('<div id="profileDock">'),
@@ -104,6 +121,9 @@ test("picture toggle is top-left, FPS badge is right-middle, and switch state is
   assert.match(preview, /id="bgBtn"/);
   assert.match(preview, /id="fpsBadge"/);
   assert.equal((html.match(/id="bgBtn"/g) || []).length, 1);
+  assert.doesNotMatch(html, /id="bgBtnLabel"/);
+  assert.match(preview, /class="eye-off"/);
+  assert.match(html, /#bgBtn\s*\{[^}]*width:\s*26px;[^}]*height:\s*26px;[^}]*border-radius:\s*50%/s);
   assert.match(html, /#bgBtn\s*\{[^}]*left:\s*8px[^}]*top:\s*8px/s);
   assert.match(html, /\.fpsbadge\s*\{[^}]*right:\s*8px[^}]*top:\s*50%/s);
 
@@ -112,17 +132,17 @@ test("picture toggle is top-left, FPS badge is right-middle, and switch state is
     html.indexOf('  /* 只有一条路：MJPEG'),
   );
   let handler;
-  const label = {};
   const attrs = {};
   const storage = {};
   const updates = [];
   const button = {
+    title: "",
     classList: { toggle: (name, value) => updates.push([name, value]) },
     setAttribute: (name, value) => { attrs[name] = value; },
     addEventListener: (_, fn) => { handler = fn; },
   };
   const context = {
-    document: { getElementById: (id) => id === "bgBtn" ? button : label },
+    document: { getElementById: () => button },
     localStorage: { setItem: (key, value) => { storage[key] = value; } },
     showGame: false,
     refresh: (force) => updates.push(["refresh", force]),
@@ -130,11 +150,11 @@ test("picture toggle is top-left, FPS badge is right-middle, and switch state is
   };
   vm.createContext(context);
   vm.runInContext(source, context);
-  assert.equal(label.textContent, "画面 关");
   assert.equal(attrs["aria-pressed"], "false");
+  assert.equal(attrs["aria-label"], "显示游戏画面");
   handler();
-  assert.equal(label.textContent, "画面 开");
   assert.equal(attrs["aria-pressed"], "true");
+  assert.equal(attrs["aria-label"], "隐藏游戏画面");
   assert.equal(storage.showGame, "1");
   assert.deepEqual(updates.at(-1), ["refresh", true]);
 });
@@ -164,5 +184,237 @@ test("phone frame rate panel collapses and expands with accessible labels", () =
   assert.equal(attrs["aria-label"], "收起帧率信息");
   mobilePreview.matches = false;
   handler({ currentTarget: badge });
-  assert.equal(collapsed, false);
+  assert.equal(collapsed, true);
+  assert.equal(attrs["aria-expanded"], "false");
+  assert.equal(attrs["aria-label"], "展开帧率信息");
+});
+
+test("frame rate panel starts collapsed before the user opens it", () => {
+  const source = html.slice(
+    html.indexOf("  function syncFpsDefaultCollapsed()"),
+    html.indexOf('  $("fpsBadge").addEventListener("click"'),
+  );
+  const toggles = [];
+  const attrs = {};
+  const badge = {
+    classList: { toggle: (name, value) => toggles.push([name, value]) },
+    setAttribute: (key, value) => { attrs[key] = value; },
+  };
+  const context = {
+    $: () => badge,
+    mobilePreview: { matches: false },
+    narrowPreview: { addEventListener: () => {} },
+    refresh: () => {},
+  };
+  vm.createContext(context);
+  vm.runInContext(source, context);
+  assert.deepEqual(toggles, [["collapsed", true]]);
+  assert.equal(attrs["aria-expanded"], "false");
+  assert.equal(attrs["aria-label"], "展开帧率信息");
+});
+
+test("phone preview places picture and FPS controls together on the right", () => {
+  const controls = html.slice(
+    html.indexOf('<div class="preview-controls">'),
+    html.indexOf('<div class="lie-mobile-hud"'),
+  );
+  assert.ok(controls.indexOf('id="bgBtn"') >= 0);
+  assert.ok(controls.indexOf('id="fpsBadge"') > controls.indexOf('id="bgBtn"'));
+  assert.match(html, /\.preview-controls \{[\s\S]*?display:\s*flex;[\s\S]*?right:\s*8px;[\s\S]*?top:\s*50%;[\s\S]*?flex-direction:\s*column;[\s\S]*?align-items:\s*flex-end/);
+  assert.match(html, /\.preview-controls > #bgBtn,[\s\S]*?\.preview-controls > #fpsBadge \{\s*position:\s*static; left:\s*auto; right:\s*auto; top:\s*auto; transform:\s*none;/);
+  assert.match(html, /body\.phone-preview \.preview-controls \{[\s\S]*?position:\s*absolute;\s*right:\s*8px;\s*top:\s*50%;[\s\S]*?flex-direction:\s*column;[\s\S]*?align-items:\s*flex-end/);
+});
+
+test("compact desktop widths keep the settings beside the status panel", () => {
+  assert.match(html, /\.low \{ display: flex; gap: 14px; align-items: flex-start; \}/);
+  assert.doesNotMatch(html, /@media \(max-width: 860px\)/);
+  assert.match(html, /@media \(max-width: 720px\) \{\s*\.low \{ flex-direction: column; align-items: stretch; \}\s*\.panel \{ flex: 1 1 auto; width: 100%; \}/);
+});
+
+test("phone preview removes tool buttons and zooms the minimap on tap", () => {
+  assert.doesNotMatch(html, /id="mobileTools"/);
+  assert.doesNotMatch(html, /id="mobileRefreshHudBtn"/);
+  assert.doesNotMatch(html, /id="mobileRangeBtn"/);
+  assert.doesNotMatch(html, /id="mobileRangePanel"/);
+  assert.match(html, /body\.phone-preview #tile #navHudMask\.ng-on \{ display:block; \}/);
+  assert.match(html, /body\.phone-preview #tile #navHudMask \.nh-tag \{ display:none !important; \}/);
+  assert.match(html, /body\.phone-preview #tile #navHudMask\.ng-on \.nh-box \{\s*pointer-events: auto; cursor: zoom-in;/);
+  assert.match(html, /#navHudMask \.nh-box \{[\s\S]*?pointer-events:auto; cursor:zoom-in;/);
+  assert.match(html, /body\.mm-zoom-on #tile #navHudMask,[\s\S]*?display: none !important;/);
+  assert.match(html, /body\.mm-zoom-on #tile #detDock,[\s\S]*?body\.mm-zoom-on #tile #profileDock,[\s\S]*?body\.mm-zoom-on #tile #skillDock,[\s\S]*?body\.mm-zoom-on #tile #buffDock,[\s\S]*?body\.mm-zoom-on #tile #keyDock,[\s\S]*?body\.mm-zoom-on #tile #lieDock/);
+  assert.match(html, /body\.mm-zoom-on \.preview-controls \{ display: none !important; \}/);
+  assert.match(html, /hudBox\.addEventListener\("click",[\s\S]*?window\.setMmZoom\(window\.mmZoomOn !== true, box\)/);
+  const hudClick = html.slice(
+    html.indexOf('hudBox.addEventListener("click"'),
+    html.indexOf("let lastNavState", html.indexOf('hudBox.addEventListener("click"')),
+  );
+  assert.doesNotMatch(hudClick, /mobilePreview|matchMedia|phone-preview/);
+
+  const zoomSource = html.slice(
+    html.indexOf("  function streamURL()"),
+    html.indexOf("  /* 「导出调试包」"),
+  );
+  const toggles = [];
+  const refreshes = [];
+  const context = {
+    window: { mmZoomOn: false, mmZoomBox: null },
+    document: { body: { classList: {
+      toggle: (name, on) => toggles.push([name, on]),
+    } } },
+    refresh: (force) => refreshes.push(force),
+    Number,
+    Date,
+  };
+  vm.createContext(context);
+  vm.runInContext(zoomSource, context);
+  context.setMmZoom(true, [0.1, 0.2, 0.5, 0.6]);
+  assert.equal(context.window.mmZoomOn, true);
+  assert.deepEqual(context.window.mmZoomBox, [0.1, 0.2, 0.5, 0.6]);
+  assert.deepEqual(toggles, [["mm-zoom-on", true]]);
+  assert.deepEqual(refreshes, [true]);
+
+  context.setMmZoom(true, [0.1, 0.2, 0.5, 0.6]);
+  assert.equal(refreshes.length, 1);
+  context.setMmZoom(false);
+  assert.equal(context.window.mmZoomOn, false);
+  assert.equal(context.window.mmZoomBox, null);
+  assert.deepEqual(toggles.at(-1), ["mm-zoom-on", false]);
+  assert.equal(refreshes.length, 2);
+});
+
+test("zoomed minimap uses one mode toggle below the preview and defaults to range", () => {
+  const tools = html.slice(
+    html.indexOf('<div id="mmZoomTools"'),
+    html.indexOf('<div class="low">'),
+  );
+  assert.match(tools, /id="mmZoomModeToggle" class="mm-zoom-toggle range"/);
+  assert.match(tools, /id="mmZoomRangeToggle" type="checkbox" checked/);
+  assert.match(tools, /id="mmZoomFixedLabel"[^>]*>定点挂机/);
+  assert.match(tools, /id="mmZoomAreaLabel"[^>]*>范围挂机/);
+  assert.doesNotMatch(tools, /mmZoomFixedBtn|mmZoomAreaBtn|hudQuickRefreshBtn|mmZoomRefreshBtn|刷新小地图/);
+  assert.match(html, /#mmZoomTools \{[\s\S]*?display:\s*none;/);
+  assert.match(html, /body\.mm-zoom-on #mmZoomTools \{ display: flex; \}/);
+  assert.match(html, /body\.mm-zoom-area #tileWrap #maskLayer \{ display: block; pointer-events: auto; \}/);
+  assert.doesNotMatch(html, /class="bot-params"|id="botModeSeg"|id="mmRangeRow"|id="inputNow"/);
+});
+
+test("normal minimap view has an icon-only quick refresh button", () => {
+  const mask = html.slice(
+    html.indexOf('<div id="navHudMask">'),
+    html.indexOf('<div id="navGuide">'),
+  );
+  assert.match(mask, /<div class="nh-box"><\/div>\s*<button id="hudQuickRefreshBtn"[^>]*aria-label="刷新小地图区域">[\s\S]*?<svg /);
+  const button = mask.slice(
+    mask.indexOf('<button id="hudQuickRefreshBtn"'),
+    mask.indexOf('</button>', mask.indexOf('<button id="hudQuickRefreshBtn"')),
+  );
+  assert.doesNotMatch(button, />\s*[^<\s][^<]*<\/button>/);
+  assert.match(html, /#navHudMask \.nh-refresh \{[\s\S]*?left:3px; top:4px;[\s\S]*?width:26px; height:26px;[\s\S]*?border-radius:50%;[\s\S]*?background:rgba\(30,30,32,\.82\);/);
+  assert.match(html, /hudQuickRefresh\.addEventListener\("click",[\s\S]*?event\.stopPropagation\(\);[\s\S]*?refreshHudArea\(\);/);
+});
+
+test("preview control buttons fade to 30 percent and wake for three seconds on preview input", () => {
+  assert.match(html, /#tile #bgBtn,\s*#tile #fpsBadge,\s*#tile #navHudMask \.nh-refresh \{[\s\S]*?opacity: \.3;/);
+  assert.match(html, /#tileWrap\.controls-awake #tile #bgBtn,[\s\S]*?#tileWrap\.controls-awake #tile #navHudMask \.nh-refresh \{ opacity: 1; \}/);
+
+  const source = html.slice(
+    html.indexOf("  let previewControlsWakeTimer = 0;"),
+    html.indexOf('  const maskLayer = $("maskLayer");'),
+  );
+  const classes = new Set();
+  const timers = [];
+  let listener = null;
+  const tileWrap = {
+    classList: {
+      add: (name) => classes.add(name),
+      remove: (name) => classes.delete(name),
+    },
+    addEventListener: (event, fn) => {
+      if (event === "pointerdown") listener = fn;
+    },
+  };
+  const context = {
+    window: { mmZoomOn: false },
+    tileWrap,
+    clearTimeout: () => {},
+    setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
+  };
+  vm.createContext(context);
+  vm.runInContext(source, context);
+  listener();
+  assert.equal(classes.has("controls-awake"), true);
+  assert.equal(timers.at(-1).ms, 3000);
+  timers.at(-1).fn();
+  assert.equal(classes.has("controls-awake"), false);
+});
+
+test("minimap overlay is aligned to the rendered picture and its size is refreshed after stream switches", () => {
+  assert.match(html, /\.mm-zoom-toggle \{[\s\S]*?min-height: 34px;[\s\S]*?border-radius: 8px;/);
+  assert.match(html, /\.mm-zoom-toggle\.range #mmZoomAreaLabel \{ color: #0284c7; font-weight: 700; \}/);
+  assert.match(html, /const navMask = \$\("navHudMask"\);\s*if \(navMask\) \{[\s\S]*?navMask\.style\.left = contentLeft \+ "px";[\s\S]*?navMask\.style\.height = h \+ "px";/);
+  assert.match(html, /for \(const delay of \[120, 400, 1000, 2000\]\)/);
+  assert.match(html, /zoomSeq !== window\.mmZoomSwitchSeq/);
+});
+
+test("zoomed minimap range bars use the crop's own coordinates and stay draggable", () => {
+  const frameSource = html.slice(
+    html.indexOf("  function mmMapBox()"),
+    html.indexOf("  function mmZoneOfFrame(r)"),
+  );
+  const rangeSource = html.slice(
+    html.indexOf("  function mmRangeBars()"),
+    html.indexOf("  function finishMmRangeDrag"),
+  );
+  const context = {
+    window: { mmZoomOn: true, navHudBoxNorm: [0.1, 0.2, 0.5, 0.6] },
+    botCfgNow: { bot_mode: "area" },
+    mmCfgNow: { zone: [0.2, 0, 0.8, 1] },
+    mobileRangeEditing: false,
+    mobileRangeDraft: null,
+    L: { w: 400, h: 300, ox: 10, oy: 5 },
+    X: (n) => 10 + n * 400,
+    Y: (n) => 5 + n * 300,
+    clamp01: (v) => Math.max(0, Math.min(1, v)),
+  };
+  vm.createContext(context);
+  vm.runInContext(frameSource + rangeSource, context);
+
+  assert.deepEqual(Array.from(context.mmFrameOfZone([0.2, 0, 0.8, 1])),
+    [0.2, 0, 0.8, 1]);
+  assert.equal(context.mmZoneX(0.4), 0.4);
+  assert.deepEqual({ ...context.mmRangeBars() },
+    { x1: 90, x2: 330, y1: 5, y2: 305 });
+  assert.match(html, /const handleW = zoomed \? 48 : MM_HANDLE_W;/);
+  assert.match(html, /const handleH = zoomed \? 26 : MM_HANDLE_H;/);
+  assert.match(html, /const bottomPad = zoomArea \? MM_HANDLE_GAP \+ 26 \+ 8 : PAD;/);
+  assert.match(html, /body\.mm-zoom-area #tileWrap \{ padding-bottom: 42px; \}/);
+  assert.match(html, /const hitHalf = zoomed \? 36/);
+  assert.match(html, /if \(typeof window !== "undefined" && window\.mmZoomOn === true\) \{\s*drawMmZoneLine\(\);\s*return;/);
+
+  const drawSource = html.slice(
+    html.indexOf("  function drawMmZoneLine()"),
+    html.indexOf("  function drawPreviewZoneLine()"),
+  );
+  const calls = [];
+  const drawContext = {
+    window: { mmZoomOn: true },
+    mctx: new Proxy({}, {
+      get(target, prop) {
+        return prop in target ? target[prop] : (...args) => calls.push([prop, ...args]);
+      },
+      set(target, prop, value) { target[prop] = value; return true; },
+    }),
+    MM_HANDLE_W: 18,
+    MM_HANDLE_H: 10,
+    MM_HANDLE_GAP: 7,
+    mmAlertSide: null,
+    mmAlertOn: false,
+    mmRangeBars: () => ({ x1: 10, x2: 40, y1: 5, y2: 20 }),
+  };
+  vm.createContext(drawContext);
+  vm.runInContext(drawSource, drawContext);
+  drawContext.drawMmZoneLine();
+  const handles = calls.filter((call) =>
+    call[0] === "fillRect" && call[3] === 48 && call[4] === 26);
+  assert.equal(handles.length, 2);
 });

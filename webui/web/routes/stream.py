@@ -1,8 +1,10 @@
 # -*- coding: utf-8 -*-
 """画面接口：快照、MJPEG 实时流、窗口前置。"""
 import asyncio
+import math
 import time
 
+import cv2
 from fastapi.responses import StreamingResponse, Response, JSONResponse
 from fastapi import APIRouter
 
@@ -17,6 +19,41 @@ from navui import feature as navfeature
 import settings
 
 router = APIRouter()
+
+
+def _parse_crop(raw):
+    """解析归一化裁剪框 x0,y0,x1,y1；非法值直接忽略。"""
+    if not raw:
+        return None
+    try:
+        values = [float(part) for part in str(raw).split(",")]
+    except (TypeError, ValueError):
+        return None
+    if len(values) != 4 or not all(math.isfinite(v) for v in values):
+        return None
+    x0, y0, x1, y1 = (max(0.0, min(1.0, v)) for v in values)
+    if x1 - x0 < 0.01 or y1 - y0 < 0.01:
+        return None
+    return x0, y0, x1, y1
+
+
+def _crop_and_scale(frame, crop, width=None):
+    """裁出小地图区域；预览宽度更大时放大，避免浏览器把小图拉糊。"""
+    if crop is None or not hasattr(frame, "shape") or len(frame.shape) < 2:
+        return frame
+    h, w = frame.shape[:2]
+    x0, y0, x1, y1 = crop
+    left = max(0, min(w - 1, int(round(x0 * w))))
+    top = max(0, min(h - 1, int(round(y0 * h))))
+    right = max(left + 1, min(w, int(round(x1 * w))))
+    bottom = max(top + 1, min(h, int(round(y1 * h))))
+    cropped = frame[top:bottom, left:right]
+    if width and cropped.shape[1] < width:
+        out_w = max(1, int(width))
+        out_h = max(1, int(round(cropped.shape[0] * out_w / cropped.shape[1])))
+        cropped = cv2.resize(cropped, (out_w, out_h),
+                             interpolation=cv2.INTER_CUBIC)
+    return cropped
 
 
 @router.get("/api/window/focus")
@@ -42,7 +79,7 @@ async def snapshot(focus: int = 0, fresh: int = 1, bars: int = 0,
         if fresh and focus_ok:
             await asyncio.to_thread(screen.grabber.wait_fresh, stamp, 1.5)
     frame = screen.grabber.snapshot()
-    hp_on = statusbars.hp_active()
+    hp_on = statusbars.hp_active() and not screen.grabber.desktop_mode
     if bars and hp_on:
         frame = await asyncio.to_thread(statusbars.bars_overlay_frame, frame)
     if hp_on:
@@ -72,7 +109,8 @@ async def stream_fps_limit(v: int = -1):
 
 @router.get("/stream")
 async def stream(bars: int = 0, w: int = 0, q: int = 0, nav: int = 0,
-                bg: int = 1, fps: int = 0, raw: int = 0, raw_bars: int = 0):
+                bg: int = 1, fps: int = 0, raw: int = 0, raw_bars: int = 0,
+                crop: str = ""):
     """MJPEG 实时画面（本地 / 局域网用）。
 
     w / q 由前端按"实际显示尺寸"给：原始画面 1366x768 每帧 200KB 以上，
@@ -82,24 +120,29 @@ async def stream(bars: int = 0, w: int = 0, q: int = 0, nav: int = 0,
     bg=0：不显示游戏画面，黑底上只留标注（识别框 / 人物 / 状态条 / 地形线）。
     raw=1：只给当前客户端发送原始画面，不影响识别或其他客户端。
     raw_bars=1：原始画面额外显示状态条标注，需同时传 bars=1。
+    crop=x0,y0,x1,y1：按归一化坐标裁切并放大，手机端用来单独查看小地图。
     """
     async def gen():
         count, t0 = 0, time.perf_counter()
         width = w if 320 <= w <= 4096 else None
         target_fps = fps if 1 <= fps <= 120 else screen.grabber.stream_fps_limit
         quality = q if 40 <= q <= 95 else settings.JPEG_STREAM_Q
+        crop_box = _parse_crop(crop)
         # 按目标时间戳排帧：以前是"编完再睡 1/30"，编码本身的 5~8ms 白搭进去，
         # 26fps 上不去。改成先算好下一帧该发的时刻，耗时就补差值，能稳在 30。
         nxt = time.perf_counter()
         while True:
             # 血条没识别到之前，画面上的识别结果都属于异常状态，一层都不画。
-            hp_on = statusbars.hp_active()
+            hp_on = statusbars.hp_active() and not screen.grabber.desktop_mode
             if raw:
                 src = screen.grabber.snapshot()
                 if hp_on and raw_bars and bars:
                     src = await asyncio.to_thread(statusbars.bars_overlay_frame, src)
-                if hp_on:
+                if hp_on and crop_box is None:
                     src = await asyncio.to_thread(login_overlay.overlay_frame, src)
+                if crop_box is not None:
+                    src = await asyncio.to_thread(
+                        _crop_and_scale, src, crop_box, width)
                 jpg = await asyncio.to_thread(render.encode, src, width, quality)
             else:
                 ann = None
@@ -122,7 +165,10 @@ async def stream(bars: int = 0, w: int = 0, q: int = 0, nav: int = 0,
                         src = await asyncio.to_thread(navfeature.terrain_overlay, src)
                     if bg:
                         src = await asyncio.to_thread(login_overlay.overlay_frame, src)
-                if not bg:
+                if crop_box is not None:
+                    src = await asyncio.to_thread(
+                        _crop_and_scale, src, crop_box, width)
+                if not bg and crop_box is None:
                     jpg = await asyncio.to_thread(render.encode_annotations_only,
                                                   src, base, width, quality)
                 else:

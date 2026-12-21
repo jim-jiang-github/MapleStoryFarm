@@ -31,6 +31,8 @@ class ConfigDefaultsTest(unittest.TestCase):
             paths.default_config_file("botconf.json").read_text(encoding="utf-8")
         )
         self.assertEqual(template, config.DEFAULTS)
+        self.assertEqual(config.DEFAULTS["bot_mode"], "area")
+        self.assertEqual(config.DEFAULTS["mm_zone"], [])
 
     def test_pick_interval_is_fixed_at_200ms(self):
         self.assertEqual(config.PICK_INTERVAL_MS, 200)
