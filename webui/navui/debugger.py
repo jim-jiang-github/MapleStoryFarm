@@ -478,6 +478,7 @@ class NavDebugger:
         self._dir_flip_count = 0
         self._last_edge_note_log = 0.0
         self._last_edge_t = 0.0
+        self._settle_step = None
         self.map_id = MAP_ID             # 当前流水线用的地图
         self._last_anchor_replan = 0.0
         self._dark_frames = 0            # 换图黑屏过渡帧数
@@ -1123,6 +1124,7 @@ class NavDebugger:
             self._dir_flip_count = 0
             self._last_edge_note_log = 0.0
             self._last_edge_t = 0.0
+            self._settle_step = None
             self._dark_frames = 0
             self._last_grab_ts = 0.0
             self.info = {}
@@ -1316,6 +1318,7 @@ class NavDebugger:
             self._dir_flip_count = 0
             self._last_edge_note_log = 0.0
             self._last_edge_t = 0.0
+            self._settle_step = None
             self._recover_reset()
         if not self.replan():
             with self.lock:
@@ -1466,6 +1469,43 @@ class NavDebugger:
         xlim = (WALK_REUSE_X if nxt["action"] == "walk" else REUSE_X_OTHER)
         return (abs(feet[0] - nxt["from"][0]) <= xlim
                 and abs(feet[1] - nxt["from"][1]) <= WALK_CHAIN_Y_DEV)
+
+    def _learn_walk_brake(self, feet):
+        """根据 walk 步停下后的实际过冲，在线修正速度预测刹车量。
+
+        松键后角色还会按实际延迟滑行一小段。speed_brake 太小会导致每步
+        都冲过目标，在绳梯/拐点附近形成「向左过冲→向右过冲」的来回走。
+        用实际落点偏差 / 实测速度修正 brake，下一次生成 Pilot 时生效。
+        """
+        prev = getattr(self, "_settle_step", None)
+        if not prev or prev.get("action") != "walk":
+            return
+        dx = float(prev.get("dx") or 0.0)
+        if abs(dx) < 12.0:
+            return
+        speed = float(getattr(self.pilot, "speed", 0.0) or 0.0)
+        if speed < 50.0:
+            return
+        direction = 1.0 if dx > 0 else -1.0
+        target = prev.get("to") or (0.0, 0.0)
+        over = (float(feet[0]) - float(target[0])) * direction
+        if abs(float(feet[1]) - float(target[1])) > 40.0:
+            return
+        if abs(over) < 5.0 or abs(over) > 120.0:
+            return
+        old = float(self.cfg.get("speed_brake", 0.10))
+        new = max(0.0, min(0.30, old + (over / speed) * 0.5))
+        if abs(new - old) < 0.015:
+            return
+        self.cfg["speed_brake"] = round(new, 3)
+        try:
+            _save_cfg(self._cfg_file, self.cfg)
+        except OSError:
+            pass
+        self._log(
+            f"[walk-brake] {prev.get('from')}->{prev.get('to')} "
+            f"pos=({feet[0]:.0f},{feet[1]:.0f}) 过冲={over:+.0f}px "
+            f"v={speed:.0f}px/s → speed_brake {old:.2f}->{new:.2f}")
 
     def _jump_reach(self, feet, st, margin=None):
         """jump 步从**实际站位**复核可及性（执行前闸门的判据）。
@@ -2145,6 +2185,7 @@ class NavDebugger:
                                 self.settle_stable = 0
                                 self.settle_jitter = 0.0
                                 self._settle_hist.clear()
+                                self._settle_step = prev
                                 self.mode = "settling"
                                 self.err = ""
                                 self._log(f"#{self.step_i + 1} {act_s.upper()} "
@@ -2332,6 +2373,8 @@ class NavDebugger:
                     ready = (now >= self.settle_until
                              and self.settle_stable >= SETTLE_FRAMES)
                     if ready or now >= self.settle_deadline:
+                        if ready:
+                            self._learn_walk_brake(feet)
                         self.mode = "idle"       # 先退出 settling，续跑/停机都干净
                         self._auto_next = False
                         if not ready:

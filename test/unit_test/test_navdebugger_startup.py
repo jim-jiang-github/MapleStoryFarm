@@ -344,6 +344,24 @@ class NavDebuggerStartupTests(unittest.TestCase):
         fake._cam_lost_since -= 0.6
         self.assertFalse(gate(fake))
 
+    def test_walk_brake_learns_from_overshoot_after_ladder_approach(self):
+        import collections
+        dbg = navdebug.NavDebugger.__new__(navdebug.NavDebugger)
+        dbg._settle_step = {
+            "action": "walk", "from": [1005.0, 365.0],
+            "to": [975.0, 365.0], "dx": -30.0,
+        }
+        dbg.pilot = SimpleNamespace(speed=120.0)
+        dbg.cfg = {"speed_brake": 0.10}
+        dbg._cfg_file = Path("unused.json")
+        dbg.log = collections.deque(maxlen=10)
+        with patch.object(navdebug, "_save_cfg") as save:
+            dbg._learn_walk_brake((947.0, 362.0))
+        self.assertGreater(dbg.cfg["speed_brake"], 0.20)
+        self.assertLessEqual(dbg.cfg["speed_brake"], 0.30)
+        self.assertTrue(any("[walk-brake]" in line for line in dbg.log))
+        save.assert_called_once()
+
     def test_plan_reusable_keeps_reachable_jump_without_replan(self):
         jump = {"action": "jump", "from": [726.0, 360.0],
                 "to": [795.0, 365.0], "dx": 69.0, "dy": 5.0}

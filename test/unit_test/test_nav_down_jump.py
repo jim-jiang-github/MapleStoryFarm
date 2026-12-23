@@ -151,8 +151,8 @@ class WallLayerTests(unittest.TestCase):
         platform = {"id": 1, "x1": 0.0, "y1": 100.0,
                     "x2": 100.0, "y2": 100.0, "prev": 0, "next": 0,
                     "layer": 2}
-        wall = {"id": 2, "x1": 50.0, "y1": 0.0,
-                "x2": 50.0, "y2": 110.0, "prev": 0, "next": 2,
+        wall = {"id": 2, "x1": 100.0, "y1": 0.0,
+                "x2": 100.0, "y2": 110.0, "prev": 0, "next": 2,
                 "layer": 0}
         md = SimpleNamespace(
             footholds=[platform, wall],
@@ -164,8 +164,8 @@ class WallLayerTests(unittest.TestCase):
         self.assertEqual(g._wall_sides(platform), (False, False))
         self.assertEqual(g._stand_bounds(platform), (0.0, 100.0))
         wall["layer"] = 2
-        self.assertEqual(g._wall_sides(platform), (True, True))
-        self.assertEqual(g._stand_bounds(platform), (22.0, 78.0))
+        self.assertEqual(g._wall_sides(platform), (False, True))
+        self.assertEqual(g._stand_bounds(platform), (0.0, 78.0))
 
 
 class DownJumpOverlayTests(unittest.TestCase):
