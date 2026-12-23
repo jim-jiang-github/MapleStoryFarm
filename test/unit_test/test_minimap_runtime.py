@@ -15,12 +15,13 @@ import cv2
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
-ASSETS = Path(__file__).resolve().parent / "assets"
+ASSETS = Path(__file__).resolve().parent / "assets" / "hud_box"
 os.environ.setdefault("MAPLE_DATA_DIR", tempfile.mkdtemp(prefix="msfarm-mm-runtime-"))
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "webui"))
 
 from nav import minidata  # noqa: E402
+from nav.minilocator import MinimapLocator  # noqa: E402
 from vision import minimap  # noqa: E402
 
 
@@ -41,6 +42,37 @@ def write_basic_map(root: Path, map_id: str, dot=(31, 13)):
 
 
 class BasicMinimapResourcesTest(unittest.TestCase):
+    def test_low_confidence_match_discards_stale_hud_alignment_cache(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            directory = data / "resources" / "mapdata" / "001000000"
+            directory.mkdir(parents=True)
+            rng = np.random.default_rng(7)
+            canvas = rng.integers(35, 220, (40, 80, 3), dtype=np.uint8)
+            cv2.circle(canvas, (35, 20), 4, (0, 230, 250), -1)
+            cv2.imwrite(str(directory / "minimap.png"), canvas)
+            (directory / "minimap.json").write_text(json.dumps({
+                "file": "minimap.png", "w": 80, "h": 40,
+                "sx": 1, "sy": 1, "center_x": 40, "center_y": 20,
+                "scale": 1, "name": "cache-recovery",
+            }), encoding="utf-8")
+
+            frame = np.full((120, 160, 3), 20, np.uint8)
+            frame[15:55, 15:95] = canvas
+            with patch.dict(os.environ, {"MAPLE_DATA_DIR": str(data)},
+                            clear=False):
+                os.environ.pop("MAPLE_MAPDATA_DIR", None)
+                os.environ.pop("MAPLE_NAVDATA_DIR", None)
+                locator = MinimapLocator("001000000", quiet=True)
+            locator.set_hud_box([10, 10, 100, 60])
+            locator._refined_box = [10, 10, 100, 60]
+            locator._hud_patch_offset = (0, 0)
+
+            result = locator.locate(frame)
+
+            self.assertTrue(result["ok"])
+            self.assertGreater(result["conf"], 0.9)
+
     def test_minimap_and_navigation_roots_are_resolved_separately(self):
         with tempfile.TemporaryDirectory() as tmp:
             data = Path(tmp)
@@ -276,7 +308,7 @@ class BasicMinimapRouteTest(unittest.TestCase):
         self.profile.mkdir()
         self.maproot = Path(self.tmp.name) / "maps"
         self.maproot.mkdir()
-        self.frame = cv2.imread(str(ASSETS / "hud_box_golden_island.png"))
+        self.frame = cv2.imread(str(ASSETS / "hud_box_river_frame.png"))
         self.assertIsNotNone(self.frame)
         self.patches = [
             patch.object(route.apppaths, "DATA_DIR", self.profile),
@@ -311,15 +343,15 @@ class BasicMinimapRouteTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         data = response.json()
         self.assertTrue(data["ok"])
-        self.assertEqual(data["box"], [6, 69, 225, 147])
+        self.assertEqual(data["box"], [6, 72, 225, 143])
 
         cfg = json.loads((self.profile / "navdbg.json").read_text(encoding="utf-8"))
-        self.assertEqual(cfg["hud_box_manual"], [6, 69, 225, 147])
+        self.assertEqual(cfg["hud_box_manual"], [6, 72, 225, 143])
         self.assertEqual(cfg["hud_seed_point"], [120, 110])
 
         setup = self.client.get("/api/mm/setup").json()
         self.assertEqual(setup["mode"], "basic")
-        self.assertEqual(setup["cfg"]["hud_box_refined"], [6, 69, 225, 147])
+        self.assertEqual(setup["cfg"]["hud_box_refined"], [6, 72, 225, 143])
 
     def test_hud_refresh_is_automatic_for_1366x768(self):
         response = self.client.post("/api/mm/detect_hud_box", json={})
@@ -327,8 +359,22 @@ class BasicMinimapRouteTest(unittest.TestCase):
         data = response.json()
         self.assertTrue(data["ok"])
         self.assertTrue(data["automatic"])
-        self.assertEqual(data["box"], [6, 69, 225, 147])
+        self.assertEqual(data["box"], [6, 72, 225, 143])
         self.assertEqual(data["point"], [100, 110])
+
+    def test_hud_refresh_notifies_navigation_without_depending_on_it(self):
+        from web.routes import minimap as route
+
+        old_listeners = list(route._hud_box_listeners)
+        route._hud_box_listeners[:] = []
+        self.addCleanup(lambda: route._hud_box_listeners.__setitem__(
+            slice(None), old_listeners))
+        calls = []
+        route.set_hud_box_listener(lambda box, size: calls.append((box, size)))
+
+        response = self.client.post("/api/mm/detect_hud_box", json={})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(calls, [([6, 72, 225, 143], [1366, 768])])
 
     def test_manual_hud_box_and_clear_routes_work_without_navigation(self):
         response = self.client.post("/api/mm/hud_box", json={

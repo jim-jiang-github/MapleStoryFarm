@@ -138,6 +138,8 @@ async def stream(bars: int = 0, w: int = 0, q: int = 0, nav: int = 0,
                 src = screen.grabber.snapshot()
                 if hp_on and raw_bars and bars:
                     src = await asyncio.to_thread(statusbars.bars_overlay_frame, src)
+                if hp_on and nav:
+                    src = await asyncio.to_thread(navfeature.terrain_overlay, src)
                 if hp_on and crop_box is None:
                     src = await asyncio.to_thread(login_overlay.overlay_frame, src)
                 if crop_box is not None:

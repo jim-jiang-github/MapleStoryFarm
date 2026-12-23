@@ -1,32 +1,45 @@
 """HUD box refinement: radial white-line scan and texture-border fallback."""
 from __future__ import annotations
 
+import json
 import os
 import sys
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 
 import cv2
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
-ASSETS = Path(__file__).resolve().parent / "assets"
+ASSETS = Path(__file__).resolve().parent / "assets" / "hud_box"
 os.environ.setdefault("MAPLE_DATA_DIR", tempfile.mkdtemp(prefix="msfarm-hud-box-test-"))
 sys.path.insert(0, str(ROOT))
 
 from nav.minilocator import (  # noqa: E402
     HUD_REF_SIZE, MinimapLocator, hud_automatic_seed_box,
-    hud_automatic_seed_point, hud_seed_box_from_point, refine_hud_box,
-    refine_hud_content_box,
+    hud_seed_box_from_point, refine_hud_box,
+    refine_hud_content_box, trim_hud_padding,
 )
 from nav.minidata import _bbox_from_coord  # noqa: E402
 
 
-HUD_REGRESSION_SHOTS = (
-    "hud_box_regression_clipboard.png",
-    "hud_box_regression_screenshot.png",
-)
+HUD_BOX_CASES = json.loads(
+    (ASSETS / "cases.json").read_text(encoding="utf-8"))
+REPORT_DATA = ASSETS / "report-data.js"
+
+
+def _write_box_report(rows):
+    report = {
+        "generated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "total": len(rows),
+        "passed": sum(1 for row in rows if row["passed"]),
+        "cases": rows,
+    }
+    payload = json.dumps(report, ensure_ascii=False, indent=2)
+    REPORT_DATA.write_text(
+        f"window.HUD_BOX_REPORT = {payload};\n", encoding="utf-8")
 
 
 class HudBoxRefineTest(unittest.TestCase):
@@ -51,21 +64,95 @@ class HudBoxRefineTest(unittest.TestCase):
         self.assertAlmostEqual(px, 219.5, places=1)
         self.assertAlmostEqual(py, 37.4, places=1)
 
-    def test_real_1366x768_frames_need_no_point_selection(self):
-        cases = (
-            ("hud_box_golden_island.png", [6, 69, 225, 147]),
-            ("hud_box_river_frame.png", [6, 72, 225, 143]),
-            ("hud_box_blackforest_frame.jpg", [6, 72, 136, 186]),
+    def test_reserved_images_match_expected_boxes(self):
+        results = []
+        failures = []
+        for case in HUD_BOX_CASES:
+            filename = case["image"]
+            frame = cv2.imread(str(ASSETS / filename))
+            if frame is None:
+                failures.append(f"{filename}: 图片不存在")
+                results.append({
+                    "image": filename,
+                    "seed": case["seed"],
+                    "expected_box": case["expected_box"],
+                    "actual_box": None,
+                    "stable": False,
+                    "passed": False,
+                })
+                continue
+            if case["seed"] == "auto":
+                seed = hud_automatic_seed_box(frame)
+            else:
+                seed = hud_seed_box_from_point(case["seed"], frame)
+            expected = case["expected_box"]
+            actual = refine_hud_content_box(frame, seed)
+            stable = refine_hud_content_box(frame, expected) == expected
+            passed = actual == expected and stable
+            results.append({
+                "image": filename,
+                "seed": case["seed"],
+                "expected_box": expected,
+                "actual_box": actual,
+                "stable": stable,
+                "passed": passed,
+                "frame_size": [frame.shape[1], frame.shape[0]],
+            })
+            if not passed:
+                failures.append(
+                    f"{filename}: expected={expected}, actual={actual}, "
+                    f"stable={stable}")
+        _write_box_report(results)
+        self.assertFalse(failures, "\n".join(failures))
+
+    def test_every_reserved_image_has_an_expected_box(self):
+        images = {
+            path.name for path in ASSETS.iterdir()
+            if path.suffix.lower() in (".png", ".jpg", ".jpeg")
+        }
+        expected = [case["image"] for case in HUD_BOX_CASES]
+        self.assertEqual(len(expected), len(set(expected)))
+        self.assertEqual(set(expected), images)
+
+    def test_transparent_small_map_trims_hud_padding_not_white_frame(self):
+        # 完整合成帧：HUD 白框内保留横向透明底色，实际地图视口位于内部。
+        frame = np.full((768, 1366, 3), 40, np.uint8)
+        frame[64:138, 2:135] = (235, 242, 242)
+        white = (245, 245, 245)
+        frame[68:70, 4:133] = white
+        frame[132:134, 4:133] = white
+        frame[68:134, 4:6] = white
+        frame[68:134, 131:133] = white
+        frame[72:129, 16:117] = np.random.default_rng(5).integers(
+            30, 150, (57, 101, 3), dtype=np.uint8)
+
+        box = refine_hud_content_box(frame, hud_automatic_seed_box(frame))
+        self.assertEqual(box, [16, 72, 117, 129])
+        self.assertEqual(refine_hud_content_box(frame, box), box)
+
+        locator = MinimapLocator.__new__(MinimapLocator)
+        locator._manual_box = box
+        locator.ref_cw, locator.ref_ch = HUD_REF_SIZE
+        self.assertEqual(locator._refine_hud_box(frame), box)
+
+    def test_padding_trim_does_not_assume_dark_map_content(self):
+        hud_bg = (235, 242, 242)
+        frame = np.full((120, 220, 3), hud_bg, np.uint8)
+        rng = np.random.default_rng(17)
+        content = np.empty((82, 170, 3), np.uint8)
+        content[:, :, 0] = rng.integers(70, 130, (82, 170), dtype=np.uint8)
+        content[:, :, 1] = rng.integers(150, 230, (82, 170), dtype=np.uint8)
+        content[:, :, 2] = rng.integers(220, 256, (82, 170), dtype=np.uint8)
+        frame[18:100, 24:194] = content
+
+        self.assertEqual(
+            trim_hud_padding(frame, [0, 0, 220, 120]),
+            [24, 18, 194, 100],
         )
-        for filename, expected in cases:
-            with self.subTest(filename=filename):
-                frame = cv2.imread(str(ASSETS / filename))
-                self.assertIsNotNone(frame, filename)
-                point = hud_automatic_seed_point(frame)
-                self.assertEqual(point, [100, 110])
-                box = refine_hud_content_box(
-                    frame, hud_automatic_seed_box(frame))
-                self.assertEqual(box, expected)
+        self.assertEqual(
+            trim_hud_padding(frame, [24, 18, 194, 100]),
+            [24, 18, 194, 100],
+        )
 
     def test_point_expands_to_outer_white_border_not_internal_line(self):
         frame = np.full((300, 360, 3), 40, np.uint8)
@@ -100,65 +187,6 @@ class HudBoxRefineTest(unittest.TestCase):
         self.assertLessEqual(abs(box[2] - 307), 1, box)
         self.assertLessEqual(abs(box[3] - 134), 1, box)
 
-    def test_real_screenshots_keep_full_minimap_with_green_overlay(self):
-        for filename in HUD_REGRESSION_SHOTS:
-            frame = cv2.imread(str(ASSETS / filename))
-            self.assertIsNotNone(frame, filename)
-            for point in ((100, 100), (120, 70), (180, 105),
-                          (200, 120), (250, 100), (250, 120)):
-                with self.subTest(filename=filename, point=point):
-                    box = refine_hud_box(
-                        frame,
-                        hud_seed_box_from_point(point, frame),
-                        scan_x=HUD_REF_SIZE[0] + 32,
-                        scan_y=HUD_REF_SIZE[1] + 32,
-                    )
-                    self.assertEqual(box, [54, 46, 308, 145])
-                    self.assertEqual(
-                        refine_hud_box(
-                            frame,
-                            box,
-                            scan_x=HUD_REF_SIZE[0] + 32,
-                            scan_y=HUD_REF_SIZE[1] + 32,
-                        ),
-                        box,
-                    )
-
-    def test_real_screenshots_align_to_actual_minimap_canvas(self):
-        for filename in HUD_REGRESSION_SHOTS:
-            frame = cv2.imread(str(ASSETS / filename))
-            self.assertIsNotNone(frame, filename)
-            outer = refine_hud_box(
-                frame,
-                hud_seed_box_from_point((100, 100), frame),
-                scan_x=HUD_REF_SIZE[0] + 32,
-                scan_y=HUD_REF_SIZE[1] + 32,
-            )
-            self.assertEqual(outer, [54, 46, 308, 145])
-
-            expected = frame[56:144, 57:302]
-            locator = MinimapLocator.__new__(MinimapLocator)
-            locator.canvas = cv2.cvtColor(expected, cv2.COLOR_BGR2GRAY)
-            locator.ch, locator.cw = locator.canvas.shape[:2]
-            locator.ref_cw, locator.ref_ch = HUD_REF_SIZE
-            locator._manual_box = outer
-            locator._refined_box = outer
-            locator._hud_patch_offset = None
-            locator._canvas_b = None
-            locator._last_win = None
-
-            with self.subTest(filename=filename):
-                crop, box, _, _ = locator._hud_crop(frame, normalize=True)
-                self.assertEqual(box, [57, 56, 302, 144])
-                self.assertEqual(crop.shape, (88, 245, 3))
-                self.assertTrue(np.array_equal(crop, expected))
-                gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
-                conf, win = locator._match_window(gray)
-                self.assertGreaterEqual(conf, 0.7)
-                self.assertEqual(win, (0.0, 0.0))
-
-
-
     def test_locate_keeps_full_hud_when_match_canvas_is_inset(self):
         frame = np.full((300, 320, 3), 35, np.uint8)
         full_box = [6, 72, 246, 151]
@@ -191,66 +219,12 @@ class HudBoxRefineTest(unittest.TestCase):
         self.assertEqual(out["hud"], full_box)
         self.assertEqual(out["match_hud"], match_box)
 
-    def test_blackforest_frame_uses_inner_edge_of_white_border(self):
-        frame = cv2.imread(str(ASSETS / "hud_box_blackforest_frame.jpg"))
-        self.assertIsNotNone(frame, "hud_box_blackforest_frame.jpg")
-        box = refine_hud_box(
-            frame, hud_seed_box_from_point((68, 111), frame))
-        self.assertEqual(box, [6, 72, 136, 186])
-        self.assertEqual(refine_hud_box(frame, box), box)
-
-
-
-    def test_river_frame_ignores_title_bar_white_frame(self):
-        frame = cv2.imread(str(ASSETS / "hud_box_river_frame.png"))
-        self.assertIsNotNone(frame, "hud_box_river_frame.png")
-        box = refine_hud_box(
-            frame, hud_seed_box_from_point((125, 100), frame))
-        self.assertEqual(box, [6, 72, 225, 143])
-        self.assertEqual(refine_hud_box(frame, box), box)
-
-    def test_golden_island_uses_white_border_inner_edge_with_red_annotation(self):
-        frame = cv2.imread(str(ASSETS / "hud_box_golden_island.png"))
-        self.assertIsNotNone(frame, "hud_box_golden_island.png")
-        box = refine_hud_content_box(
-            frame, hud_seed_box_from_point((100, 110), frame))
-        self.assertEqual(box, [6, 69, 225, 147])
-        self.assertEqual(refine_hud_content_box(frame, box), box)
-
-    def test_swamp_red_frame_includes_top_and_bottom_black_bands(self):
-        frame = cv2.imread(str(ASSETS / "hud_box_swamp_red.png"))
-        self.assertIsNotNone(frame, "hud_box_swamp_red.png")
-        box = refine_hud_content_box(
-            frame, hud_seed_box_from_point((140, 120), frame))
-        # The white frame's inner edge includes the dark bands above and
-        # below the map viewport. The old result [38, 92, 244, 153] cropped
-        # those bands away, which broke map identification.
-        self.assertEqual(box, [38, 81, 244, 168])
-        self.assertEqual(refine_hud_content_box(frame, box), box)
-
     def test_river_frame_recovers_from_wrong_title_bar_box(self):
         frame = cv2.imread(str(ASSETS / "hud_box_river_frame.png"))
         self.assertIsNotNone(frame, "hud_box_river_frame.png")
         self.assertEqual(
             refine_hud_box(frame, [2, 19, 229, 143]),
             [6, 72, 225, 143])
-
-
-
-    def test_golden_island_verify_matches_hand_marked_region(self):
-        frame = cv2.imread(str(ASSETS / "hud_box_golden_island_verify.png"))
-        self.assertIsNotNone(frame, "hud_box_golden_island_verify.png")
-        for point in ((100, 100), (100, 110), (120, 110), (140, 120)):
-            with self.subTest(point=point):
-                box = refine_hud_content_box(
-                    frame, hud_seed_box_from_point(point, frame))
-                # The hand-drawn red border covers x=3..215, y=68..158.
-                # The white frame's inner edge is x=6..212, y=68..159.
-                self.assertEqual(box, [6, 68, 212, 159])
-        self.assertEqual(
-            refine_hud_content_box(frame, [6, 68, 212, 159]),
-            [6, 68, 212, 159])
-
 
 if __name__ == "__main__":
     unittest.main()

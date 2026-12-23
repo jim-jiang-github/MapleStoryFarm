@@ -23,19 +23,9 @@
   .kv b { color: #dfe7f0; font-weight: 600; }
   .top .right { margin-left: auto; display: flex; gap: 12px; flex-wrap: wrap; }
 
-  .main { display: grid; grid-template-columns: minmax(0,1fr) 370px; gap: 10px; align-items: start; }
-  @media (max-width: 1080px) { .main { grid-template-columns: 1fr; } }
+  .main { display: block; }
 
   .card { background: #171c23; border-radius: 12px; padding: 10px; }
-  .shot { position: relative; border-radius: 8px; overflow: hidden; background: #000; line-height: 0; }
-  .shot img { width: 100%; display: block; }
-  .shot img.loading { opacity: .5; }
-  .hudmini { width: 192px; border: 1px solid #2a3542; border-radius: 8px; background: #10161f;
-    image-rendering: pixelated; }
-  .hudmini-bad { filter: grayscale(1) brightness(.7); opacity: .45; }
-  .legend { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 9px; font-size: 12px; color: #9aa7b6; }
-  .legend i { display: inline-block; width: 14px; height: 3px; border-radius: 2px;
-    vertical-align: middle; margin-right: 5px; }
 
   .panel { display: flex; flex-direction: column; gap: 10px; }
   .panel h2 { font-size: 13px; margin: 0; color: #9aa7b6; font-weight: 600;
@@ -115,34 +105,13 @@
 
   <div class="main">
     <div>
-      <div class="card">
-        <div class="shot"><img id="shot" alt="实时画面" class="loading"></div>
-        <div style="font-size:11px;color:#8fa3b8;margin-top:8px">手动框选的小地图 HUD（原始裁剪，未拉伸） · 地图名 <b id="hudmap" style="color:#e8f1ff">—</b></div>
-        <div class="hudmini" id="hudmini" style="margin-top:8px"><img id="hudminiimg"
-             alt="小地图HUD" class="loading" style="width:100%;opacity:.5"></div>
-        <div class="legend">
-          <span><i style="background:#3ceb5f"></i>可站立地面</span>
-          <span><i style="background:#00d2ff"></i>绳索</span>
-          <span><i style="background:#ff9600"></i>梯子</span>
-          <span><i style="background:#00ffff"></i>人物脚底</span>
-          <span><i style="background:#3ceb5f"></i>已走完的步</span>
-          <span><i style="background:#ff3c00"></i>后续线路</span>
-          <span><i style="background:#ffea00"></i><b>下一步线路 / 目的点</b></span>
-          <span><i style="background:#3cbeff"></i><b>跳跃标尺：竖=跳跃上限 / 横=水平跳距</b></span>
-          <span><i style="background:#ff3c3c"></i>目的点跳不到（超出标尺）</span>
-          <span><i style="background:#78ff3c"></i><b>名字牌识别框 / 人物推算点</b></span>
-          <span><i style="background:#ff00ff"></i><b>小地图 HUD 识别框</b></span>
-          <span><i style="background:#e60000"></i>MIN UP 死区刻度（只拦斜跳——矮台阶垂直跳可直接上去）</span>
-          <span><i style="background:#ff823c"></i><b>GOAL 目标点（在画面上点一下就设过去）</b></span>
-        </div>
-      </div>
       <div class="card" style="margin-top:10px">
         <div class="notehover">
           <span class="nh-badge" tabindex="0">📖 使用说明 / 参数速查（鼠标悬停展开）</span>
           <div class="nh-pop note">
-          画面上 <b>黄线 + 黄圈箭头</b> 是<b>当前这一步</b>要走的线路和目的点，
-          <b>红线</b> 是后续还没走的线路，绿点是已走完的步；右侧列表是 A* 拆出来的全部步骤。
-          <b>点图选目标</b>：在画面上随便点一个位置，那里就变成橙色 <b>GOAL</b> 十字
+          主页预览画面上 <b>黄线 + 黄圈箭头</b> 是<b>当前这一步</b>要走的线路和目的点，
+          <b>红线</b> 是后续还没走的线路，绿点是已走完的步；本页列表是 A* 拆出来的全部步骤。
+          <b>点图选目标</b>：在主页预览画面上随便点一个位置，那里就变成橙色 <b>GOAL</b> 十字
           （y 自动吸附到脚下的地面），并立刻从当前位置规划过去；
           点 <b>「自动走到目标」</b> 会从当前位置<b>连续巡航</b>：连续同向的
           走路步合成一段一口气跑完，方向键不松、每帧读位置闭环，并在移动中
@@ -189,7 +158,7 @@
           也可点「应用参数」，直接点「下一步」时页面还会自动帮你应用一次。
           <b>软件注入必须服务也是管理员</b>：请在 WebUI 启动页选择「软件模拟键鼠」（UAC 点「是」），
           顶部「权限」显示 <b>管理员</b> 才生效；未以管理员权限运行时 SendInput 会被 UIPI 丢弃，按钮会直接拦住并提示。
-          画面是 <b>20Hz 逐帧实时重算</b> 的：某一帧模板投票串位 / 名牌认错人，
+          画面是 <b>20Hz 逐帧实时重算</b> 的：某一帧全景配准串位 / 名牌认错人，
           相机与人物坐标会突然跳几百 px，地形、路径、人物标注就跟着抖，
           坏点还会被轨迹永久连成放射状长线。参数区的 <b>「画面防抖」</b>（默认开）
           会挡下跳变帧（保持上一帧）、对正常帧做帧间平滑、只有连续多帧指向
@@ -357,6 +326,7 @@
         <div class="cfg" style="margin-top:8px">
           <label>按键出口
             <select id="input">
+              <option value="global">跟随全局输入模式（推荐）</option>
               <option value="none">只读（不发真键）</option>
               <option value="soft">软件注入 SendInput（推荐·需管理员）</option>
               <option value="auto">自动（优先硬件 HID）</option>
@@ -370,9 +340,16 @@
             <input type="checkbox" id="stabon" checked style="width:auto">
             画面防抖（剔除单帧识别跳变 + 帧间平滑）
           </label>
-          <label class="full" style="flex-direction:row;align-items:center;gap:8px">
-            <input type="checkbox" id="fusionon" style="width:auto">
-            融合定位（实验功能：定位不可靠时停止寻路）
+          <label class="full" title="每帧用多少块独立地形模板校验全景位置；块数越多越不容易串位，但计算量也更大">
+            全景配准精度
+            <select id="locatepatches">
+              <option value="4">4 块 · 快速（默认）</option>
+              <option value="6">6 块 · 标准</option>
+              <option value="8">8 块 · 较高</option>
+              <option value="10">10 块 · 高</option>
+              <option value="12">12 块 · 很高</option>
+              <option value="16">16 块 · 最高</option>
+            </select>
           </label>
           <label class="full" style="flex-direction:row;align-items:center;gap:8px">
             <input type="checkbox" id="nameon" checked style="width:auto">
@@ -401,11 +378,11 @@
           </label>
           <label class="full" style="flex-direction:row;align-items:center;gap:8px">
             <input type="checkbox" id="showframe" checked style="width:auto">
-            显示游戏画面（关掉 = 截图不画进画面，省一大块 JPEG 编码 CPU）
+            主页预览显示游戏画面（关掉 = 只保留标注，省 JPEG 编码 CPU）
           </label>
           <label class="full" style="flex-direction:row;align-items:center;gap:8px">
             <input type="checkbox" id="showannot" checked style="width:auto">
-            显示标注（黑底也画：地形/绳梯/路线/标尺/轨迹全保留，只是不要游戏截图）
+            主页预览显示寻路标注（地形、路线、人物和标尺）
           </label>
           <button class="full" id="btnCfg">应用参数</button>
         </div>
@@ -471,7 +448,6 @@ function render(d) {
   $('src').textContent = info.source || '—';
   const mapName = [info.map_street, info.map_name].filter(Boolean).join(' · ');
   $('mapid').textContent = (info.map_id ?? '—') + (mapName ? ' ' + mapName : '');
-  $('hudmap').textContent = mapName || '—';
   $('mini').textContent = (info.mini_ok ? 'OK ' : 'FAIL ') + (info.mini_conf ?? '—');
   $('feet').textContent = info.feet ? info.feet.map(v => Math.round(v)).join(', ') : '—';
   const adm = d.admin === true;
@@ -534,8 +510,8 @@ function render(d) {
   }
 
   let emsg = d.err || d.sender_err || '';
-  if (!emsg && info.localization && !info.localization.safe) {
-    emsg = '融合定位不可靠：' + info.localization.reason + '，已禁止寻路。';
+  if (!emsg && info.loc_ok === false) {
+    emsg = '全景图局部配准失败，已禁止寻路。';
   }
   // 只读出口下「点了没动」最常见的误解：键根本没发出去，Pilot 等不到位移
   // 判 stuck 是必然结果，不是规划器坏了。把这句话直接摆在错误区。
@@ -618,14 +594,13 @@ function render(d) {
     $('input').value = d.cfg.input;
     $('port').value = d.cfg.port || '';
     $('stabon').checked = d.cfg.stab_on !== false;
-    $('fusionon').checked = d.cfg.fusion_enabled === true;
+    $('locatepatches').value = String(Math.round(Number(d.cfg.locate_patches) || 4));
     $('nameon').checked = d.cfg.name_on !== false;
     $('ropeanchor').checked = d.cfg.rope_anchor !== false;
     $('ropethru').checked = d.cfg.drop_through !== false;
     $('jumpshape').checked = d.cfg.jump_shape !== false;
     $('cruise').checked = d.cfg.cruise !== false;
     $('showframe').checked = d.cfg.show_frame !== false;
-    showFrame = $('showframe').checked;
     $('showannot').checked = d.cfg.show_annot !== false;
     cfgLoaded = true;
   }
@@ -641,31 +616,6 @@ async function poll() {
     $('mode').textContent = '服务断开';
   }
   setTimeout(poll, 300);
-}
-
-let showFrame = true;          // 「显示游戏画面」开关：关掉就停止拉帧省 CPU
-function annotOn() { return $('showannot').checked; }
-function nextFrame() {
-  if (!showFrame && !annotOn()) return;   // 画面和标注全关：才真的停拉帧
-  const img = $('shot');
-  img.onload = () => {
-    img.classList.remove('loading');
-    const mini = $('hudminiimg');
-    mini.classList.remove('loading');
-    mini.style.opacity = '';
-    setTimeout(nextFrame, 200);
-  };
-  img.onerror = () => {
-    img.classList.remove('loading');
-    if (showFrame || annotOn()) setTimeout(nextFrame, 800);
-  };
-  img.src = '/api/navdbg/frame?t=' + Date.now();
-  const hud = $('hudminiimg');
-  hud.onerror = () => {
-    hud.classList.add('hudmini-bad');
-    hud.style.opacity = '.45';
-  };
-  hud.src = '/api/navdbg/hud_mini?t=' + Date.now();
 }
 
 async function post(path, body) {
@@ -692,7 +642,7 @@ function cfgPayload() {
     input: $('input').value,
     port: $('port').value.trim(),
     stab_on: $('stabon').checked,
-    fusion_enabled: $('fusionon').checked,
+    locate_patches: Number($('locatepatches').value),
     name_on: $('nameon').checked,
     rope_anchor: $('ropeanchor').checked,
     drop_through: $('ropethru').checked,
@@ -725,17 +675,6 @@ $('btnCalib').onclick = async () => {
   note.style.display = 'block';
   note.textContent = r.msg || (r.ok ? '标定已开始' : '标定失败');
 };
-// 点图选目标：点击坐标换算到编码图像素（宽 1100），后端转世界坐标并规划
-$('shot').onclick = async (e) => {
-  if (!showFrame && !annotOn()) return;   // 没画面可点
-  const img = $('shot');
-  const r = img.getBoundingClientRect();
-  if (!r.width) return;
-  const x = Math.round((e.clientX - r.left) * (img.naturalWidth / r.width));
-  const y = Math.round((e.clientY - r.top) * (img.naturalHeight / r.height));
-  if (x < 0 || y < 0 || x > img.naturalWidth || y > img.naturalHeight) return;
-  await post('/api/navdbg/goal', {x, y});
-};
 $('btnFocus').onclick = () => post('/api/navdbg/focus');
 $('btnInit').onclick = () => { lastStep = -1; post('/api/navdbg/init'); };
 // 出口 / 防抖 / 跳跃包络改完立即生效，不必再多点一次「应用参数」；
@@ -747,15 +686,8 @@ $('ropeanchor').onchange = () => applyCfg();
 $('ropethru').onchange = () => applyCfg();
 $('jumpshape').onchange = () => applyCfg();
 $('cruise').onchange = () => applyCfg();
-$('showframe').onchange = () => {
-  showFrame = $('showframe').checked;
-  applyCfg();
-  if (showFrame || annotOn()) nextFrame();   // 重新打开：立即恢复拉帧
-};
-$('showannot').onchange = () => {
-  applyCfg();
-  if (annotOn()) nextFrame();
-};
+$('showframe').onchange = () => applyCfg();
+$('showannot').onchange = () => applyCfg();
 // 数值参数已全部自动化（一键标定 / 默认值），页面不再提供输入框。
 $('btnCfg').onclick = () => applyCfg();
 
@@ -790,7 +722,6 @@ $('btnMap').onclick = async () => {
 
 poll();
 loadMaps();
-nextFrame();
 </script>
 </body>
 </html>

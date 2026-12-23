@@ -1,0 +1,359 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>小地图框选单元测试报告</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b1017;
+      --surface: #141c27;
+      --surface-2: #1b2634;
+      --line: #2b394a;
+      --text: #edf3fa;
+      --muted: #91a1b4;
+      --ok: #2dd47f;
+      --bad: #ff5d6c;
+      --expected: #23d18b;
+      --actual: #ffd43b;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background:
+        radial-gradient(circle at top right, #183451 0, transparent 36rem),
+        var(--bg);
+      color: var(--text);
+      font: 14px/1.55 Inter, "Segoe UI", sans-serif;
+    }
+
+    main {
+      width: min(1480px, calc(100% - 40px));
+      margin: 0 auto;
+      padding: 38px 0 60px;
+    }
+
+    header {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 24px;
+      margin-bottom: 24px;
+    }
+
+    h1 { margin: 0 0 5px; font-size: clamp(25px, 3vw, 38px); letter-spacing: -.04em; }
+    .subtitle { margin: 0; color: var(--muted); }
+    .eyebrow { color: #66d9ff; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
+
+    .summary {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(108px, 1fr));
+      gap: 9px;
+      min-width: 360px;
+    }
+
+    .metric, .legend, .card {
+      background: color-mix(in srgb, var(--surface) 93%, transparent);
+      border: 1px solid var(--line);
+      box-shadow: 0 16px 45px #0006;
+    }
+
+    .metric { padding: 12px 14px; border-radius: 12px; }
+    .metric span { display: block; color: var(--muted); font-size: 12px; }
+    .metric strong { display: block; margin-top: 2px; font-size: 20px; }
+
+    .toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 18px;
+      margin: 18px 0;
+    }
+
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 18px;
+      padding: 12px 16px;
+      border-radius: 12px;
+      color: #d8e1eb;
+    }
+
+    .legend-item { display: inline-flex; align-items: center; gap: 8px; }
+    .swatch { width: 28px; height: 0; border-top: 3px solid; }
+    .swatch.expected { border-color: var(--expected); }
+    .swatch.actual { border-color: var(--actual); border-top-style: dashed; }
+
+    .generated { color: var(--muted); font-size: 12px; white-space: nowrap; }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 520px), 1fr));
+      gap: 18px;
+    }
+
+    .card { overflow: hidden; border-radius: 15px; }
+    .card.pass { border-color: #285e48; }
+    .card.fail { border-color: #74303b; }
+
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 13px 15px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .filename { overflow: hidden; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+    .status { padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 800; }
+    .pass .status { background: #123e2c; color: #73f0ad; }
+    .fail .status { background: #4a1f29; color: #ff98a2; }
+
+    .viewport {
+      padding: 14px;
+      overflow: auto;
+      background:
+        linear-gradient(45deg, #111923 25%, transparent 25%),
+        linear-gradient(-45deg, #111923 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, #111923 75%),
+        linear-gradient(-45deg, transparent 75%, #111923 75%),
+        #0e151e;
+      background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+      background-size: 16px 16px;
+    }
+
+    .stage {
+      position: relative;
+      display: block;
+      width: fit-content;
+      max-width: 100%;
+      margin: 0 auto;
+      line-height: 0;
+    }
+
+    .stage canvas {
+      display: block;
+      max-width: 100%;
+      height: auto;
+      border-radius: 3px;
+    }
+
+    .box {
+      position: absolute;
+      pointer-events: none;
+    }
+
+    .box.expected {
+      border: 3px solid var(--expected);
+      box-shadow: 0 0 0 1px #00170fcc, 0 0 12px #23d18b80;
+    }
+
+    .box.actual {
+      border: 3px dashed var(--actual);
+      box-shadow: 0 0 0 1px #291f00cc;
+    }
+
+    .details {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px 16px;
+      padding: 12px 15px 14px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    .details code { color: #dce8f5; font: 12px/1.5 "IBM Plex Mono", Consolas, monospace; }
+    .detail-wide { grid-column: 1 / -1; }
+
+    .empty {
+      display: grid;
+      min-height: 320px;
+      place-items: center;
+      padding: 30px;
+      border: 1px dashed #3b4b5d;
+      border-radius: 15px;
+      color: var(--muted);
+      text-align: center;
+    }
+
+    .empty strong { display: block; margin-bottom: 8px; color: var(--text); font-size: 18px; }
+    [hidden] { display: none !important; }
+
+    @media (max-width: 780px) {
+      main { width: min(100% - 24px, 1480px); padding-top: 24px; }
+      header { align-items: stretch; flex-direction: column; }
+      .summary { min-width: 0; }
+      .toolbar { align-items: flex-start; flex-direction: column; }
+      .details { grid-template-columns: 1fr; }
+      .detail-wide { grid-column: auto; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <div class="eyebrow">Unit Test Visual Report</div>
+        <h1>小地图框选结果</h1>
+        <p class="subtitle">绿色实线是预留的正确区域，黄色虚线是本次单元测试实际计算出的区域。</p>
+      </div>
+      <div id="summary" class="summary" hidden>
+        <div class="metric"><span>图片数量</span><strong id="totalCount">0</strong></div>
+        <div class="metric"><span>通过</span><strong id="passedCount">0</strong></div>
+        <div class="metric"><span>失败</span><strong id="failedCount">0</strong></div>
+      </div>
+    </header>
+
+    <div class="toolbar">
+      <div class="legend">
+        <span class="legend-item"><i class="swatch expected"></i>正确框选区域</span>
+        <span class="legend-item"><i class="swatch actual"></i>实际计算结果</span>
+      </div>
+      <div id="generated" class="generated"></div>
+    </div>
+
+    <section id="cards" class="grid" hidden></section>
+    <div id="empty" class="empty" hidden>
+      <div>
+        <strong>还没有可视化测试结果</strong>
+        请先运行：<code>python test/unit_test/test_hud_box_refine.py</code><br>
+        然后刷新本页面。
+      </div>
+    </div>
+  </main>
+
+  <script src="report-data.js" onerror="window.HUD_BOX_REPORT_ERROR = true"></script>
+  <script>
+    (() => {
+      const report = window.HUD_BOX_REPORT;
+      const cards = document.getElementById("cards");
+      const empty = document.getElementById("empty");
+      const summary = document.getElementById("summary");
+
+      if (!report || !Array.isArray(report.cases) || !report.cases.length) {
+        empty.hidden = false;
+        return;
+      }
+
+      const total = Number(report.total) || report.cases.length;
+      const passed = Number(report.passed) || 0;
+      document.getElementById("totalCount").textContent = String(total);
+      document.getElementById("passedCount").textContent = String(passed);
+      document.getElementById("failedCount").textContent = String(total - passed);
+      document.getElementById("generated").textContent =
+        report.generated_at ? "生成时间：" + report.generated_at : "";
+      summary.hidden = false;
+      cards.hidden = false;
+
+      function overlay(box, crop, className) {
+        if (!Array.isArray(box) || box.length !== 4 || !crop) return null;
+        const width = crop[2] - crop[0];
+        const height = crop[3] - crop[1];
+        if (!width || !height) return null;
+        const element = document.createElement("div");
+        element.className = "box " + className;
+        element.style.left = ((box[0] - crop[0]) / width * 100) + "%";
+        element.style.top = ((box[1] - crop[1]) / height * 100) + "%";
+        element.style.width = ((box[2] - box[0]) / width * 100) + "%";
+        element.style.height = ((box[3] - box[1]) / height * 100) + "%";
+        return element;
+      }
+
+      function cropFor(entry, size) {
+        const boxes = [entry.expected_box, entry.actual_box]
+          .filter((box) => Array.isArray(box) && box.length === 4);
+        if (!boxes.length || !Array.isArray(size) || size.length !== 2) return null;
+        const union = [
+          Math.min(...boxes.map((box) => box[0])),
+          Math.min(...boxes.map((box) => box[1])),
+          Math.max(...boxes.map((box) => box[2])),
+          Math.max(...boxes.map((box) => box[3])),
+        ];
+        const pad = Math.max(8, Math.round(
+          Math.min(union[2] - union[0], union[3] - union[1]) * 0.12));
+        return [
+          Math.max(0, union[0] - pad),
+          Math.max(0, union[1] - pad),
+          Math.min(size[0], union[2] + pad),
+          Math.min(size[1], union[3] + pad),
+        ];
+      }
+
+      function formatBox(box) {
+        return Array.isArray(box) ? "[" + box.join(", ") + "]" : "识别失败";
+      }
+
+      for (const entry of report.cases) {
+        const card = document.createElement("article");
+        card.className = "card " + (entry.passed ? "pass" : "fail");
+
+        const head = document.createElement("div");
+        head.className = "card-head";
+        const filename = document.createElement("div");
+        filename.className = "filename";
+        filename.textContent = entry.image;
+        const status = document.createElement("span");
+        status.className = "status";
+        status.textContent = entry.passed ? "PASS" : "FAIL";
+        head.append(filename, status);
+
+        const viewport = document.createElement("div");
+        viewport.className = "viewport";
+        const stage = document.createElement("div");
+        stage.className = "stage";
+
+        const size = Array.isArray(entry.frame_size)
+          ? entry.frame_size : [0, 0];
+        const crop = cropFor(entry, size);
+        if (crop) {
+          const canvas = document.createElement("canvas");
+          const zoom = 2;
+          canvas.width = (crop[2] - crop[0]) * zoom;
+          canvas.height = (crop[3] - crop[1]) * zoom;
+          canvas.setAttribute("aria-label", entry.image + " 小地图局部");
+          const image = new Image();
+          image.onload = () => {
+            const context = canvas.getContext("2d");
+            context.imageSmoothingEnabled = true;
+            context.drawImage(
+              image,
+              crop[0], crop[1], crop[2] - crop[0], crop[3] - crop[1],
+              0, 0, canvas.width, canvas.height,
+            );
+          };
+          image.src = entry.image;
+          stage.appendChild(canvas);
+        }
+
+        const expected = overlay(entry.expected_box, crop, "expected");
+        const actual = overlay(entry.actual_box, crop, "actual");
+        if (expected) stage.appendChild(expected);
+        if (actual) stage.appendChild(actual);
+        viewport.appendChild(stage);
+
+        const details = document.createElement("div");
+        details.className = "details";
+        const expectedDetail = document.createElement("div");
+        expectedDetail.innerHTML = "正确区域：<code></code>";
+        expectedDetail.querySelector("code").textContent = formatBox(entry.expected_box);
+        const actualDetail = document.createElement("div");
+        actualDetail.innerHTML = "实际区域：<code></code>";
+        actualDetail.querySelector("code").textContent = formatBox(entry.actual_box);
+        const seedDetail = document.createElement("div");
+        seedDetail.className = "detail-wide";
+        seedDetail.innerHTML = "输入方式：<code></code>";
+        seedDetail.querySelector("code").textContent =
+          entry.seed === "auto" ? "自动种子" : "点击种子 " + formatBox(entry.seed);
+        details.append(expectedDetail, actualDetail, seedDetail);
+        card.append(head, viewport, details);
+        cards.appendChild(card);
+      }
+    })();
+  </script>
+</body>
+</html>

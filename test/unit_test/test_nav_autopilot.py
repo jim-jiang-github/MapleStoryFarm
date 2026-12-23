@@ -468,25 +468,30 @@ from nav.minilocator import MinimapLocator                      # noqa: E402
 mini = MinimapLocator(MAP_ID, quiet=True)
 shift = 31
 fake = np.full((768, 1366, 3), 128, np.uint8)
-# 从 canvas 取一块 208x110 真内容贴到上移后的位置，模拟 HUD 面板整体漂移
-win = cv2.cvtColor(mini.canvas[86:86 + 110, 2:2 + 208], cv2.COLOR_GRAY2BGR)
+# 从 canvas 取底部右侧最多 208x110 真内容贴到上移后的位置，模拟 HUD 漂移；
+# canvas 尺寸随资源版本变化，按实际尺寸切片，避免硬编码越界。
+ch, cw = mini.canvas.shape[:2]
+win = cv2.cvtColor(mini.canvas[max(0, ch - 110):ch,
+                               max(0, cw - 208):cw], cv2.COLOR_GRAY2BGR)
+wh, ww = win.shape[:2]
 # 贴一个玩家黄点（BGR 黄：r>230 g>200 b<110），否则 _player_dot 找不到 → ok=False
-cv2.circle(win, (100, 60), 3, (0, 255, 255), -1)
+cv2.circle(win, (ww // 2, wh // 2), 3, (0, 255, 255), -1)
 y0 = 104 - shift
-fake[y0:y0 + 110, 9:9 + 208] = win
+fake[y0:y0 + wh, 9:9 + ww] = win
 check("未框选时不定位小地图", mini.locate(fake)["ok"] is False)
 check("未框选时不返回猜测的 HUD 框", mini.locate(fake)["hud"] is None)
-ok, why = mini.set_hud_box([9, y0, 217, y0 + 110])
+box = [9, y0, 9 + ww, y0 + wh]
+ok, why = mini.set_hud_box(box)
 check("手动框选被接受", ok is True, why)
 o = mini.locate(fake)
 check("手动框选后 mini_ok 为 True", o["ok"] is True, o["conf"])
 check("手动框选后置信高于 0.6", o["conf"] >= 0.60, o["conf"])
 check("手动框选后仍解出世界坐标/相机初值",
       o["world"] is not None and o["camera_M"] is not None)
-check("返回的就是手动框选区域", o["hud"] == [9, y0, 217, y0 + 110], o["hud"])
+check("返回的就是手动框选区域", o["hud"] == box, o["hud"])
 mini.clear_hud_box()
 check("清除框选后再次不定位", mini.locate(fake)["ok"] is False)
-mini.set_hud_box([9, y0, 217, y0 + 110])
+mini.set_hud_box(box)
 # 手动框选没有缓存重扫，稳态耗时应与常规量级相当
 t0 = __import__("time").perf_counter()
 for _ in range(10):

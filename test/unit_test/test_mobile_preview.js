@@ -6,11 +6,23 @@ const vm = require("node:vm");
 
 const html = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "index.html"), "utf8");
 
-test("unfinished calibration control remains hidden", () => {
-  assert.match(html, /<button id="navToggle"[^>]*\shidden(?:\s|>)/);
+test("navigation control is visible and unfinished controls remain hidden", () => {
+  assert.doesNotMatch(html, /<button id="navToggle"[^>]*\shidden(?:\s|>)/);
+  assert.match(html, /<button id="navToggle"[^>]*bottom:56px/);
+  assert.doesNotMatch(html, /const lockIds = \["navToggle"/);
   assert.match(html, /<div id="dbgDock"\s+hidden>/);
   assert.match(html, /<div class="row conf nav-only">\s*<span class="k">寻路 \/ 地形标注<\/span>/);
   assert.match(html, /<div class="row conf nav-only" hidden>\s*<span class="k">标注校准<\/span>/);
+});
+
+test("navigation panel reuses the main preview instead of rendering its own maps", () => {
+  const navHtml = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "navdbg.html"), "utf8");
+  assert.doesNotMatch(navHtml, /id="shot"/);
+  assert.doesNotMatch(navHtml, /id="hudminiimg"/);
+  assert.doesNotMatch(navHtml, /nextFrame()/);
+  assert.match(navHtml, /btnStep/);
+  assert.match(html, /previewMask\?\.addEventListener\("click"/);
+  assert.match(html, /fetch\("\/api\/navdbg\/goal"/);
 });
 
 test("floating debug export requires confirmation before recording", async () => {
@@ -111,6 +123,38 @@ test("phone preview requests a raw frame without changing the desktop stream", (
   assert.match(url, /[?&]w=1366(&|$)/);
   assert.match(url, /[?&]q=90(&|$)/);
   assert.match(url, /[?&]nav=1(&|$)/);
+});
+
+test("active navigation requests terrain on mobile and is removed when disabled", () => {
+  const wantSource = html.slice(
+    html.indexOf("  function wantStreamW()"),
+    html.indexOf("  let curStreamW = 0;"),
+  );
+  const streamSource = html.slice(
+    html.indexOf("  function streamURL()"),
+    html.indexOf("  /* 「导出调试包」"),
+  );
+  const context = {
+    mobilePreview: { matches: true },
+    showGame: true,
+    curStreamW: 0,
+    window: {
+      mmCalOn: false, navEnabled: true, navAnnotReady: true,
+      navPathActive: true,
+    },
+    overlayOn: true,
+    Date,
+  };
+  vm.createContext(context);
+  vm.runInContext(wantSource + streamSource, context);
+  assert.match(context.streamURL(), /[?&]nav=1(&|$)/);
+  context.window.navEnabled = false;
+  assert.doesNotMatch(context.streamURL(), /[?&]nav=1(&|$)/);
+});
+
+test("active navigation refreshes promptly so its overlay clears on completion", () => {
+  assert.match(html, /window\.navPathActive = !navOff && \(d\?\.auto_run === true/);
+  assert.match(html, /setTimeout\(refreshSetupLoop, window\.navPathActive \? 500 : 5000\)/);
 });
 
 test("picture toggle is icon-only, top-left, and switch state is preserved", () => {
@@ -309,14 +353,15 @@ test("normal minimap view has an icon-only quick refresh button", () => {
     mask.indexOf('</button>', mask.indexOf('<button id="hudQuickRefreshBtn"')),
   );
   assert.doesNotMatch(button, />\s*[^<\s][^<]*<\/button>/);
-  assert.match(html, /#navHudMask \.nh-refresh \{[\s\S]*?left:3px; top:4px;[\s\S]*?width:26px; height:26px;[\s\S]*?border-radius:50%;[\s\S]*?background:rgba\(30,30,32,\.82\);/);
+  assert.match(html, /#navHudMask \.nh-refresh \{[\s\S]*?left:3px; top:4px;[\s\S]*?width:28px; height:28px;[\s\S]*?border-radius:50%;[\s\S]*?background:rgba\(15,23,42,\.92\);/);
   assert.match(html, /hudQuickRefresh\.addEventListener\("click",[\s\S]*?event\.stopPropagation\(\);[\s\S]*?refreshHudArea\(\);/);
   assert.doesNotMatch(html, /id="navGuide"|id="maskGuide"|ngStepClick|mgLater|nav-arrow\.png/);
 });
 
-test("preview control buttons fade to 30 percent and wake for three seconds on preview input", () => {
-  assert.match(html, /#tile #bgBtn,\s*#tile #fpsBadge,\s*#tile #navHudMask \.nh-refresh \{[\s\S]*?opacity: \.3;/);
-  assert.match(html, /#tileWrap\.controls-awake #tile #bgBtn,[\s\S]*?#tileWrap\.controls-awake #tile #navHudMask \.nh-refresh \{ opacity: 1; \}/);
+test("preview picture controls fade while minimap refresh stays visible", () => {
+  assert.match(html, /#tile #bgBtn,\s*#tile #fpsBadge \{[\s\S]*?opacity: \.3;/);
+  assert.match(html, /#tileWrap\.controls-awake #tile #bgBtn,[\s\S]*?#tileWrap\.controls-awake #tile #fpsBadge \{ opacity: 1; \}/);
+  assert.doesNotMatch(html, /#tile #bgBtn,\s*#tile #fpsBadge,\s*#tile #navHudMask \.nh-refresh/);
 
   const source = html.slice(
     html.indexOf("  let previewControlsWakeTimer = 0;"),
@@ -347,6 +392,36 @@ test("preview control buttons fade to 30 percent and wake for three seconds on p
   assert.equal(timers.at(-1).ms, 3000);
   timers.at(-1).fn();
   assert.equal(classes.has("controls-awake"), false);
+});
+
+test("mobile hides the navigation panel and starts auto walk after a three second preview hold", () => {
+  assert.match(html,
+    /body\.phone-preview #navToggle, body\.phone-preview #navPanel \{ display: none !important; \}/);
+  assert.match(html, /id="navLongPress"[\s\S]*?id="navLongPressRing"[\s\S]*?id="navLongPressText"/);
+  const source = html.slice(
+    html.indexOf("  const NAV_LONG_PRESS_MS = 3000;"),
+    html.indexOf("  const hudRefresh = document.getElementById(\"hudRefreshBtn\")"));
+  assert.match(source, /NAV_LONG_PRESS_MS = 3000/);
+  assert.match(source, /paintNavLongPress\(elapsed\)/);
+  assert.match(source, /elapsed >= NAV_LONG_PRESS_MS/);
+  assert.match(source, /fetch\("\/api\/navdbg\/goal"/);
+  assert.match(source, /image_width: state\.imageWidth, auto: true/);
+  assert.match(source, /已设置目标，开始自动寻路/);
+});
+
+test("desktop preview also supports three second hold to auto walk", () => {
+  const source = html.slice(
+    html.indexOf("  const NAV_LONG_PRESS_MS = 3000;"),
+    html.indexOf("  const hudRefresh = document.getElementById(\"hudRefreshBtn\")"));
+  assert.match(source, /tileWrap\.addEventListener\("pointerdown", \(event\) => \{\s*if \(event\.button !== 0 \|\| navLongPressState\) return;/);
+  assert.match(source, /const desktop = !mobilePreview\.matches;/);
+  assert.match(source, /mmRangeDrag \|\| mmRangeHit\(event\)/);
+  assert.match(source, /window\.addEventListener\("pointermove"/);
+  assert.match(source, /submitNavGoal\(done\)/);
+  assert.match(source, /tileWrap\.addEventListener\("contextmenu"/);
+  assert.match(source, /tileWrap\.addEventListener\("selectstart"/);
+  assert.match(html, /body\.phone-preview #tileWrap \*?:not\(input\):not\(textarea\)/);
+  assert.match(html, /id="view"[^>]*draggable="false"/);
 });
 
 test("minimap overlay is aligned to the rendered picture and its size is refreshed after stream switches", () => {

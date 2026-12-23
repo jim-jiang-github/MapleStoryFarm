@@ -2,7 +2,7 @@
 """帧间稳定器：把「单帧识别不准」挡在显示与控制之外。
 
 为什么需要（用户拍板）：
-    定位流水线是逐帧实时算的（20Hz）。模板投票偶尔串位、名牌偶尔认错人、
+    定位流水线是逐帧实时算的（20Hz）。单帧配准偶尔串位、名牌偶尔认错人、
     小地图偶尔低置信，都会让这一帧的相机 M / 人物世界坐标突然跳几百 px。
     下游如果直接用这一帧的值：
       - Overlay 用 M 把地形/绳梯/路径投影到屏幕 -> 整张标注跟着抖；
@@ -163,6 +163,10 @@ class ViewStabilizer:
                                          rp[1] - self.pw[1]))
             if cam_step < self.cam_dead_zone:
                 rm = self.M.copy()
+            else:
+                # 全景相机是每帧绝对配准值，正常移动直接跟随，别用 EMA
+                # 拖慢相机 —— 否则走路时地形/绳梯标注会持续落后真实画面。
+                self.M = rm.copy()
             motion = max(cam_step, player_step)
             alpha = max(self.ema, min(1.0, motion / CAM_FOLLOW_SPEED))
             self.pw = (1 - alpha) * self.pw + alpha * rp

@@ -102,8 +102,8 @@ class DeathReviveTest(unittest.TestCase):
     def test_other_screens_do_not_match_death_dialog(self):
         for name in (
             "bars_hp_normal.png",
-            "party_invite.png",
-            "party_panel.png",
+            "party/party_invite.png",
+            "party/party_panel.png",
         ):
             with self.subTest(name=name):
                 self.assertIsNone(revive.match_death_dialog(_image(name)))

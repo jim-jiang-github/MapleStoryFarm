@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""两级定位流水线：小地图粗定位 -> 全景图精定位 -> 名牌精定位。
+"""两级定位流水线：小地图粗定位 -> 全景图局部绝对配准。
 
     from nav import NavPipeline
     nav = NavPipeline(102000000)
@@ -8,14 +8,14 @@
     st["cam"]["M"]                  # 相机 screen->world 变换
     st["visible"]                   # 视口内的地面/绳梯几何
 
-流程设计（用户拍板）：
+流程：
   1. MinimapLocator 读 HUD 小地图，0.3ms 得到玩家世界坐标（粗，±16px 量化）。
-  2. 用粗 M 作为 Locator 的 seed：冷启动跳过 ORB 全局搜索，一次局部模板匹配
-     （~3ms）就收敛到 0 误差；稳态每帧只做多模板投票（2~4ms）。
-  3. 人物锚点给出屏幕坐标；配合精确定位后的 M 换算成精确世界坐标
+  2. 由粗坐标计算全景图搜索中心；Locator 在该中心附近用多块地形边缘模板
+     做绝对配准。每帧独立求位置，不累计上一帧位移。
+  3. 人物锚点给出屏幕坐标；配合全景配准后的 M 换算成精确世界坐标
      （小地图黄点的 1/16 量化误差被消掉）。
-  4. 每帧用小地图世界坐标与名牌换算的世界坐标做一致性检查，偏差过大说明
-     某一级跟丢了，下一帧自动重新 seed。
+  4. 每帧用小地图世界坐标与名牌换算的世界坐标做一致性检查；不一致时本帧
+     回退到小地图粗坐标，下一帧仍由小地图重新给出搜索中心。
 
 不依赖游戏窗口 / 模型 / 硬件，输入就是一张 BGR 帧。
 """
@@ -30,9 +30,7 @@ import cv2
 import numpy as np
 
 from .locator import Locator
-from .flowlocator import FlowLocator
 from .client_camera import ClientCamera
-from .fusion import PositionFusion
 from .minilocator import MinimapLocator
 from .nameplate import NAME_DX, NAME_DY
 
@@ -59,14 +57,6 @@ CLAMP_APPLY_MAX = 48.0
 # 地面高度。黄点 y 偏离最近落地面超过该值视为在空中，期间相机竖直分量
 # 不更新；回到地面附近才恢复跟随。
 MINI_Y_AIR = 10.0
-# 小地图世界坐标的在线偏置校正：名牌识别锚点视为真值，两者差值稳定后
-# EMA 学习出 (mini - name) 的固定偏置，回头从小地图坐标里扣掉，让
-# 名牌十字和小地图十字重叠。只修固定偏差，不追瞬时噪声。
-MINI_BIAS_MAX = 160.0
-MINI_BIAS_MIN_N = 15
-MINI_BIAS_ALPHA = 0.05
-# 小地图黄点 x -> 名牌中心 x 的固定映射残差；y 用 foothold 对齐后不再
-# 依赖这个常量，所以这里只保留水平方向的标定值。
 # 视窗专用相机的源码规则：Camera.cpp 的 5px 死区 + 12/视窗尺寸平滑。
 VIEW_CAMERA_DEADZONE = 5.0
 VIEW_CAMERA_SMOOTH = 12.0
@@ -77,8 +67,6 @@ VIEW_HOLD_TOL = 1.5
 VIEW_HOLD_SETTLE = 8      # 目标连续这么多帧稳在容差内 → 转入保持
 VIEW_HOLD_BREAK = 4       # 保持中连续这么多帧越出容差 → 认为真的动了
 VIEW_HOLD_ALPHA = 0.05    # 保持中的低通系数：一格的来回跳只剩 <1px 纹波
-# 连续多少帧不一致才重新 seed（避免抖动）
-RESEED_AFTER = 3
 GAME_FPS = 60.0
 # MapleStory.cpp 固定时间步长 TIMESTEP = 8ms -> 相机以 125Hz 更新。
 CAMERA_UPDATE_HZ = 125.0
@@ -87,10 +75,9 @@ class NavPipeline:
     def __init__(self, map_id=102000000, quiet=False,
                  name_dx=NAME_DX, name_dy=NAME_DY, use_nameplate=True,
                  char_provider=None, teleport_callback=None,
-                 anchor_dy=35.0):
+                 anchor_dy=35.0, patch_count=4):
         self.mini = MinimapLocator(map_id, quiet=quiet)
-        self.loc = Locator(map_id, quiet=quiet)
-        self.flow = FlowLocator(map_id, quiet=quiet)
+        self.loc = Locator(map_id, quiet=quiet, patch_count=patch_count)
         # 名牌只剩校准偏移；实际匹配结果来自角色自己的 chartpl.png。
         self.name_dx = float(name_dx)
         self.name_dy = float(name_dy)
@@ -101,11 +88,6 @@ class NavPipeline:
         # 适配真实可行动边界比全图边界更靠内的地图。0 = 原始边界。
         self.mini_edge_on = True
         self.mini_edge = 0.0
-        # 纯小地图相机：跳过全景精定位，相机 M 直接用小黄点推出的粗值，
-        # 用于对比「纯小地图」和「全景精定位」的标注效果。
-        self.use_mini_camera = False
-        # 光流相机：小地图给粗定位/传送重置，稀疏光流做帧间精跟随。
-        self.use_flow = True
         # 渲染层相机微调：只修全景图/小地图换算的固定小偏差，不改定位状态。
         self.cam_dx = 0.0
         self.cam_dy = 0.0
@@ -115,22 +97,10 @@ class NavPipeline:
         self.teleport_callback = teleport_callback
         self.md = self.loc.md
         self.frames = 0
-        self._bad = 0
         self._prev_mini_world = None
-        self._raw_mini_world = None
-        self._mini_bias = None
-        self._mini_bias_n = 0
         self._prev_anchor = None
         self._ground_world = None
         self._air_frames = 0
-        self._bias = None             # 小地图相机 -> 真实相机的固定偏差（在线学习）
-        self._bias_n = 0
-        self._mini_cam0 = None        # 本帧未被钳制改写的小地图相机 M
-        # 相机模型：直接按游戏相机规则由人物位置推相机，不做图像匹配。
-        self.model_cam = False
-        self._mcam = None             # 模型相机当前 (tx, ty)
-        self._model_bias = None       # 模型相机 vs 真实相机的残差（后台自校准）
-        self._model_cal_n = 0
         self._view_m = None           # 只用于渲染视窗框的缓冲相机
         self._view_before = None      # Camera.cpp Linear::before，用于渲染插值
         self._view_hold = None        # 静止保持中的相机目标 [tx, ty]；None = 跟随中
@@ -139,20 +109,7 @@ class NavPipeline:
         self._view_t = None           # now 状态生成时间
         self._view_dt = 0.0           # before -> now 的真实间隔
         self._view_player_x = None     # 连续人物世界 x（名牌位移积分）
-        self._view_signal = None      # 上一帧名牌屏幕 x + 相机 M
-        self._wx_cont = None          # 连续人物世界 x（量化锚点+名牌插值）
-        self._wx_q_last = None        # 上一次量化黄点世界 x
-        self._ax_ref = None           # 锚定时刻的名牌屏幕 x
-        self._tx_ref = None           # 锚定时刻的相机平移 x
-        self._ax_still = 0            # 名牌静止帧计数
-        self._ay_ref = None           # 落地锚定时刻的名牌屏幕 y
-        self._ground_moved = True     # 落地面变化标记（重锚 / 传送 / 冷启动）
         self.last = {}
-        self.fusion_enabled = False
-        self.fusion = PositionFusion()
-        self._fusion_camera_time = None
-        self._fusion_verify_time = None
-        self._fusion_raw_camera = None
         self._client_camera = ClientCamera()
         self._client_clamp = None
 
@@ -162,6 +119,10 @@ class NavPipeline:
             self.name_dx = float(dx)
         if dy is not None:
             self.name_dy = float(dy)
+
+    def set_patch_count(self, count):
+        """切换全景配准精度；下一帧立即生效。"""
+        return self.loc.set_patch_count(count)
 
     def set_hud_box(self, box):
         """手动框选的 HUD 内容区（标注工具写入），None = 清除框选。"""
@@ -257,7 +218,7 @@ class NavPipeline:
     def _apply_client_camera_clamp(self, cam, shape):
         """只用客户端模型修正被地图边界钳住的轴。
 
-        中间区域的实测相机保持原样；贴边时 Flow/Locator 的纹理匹配可能停在
+        中间区域的实测相机保持原样；贴边时全景配准可能停在
         边界内侧十几像素，而客户端相机已经硬性钳在边界上，黄叉因此偏离人物。
         """
         result = getattr(self, "_client_clamp", None)
@@ -285,15 +246,6 @@ class NavPipeline:
         if clamped_x:
             view_m[0] = left
         return view_m
-
-    def _model_camera_target(self, wx, gy, shape):
-        """相机模型目标位置：水平跟人物，竖直跟落地面，边界钳制。"""
-        h, w = shape[:2]
-        fx, fy = self.mini.player_frac
-        minx, miny, maxx, maxy = self._camera_limits(shape)
-        tx = min(max(wx - fx * w, minx), maxx)
-        ty = min(max(gy - fy * h, miny), maxy)
-        return tx, ty
 
     def _view_camera_target(self, wx, gy, shape):
         h, w = shape[:2]
@@ -354,7 +306,6 @@ class NavPipeline:
         minx, miny, maxx, maxy = self._camera_limits(shape)
         if self._view_m is None or teleport:
             self._view_player_x = wx
-            self._view_signal = None
             tx, ty = self._view_camera_target(wx, gy, shape)
             self._view_before = [tx, ty]
             self._view_m = [tx, ty]
@@ -364,7 +315,6 @@ class NavPipeline:
             self._view_t = self._view_last_t
             self._view_dt = 1.0 / GAME_FPS
             return list(self._view_m)
-        self._view_signal = None
         self._view_player_x = wx
         tx, ty = self._view_camera_target(self._view_player_x, gy, shape)
         tx, ty = self._hold_view_target(tx, ty)
@@ -408,11 +358,8 @@ class NavPipeline:
                     "source": "minimap"}
         else:
             mini = self.mini.locate(frame)
-        # 黄点连续性闸门：世界坐标瞬移超限 = 这帧黄点认错了，整帧不采信。
+        # 黄点连续性闸门：世界坐标瞬移超限 = 换图/传送或这帧认错。
         mini_ok = bool(mini.get("ok"))
-        if mini_ok and mini.get("camera_M"):
-            mm = mini["camera_M"]
-            self._mini_cam0 = (float(mm[0][2]), float(mm[1][2]))
         teleport = False
         if mini_ok:
             w = mini["world"]
@@ -431,7 +378,6 @@ class NavPipeline:
                 if teleport or self._ground_world is None:
                     self._ground_world = (wx, wy)
                     self._air_frames = 0
-                    self._ground_moved = True
                 elif abs(wy - self._ground_world[1]) > MINI_Y_AIR:
                     self._air_frames += 1
                     if self._air_frames >= 12:
@@ -439,19 +385,12 @@ class NavPipeline:
                         # 相机冻结，这里用当前 y 重新锚定落地面。
                         self._ground_world = (wx, wy)
                         self._air_frames = 0
-                        self._ground_moved = True
                 else:
                     self._air_frames = 0
                     self._ground_world = (wx, wy)
             if not mini_ok:
                 mini["ok"] = False
-        # 在线偏置：学习稳定后注入 locator，世界坐标与画布映射同步生效
-        # （对照实验：暂时停用，验证相机垂直偏移是否由 bias 引入）
         self.mini.set_bias(0.0, 0.0)
-        if mini_ok:
-            w = mini["world"]
-            self._raw_mini_world = (float(w[0] + self.mini._bias[0]),
-                                    float(w[1] + self.mini._bias[1]))
         # 2) 名牌先定位：它给出的人物屏幕坐标，能把小地图粗 M 里「人物固定
         #    在画面 48.5% 处」的假设修正成真实位置。人物实际不在那个分位时
         #    （当前地图实测偏 ~177px），不修正会让标注整体横移。
@@ -473,152 +412,21 @@ class NavPipeline:
         plate = {"ok": False, "conf": 0.0, "box": None, "screen": None,
                  "ms": 0.0}
 
-        # 3) 全景图精定位。有真实人物锚点时，把小地图粗 M 的平移量修成
-        #    「小地图世界坐标 - 人物屏幕坐标」，Locator 的 seed 不再依赖
-        #    人物居中假设。
+        # 3) 小地图粗定位只负责给出全景搜索中心；全景图每帧独立做一次
+        #    局部绝对配准，不保存帧间位移。
         hint = None
         if mini["ok"]:
-            hint = mini
-            wx, wy = mini["world"]
-            if name["ok"] and name.get("screen") is not None:
-                ax, ay = name["screen"]
-                hint["camera_M"] = [[1.0, 0.0, round(wx - float(ax), 2)],
-                                    [0.0, 1.0, round(wy - float(ay), 2)]]
-            else:
-                current = self.loc.M
-                if current is None:
-                    current = getattr(self.flow, "M", None)
-                if current is None or teleport:
-                    gy = (self._ground_world[1] if self._ground_world is not None
-                          else wy)
-                    (left, top), (cx, cy) = self._clamped_camera(wx, gy,
-                                                                 frame.shape)
-                    if cx or cy:
-                        hint["camera_M"] = [[1.0, 0.0, left],
-                                            [0.0, 1.0, top]]
-                else:
-                    tx, ty = float(current[0, 2]), float(current[1, 2])
-                    (cx, cy), (out_x, out_y) = self._clamp_camera_translation(
-                        tx, ty, frame.shape)
-                    if out_x and abs(cx - tx) <= CLAMP_APPLY_MAX:
-                        tx = cx
-                    if out_y and abs(cy - ty) <= CLAMP_APPLY_MAX:
-                        ty = cy
-                    hint["camera_M"] = [[1.0, 0.0, round(tx, 2)],
-                                        [0.0, 1.0, round(ty, 2)]]
-            if teleport:
-                hint = dict(hint)
-                hint["force_reseed"] = True
-        if self.fusion_enabled:
-            return self._update_fusion(frame, mini, name, hint, teleport, t0)
-        if self.use_mini_camera and mini["ok"]:
-            h, w = frame.shape[:2]
-            wx, wy = float(mini["world"][0]), float(mini["world"][1])
-            # 相机横向平移直接融合小地图与名牌：tx = 黄点世界x - 名牌屏幕x。
-            # 游戏真实镜头并不把人物放在画面正中（分位/钳制/滞后），旧的
-            # 「人物居中」假设会让标注偏移量 = 人物偏离中心的距离。
-            # 名牌给出人物的真实屏幕位置，两者相减就是真实镜头平移。
-            # 名牌不可用时退回人物居中模型（原行为）。
-            wx_target = wx
-            snap = False
-            gy = (self._ground_world[1] if self._ground_world is not None
+            wx = float(mini["world"][0])
+            gy = (self._ground_world[1]
+                  if self._ground_world is not None
                   else float(mini["world"][1]))
-            gy_target = gy
-            if name["ok"] and name.get("screen") is not None:
-                ax = float(name["screen"][0])
-                still = abs(ax - getattr(self, "_ax_prev", ax)) < 0.5
-                self._ax_still = self._ax_still + 1 if still else 0
-                self._ax_prev = ax
-                snap = self._ax_still >= 3
-                wx_target = wx - ax + w / 2.0
-                # 纵向同样融合：贴地时 ty = 落地面世界y - 名牌屏幕y，
-                # 直接得到真实镜头位置；空中/爬绳时名牌 y 不可靠，
-                # 退回源码 Camera.cpp 的居中追赶模型。
-                ay = float(name["screen"][1])
-                self._ay_ref = ay
-                # 纵向锚定在所有状态统一：ty = 黄点世界y - 名牌屏幕y。
-                # 跳跃时世界y上升、名牌屏幕y下降，相减抵消，镜头不跳；
-                # 下落同理。_view_camera_target 内部自己减半屏高，这里
-                # 与落地分支一样传入 +h/2，避免双重偏移。
-                gy_target = wy - ay + h / 2.0
-                self._ground_moved = False
-            else:
-                self._ay_ref = None
-                gy_target = gy
-            view_m = self._update_view_camera(
-                wx_target, gy_target, frame.shape, teleport, snap=snap,
-                air=self._air_frames > 0,
-            )
-            if self._air_frames > 0:
-                print(f"[airdbg] af={self._air_frames} wx={wx:.1f} wy={float(mini['world'][1]):.1f} "
-                      f"gy={gy:.1f} gy_target={gy_target:.1f} tx={view_m[0]:.1f} ty={view_m[1]:.1f}",
-                      flush=True)
-            now = time.perf_counter()
-            if now - getattr(self, "_cam_log_t", 0.0) > 1.0:
-                self._cam_log_t = now
-                tx_target = min(max(wx_target - w / 2.0,
-                                    self.md.minx + (float(self.mini_edge)
-                                                     if self.mini_edge_on else 0.0)),
-                                self.md.minx + self.md.size[0]
-                                - (float(self.mini_edge) if self.mini_edge_on else 0.0)
-                                - w)
-                tx_cur = view_m[0]
-                print(f"[camdbg] wx={wx:.1f} ax={name.get('screen') or None} "
-                      f"wx_target={wx_target:.1f} tx_target={tx_target:.1f} "
-                      f"tx_cur={tx_cur:.1f} diff={tx_cur - tx_target:+.1f} "
-                      f"gy={gy:.1f} ty_cur={view_m[1]:.1f} teleport={teleport}",
-                      flush=True)
-            M = np.array([[1.0, 0.0, view_m[0]],
-                          [0.0, 1.0, view_m[1]]], float)
-            self.loc.M = M
-            cam = {"ok": True, "conf": mini.get("conf", 0.0), "ms": 0.0,
-                   "mode": "mini-view", "M": np.round(M, 3).tolist(),
-                   "view": self.loc.view_rect(w, h),
-                   "relocations": self.loc.relocations,
-                   "seeds": self.loc.seeds, "lost": 0}
-        elif self.model_cam and mini["ok"]:
-            h, w = frame.shape[:2]
-            wx, wy = mini["world"]
-            gy = (self._ground_world[1] if self._ground_world is not None
-                  else wy)
-            tx_t, ty_t = self._model_camera_target(wx, gy, frame.shape)
-            if self._mcam is None or teleport:
-                self._mcam = [tx_t, ty_t]
-            else:
-                self._mcam[0] += (tx_t - self._mcam[0]) * 0.35
-                if self._air_frames == 0:
-                    self._mcam[1] += (ty_t - self._mcam[1]) * 0.5
-            M = np.array([[1.0, 0.0, self._mcam[0]],
-                          [0.0, 1.0, self._mcam[1]]], float)
-            self.loc.M = M
-            cam = {"ok": True, "conf": mini.get("conf", 0.0), "ms": 0.0,
-                   "mode": "model", "M": np.round(M, 3).tolist(),
-                   "view": self.loc.view_rect(w, h),
-                   "relocations": self.loc.relocations,
-                   "seeds": self.loc.seeds, "lost": 0}
-        elif self.use_flow and mini["ok"]:
-            cam = self.flow.locate(frame, hint=hint)
-            self.loc.M = None if cam.get("M") is None else np.array(cam["M"], float)
-        else:
-            cam = self.loc.locate(frame, hint=hint)
-        if cam.get("M") is not None and mini_ok and self._mini_cam0 is not None:
-            M = np.array(cam["M"], float)
-            if cam.get("mode") == "track" and cam.get("locked") \
-                    and self._air_frames == 0:
-                bt = (M[0, 2] - self._mini_cam0[0],
-                      M[1, 2] - self._mini_cam0[1])
-                if abs(bt[0]) < 160 and abs(bt[1]) < 160:
-                    self._bias = (bt if self._bias is None else
-                                  (0.9 * self._bias[0] + 0.1 * bt[0],
-                                   0.9 * self._bias[1] + 0.1 * bt[1]))
-                    self._bias_n += 1
-            elif cam.get("mode") == "seed" and self._bias_n >= 8:
-                M[0, 2] += self._bias[0]
-                M[1, 2] += self._bias[1]
-                self.loc.M = M
-                cam["M"] = np.round(M, 3).tolist()
-                h, w = frame.shape[:2]
-                cam["view"] = self.loc.view_rect(w, h)
+            (left, top), _ = self._clamped_camera(wx, gy, frame.shape)
+            hint = {
+                "ok": True,
+                "conf": mini.get("conf", 0.0),
+                "camera_M": [[1.0, 0.0, left], [0.0, 1.0, top]],
+            }
+        cam = self.loc.locate(frame, hint=hint)
         if cam.get("M") is not None and (self.cam_dx or self.cam_dy):
             M = np.array(cam["M"], float)
             M[0, 2] += self.cam_dx
@@ -631,28 +439,24 @@ class NavPipeline:
         # 相机被地图边界钳住时，只允许把已经贴近边界的实测相机小幅修正回
         # 真实边界。人物刚跨过居中区时还没贴边，旧的「人物仍在中心」假设
         # 会把相机提前拉到边界，黄叉在交界处跳一大截。
-        if not self.use_mini_camera and mini["ok"] and cam["M"] is not None:
+        # 全景配准高置信命中时，实测相机优先。VR 兜底模型只是近似，
+        # 强行把锁定的全景相机拉回边界会让整张地形标注整体平移。
+        pano_trusted = bool(cam.get("ok")) and float(cam.get("conf") or 0.0) >= 0.6
+        if mini["ok"] and cam["M"] is not None and not pano_trusted:
             cam = self._apply_measured_camera_clamp(cam, frame.shape)
-            if cam.get("mode") == "flow":
-                self.flow.M = self.loc.M.copy()
 
         # Camera.cpp 的边界钳制是确定值；用它修正贴边时纹理定位留下的
         # 「边界内侧几到几十像素」误差。中间区域不改实测相机。
         self._advance_client_camera(mini, frame.shape, teleport)
-        if not self.use_mini_camera:
+        if not pano_trusted:
             self._apply_client_camera_clamp(cam, frame.shape)
-            if cam.get("mode") == "flow" and cam.get("M") is not None:
-                self.flow.M = self.loc.M.copy()
 
-        # 人物世界坐标：小地图模式下只信黄点；名牌只用于蓝十字，
-        # 两个链路互不参与对方计算。
+        # 人物世界坐标优先用角色屏幕锚点乘以全景相机矩阵；角色锚点不可用时
+        # 才退回小地图粗坐标。
         player_world = None
         source = "none"
         anchor = None
-        if self.use_mini_camera and mini["ok"]:
-            player_world = list(mini["world"])
-            source = "minimap"
-        elif name["ok"] and cam["M"] is not None:
+        if name["ok"] and cam["M"] is not None:
             anchor, source = name["screen"], "nameplate"
         elif plate["ok"] and cam["M"] is not None:
             anchor, source = plate["screen"], "plate"
@@ -672,52 +476,20 @@ class NavPipeline:
                            player_world[1] - mini["world"][1])
             consistent = d <= CONSISTENCY_TOL
             if not consistent:
-                self._bad += 1
-                # 名牌锚点与黄点对不上：黄点这一级是连续、相机无关的，直接
-                # 放弃本帧名牌改用黄点坐标；连续多帧不一致则把相机重置回
-                # 小地图粗 M —— 不能再用可疑锚点去重置（错名牌会一直错下去）。
+                # 名牌锚点与黄点对不上：放弃本帧名牌，改用小地图粗坐标。
+                # 全景配准每帧仍从粗坐标重新搜索，不依赖被拒绝的锚点。
                 player_world = list(mini["world"])
                 source = "minimap"
-                if self._bad >= RESEED_AFTER:
-                    self.loc.seed(mini["camera_M"])
-                    self._bad = 0
-            else:
-                self._bad = 0
 
         self.frames += 1
-        # 偏置学习：小地图模式下不学，避免名牌影响小地图链路
-        if not self.use_mini_camera and mini_ok and not teleport \
-                and self._raw_mini_world is not None \
-                and name.get("ok") and name.get("screen"):
-            Mv = np.array(cam["M"], float) if cam.get("M") is not None else None
-            if Mv is not None:
-                rw = self._raw_mini_world
-                nw = (float(Mv[0, 0] * name["screen"][0]
-                            + Mv[0, 1] * name["screen"][1] + Mv[0, 2]),
-                      float(Mv[1, 0] * name["screen"][0]
-                            + Mv[1, 1] * name["screen"][1] + Mv[1, 2]))
-                d = (rw[0] - nw[0], rw[1] - nw[1])
-                if math.hypot(d[0], d[1]) < MINI_BIAS_MAX:
-                    self._mini_bias_n += 1
-                    if self._mini_bias is None:
-                        self._mini_bias = d
-                    else:
-                        self._mini_bias = (
-                            (1 - MINI_BIAS_ALPHA) * self._mini_bias[0]
-                            + MINI_BIAS_ALPHA * d[0],
-                            (1 - MINI_BIAS_ALPHA) * self._mini_bias[1]
-                            + MINI_BIAS_ALPHA * d[1])
         view_m = None
         if mini["ok"]:
-            if self.use_mini_camera:
-                view_m = list(self._view_m) if self._view_m is not None else None
+            if player_world is not None:
+                wx, wy = float(player_world[0]), float(player_world[1])
             else:
-                if player_world is not None:
-                    wx, wy = float(player_world[0]), float(player_world[1])
-                else:
-                    wx, wy = mini["world"]
-                view_m = self._update_view_camera(wx, wy, frame.shape, teleport)
-                view_m = self._apply_client_clamp_to_view(view_m)
+                wx, wy = mini["world"]
+            view_m = self._update_view_camera(wx, wy, frame.shape, teleport)
+            view_m = self._apply_client_clamp_to_view(view_m)
         st = {
             "ok": cam["ok"],
             "ms": round((time.perf_counter() - t0) * 1000, 2),
@@ -734,108 +506,14 @@ class NavPipeline:
             "ground": None if self._ground_world is None else list(self._ground_world),
             "air": self._air_frames,
             "teleport": teleport,
-            "mini_bias": (
-                list(self._mini_bias)
-                if self._mini_bias is not None and self._mini_bias_n >= MINI_BIAS_MIN_N
-                else None
-            ),
-            "mini_bias_n": self._mini_bias_n,
+            # 兼容旧状态消费方；偏置学习链路已删除。
+            "mini_bias": None,
+            "mini_bias_n": 0,
         }
         if cam["ok"]:
             st["visible"] = self.md.visible(cam["view"])
         self.last = st
         return st
-
-    def _update_fusion(self, frame, mini, name, hint, teleport, started):
-        now = time.monotonic()
-        if teleport:
-            self.reset_fusion()
-
-        cam = None
-        # A minimap-derived seed is only a search hint, never an independent fix.
-        if self._fusion_verify_time is None or now - self._fusion_verify_time >= 1.0:
-            self._fusion_verify_time = now
-            self.loc.M = (
-                None
-                if self._fusion_raw_camera is None
-                else self._fusion_raw_camera.copy()
-            )
-            candidate = self.loc.locate(frame, hint=hint)
-            matrix = candidate.get("M")
-            if (
-                candidate.get("locked")
-                and candidate.get("M") is not None
-                and candidate.get("conf", 0) >= 0.6
-                and np.allclose(np.asarray(matrix)[:, :2], np.eye(2), atol=0.02)
-            ):
-                cam = dict(candidate, independent=True)
-                self.flow.seed(candidate["M"])
-                self.flow.locate(frame)
-                self._fusion_camera_time = now
-        if cam is None and self._fusion_camera_time is not None:
-            if now - self._fusion_camera_time <= 3.0:
-                tracked = self.flow.locate(frame)
-                if tracked.get("locked") and tracked.get("mode") == "flow":
-                    cam = dict(tracked, independent=True)
-
-        self._fusion_raw_camera = (
-            np.array(cam["M"], dtype=float) if cam is not None else None
-        )
-        if cam is None:
-            cam = {
-                "ok": bool(hint and hint.get("camera_M")),
-                "locked": False,
-                "conf": 0.0,
-                "mode": "coarse",
-                "independent": False,
-                "M": hint.get("camera_M") if hint else None,
-            }
-        self._advance_client_camera(mini, frame.shape, teleport)
-        self._apply_client_camera_clamp(cam, frame.shape)
-        fused = self.fusion.update(mini, name, cam, now)
-        if cam.get("M") is not None:
-            M = np.array(cam["M"], dtype=float)
-            M[0, 2] += self.cam_dx
-            M[1, 2] += self.cam_dy
-            self.loc.M = M
-            cam["M"] = np.round(M, 3).tolist()
-            cam["render_offset"] = [self.cam_dx, self.cam_dy]
-            h, w = frame.shape[:2]
-            cam["view"] = self.loc.view_rect(w, h)
-        else:
-            self.loc.M = None
-            cam["view"] = None
-        st = {
-            "ok": cam["ok"],
-            "ms": round((time.perf_counter() - started) * 1000, 2),
-            "mini": mini,
-            "cam": cam,
-            "nameplate": name,
-            "plate": {"ok": False},
-            "player_world": fused["position"],
-            "player_source": fused["source"],
-            "consistent": None,
-            "localization": fused,
-            "mode": cam["mode"],
-            "view_M": None,
-            "view_before_M": None,
-            "ground": None,
-            "air": self._air_frames,
-            "teleport": teleport,
-            "mini_bias": None,
-            "mini_bias_n": 0,
-        }
-        if cam["ok"] and cam.get("view") is not None:
-            st["visible"] = self.md.visible(cam["view"])
-        self.last = st
-        return st
-
-    def reset_fusion(self):
-        self.fusion.reset()
-        self.flow.M = None
-        self.loc.M = None
-        self._fusion_camera_time = self._fusion_verify_time = None
-        self._fusion_raw_camera = None
 
     # 便捷代理
     def to_world(self, sx, sy):

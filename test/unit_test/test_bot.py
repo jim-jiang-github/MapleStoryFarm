@@ -14,6 +14,15 @@ JUMP = bot.DEFAULTS["jump_key"]          # AltLeft
 PICK = bot.DEFAULTS["pick_key"]          # KeyZ
 calls = []
 
+# 决策用例沿用旧的全向跳放技能作固定夹具；出厂默认值的变更在 [0] 单独断言。
+TEST_SKILL = {
+    "key": ATK, "type": "aoe", "dir": "center",
+    "ground": [100, 100, 60, 60],
+    "jump": True, "jump_delay_ms": -100,
+    "jrect": [100, 100, 200, 60], "cd_ms": 0,
+    "single_slow": False, "single_slow_ms": 600, "mp_min_pct": 0,
+}
+
 
 def recorder(name, down):
     calls.append((name, down))
@@ -23,6 +32,8 @@ def make(monsters=(), hp=100.0, mp=None, fg=True, char=CHAR, mode="patrol"):
     b = bot.Bot(get_state=lambda: {"fg": fg, "hp": hp, "mp": mp, "char": char,
                                    "monsters": list(monsters)}, sender=recorder)
     b.cfg = dict(bot.DEFAULTS)
+    b.cfg["skills"] = [dict(TEST_SKILL, ground=list(TEST_SKILL["ground"]),
+                            jrect=list(TEST_SKILL["jrect"]))]
     b.cfg["bot_mode"] = mode       # 旧走位用例默认沿用原来的追怪/巡逻行为
     b.cfg["on"] = True              # 这些用例直接调 _step，按挂机运行态验证决策
     b.cfg["auto_supplies"] = True   # 同时打开自动补给，覆盖原有喝药/拾取断言
@@ -74,8 +85,10 @@ print("[0] 出厂默认值（和面板/README 必须一致）")
 check("血线默认 40%", bot.DEFAULTS["hp_pct"] == 40.0, bot.DEFAULTS["hp_pct"])
 sk0 = bot.DEFAULTS["skills"][0]
 check("默认技能 1 个、键 ControlLeft", sk0["key"] == "ControlLeft", sk0)
-check("默认地面范围 左右100 上下60", sk0["ground"] == [100, 100, 60, 60], sk0["ground"])
-check("默认可跳放、跳放上扩 200", sk0["jump"] and sk0["jrect"][2] == 200, sk0["jrect"])
+check("默认单体、正前方、宽100 上21 下21",
+      sk0["type"] == "single" and sk0["dir"] == "front"
+      and sk0["ground"] == [0, 100, 21, 21], sk0)
+check("默认不跳放", not sk0["jump"], sk0["jrect"])
 check("默认跳放延迟 -100ms（先跳后放技能）",
       sk0["jump_delay_ms"] == -100, sk0["jump_delay_ms"])
 check("喝药间隔默认 3.0s", bot.DEFAULTS["pot_sec"] == 3.0, bot.DEFAULTS["pot_sec"])
@@ -204,7 +217,7 @@ check("跳跃冷却内不再跳", (JUMP, True) not in c, c)
 
 print("[6b2] 跳放延迟为正 → 先放技能，再补跳")
 b = make()
-b.cfg["skills"] = [{**bot.DEFAULTS["skills"][0], "jump_delay_ms": 150}]
+b.cfg["skills"] = [{**TEST_SKILL, "jump_delay_ms": 150}]
 c = step(b, now=200.0, m=top_mon)
 check("正数那一帧先按技能键", down_keys(c) == [ATK], c)
 check("状态说明还要补跳", "准备补跳" in b.snapshot()[1]["act"], b.snapshot()[1])
@@ -216,7 +229,7 @@ check("补跳后跳跃冷却从按键时开始", (now_jump := b._t_jump) == 200.
 
 print("[6b3] 跳放延迟为负 → 先跳，再放技能（自定义间隔）")
 b = make()
-b.cfg["skills"] = [{**bot.DEFAULTS["skills"][0], "jump_delay_ms": -250}]
+b.cfg["skills"] = [{**TEST_SKILL, "jump_delay_ms": -250}]
 c = step(b, now=300.0, m=top_mon)
 check("负数那一帧先按跳键", down_keys(c) == [JUMP], c)
 c = step(b, now=300.15, m=top_mon)
@@ -226,7 +239,7 @@ check("到点后放技能", down_keys(c) == [ATK], c)
 
 print("[6b4] 跳放延迟为 0 → 同一轮触发技能和跳")
 b = make()
-b.cfg["skills"] = [{**bot.DEFAULTS["skills"][0], "jump_delay_ms": 0}]
+b.cfg["skills"] = [{**TEST_SKILL, "jump_delay_ms": 0}]
 c = step(b, now=400.0, m=top_mon)
 check("技能和跳在同一轮按出", down_keys(c) == [ATK, JUMP], c)
 down_at = [i for i, (name, down) in enumerate(c) if down and name in (ATK, JUMP)]
@@ -311,13 +324,13 @@ b = make(mode="fixed")
 c = step(b)
 check("定点：无怪时不发方向键", down_keys(c) == [], c)
 check("定点：状态是定点守候", "定点守候" in b.snapshot()[1]["act"], b.snapshot()[1])
-b.cfg["skills"] = [dict(bot.DEFAULTS["skills"][0], dir="center")]
+b.cfg["skills"] = [dict(TEST_SKILL, dir="center")]
 b._face = 1
 b._was_fg = True
 c = step(b, m=[{"name": "Stump", "box": [690, 300, 750, 360], "conf": 0.9}])
 check("定点：攻击范围内的怪照常出手", ATK in down_keys(c), c)
 b_side = make(mode="fixed")
-b_side.cfg["skills"] = [dict(bot.DEFAULTS["skills"][0], dir="front")]
+b_side.cfg["skills"] = [dict(TEST_SKILL, dir="front")]
 b_side._face = 1
 b_side._was_fg = True
 t_side = time.time()
@@ -374,9 +387,10 @@ sc = bot.clamp_cfg({"skills": [{"key": "Nope", "type": "zzz",
 check("非法技能键清空", sc["key"] == "", sc)
 check("非法类型退回 aoe", sc["type"] == "aoe", sc)
 check("ground 逐项钳位（坏值退默认，center 再收成左右相等）",
-      sc["ground"] == [600.0, 600.0, 60.0, 60.0], sc["ground"])
+      sc["ground"] == [600.0, 600.0, 21.0, 60.0], sc["ground"])
 check("jrect 不是 4 个数退回默认",
-      sc["jrect"] == bot.DEFAULTS["skills"][0]["jrect"], sc["jrect"])
+      sc["jrect"] == bot.norm_skill_rect(bot.DEFAULTS["skills"][0]["jrect"],
+                                         "center"), sc["jrect"])
 check("旧配置缺少跳放延迟时补 -100ms",
       sc["jump_delay_ms"] == -100, sc["jump_delay_ms"])
 jd_cfg = bot.clamp_cfg({"skills": [{"jump_delay_ms": -5000},
@@ -401,11 +415,11 @@ check("旧值 left/right 迁移成 front（没有固定单边的技能）",
       bot.clamp_cfg({"skills": [{"key": "KeyA", "dir": "left"},
                                 {"key": "KeyB", "dir": "right"}]})["skills"]
       == [{"key": "KeyA", "type": "aoe", "dir": "front",
-           "ground": [0.0, 100.0, 60.0, 60.0], "jump": False, "jump_delay_ms": -100,
+           "ground": [0.0, 100.0, 21.0, 21.0], "jump": False, "jump_delay_ms": -100,
            "jrect": [0.0, 100.0, 200.0, 60.0], "cd_ms": 0,
            "single_slow": False, "single_slow_ms": 600, "mp_min_pct": 0},
           {"key": "KeyB", "type": "aoe", "dir": "front",
-           "ground": [0.0, 100.0, 60.0, 60.0], "jump": False, "jump_delay_ms": -100,
+           "ground": [0.0, 100.0, 21.0, 21.0], "jump": False, "jump_delay_ms": -100,
            "jrect": [0.0, 100.0, 200.0, 60.0], "cd_ms": 0,
            "single_slow": False, "single_slow_ms": 600, "mp_min_pct": 0}])
 
@@ -443,7 +457,7 @@ c = step(b, fg=False)
 check("没有抬起事件", c == [], c)
 
 print("[17] skill_rects：偏移矩形以人物身体中心为原点（默认技能 = 老攻击区域）")
-g, j = bot.skill_rects(bot.DEFAULTS["skills"][0], CHAR)
+g, j = bot.skill_rects(TEST_SKILL, CHAR)
 check("地面框：中心 ± 左右100 / 上下60（和老 range_px=100 × range_h=120 一致）",
       g == [530.0, 192.5, 730.0, 312.5], g)
 check("跳放框：上边扩到 200（= 老上下60 + jump_reach 140）",

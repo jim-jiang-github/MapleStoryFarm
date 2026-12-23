@@ -149,6 +149,25 @@ class DetectHudBoxTest(unittest.TestCase):
         self.assertLessEqual(data["box"][0], 12)
         self.assertGreaterEqual(data["box"][2], 223)
 
+    def test_refresh_keeps_inner_viewport_instead_of_outer_hud(self):
+        frame = np.full((768, 1366, 3), 40, np.uint8)
+        frame[64:138, 2:135] = (235, 242, 242)
+        white = (245, 245, 245)
+        frame[68:70, 4:133] = white
+        frame[132:134, 4:133] = white
+        frame[68:134, 4:6] = white
+        frame[68:134, 131:133] = white
+        frame[72:129, 16:117] = np.random.default_rng(5).integers(
+            30, 150, (57, 101, 3), dtype=np.uint8)
+        self.maptool._current_frame = lambda: (frame, None)
+
+        data = self._call({})
+
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["box"], [16, 72, 117, 129])
+        cfg = self.maptool._load_cfg()
+        self.assertEqual(cfg["hud_box_manual"], [16, 72, 117, 129])
+
     def test_auto_refresh_page_has_no_point_selection_controls(self):
         html = (ROOT / "webui" / "maptool.html").read_text(encoding="utf-8")
         self.assertIn('id="btnRefresh"', html)

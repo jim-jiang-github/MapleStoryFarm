@@ -100,6 +100,17 @@ def bind(grabber, encode_fn, bring_fn, char_provider, teleport_callback):
     navdbg.dbg.teleport_callback = teleport_callback
 
 
+def preload():
+    """服务装配阶段就建好定位器/导航图，不等用户打开寻路界面。"""
+    if not available:
+        return False
+    try:
+        return bool(navdbg.dbg.ensure())
+    except Exception as e:                                  # noqa: BLE001
+        reason = f"寻路预加载失败：{type(e).__name__}: {e}"
+        return False
+
+
 def stop_for_profile_switch():
     if available:
         navdbg.dbg.force_stop_for_profile_switch()
@@ -117,6 +128,14 @@ def reload_profile():
         cfg_file = paths.DATA_DIR / "navdbg.json"
         navdbg.reload_profile(cfg_file)
         maptool.reload_profile(cfg_file)
+        preload()
+
+
+def sync_hud_box(box, frame_size=None):
+    """基础小地图刷新后，通知可选的导航运行时同步新框。"""
+    if not available:
+        return False, "完整寻路不可用"
+    return navdbg.dbg.sync_hud_box(box, frame_size)
 
 
 def nameplate():

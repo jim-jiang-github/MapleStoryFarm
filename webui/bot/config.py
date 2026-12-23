@@ -71,10 +71,10 @@ DEFAULTS = {
     #   mp_min_pct  这个技能的最低魔法百分比。当前蓝量 >= 它才允许放；
     #              0 = 不限制（老配置就是这个行为）。
     "skills": [
-        {"key": "ControlLeft", "type": "aoe", "dir": "center",
-         "ground": [100, 100, 60, 60],
-         "jump": True, "jump_delay_ms": -100,
-         "jrect": [100, 100, 200, 60], "cd_ms": 0,
+        {"key": "ControlLeft", "type": "single", "dir": "front",
+         "ground": [0, 100, 21, 21],
+         "jump": False, "jump_delay_ms": -100,
+         "jrect": [0, 100, 200, 60], "cd_ms": 0,
          "single_slow": False, "single_slow_ms": 600, "mp_min_pct": 0},
     ],
     # Buff 列表：数量不限。每个只有 4 个参数，不需要坐标/范围/朝向。

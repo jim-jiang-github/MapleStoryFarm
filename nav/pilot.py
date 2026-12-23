@@ -63,7 +63,8 @@ EDGE_PERIOD = 0.16       # 点按周期（秒）；占空比 ≈31%，速度降�
 LAND_Y = 26.0            # jump/drop 落地 y 容差
 LAND_X = 16.0            # jump 提前完成判定的 x 容差（空中掠过目标高度不算）
 LAND_STABLE = 4.0        # y 连续变化小于这个才算站稳（排除空中掠过目标高度）
-CLIMB_DONE_Y = 10.0      # 爬绳到达 rope 顶端/底端的容差（精确端点，仅作快速路径）
+CLIMB_DONE_Y = 3.0       # 爬绳到达 rope 顶端/底端的容差；顶端要继续按上直到
+                        # 真正翻上平台，差 9px 松键会挂在梯顶按右不动
 ROPE_ALIGN_X = 16.0      # 对齐绳梯 x 的容差（rope_jump_dx=0 时的旧行为阈值）
 ROPE_GRAB_DX = 40.0      # 判定起步已在绳上的 x 容差：抓绳半径 + 定位噪声
 ROPE_GRAB_X = 4.0        # 离绳 ≤ 此值才算"真正对齐"（直接按上爬）。4~16px 是
@@ -565,7 +566,8 @@ class Pilot:
             if not self.jumped:
                 sx = st["from"][0]
                 jdir_pre = 1 if dx > 0.5 else (-1 if dx < -0.5 else 0)
-                if st.get("takeoff_edge") and jdir_pre:
+                if (st.get("takeoff_edge") and jdir_pre
+                        and not st.get("takeoff_wall")):
                     # 危险贴边跳（起跳点余量 0）：实际起跳点向平台内侧
                     # 挪 10px，不再站在最后 1px 上跳。落点沿弧线也内移
                     # 10px，仍在落点内缩区里（land_inset≥10），换来的是
@@ -574,7 +576,9 @@ class Pilot:
                 pdx = sx - x
                 jdir = jdir_pre
                 past = (jdir != 0 and pdx * jdir < 0)
-                if (self.jump_align > 0 and abs(pdx) > self.jump_align
+                align = (min(self.jump_align, WALK_NUDGE_EPS)
+                         if st.get("takeoff_wall") else self.jump_align)
+                if (align > 0 and abs(pdx) > align
                         and not past):
                     # prewalk 就在贴边起跳点附近，同样走慢速脉冲微调，
                     # 别让最后这几像素又全速冲出边缘。
@@ -583,6 +587,7 @@ class Pilot:
                                  + (" S" if pslow else ""))
                     return False, self._slow_keys(_dir_key(pdx), pslow)
                 if (st.get("takeoff_edge") and jdir and past
+                        and not st.get("takeoff_wall")
                         and abs(pdx) > 2.0):
                     # 贴边跳且人已越过「内移起跳点」：先向平台内侧走回去
                     # 再跳。内移量常被 jump_align 抵消（贴边对齐判「已到位」），
@@ -597,6 +602,11 @@ class Pilot:
                 # 的惯性，垂直跳即使松了方向键也会沿惯性飞出去几十 px
                 # （真机 2026-11-22：(2430,1681) 垂直上跳落到了 2384）。
                 # 斜跳仍保持「先方向后跳」的既有按键时序不变。
+                if st.get("takeoff_wall") and abs(pdx) > WALK_NUDGE_EPS:
+                    # 墙前起跳不允许提前跳：先连续按住方向走到墙前半宽边界
+                    # （不用慢速脉冲，几 px 的脉冲 CH9329/游戏可能完全丢掉）。
+                    self.note = f"prewalk-wall d={pdx:.0f}"
+                    return False, {_dir_key(pdx)}
                 prev_x = getattr(self, "_prev_x", None)
                 moving = (prev_x is not None
                           and abs(x - prev_x) > JUMP_SETTLE_MOVE)
@@ -802,8 +812,10 @@ class Pilot:
                     else (y >= edge - CLIMB_DONE_Y))
             # 「爬上去站稳了」也算完成：真机角色爬到绳顶会站到旁边平台，
             # 脚底 y 比 rope 端点低几十像素，硬等精确端点会死循环。
-            # 落到实际位置后由 AutoRunner 的 REPLAN_ACTS 立刻重新 A*。
-            if not done and up and self.t > CLIMB_SETTLE_SEC:
+            # 但人还贴在绳心（x 没偏离）时必须继续按上翻上平台，否则
+            # 停在梯顶 y=edge+9 松键，下一步 WALK 按右完全不生效。
+            if (not done and up and self.t > CLIMB_SETTLE_SEC
+                    and y > edge + 15.0):
                 rised = self._rope_y0 - self._rope_best_y
                 if rised >= CLIMB_SETTLE_RISE and self._y_stable(y, dt):
                     done = True

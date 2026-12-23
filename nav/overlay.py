@@ -43,14 +43,19 @@ class Overlay:
                 if a and b and clip(a) and clip(b):
                     cv2.line(layer, a, b, COLOR_FH, 2, cv2.LINE_AA)
         if show_climb:
-            for key, col, thick in (("rope", COLOR_ROPE, 3), ("ladder", COLOR_LADDER, 5)):
-                for r in geo[key]:
-                    a = self._p(r["x"], r["y1"])
-                    b = self._p(r["x"], r["y2"])
-                    if a and b and clip(a) and clip(b):
-                        cv2.line(layer, a, b, col, thick, cv2.LINE_AA)
-                        cv2.circle(layer, a, 4, col, -1)
-                        cv2.circle(layer, b, 4, col, -1)
+            # 绳索只画中心线；梯子画攀爬区矩形，和游戏里的外形一致。
+            for r in geo["rope"]:
+                a = self._p(r["x"], r["y1"])
+                b = self._p(r["x"], r["y2"])
+                if a and b and clip(a) and clip(b):
+                    cv2.line(layer, a, b, COLOR_ROPE, 2, cv2.LINE_AA)
+            for r in geo["ladder"]:
+                pad = float(r.get("pad", 14.0))
+                p1 = self._p(r["x"] - pad, r["y1"])
+                p2 = self._p(r["x"] + pad, r["y2"])
+                if p1 and p2 and clip(p1) and clip(p2):
+                    cv2.rectangle(layer, p1, p2, COLOR_LADDER, 2,
+                                  cv2.LINE_AA)
 
         if show_path and path_ids and graph is not None:
             pts = []

@@ -33,18 +33,18 @@
   "skills": [
     {
       "key": "ControlLeft",
-      "type": "aoe",
-      "dir": "center",
+      "type": "single",
+      "dir": "front",
       "ground": [
+        0,
         100,
-        100,
-        60,
-        60
+        21,
+        21
       ],
-      "jump": true,
+      "jump": false,
       "jump_delay_ms": -100,
       "jrect": [
-        100,
+        0,
         100,
         200,
         60

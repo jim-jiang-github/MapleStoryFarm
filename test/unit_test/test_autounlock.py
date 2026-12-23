@@ -311,10 +311,28 @@ class AutoUnlockTest(unittest.TestCase):
         for token in (
             'id="autoUnlockPassword"', 'type="password"',
             'id="autoUnlockTrace"', 'id="autoUnlockNow"',
+            'id="lockUnlockLayer" hidden',
             "/api/autounlock/status",
             "/api/autounlock/set", "/api/autounlock/unlock",
         ):
             self.assertIn(token, html)
+        self.assertNotIn('id="autoUnlockRow"', html)
+        self.assertNotIn('id="autoUnlockStat"', html)
+        overlay_start = html.index('<div id="lockUnlockLayer"')
+        overlay_end = html.index('<div id="profileDock"', overlay_start)
+        overlay = html[overlay_start:overlay_end]
+        self.assertIn('id="autoUnlockPassword"', overlay)
+        self.assertIn('id="autoUnlockPasswordRow"', overlay)
+        self.assertIn('id="lockUnlockState"', overlay)
+        self.assertRegex(overlay, r'id="lockUnlockState"[^>]*\shidden')
+        self.assertNotIn("点击按钮解锁；留空则使用已保存密码", html)
+        self.assertIn("lockUnlockState.hidden = !showState", html)
+        self.assertIn("autoUnlockPasswordRow.hidden = !!s.busy", html)
+        self.assertIn("autoUnlockNow.hidden = !!s.busy || !s.locked", html)
+        self.assertIn('id="autoUnlockNow"', overlay)
+        self.assertIn('id="autoUnlockTrace"', overlay)
+        self.assertNotIn('id="autoUnlockPassword"', html[overlay_end:])
+        self.assertIn('lockUnlockLayer.hidden = !wantUnlockPreview', html)
         self.assertNotIn('id="autoUnlockEnabled"', html)
         self.assertNotIn("锁屏自动解锁", html)
         import server

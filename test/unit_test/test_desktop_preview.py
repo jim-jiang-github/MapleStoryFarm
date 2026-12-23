@@ -20,6 +20,15 @@ from capture import screen  # noqa: E402
 
 
 class DesktopPreviewTest(unittest.TestCase):
+    def test_game_shot_is_the_default_capture_source(self):
+        grabber = screen.Grabber()
+        self.assertEqual(grabber.prefer, "game_shot")
+        self.assertEqual(grabber.mode, "game_shot")
+        html = (ROOT / "webui" / "index.html").read_text(encoding="utf-8")
+        self.assertRegex(
+            html, r'<option value="game_shot" selected>游戏截图</option>')
+        self.assertIn('s.capture_prefer : "game_shot"', html)
+
     def test_game_shot_falls_back_to_primary_monitor(self):
         grabber = screen.Grabber()
         grabber.prefer = "game_shot"

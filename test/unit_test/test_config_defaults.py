@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts" / "packaging"))
 
 from bot import config
-from infra import paths
+from infra import paths, profiles
 from vision import masks, statusbars
 from web.routes import bars as bars_route
 from web.routes import masks as masks_route
@@ -33,6 +33,40 @@ class ConfigDefaultsTest(unittest.TestCase):
         self.assertEqual(template, config.DEFAULTS)
         self.assertEqual(config.DEFAULTS["bot_mode"], "area")
         self.assertEqual(config.DEFAULTS["mm_zone"], [])
+
+    def test_new_profile_uses_skill_one_defaults(self):
+        expected = {
+            "key": "ControlLeft",
+            "type": "single",
+            "dir": "front",
+            "ground": [0, 100, 21, 21],
+            "jump": False,
+            "jump_delay_ms": -100,
+            "jrect": [0, 100, 200, 60],
+            "cd_ms": 0,
+            "single_slow": False,
+            "single_slow_ms": 600,
+            "mp_min_pct": 0,
+        }
+        self.assertEqual(config.DEFAULTS["skills"], [expected])
+        template = json.loads(
+            paths.default_config_file("botconf.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(template["skills"], [expected])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with (
+                patch.object(paths, "DATA_ROOT", root),
+                patch.object(paths, "DATA_DIR", root / "profiles" / "default"),
+                patch.object(paths, "ACTIVE_PROFILE", "default"),
+            ):
+                profile_id = profiles.create(root, "新角色")
+                paths.activate_profile(profile_id)
+                copied = json.loads(
+                    paths.data_file("botconf.json").read_text(encoding="utf-8")
+                )
+        self.assertEqual(copied["skills"], [expected])
 
     def test_pick_interval_is_fixed_at_200ms(self):
         self.assertEqual(config.PICK_INTERVAL_MS, 200)

@@ -60,6 +60,9 @@ class MapData:
         self.map_id = int(map_id) if str(map_id).strip().isdigit() else map_id
         ann = json.loads((dw / "annotations.json").read_text(encoding="utf-8"))
         fm = ann["fullmap"]
+        # 可选：地图导出带竖直碰撞墙时，人物中心需要离墙的碰撞半宽（px）。
+        # 老地图没有这个字段 → 0，规划器保持原行为。
+        self.body_half_w = float(ann.get("body_half_w", 0.0))
         raw = {
             "map_name": ann.get("name", ""),
             "street_name": ann.get("street_name", ""),
@@ -75,8 +78,11 @@ class MapData:
         }
         for r in ann["ladders_ropes"]:
             x, y1, y2 = r["world"]
+            is_ladder = r["type"] == "ladder"
+            pad = r.get("bbox_pad", 14.0 if is_ladder else 7.0)
             (raw["rope"] if r["type"] == "rope" else raw["ladder"]).append(
-                {"x": x, "y1": y1, "y2": y2, "l": 0})
+                {"x": x, "y1": y1, "y2": y2, "l": 0,
+                 "pad": float(pad)})
         d = dw
         self.dir = d
         self.name = raw.get("map_name", "")

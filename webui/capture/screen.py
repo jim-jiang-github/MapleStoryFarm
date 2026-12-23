@@ -300,8 +300,8 @@ class Grabber:
         self.debug_frame_index = 0
         self.debug_frame_count = 0
         self.running = True
-        self.mode = "window"      # window = 游戏窗口；screen = 屏幕区域
-        self.prefer = "screen"    # 当前画面来源，保留字段兼容旧接口
+        self.mode = "game_shot"   # 默认直接读取游戏绘制表面
+        self.prefer = "game_shot" # 当前画面来源，保留字段兼容旧接口
         self.win_fails = 0        # 窗口抓取连续失败次数
         self.win_error = ""       # 窗口抓取为什么失败（和屏幕的错误分开记，好排查）
         self.screen_until = 0.0   # 在这之前不再试窗口抓取（避免每帧白折腾）
@@ -655,7 +655,7 @@ def _load_capture_conf():
     if prefer in ("auto", "window", "screen", "game_shot"):
         grabber.prefer = prefer
     else:
-        grabber.prefer = "screen"
+        grabber.prefer = "game_shot"
     # 允许在 captureconf.json 里微调屏幕区域左上角坐标：
     try:
         window.SCREEN_REGION_X = int(raw.get("screen_x", window.SCREEN_REGION_X))

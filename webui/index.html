@@ -62,6 +62,7 @@
     cursor: default;
     touch-action: none;
   }
+  body.nav-pick-goal #maskLayer { cursor: crosshair !important; }
   /* 四周留出 PAD 的余量给遮罩层（贴边选区的把手在画面边界上，需要多一圈命中区）。
      负 margin 把这圈余量抵掉，画面宽度仍然等于卡片内容宽度。 */
   .tileWrap {
@@ -100,16 +101,14 @@
   #bgBtn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
   #bgBtn svg { width: 14px; height: 14px; flex: none; }
   #bgBtn[aria-pressed="true"] .eye-off { display: none; }
-  /* 预览上的三个悬浮按钮平时淡显，操作预览时短暂恢复为完全不透明。 */
+  /* 预览上的画面和帧率按钮平时淡显；小地图刷新按钮保持可见。 */
   #tile #bgBtn,
-  #tile #fpsBadge,
-  #tile #navHudMask .nh-refresh {
+  #tile #fpsBadge {
     opacity: .3;
     transition: opacity .2s ease, background .12s, border-color .12s;
   }
   #tileWrap.controls-awake #tile #bgBtn,
-  #tileWrap.controls-awake #tile #fpsBadge,
-  #tileWrap.controls-awake #tile #navHudMask .nh-refresh { opacity: 1; }
+  #tileWrap.controls-awake #tile #fpsBadge { opacity: 1; }
   @media (max-width: 720px) {
     .preview-controls {
       display: flex; position: absolute; right: 8px; top: 50%;
@@ -176,6 +175,7 @@
     #fpsBadge.collapsed .fps-stats { display: none; }
     #fpsBadge.collapsed .fps-icon { display: block; font-size: 14px; }
     #lieMobileHud { display: flex; }
+    #navToggle, #navPanel { display: none !important; }
   }
   body.phone-preview #tile #detDock, body.phone-preview #tile #profileDock,
   body.phone-preview #tile #skillDock, body.phone-preview #tile #buffDock, body.phone-preview #tile #keyDock, body.phone-preview #tile #lieDock,
@@ -187,6 +187,87 @@
   body.phone-preview #fpsBadge.collapsed .fps-stats { display: none; }
   body.phone-preview #fpsBadge.collapsed .fps-icon { display: block; font-size: 14px; }
   body.phone-preview #lieMobileHud { display: flex; }
+  body.phone-preview #tileWrap,
+  body.phone-preview #tileWrap *:not(input):not(textarea) {
+    -webkit-user-select: none; user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  body.phone-preview #tile { touch-action: pan-y; }
+  body.phone-preview #tile img {
+    -webkit-user-drag: none; user-drag: none; pointer-events: none;
+  }
+  body.phone-preview #navToggle, body.phone-preview #navPanel { display: none !important; }
+  #mobileNavHint {
+    display: none; position: absolute; left: 8px; bottom: 8px; z-index: 55;
+    padding: 3px 8px; border-radius: 999px; pointer-events: none;
+    background: rgba(15, 23, 42, .68); color: #e2e8f0;
+    font-size: 10px; line-height: 1.5; backdrop-filter: blur(2px);
+  }
+  body.phone-preview #mobileNavHint { display: block; }
+  body.phone-preview #mobileNavHint[hidden] { display: none !important; }
+  body.no-hp #mobileNavHint { display: none !important; }
+  #navLongPress {
+    display: none; position: absolute; z-index: 80; width: 78px; height: 78px;
+    place-items: center; pointer-events: none; transform: translate(-50%, -50%);
+  }
+  #navLongPress.on { display: grid; }
+  #navLongPress::before {
+    content: ""; position: absolute; inset: 6px; border-radius: 50%;
+    background: rgba(15, 23, 42, .62); backdrop-filter: blur(2px);
+  }
+  #navLongPress svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
+  #navLongPress circle { fill: none; stroke-width: 5; }
+  #navLongPress .track { stroke: rgba(226, 232, 240, .34); }
+  #navLongPress .progress { stroke: #22c55e; stroke-linecap: round; }
+  #navLongPress b { position: relative; font-size: 21px; color: #fff; text-shadow: 0 1px 4px #0009; }
+  #lockUnlockLayer {
+    position: absolute; inset: 0; z-index: 100; display: grid; place-items: center;
+    padding: 18px; background:
+      radial-gradient(circle at 50% 38%, rgba(37, 99, 235, .22), transparent 55%),
+      rgba(5, 10, 18, .86); backdrop-filter: blur(4px);
+  }
+  #lockUnlockLayer[hidden] { display: none !important; }
+  .lock-unlock-card {
+    width: min(420px, 100%); max-height: calc(100% - 12px); overflow: auto;
+    padding: 14px 16px 12px;
+    display: flex; flex-direction: column; align-items: stretch; gap: 8px;
+    border: 1px solid #38506d; border-radius: 16px; text-align: center;
+    background: rgba(15, 23, 42, .96); color: #eef4fb;
+    box-shadow: 0 24px 70px rgba(0, 0, 0, .62);
+  }
+  .lock-unlock-title { font-size: 20px; letter-spacing: -.02em; }
+  .lock-unlock-state { min-height: 20px; color: #b8c7da; font-size: 13px; }
+  .lock-unlock-state[hidden] { display: none !important; }
+  #lockUnlockCard.busy .lock-unlock-state { color: #86efac; }
+  #lockUnlockCard.error .lock-unlock-state { color: #fca5a5; }
+  .lock-unlock-action {
+    min-height: 42px; padding: 9px 18px; border: 0; border-radius: 10px;
+    background: #22c55e; color: #052e16; font: 700 14px/1.2 inherit;
+    cursor: pointer;
+  }
+  .lock-unlock-action:hover:not(:disabled) { background: #4ade80; }
+  .lock-unlock-action:disabled { opacity: .45; cursor: not-allowed; }
+  .lock-unlock-action[hidden] { display: none !important; }
+  .lock-unlock-password {
+    display: flex; flex-direction: column; align-items: stretch; gap: 5px;
+    text-align: left; color: #cbd5e1; font-size: 12px;
+  }
+  .lock-unlock-password[hidden] { display: none !important; }
+  .lock-unlock-password input {
+    width: 100%; min-height: 40px; padding: 8px 11px;
+    border: 1px solid #475569; border-radius: 10px;
+    background: rgba(2, 6, 23, .88); color: #f8fafc;
+    font: 14px/1.2 inherit; outline: none;
+  }
+  .lock-unlock-password input:focus { border-color: #4ade80; }
+  #lockUnlockLayer .unlock-trace {
+    margin: 2px 0 0; max-height: 132px; background: rgba(2, 6, 23, .78);
+    border-color: #334155; color: #b9c7d8; text-align: left;
+  }
+  body.phone-preview .lock-unlock-card { width: min(320px, 100%); padding: 12px; gap: 7px; }
+  body.phone-preview .lock-unlock-title { font-size: 17px; }
+  body.phone-preview .lock-unlock-action { min-height: 40px; }
   /* 手机端范围编辑只显示两条边界线，不弹出桌面端的全屏框选引导。 */
   body.mobile-range-editing #tileWrap #maskLayer { display: block; pointer-events: auto; }
   /* 血条未识别时游戏处于登录/选角/异常画面，识别类叠加数据全部隐藏。 */
@@ -1177,6 +1258,8 @@
   .reconnect-step[data-state="success"] .reconnect-step-idx { background: #16a34a; color: #fff; }
   .reconnect-step[data-state="failed"] { border-color: #fca5a5; background: #fef2f2; color: #b91c1c; }
   .reconnect-step[data-state="failed"] .reconnect-step-idx { background: #dc2626; color: #fff; }
+  .reconnect-step[data-state="skipped"] { border-color: #d6d3d1; background: #f5f5f4; color: #78716c; }
+  .reconnect-step[data-state="skipped"] .reconnect-step-idx { background: #a8a29e; color: #fff; }
   #lieLogPanel {
     margin-top: 8px; border: 1px solid var(--border); border-radius: 7px;
     background: #fff; overflow: hidden;
@@ -1226,9 +1309,11 @@
   }
   #navHudMask .nh-refresh {
     position:absolute; left:3px; top:4px; z-index:2;
-    width:26px; height:26px; padding:0; border:0; border-radius:50%;
+    width:28px; height:28px; padding:0; border:1px solid rgba(255,255,255,.32);
+    border-radius:50%;
     display:inline-flex; align-items:center; justify-content:center;
-    background:rgba(30,30,32,.82); color:#f5f5f4;
+    background:rgba(15,23,42,.92); color:#f5f5f4;
+    box-shadow:0 2px 8px rgba(0,0,0,.45);
     pointer-events:auto; cursor:pointer; backdrop-filter:blur(2px);
   }
   #navHudMask .nh-refresh:hover { background:rgba(60,60,64,.95); }
@@ -3042,9 +3127,9 @@
 })();
 </script>
 <button id="exportBtn" type="button" title="导出时记录约 10 秒坐标、YOLO 原始框、挂机决策状态和截图。使用 CH9329F 且挂机开启时，导出期间挂机会继续运行；软件注入时保持原样以免按键打进浏览器。截图可能包含角色名和聊天内容，请检查后再分享">导出调试包</button>
-<button id="navToggle" type="button" hidden
+<button id="navToggle" type="button"
      title="展开/收起自动寻路控制面板"
-     style="position:fixed;right:14px;bottom:14px;z-index:50;padding:8px 13px;border-radius:99px;
+     style="position:fixed;right:14px;bottom:56px;z-index:50;padding:8px 13px;border-radius:99px;
           background:#1c1917;color:#fff;border:0;text-decoration:none;font-size:12px;font-weight:600;
           box-shadow:0 4px 14px rgba(0,0,0,.22);opacity:.85;cursor:pointer">寻路控制</button>
 <div id="dbgDock" hidden>
@@ -3098,15 +3183,6 @@
       <input type="number" id="dbgMiniEdge" min="-500" max="500" step="5">
     </label>
     <label class="dbgrow">
-      <input type="checkbox" id="dbgModelCam"> Camera Model
-    </label>
-    <label class="dbgrow" title="小地图给粗定位，稀疏光流做帧间精跟随，低频用大地图锚点校验">
-      <input type="checkbox" id="dbgFlowCam"> 光流精定位
-    </label>
-    <label class="dbgrow" title="记录定位/地形层绘制相关数据，方便排查抖动">
-      <input type="checkbox" id="dbgMiniCamera"> 只用小地图相机
-    </label>
-    <label class="dbgrow">
       <input type="checkbox" id="dbgTerrainLog"> 地形绘制日志
     </label>
     <button class="dbgsave" id="dbgSaveNums" type="button">应用参数</button>
@@ -3124,7 +3200,7 @@
   <div class="card">
     <div class="tileWrap" id="tileWrap">
       <div class="tile" id="tile">
-        <img id="view" alt="游戏画面预览" />
+        <img id="view" alt="游戏画面预览" draggable="false" />
         <div class="badge"><span class="dot" id="dot"></span><span id="badge">等待画面</span></div>
         <div class="preview-controls">
           <button id="bgBtn" type="button" aria-label="显示游戏画面" aria-pressed="false" title="切换游戏画面；关闭时只显示标注，不影响识别和挂机">
@@ -3143,6 +3219,22 @@
         <div class="lie-mobile-hud" id="lieMobileHud" title="测谎成功与失败次数" aria-label="测谎成功与失败次数">
           <span class="r"><span class="k">成功</span><span class="v ok" id="lieMobileSuccess">0</span></span>
           <span class="r"><span class="k">失败</span><span class="v bad" id="lieMobileFail">0</span></span>
+        </div>
+        <div id="mobileNavHint">长按画面 3 秒自动寻路</div>
+        <div id="navLongPress" aria-hidden="true">
+          <svg viewBox="0 0 78 78"><circle class="track" cx="39" cy="39" r="32"/><circle class="progress" id="navLongPressRing" cx="39" cy="39" r="32"/></svg>
+          <b id="navLongPressText">3</b>
+        </div>
+        <div id="lockUnlockLayer" hidden>
+          <div id="lockUnlockCard" class="lock-unlock-card">
+            <strong id="lockUnlockTitle" class="lock-unlock-title">电脑已锁屏</strong>
+            <span id="lockUnlockState" class="lock-unlock-state" hidden></span>
+            <label id="autoUnlockPasswordRow" class="lock-unlock-password" title="Windows 登录密码只保存在本机数据目录，接口不会回显；留空表示沿用已保存密码">Windows 密码
+              <input id="autoUnlockPassword" type="password" autocomplete="off" placeholder="请输入 Windows 密码">
+            </label>
+            <button id="autoUnlockNow" class="lock-unlock-action" type="button">立即解锁</button>
+            <pre id="autoUnlockTrace" class="unlock-trace" hidden aria-live="polite"></pre>
+          </div>
         </div>
         <div id="profileDock">
           <div class="profile-controls">
@@ -3163,7 +3255,7 @@
               <div class="gbody">
               <div class="row conf">
                 <span class="k">画面来源</span>
-<span class="v"><select id="captureSourceSel" title="游戏窗口 = 按窗口位置抓屏幕；游戏截图 = 直接读游戏绘制表面；屏幕区域 = 抓屏幕上的固定 1366×768 区域；模拟器截图 = 调试模式下直接抓输入模拟器窗口"><option value="window">游戏窗口</option><option value="game_shot">游戏截图</option><option value="screen">屏幕区域</option><option value="simulator" hidden>模拟器截图</option></select></span>
+<span class="v"><select id="captureSourceSel" title="游戏截图 = 直接读游戏绘制表面；游戏窗口 = 按窗口位置抓屏幕；屏幕区域 = 抓屏幕上的固定 1366×768 区域；模拟器截图 = 调试模式下直接抓输入模拟器窗口"><option value="game_shot" selected>游戏截图</option><option value="window">游戏窗口</option><option value="screen">屏幕区域</option><option value="simulator" hidden>模拟器截图</option></select></span>
               </div>
               <div class="row conf" id="screenRegionRow">
                 <span class="k">屏幕区域</span>
@@ -3431,6 +3523,13 @@
           <button id="channelSwitchBtn" class="mini" type="button" title="识别游戏右下角菜单并切换到所选频道">切换频道</button>
           <span id="channelSwitchStat">待机</span>
         </div>
+        <div class="lierow" id="onboardingRow">
+          <label class="channel-switch" title="按当前画面执行任务：任务 1 灯泡接取 → 对话接受 → 书本交付 → 对话确认">新手任务</label>
+          <button id="onboardingBtn" class="mini" type="button" title="一键执行当前任务；已完成的阶段会自动跳过，详细过程在下方日志">一键完成新手任务</button>
+          <div id="onboardingSteps" class="reconnect-steps" aria-label="任务进度"></div>
+          <span id="onboardingStat">待机</span>
+        </div>
+        <pre id="onboardingTrace" class="unlock-trace" hidden aria-live="polite"></pre>
         <div class="lierow" id="reviveRow">
           <label class="revive-mode" title="出现死亡弹窗时自动处理：回城复活点击「取消」，原地复活点击「确定」；设置会保存">死亡复活
             <select id="reviveMode" aria-label="死亡时复活方式">
@@ -3440,12 +3539,6 @@
           </label>
           <span id="reviveStat">等待死亡弹窗</span>
         </div>
-        <div class="lierow" id="autoUnlockRow">
-          <label class="unlock-password" title="Windows 登录密码只保存在本机数据目录，接口不会回显；失去焦点时保存，留空表示不修改">Windows 密码 <input id="autoUnlockPassword" type="password" autocomplete="off" placeholder="已设置时留空"></label>
-          <button id="autoUnlockNow" class="mini" type="button" title="仅在点击时用当前输入模式输入密码解锁，不会自动重试">立即解锁</button>
-          <span id="autoUnlockStat">未配置密码</span>
-        </div>
-        <pre id="autoUnlockTrace" class="unlock-trace" hidden aria-live="polite"></pre>
       </div>
     </div>
   </div>
@@ -3483,6 +3576,7 @@
     <div style="display:flex;align-items:center;justify-content:space-between;padding:10px 14px;border-bottom:1px solid #334155">
       <b style="color:#dbe6f0">自动寻路 · 已整合</b>
       <div style="display:flex;align-items:center;gap:8px">
+        <button id="navPickGoalBtn" type="button" title="在预览画面点击目标点，人物会自动寻路过去" style="background:#173c2d;border:1px solid #2c815e;color:#9af0c4;border-radius:7px;padding:6px 10px;cursor:pointer">预览点选目标</button>
         <button id="hudRefreshBtn" type="button" title="自动识别左上角小地图并重新匹配大地图" style="background:#243141;border:1px solid #37506b;color:#dbe6f0;border-radius:7px;padding:6px 10px;cursor:pointer">刷新小地图区域</button>
         <button id="navClose" type="button" style="background:#243141;border:1px solid #37506b;color:#dbe6f0;border-radius:7px;padding:6px 10px;cursor:pointer">收起</button>
       </div>
@@ -3644,6 +3738,7 @@
   }
   let curStreamW = 0;
   window.navEnabled = true;
+  window.navPathActive = false;
   window.unlockPreviewOn = false;
   window.mmZoomOn = false;
   window.mmZoomBox = null;
@@ -3668,8 +3763,10 @@
     const quality = 90;
     // 用 window.navAnnotReady 而不是 lastNavStreamReady：初始 refresh() 比导航
     // 区块的 let 声明先执行，直接引用局部变量会抛 TDZ 错误，整个流就没图了。
-    const navQ = (!unlockLive && !zoomOn && !mobilePreview.matches && window.navEnabled !== false
-      && (window.navAnnotReady || window.navHudBoxNorm)
+    const navReady = Boolean(window.navAnnotReady || window.navHudBoxNorm);
+    const mobileNeedsPath = mobilePreview.matches && window.navPathActive !== true;
+    const navQ = (!unlockLive && !zoomOn && window.navEnabled !== false
+      && navReady && !mobileNeedsPath
       && !(typeof mmCal !== "undefined" && Boolean(mmCal)) ? "&nav=1" : "");
     const rawQ = zoomOn
       ? "&raw=1&crop=" + zoomBox.map((v) => Number(v).toFixed(6)).join(",")
@@ -5264,6 +5361,13 @@
 
   maskLayer.addEventListener("pointerdown", (e) => {
     if (e.button !== 0) return;
+    if (window.navPickGoalArmed) return;
+    // 桌面主预览正常状态下由 tile 的长按逻辑处理；这里不能抢走指针，
+    // 否则普通左键长按会触发屏蔽层捕获并让寻路进度无法启动。
+    if (!mobilePreview.matches && !mmCal && !mmRangeHit(e)
+        && window.mmZoomOn !== true && !barCal && !editMode && !addArmed
+        && !drag && !mmRangeDrag
+        && window.navAvailable !== false && window.navSetupReady === true) return;
     const rangeSide = mmRangeHit(e);
     if (rangeSide) {
       e.preventDefault();
@@ -5322,6 +5426,10 @@
   });
 
   maskLayer.addEventListener("pointermove", (e) => {
+    if (window.navPickGoalArmed) {
+      maskLayer.style.cursor = "crosshair";
+      return;
+    }
     if (mmRangeDrag) {
       if (mmRangeDrag.pointerId !== e.pointerId) return;
       const p = toNorm(e);
@@ -6541,6 +6649,97 @@
   pollChannelSwitch();
   setInterval(pollChannelSwitch, 1000);
 
+  /* ================= 新手任务 ================= */
+  const onboardingBtn = $("onboardingBtn"), onboardingStat = $("onboardingStat"),
+    onboardingSteps = $("onboardingSteps"), onboardingTrace = $("onboardingTrace");
+  let onboardingState = null;
+  function paintOnboarding(s) {
+    if (!s) return;
+    onboardingState = s;
+    if (onboardingBtn) onboardingBtn.disabled = !!s.running;
+    const steps = Array.isArray(s.steps) ? s.steps : [];
+    const tasks = Array.isArray(s.tasks) ? s.tasks : [];
+    const items = tasks.length ? tasks : steps;
+    if (onboardingSteps) {
+      const nodes = items.map((step, index) => {
+        const el = document.createElement("span");
+        el.className = "reconnect-step";
+        el.dataset.state = step.state || "pending";
+        const substeps = Array.isArray(step.steps) ? step.steps : [];
+        el.title = [step.title, step.detail, ...substeps.map((sub) =>
+          sub.label + (sub.detail ? " · " + sub.detail : ""))]
+          .filter(Boolean).join("\n") || step.label || "";
+        const idx = document.createElement("span");
+        idx.className = "reconnect-step-idx";
+        idx.textContent = step.state === "success" ? "✓"
+          : step.state === "skipped" ? "–"
+            : step.state === "failed" ? "✕"
+              : step.state === "running" ? "…" : String(index + 1);
+        const label = document.createElement("span");
+        label.textContent = step.label || step.key || "";
+        el.append(idx, label);
+        return el;
+      });
+      onboardingSteps.replaceChildren(...nodes);
+    }
+    const failed = items.find((step) => step.state === "failed");
+    const running = items.find((step) => step.state === "running");
+    const allDone = items.length > 0 && items.every((step) =>
+      step.state === "success" || step.state === "skipped");
+    let text = "待机";
+    if (failed) {
+      text = "失败: " + (failed.label || "") + (failed.detail ? " · " + failed.detail : "");
+    } else if (running) {
+      text = "进行中: " + (running.label || "") + (running.detail ? " · " + running.detail : "");
+    } else if (allDone) {
+      text = s.step || "新手任务已完成";
+    } else if (s.error) {
+      text = "失败: " + s.error;
+    }
+    if (onboardingStat) {
+      onboardingStat.textContent = text;
+      onboardingStat.title = s.last_score
+        ? "最近模板匹配分 " + Number(s.last_score).toFixed(3) : "";
+    }
+    if (onboardingTrace) {
+      const trace = Array.isArray(s.trace) ? s.trace : [];
+      const lines = trace.slice(-40).map((item) => {
+        if (typeof item === "string") return item;
+        return "[" + (item.time || "--:--:--") + "] " + (item.message || "");
+      });
+      onboardingTrace.hidden = lines.length === 0;
+      onboardingTrace.textContent = lines.join("\n");
+      onboardingTrace.scrollTop = onboardingTrace.scrollHeight;
+    }
+  }
+  async function pollOnboarding() {
+    try {
+      const res = await fetch("/api/onboarding/status", { cache: "no-store" });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      paintOnboarding(await res.json());
+    } catch (e) {
+      if (onboardingStat) onboardingStat.textContent = "服务断开";
+    }
+  }
+  if (onboardingBtn) onboardingBtn.addEventListener("click", async () => {
+    onboardingBtn.disabled = true;
+    if (onboardingStat) onboardingStat.textContent = "正在执行新手任务…";
+    try {
+      const s = await postJSON("/api/onboarding/run", {});
+      paintOnboarding(s);
+      if (!s.ok) toast("新手任务失败: " + (s.msg || s.error || "未知错误"), true);
+      else toast("新手任务已完成");
+    } catch (e) {
+      if (onboardingStat) onboardingStat.textContent = "失败: " + e.message;
+      toast("新手任务失败: " + e.message, true);
+    } finally {
+      if (onboardingState) onboardingBtn.disabled = !!onboardingState.running;
+      else onboardingBtn.disabled = false;
+    }
+  });
+  pollOnboarding();
+  setInterval(pollOnboarding, 1000);
+
   /* ================= 死亡自动复活 ================= */
   const reviveMode = $("reviveMode"), reviveStat = $("reviveStat");
   let reviveState = null;
@@ -6589,9 +6788,13 @@
 
   /* ================= 锁屏手动解锁 ================= */
   const autoUnlockPassword = $("autoUnlockPassword"),
+    autoUnlockPasswordRow = $("autoUnlockPasswordRow"),
     autoUnlockNow = $("autoUnlockNow"),
-    autoUnlockStat = $("autoUnlockStat"),
-    autoUnlockTrace = $("autoUnlockTrace");
+    autoUnlockTrace = $("autoUnlockTrace"),
+    lockUnlockLayer = $("lockUnlockLayer"),
+    lockUnlockCard = $("lockUnlockCard"),
+    lockUnlockTitle = $("lockUnlockTitle"),
+    lockUnlockState = $("lockUnlockState");
   let autoUnlockState = null;
   function paintAutoUnlock(s) {
     if (!s) return;
@@ -6601,21 +6804,44 @@
       window.unlockPreviewOn = wantUnlockPreview;
       refresh(true);
     }
+    if (lockUnlockLayer) lockUnlockLayer.hidden = !wantUnlockPreview;
+    if (autoUnlockPasswordRow) autoUnlockPasswordRow.hidden = !!s.busy;
     if (autoUnlockPassword) {
       autoUnlockPassword.placeholder = s.configured ? "已设置，留空不改" : "未设置，请输入";
     }
-    let text = s.configured ? "等待锁屏" : "未配置密码";
-    if (s.busy) text = s.step || "解锁中…";
-    else if (s.error) text = "失败: " + s.error;
-    else if (s.locked && s.preview_error) text = "锁屏抓图失败: " + s.preview_error;
-    else if (s.locked) text = s.configured ? "已锁屏 · 可手动解锁" : "已锁屏 · 未配置密码";
-    else if (s.last_result === "success") text = "已解锁";
-    if (autoUnlockStat) {
-      autoUnlockStat.textContent = text;
-      autoUnlockStat.title = s.route === "none" ? "输入出口尚未初始化" : "当前输入出口：" + s.route;
+    let title = "电脑已锁屏";
+    let overlayText = "";
+    let hasError = false;
+    let showState = false;
+    if (s.busy) {
+      title = "正在解锁";
+      overlayText = s.step || "正在输入 Windows 密码…";
+      showState = true;
+    } else if (s.locked) {
+      if (s.route === "none") {
+        overlayText = "输入出口尚未初始化，无法发送密码";
+        showState = true;
+      }
+      else if (s.error) {
+        overlayText = "上次解锁失败：" + s.error;
+        hasError = true;
+        showState = true;
+      }
+    }
+    if (lockUnlockCard) {
+      lockUnlockCard.classList.toggle("busy", !!s.busy);
+      lockUnlockCard.classList.toggle("error", hasError);
+    }
+    if (lockUnlockTitle) lockUnlockTitle.textContent = title;
+    if (lockUnlockState) {
+      lockUnlockState.hidden = !showState;
+      lockUnlockState.textContent = overlayText;
     }
     if (autoUnlockNow) {
-      autoUnlockNow.disabled = !!s.busy;
+      autoUnlockNow.hidden = !!s.busy || !s.locked;
+      const hasPwd = Boolean(autoUnlockPassword?.value);
+      autoUnlockNow.disabled = !!s.busy || !s.locked
+        || (!s.configured && !hasPwd) || s.route === "none";
       autoUnlockNow.textContent = s.busy ? "解锁中…" : "立即解锁";
     }
     if (autoUnlockTrace) {
@@ -6624,7 +6850,7 @@
         if (typeof item === "string") return item;
         return "[" + (item.time || "--:--:--") + "] " + (item.message || "");
       });
-      autoUnlockTrace.hidden = lines.length === 0;
+      autoUnlockTrace.hidden = !wantUnlockPreview || lines.length === 0;
       autoUnlockTrace.textContent = lines.join("\n");
       autoUnlockTrace.scrollTop = autoUnlockTrace.scrollHeight;
     }
@@ -6635,25 +6861,25 @@
       if (!res.ok) throw new Error("HTTP " + res.status);
       paintAutoUnlock(await res.json());
     } catch (e) {
-      if (autoUnlockStat) autoUnlockStat.textContent = "服务断开";
+      if (lockUnlockState) {
+        lockUnlockState.hidden = false;
+        lockUnlockState.textContent = "服务断开";
+      }
     }
   }
-  async function saveAutoUnlock() {
-    const pwd = autoUnlockPassword.value;
-    if (!pwd) return;
-    try {
-      const s = await postJSON("/api/autounlock/set", { password: pwd });
-      paintAutoUnlock(s);
-      autoUnlockPassword.value = "";
-    } catch (e) {
-      toast("保存解锁密码失败: " + e.message, true);
-    }
-  }
-  if (autoUnlockPassword) autoUnlockPassword.addEventListener("blur", saveAutoUnlock);
+  if (autoUnlockPassword) autoUnlockPassword.addEventListener("input", () => {
+    if (autoUnlockState) paintAutoUnlock(autoUnlockState);
+  });
   if (autoUnlockNow) autoUnlockNow.addEventListener("click", async () => {
     autoUnlockNow.disabled = true;
     autoUnlockNow.textContent = "解锁中…";
     try {
+      if (autoUnlockPassword?.value) {
+        const s = await postJSON("/api/autounlock/set",
+                                 { password: autoUnlockPassword.value });
+        autoUnlockPassword.value = "";
+        paintAutoUnlock(s);
+      }
       const r = await postJSON("/api/autounlock/unlock", {});
       await pollAutoUnlock();
       toast(r.ok ? "解锁成功" : ("解锁失败: " + (r.msg || "未知原因")), !r.ok);
@@ -6662,7 +6888,7 @@
     } finally {
       autoUnlockNow.disabled = false;
       autoUnlockNow.textContent = "立即解锁";
-      pollAutoUnlock();
+      await pollAutoUnlock();
     }
   });
   pollAutoUnlock();
@@ -8613,7 +8839,7 @@
         if (captureSourceSel.value !== "simulator") captureSourceSel.value = "simulator";
         updateCapturePanels();
       } else if (typeof s.capture_prefer === "string") {
-        const pref = ["window", "game_shot", "screen"].includes(s.capture_prefer) ? s.capture_prefer : "screen";
+        const pref = ["window", "game_shot", "screen"].includes(s.capture_prefer) ? s.capture_prefer : "game_shot";
         if (captureSourceSel.value !== pref) captureSourceSel.value = pref;
         updateCapturePanels();
       }
@@ -9170,9 +9396,6 @@
     const name = $("dbgName"), stab = $("dbgStab");
     const limits = $("dbgLimits");
     const miniEdgeOn = $("dbgMiniEdgeOn");
-    const miniCamera = $("dbgMiniCamera");
-    const modelCam = $("dbgModelCam");
-    const flowCam = $("dbgFlowCam");
     const terrainLogOn = $("dbgTerrainLog");
     const limitNums = {
       mini_jump: $("dbgMiniJump"),
@@ -9201,9 +9424,6 @@
         stab.checked = d.cfg.stab_on !== false;
         limits.checked = d.cfg.stab_limits_on !== false;
         miniEdgeOn.checked = d.cfg.mini_edge_on !== false;
-        miniCamera.checked = d.cfg.use_mini_camera === true;
-        modelCam.checked = d.cfg.model_cam === true;
-        flowCam.checked = d.cfg.use_flow !== false;
         terrainLogOn.checked = d.cfg.terrain_log_on === true;
         for (const [key, el] of Object.entries(nums))
           if (d.cfg[key] != null) el.value = d.cfg[key];
@@ -9236,9 +9456,6 @@
         const body = {};
         body.stab_limits_on = limits.checked;
         body.mini_edge_on = miniEdgeOn.checked;
-        body.use_mini_camera = miniCamera.checked;
-        body.model_cam = modelCam.checked;
-        body.use_flow = flowCam.checked;
         body.terrain_log_on = terrainLogOn.checked;
         for (const [key, el] of Object.entries({...nums, ...edgeNums}))
           body[key] = Number(el.value);
@@ -9272,8 +9489,11 @@
   function syncNavStream() {
     const ready = Boolean(window.navAnnotReady)
       && !(typeof mmCal !== "undefined" && Boolean(mmCal));
-    if (lastNavStreamReady === ready) return;
-    lastNavStreamReady = ready;
+    const mobile = typeof mobilePreview !== "undefined" && mobilePreview.matches;
+    const key = [ready, window.navEnabled !== false,
+                 mobile ? window.navPathActive === true : false].join(":");
+    if (lastNavStreamReady === key) return;
+    lastNavStreamReady = key;
     refresh();
   }
 
@@ -9363,13 +9583,18 @@
   const frame = document.getElementById("navFrame");
   const toggle = document.getElementById("navToggle");
   const close = document.getElementById("navClose");
-  const lockIds = ["navToggle", "lieEnable",
-                   "botToggle", "supplyToggle"];
+  // 寻路面板本身是排查/刷新入口：定位尚未就绪时也要能打开，页面内的
+  // 执行按钮由 setupGuard 单独禁用，不能用这里把入口一起锁死。
+  const lockIds = ["lieEnable", "botToggle", "supplyToggle"];
   const hudMask = document.getElementById("navHudMask");
   const hudBox = hudMask.querySelector(".nh-box");
   const hudView = hudMask.querySelector(".nh-view");
   const hudDot = hudMask.querySelector(".nh-dot");
   const hudName = hudMask.querySelector(".nh-name");
+  const mobileNavHint = document.getElementById("mobileNavHint");
+  const navLongPressEl = document.getElementById("navLongPress");
+  const navLongPressRing = document.getElementById("navLongPressRing");
+  const navLongPressText = document.getElementById("navLongPressText");
   const zoomMapName = document.getElementById("mmZoomMapName");
   hudBox.addEventListener("click", (event) => {
     if (typeof window.setMmZoom !== "function") return;
@@ -9620,10 +9845,12 @@
   /* 服务端没有地图数据：寻路整块停用。入口全部收起，其它按钮不再等「小地图就绪」。 */
   function paintUnavailable() {
     lastNavState = null;
+    window.navPathActive = false;
     window.navHudHasBox = false;
     window.navHudBoxNorm = null;
     window.navSetupReady = false;
     window.navAnnotReady = false;
+    if (mobileNavHint) mobileNavHint.hidden = true;
     if (zoomMapName) zoomMapName.textContent = "地图：未识别";
     show(false);
     syncNavStream();
@@ -9644,8 +9871,11 @@
     window.navHudHasBox = hasBox;
     const ready = navOff ? hasBox : (hasBox && hasMap);
     window.navSetupReady = ready && !navOff;
+    window.navPathActive = !navOff && (d?.auto_run === true
+      || d?.mode === "running" || d?.mode === "settling");
     window.navAnnotReady = !navOff && ready && d?.setup?.ready !== false &&
                            cfg.show_annot !== false && cfg.show_frame !== false;
+    if (mobileNavHint) mobileNavHint.hidden = !window.navSetupReady;
     syncNavStream();
     paintHudMask(cfg, d?.info || {});
     setLocked(navOff ? false : !ready);
@@ -9665,6 +9895,197 @@
   }
   toggle.addEventListener("click", () => { if (!toggle.disabled) show(panel.hidden); });
   close.addEventListener("click", () => show(false));
+  // 寻路面板不再自带画面，目标点直接在主页预览画面上选。
+  const previewMask = document.getElementById("maskLayer");
+  const pickGoalBtn = document.getElementById("navPickGoalBtn");
+  function disarmGoalPick() {
+    window.navPickGoalArmed = false;
+    document.body.classList.remove("nav-pick-goal");
+  }
+  function armGoalPick() {
+    if (window.navSetupReady === false) {
+      toast("请先刷新小地图并匹配大地图", true);
+      return;
+    }
+    window.navPickGoalArmed = true;
+    document.body.classList.add("nav-pick-goal");
+    document.getElementById("tile")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    toast("请在预览画面点击目标点，人物会自动寻路过去");
+  }
+  pickGoalBtn?.addEventListener("click", armGoalPick);
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && window.navPickGoalArmed) disarmGoalPick();
+  });
+  previewMask?.addEventListener("click", async (event) => {
+    if (event.button !== 0) return;
+    if (panel.hidden && !window.navPickGoalArmed) return;
+    if (window.mmCalOn || window.mmZoomOn || window.navSetupReady === false
+        || (window.navPickGoalArmed !== true
+            && (drag || editMode || barCal || mmRangeDrag || mmRangeHit(event)))) return;
+    const p = toNorm(event);
+    const [imageWidth, imageHeight] = frameSize();
+    if (!imageWidth || !imageHeight) return;
+    const x = Math.round(p.x * imageWidth);
+    const y = Math.round(p.y * imageHeight);
+    try {
+      const res = await fetch("/api/navdbg/goal", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ x, y, image_width: imageWidth, auto: true }),
+        cache: "no-store",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.ok === false) {
+        if (window.toast) window.toast(data.err || data.msg || "目标设置失败", true);
+      } else {
+        disarmGoalPick();
+        if (window.toast) window.toast("已设置目标，开始自动寻路");
+        refreshSetup();
+      }
+    } catch (e) {
+      if (window.toast) window.toast("目标设置失败：" + e.message, true);
+    }
+  });
+
+  const NAV_LONG_PRESS_MS = 3000;
+  const NAV_LONG_PRESS_RING = 2 * Math.PI * 32;
+  let navLongPressState = null;
+  let navGoalSuppressClickUntil = 0;
+
+  function hideNavLongPress() {
+    navLongPressState = null;
+    if (navLongPressEl) navLongPressEl.classList.remove("on");
+  }
+
+  function cancelNavLongPress() {
+    const state = navLongPressState;
+    if (!state) return;
+    if (state.raf) cancelAnimationFrame(state.raf);
+    try { tile.releasePointerCapture(state.pointerId); } catch (e) { /* 已释放 */ }
+    hideNavLongPress();
+  }
+
+  function paintNavLongPress(elapsed) {
+    const progress = Math.max(0, Math.min(1, elapsed / NAV_LONG_PRESS_MS));
+    if (navLongPressRing) {
+      navLongPressRing.style.strokeDasharray = String(NAV_LONG_PRESS_RING);
+      navLongPressRing.style.strokeDashoffset = String(NAV_LONG_PRESS_RING * (1 - progress));
+    }
+    if (navLongPressText) {
+      navLongPressText.textContent = String(Math.max(1, Math.ceil(
+        (NAV_LONG_PRESS_MS - elapsed) / 1000)));
+    }
+  }
+
+  async function submitNavGoal(state) {
+    const rect = state.viewRect;
+    const nx = (state.clientX - rect.left) / rect.width;
+    const ny = (state.clientY - rect.top) / rect.height;
+    if (nx < 0 || nx > 1 || ny < 0 || ny > 1) return;
+    const x = Math.round(nx * state.imageWidth);
+    const y = Math.round(ny * state.imageHeight);
+    try {
+      const res = await fetch("/api/navdbg/goal", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          x, y, image_width: state.imageWidth, auto: true,
+        }),
+        cache: "no-store",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.ok === false) {
+        toast(data.err || data.msg || "目标设置失败", true);
+      } else {
+        toast("已设置目标，开始自动寻路");
+        refreshSetup();
+      }
+    } catch (e) {
+      toast("目标设置失败：" + e.message, true);
+    }
+  }
+
+  tileWrap.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 || navLongPressState) return;
+    if (window.navAvailable === false || window.navSetupReady !== true
+        || window.mmCalOn || window.mmZoomOn || mobileRangeEditing) return;
+    if (event.target.closest?.("button, input, select, .preview-controls, #lieMobileHud, #profileDock, #navHudMask, #mmLayer, #autoUnlockLayer")) return;
+    const desktop = !mobilePreview.matches;
+    if (desktop && (drag || editMode || barCal || addArmed
+                    || mmRangeDrag || mmRangeHit(event))) return;
+    if (!view.naturalWidth || !view.naturalHeight) return;
+    const tileRect = tile.getBoundingClientRect();
+    const viewRect = view.getBoundingClientRect();
+    if (!tileRect.width || !viewRect.width) return;
+    const left = event.clientX - tileRect.left;
+    const top = event.clientY - tileRect.top;
+    const state = {
+      pointerId: event.pointerId,
+      clientX: event.clientX,
+      clientY: event.clientY,
+      viewRect,
+      imageWidth: view.naturalWidth,
+      imageHeight: view.naturalHeight,
+      startedAt: performance.now(),
+      raf: 0,
+    };
+    navLongPressState = state;
+    if (navLongPressEl) {
+      navLongPressEl.style.left = left + "px";
+      navLongPressEl.style.top = top + "px";
+      navLongPressEl.classList.add("on");
+    }
+    paintNavLongPress(0);
+
+    const tick = (now) => {
+      if (navLongPressState !== state) return;
+      const elapsed = Math.max(0, now - state.startedAt);
+      paintNavLongPress(elapsed);
+      if (elapsed >= NAV_LONG_PRESS_MS) {
+        const done = { ...state };
+        navGoalSuppressClickUntil = Date.now() + 700;
+        hideNavLongPress();
+        submitNavGoal(done);
+        return;
+      }
+      state.raf = requestAnimationFrame(tick);
+    };
+    state.raf = requestAnimationFrame(tick);
+  });
+
+  window.addEventListener("pointermove", (event) => {
+    const state = navLongPressState;
+    if (!state || state.pointerId !== event.pointerId) return;
+    if (Math.hypot(event.clientX - state.clientX,
+                   event.clientY - state.clientY) > 14) cancelNavLongPress();
+  });
+  window.addEventListener("pointerup", (event) => {
+    if (navLongPressState?.pointerId === event.pointerId) cancelNavLongPress();
+  });
+  window.addEventListener("pointercancel", cancelNavLongPress);
+  tile.addEventListener("contextmenu", (event) => {
+    if (navLongPressState) event.preventDefault();
+  });
+  tileWrap.addEventListener("contextmenu", (event) => {
+    if (mobilePreview.matches
+        && !event.target.closest?.("input, textarea")) event.preventDefault();
+  });
+  tileWrap.addEventListener("selectstart", (event) => {
+    if (mobilePreview.matches
+        && !event.target.closest?.("input, textarea")) event.preventDefault();
+  });
+  tileWrap.addEventListener("click", (event) => {
+    if (Date.now() < navGoalSuppressClickUntil) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  }, true);
+  window.addEventListener("scroll", cancelNavLongPress, { passive: true });
+  window.addEventListener("blur", cancelNavLongPress);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) cancelNavLongPress();
+  });
+
   const hudRefresh = document.getElementById("hudRefreshBtn");
   const mobileHudRefresh = document.getElementById("mobileRefreshHudBtn");
   let hudRefreshBusy = false;
@@ -9696,8 +10117,8 @@
     }
     if (!silent && window.toast) window.toast("正在刷新小地图区域…", false, 0);
     try {
-      const detectUrl = window.navAvailable === false
-        ? "/api/mm/detect_hud_box" : "/api/maptool/detect_hud_box";
+      // 小地图框选只依赖基础小地图接口；完整寻路可用时仅额外做地图匹配。
+      const detectUrl = "/api/mm/detect_hud_box";
       const d = await postJSON(detectUrl, {});
       if (!d || !Array.isArray(d.box)) throw new Error("没有返回小地图区域");
       if (window.navAvailable !== false && window.mmAutoMatch) {
@@ -9705,7 +10126,7 @@
       }
       await refreshSetup();
       if (!silent && window.toast) window.toast(window.navAvailable === false
-        ? "小地图区域已自动刷新" : "小地图区域和地图匹配已自动刷新");
+        ? "小地图区域已自动刷新" : "小地图区域已自动刷新并匹配地图");
       return d;
     } catch (e) {
       if (!silent && window.toast) {
@@ -9743,8 +10164,11 @@
     if (lastNavState) paintHudMask(lastNavState.cfg || {}, lastNavState.info || {});
   });
   window.paintNavSetup = paintSetup;
-  refreshSetup();
-  setInterval(refreshSetup, 5000);
+  async function refreshSetupLoop() {
+    await refreshSetup();
+    setTimeout(refreshSetupLoop, window.navPathActive ? 500 : 5000);
+  }
+  refreshSetupLoop();
   setInterval(pollMiniDot, 50);
 
   // 启动完成且游戏窗口有帧后自动匹配一次地图。此前只有手动点刷新才会匹配，

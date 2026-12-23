@@ -76,6 +76,7 @@ from web.routes import input_test as r_input_test
 from web.routes import launcher as r_launcher  # noqa: E402
 from web.routes import lie as r_lie  # noqa: E402
 from web.routes import masks as r_masks  # noqa: E402
+from web.routes import onboarding as r_onboarding  # noqa: E402
 from web.routes import partyinvite as r_partyinvite  # noqa: E402
 from web.routes import upgrade as r_upgrade  # noqa: E402
 from web.routes import minimap as r_minimap  # noqa: E402
@@ -135,6 +136,7 @@ def build_services(debug_frames=False):
             navbridge._nav_char_provider,
             navbridge._nav_force_char_reacquire,
         )
+        navfeature.preload()
 
     return ApplicationServices((
         ("capture", start_capture, stop_capture),
@@ -164,12 +166,14 @@ def create_app(services, *, auto_start=True):
     app.state.resources_ready_at_boot = bool(resources.validate()["ready"])
     app.state.set_launch_mode = botrun.set_launch_mode
     app.state.set_launch_mode(app.state.launch_mode)
+    if navfeature.available:
+        r_minimap.set_hud_box_listener(navfeature.sync_hud_box)
     for router in navfeature.routers():
         app.include_router(router)
     for module in (
         r_pages, r_status, r_bars, r_detect, r_input_test, r_launcher, r_bot, r_minimap,
         r_masks, r_char, r_stream, r_debug, r_lie, r_profiles, r_partyinvite, r_upgrade,
-        r_channelswitch,
+        r_channelswitch, r_onboarding,
         r_resources, r_revive, r_autounlock,
     ):
         app.include_router(module.router)

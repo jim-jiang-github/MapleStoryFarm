@@ -123,7 +123,7 @@ test("basic minimap UI remains wired when full navigation is unavailable", () =>
     html.indexOf("  async function refreshHudArea(silent = false)"),
     html.indexOf("  window.refreshHudArea =", html.indexOf("  async function refreshHudArea(silent = false)"))
   );
-  assert.match(refresh, /const detectUrl = window\.navAvailable === false[\s\S]*?"\/api\/mm\/detect_hud_box"/);
+  assert.match(refresh, /const detectUrl = "\/api\/mm\/detect_hud_box"/);
   assert.match(refresh, /d = await postJSON\(detectUrl, \{\}\)/);
   assert.doesNotMatch(refresh, /\bpoint\s*:/);
   assert.match(html, /const hudUrl = window\.navAvailable === false \? "\/api\/mm\/hud_box"/);
@@ -182,5 +182,47 @@ test("manual refresh removes the old minimap frame before reloading", async () =
   assert.equal(mobile.textContent, "刷新小地图区域");
   assert.equal(quick.disabled, false);
   assert.equal(quick.classList.values.has("busy"), false);
+});
+
+test("basic minimap refresh works when navigation is available", async () => {
+  const source = html.slice(
+    html.indexOf("  async function refreshHudArea(silent = false)"),
+    html.indexOf("  window.refreshHudArea =", html.indexOf("  async function refreshHudArea(silent = false)")));
+  const requests = [];
+  let autoMatched = false;
+  let setupRefreshed = false;
+  const context = {
+    hudRefreshBusy: false,
+    hudRefresh: null,
+    mobileHudRefresh: null,
+    postJSON: async (url, body) => {
+      requests.push([url, body]);
+      return { ok: true, box: [16, 72, 117, 129] };
+    },
+    document: { getElementById: () => null },
+    refreshSetup: async () => { setupRefreshed = true; },
+    window: {
+      navAvailable: true,
+      mmAutoMatch: async () => { autoMatched = true; },
+      navHudBoxNorm: null,
+    },
+  };
+  vm.createContext(context);
+  vm.runInContext(source, context);
+  await context.refreshHudArea(true);
+  assert.equal(JSON.stringify(requests),
+    JSON.stringify([["/api/mm/detect_hud_box", {}]]));
+  assert.equal(autoMatched, true);
+  assert.equal(setupRefreshed, true);
+});
+
+test("preview goal selection starts navigation with the real image width", () => {
+  const source = html.slice(
+    html.indexOf('  const previewMask = document.getElementById("maskLayer")'),
+    html.indexOf('  const hudRefresh = document.getElementById("hudRefreshBtn")'));
+  assert.match(html, /id="navPickGoalBtn"/);
+  assert.match(source, /fetch\("\/api\/navdbg\/goal"/);
+  assert.match(source, /image_width: imageWidth, auto: true/);
+  assert.match(source, /已设置目标，开始自动寻路/);
 });
 

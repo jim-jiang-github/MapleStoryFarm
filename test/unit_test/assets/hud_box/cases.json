@@ -1,0 +1,17 @@
+[
+  {
+    "image": "hud_box_river_frame.png",
+    "seed": "auto",
+    "expected_box": [6, 72, 225, 143]
+  },
+  {
+    "image": "hud_box_blackforest_frame.jpg",
+    "seed": "auto",
+    "expected_box": [6, 72, 136, 186]
+  },
+  {
+    "image": "hud_box_small_viewport_full.png",
+    "seed": "auto",
+    "expected_box": [23, 109, 176, 195]
+  }
+]

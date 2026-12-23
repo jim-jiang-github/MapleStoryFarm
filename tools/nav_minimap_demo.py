@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """小地图两级定位可视化验收。
 
-    python tools/nav_minimap_demo.py [截图路径] x0,y0,x1,y1
+    python tools/nav_minimap_demo.py [截图路径] x0,y0,x1,y1 [地图号]
 
 小地图内容区必须由手动框选给出，不再自动探测。在真实截图上画出：
   - 黄圈：小地图里识别到的玩家黄点
@@ -12,6 +12,7 @@
 """
 from __future__ import annotations
 
+import os
 import sys
 import time
 from pathlib import Path
@@ -35,7 +36,7 @@ def main():
         print(f"找不到截图 {shot_path}")
         return 1
     if len(sys.argv) <= 2:
-        print("用法：python tools/nav_minimap_demo.py <截图> x0,y0,x1,y1")
+        print("用法：python tools/nav_minimap_demo.py <截图> x0,y0,x1,y1 [地图号]")
         return 1
     try:
         box = [int(v) for v in sys.argv[2].split(",")]
@@ -45,7 +46,9 @@ def main():
     frame = cv2.imread(str(shot_path))
     print(f"截图 {frame.shape[1]}x{frame.shape[0]}  <- {shot_path}")
 
-    nav = NavPipeline(102000000)
+    map_id = (sys.argv[3] if len(sys.argv) > 3
+              else os.environ.get("NAV_MAP_ID", "102000000"))
+    nav = NavPipeline(map_id)
     ok, why = nav.set_hud_box(box)
     if not ok:
         print(f"手动框选无效：{why}")
@@ -68,9 +71,10 @@ def main():
         return 2
 
     # 稳态耗时
-    ts = [nav.update(frame)["ms"] for _ in range(10)]
+    results = [nav.update(frame) for _ in range(10)]
+    ts = [item["ms"] for item in results]
     print(f"稳态 10 帧平均 {np.mean(ts):.1f}ms / 最大 {max(ts):.1f}ms  "
-          f"(seeds={nav.loc.seeds} relocations={nav.loc.relocations})")
+          f"(matches={results[-1]['cam'].get('matches', 0)})")
 
     vis = frame.copy()
     mini, plate, cam = st["mini"], st["plate"], st["cam"]
@@ -115,7 +119,7 @@ def main():
     # 小地图窗口与 canvas 对应关系单独存一张，便于核对
     if mini["ok"]:
         canvas = cv2.cvtColor(nav.mini.canvas, cv2.COLOR_GRAY2BGR)
-        ox, oy = mini["win"]
+        ox, oy = (int(round(v)) for v in mini["win"])
         cx, cy = mini["canvas"]
         cv2.rectangle(canvas, (ox, oy),
                       (ox + nav.mini.ref_cw - 1, oy + nav.mini.ref_ch - 1),

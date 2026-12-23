@@ -5,12 +5,12 @@
   1. 游戏 HUD 的小地图，是 WZ miniMap canvas（211x196）的一个「滚动窗口」，
      窗口尺寸 208x110，位置随玩家移动并会被地图边界钳制。
   2. 把这块窗口当模板，在完整 canvas 上做 matchTemplate -> 窗口偏移 (ox,oy)。
-     这是纯 1:1 像素比对，0.27ms、置信 0.95，比 ORB 全局重定位（~45ms）快两个数量级。
+     这是纯 1:1 像素比对。
   3. 在窗口里找玩家黄点（唯一的高亮黄圆点）-> (u,v)。
   4. canvas 绝对像素 = (ox+u, oy+v)，再按 minimap.json 的线性换算成世界坐标：
          world = canvas_px * scale - (cx, cy)
-     实测与 ORB 全局重定位的真值只差 3px（1/5 个小地图像素）。
-  5. 由「玩家大致在画面中心」反推出相机 M 的初值，交给 Locator 做局部精确跟踪。
+     实测与标注真值约差 3px（1/5 个小地图像素）。
+  5. 由「玩家大致在画面中心」反推出相机搜索中心，交给 Locator 做局部绝对配准。
 
 HUD 小地图内容区由刷新按钮自动识别并保存；没有识别结果时不做定位。
 """
@@ -283,6 +283,67 @@ def refine_hud_box(frame, box, ref_size=HUD_REF_SIZE,
 
 
 HUD_CONTENT_WHITE_THR = 185
+HUD_PADDING_VALUE = 170
+HUD_PADDING_SATURATION = 85
+HUD_PADDING_FRACTION = 0.85
+HUD_PADDING_MIN_BAND = 2
+
+
+def trim_hud_padding(frame, box):
+    """去掉地图内容矩形四周连续、均匀的 HUD 底色留白。
+
+    小地图的透明画布可能小于 HUD 白框，边缘会露出统一的浅色面板底色。
+    这里不假设地图内容一定是深色，而是识别浅色、低饱和度的 HUD 底色带，
+    从四边向内裁掉。没有连续底色带的地图保持原框，因此所有地图走同一条
+    处理路径。
+    """
+    if frame is None or box is None:
+        return None
+    try:
+        x0, y0, x1, y1 = [int(round(float(v))) for v in box]
+    except (TypeError, ValueError):
+        return None
+    h, w = frame.shape[:2]
+    x0, y0 = max(0, x0), max(0, y0)
+    x1, y1 = min(w, x1), min(h, y1)
+    if x1 - x0 < 40 or y1 - y0 < 30:
+        return None
+
+    crop = frame[y0:y1, x0:x1]
+    bgr = crop.astype(np.int16)
+    high = bgr.max(axis=2)
+    low = bgr.min(axis=2)
+    saturation = (high - low) * 255.0 / np.maximum(high, 1)
+    padding = ((high > HUD_PADDING_VALUE)
+               & (saturation < HUD_PADDING_SATURATION))
+
+    def border_run(lines):
+        count = 0
+        for line in lines:
+            if float(line.mean()) < HUD_PADDING_FRACTION:
+                break
+            count += 1
+        return count
+
+    left = border_run(padding[:, col] for col in range(padding.shape[1]))
+    right = border_run(padding[:, -1 - col]
+                       for col in range(padding.shape[1]))
+    top = border_run(padding[row, :] for row in range(padding.shape[0]))
+    bottom = border_run(padding[-1 - row, :]
+                        for row in range(padding.shape[0]))
+
+    # 1px 的描边/抗锯齿不视为留白；只有连续底色带才需要收框。
+    left = left if left >= HUD_PADDING_MIN_BAND else 0
+    right = right if right >= HUD_PADDING_MIN_BAND else 0
+    top = top if top >= HUD_PADDING_MIN_BAND else 0
+    bottom = bottom if bottom >= HUD_PADDING_MIN_BAND else 0
+
+    # 留白最多只能裁到最小地图尺寸，避免把地图内容本身误裁掉。
+    if (x1 - x0) - left - right < 40:
+        left = right = 0
+    if (y1 - y0) - top - bottom < 30:
+        top = bottom = 0
+    return [x0 + left, y0 + top, x1 - right, y1 - bottom]
 
 
 def refine_hud_content_box(frame, box, ref_size=HUD_REF_SIZE,
@@ -478,7 +539,8 @@ def refine_hud_content_box(frame, box, ref_size=HUD_REF_SIZE,
     aspect = (box_w / float(box_h)) / (ref_w / ref_h)
     if box_w < 40 or box_h < 30 or not 0.3 <= aspect <= 3.5:
         return None
-    return clip_box(left, top, right, bottom)
+    content_box = clip_box(left, top, right, bottom)
+    return trim_hud_padding(frame, content_box)
 
 
 def hud_seed_box_from_point(point, frame=None, size=HUD_POINT_SEED_SIZE):
@@ -565,6 +627,7 @@ class MinimapLocator:
         self._refined_box = None     # 白边吸附后的搜索框（缓存）
         self._hud_patch_offset = None  # 完整画布在外框内的位置（缓存）
         self._prev_dot = None        # 上一帧黄点位置（归一化 HUD 坐标）
+        self._cache_recover_t = 0.0  # 最近一次低置信度清缓存重试时刻
         if not quiet:
             print(f"[nav] 小地图 canvas {self.cw}x{self.ch}，scale={self.scale:g}")
 
@@ -579,6 +642,7 @@ class MinimapLocator:
         self._manual_box = [x0, y0, x1, y1]
         self._refined_box = None
         self._hud_patch_offset = None
+        self._last_win = None
         return True, ""
 
     def clear_hud_box(self):
@@ -586,12 +650,19 @@ class MinimapLocator:
         self._manual_box = None
         self._refined_box = None
         self._hud_patch_offset = None
+        self._last_win = None
+
+    def reset_match_cache(self):
+        """丢弃可重建的小地图匹配缓存，保留用户框选和当前黄点状态。"""
+        self._refined_box = None
+        self._hud_patch_offset = None
+        self._last_win = None
 
     def _refine_hud_box(self, frame):
-        """按小地图白边把手动框选吸附到内容区；失败时保留原框。"""
+        """把手动框选吸附到实际地图内容区；失败时保留原框。"""
         if self._manual_box is None:
             return None
-        return refine_hud_box(
+        return refine_hud_content_box(
             frame, self._manual_box, (self.ref_cw, self.ref_ch))
 
     def _target_size(self, crop):
@@ -841,19 +912,32 @@ class MinimapLocator:
         out = {"ok": False, "conf": 0.0, "ms": 0.0, "world": None,
                "camera_M": None, "hud": None, "win": None, "dot": None,
                "canvas": None, "source": "minimap"}
-        hud, box, sx, sy = self._hud_crop(frame)
-        out["hud"] = self._visible_hud_box(frame)
-        out["match_hud"] = box
-        if hud is None:
-            out["ms"] = (time.perf_counter() - t0) * 1000
-            self.last = out
-            return out
-        hg = cv2.cvtColor(hud, cv2.COLOR_BGR2GRAY)
-        if hg.shape[1] > self.cw or hg.shape[0] > self.ch:
-            out["ms"] = (time.perf_counter() - t0) * 1000
-            self.last = out
-            return out
-        conf, win = self._match_window(hg)
+        for attempt in range(2):
+            hud, box, sx, sy = self._hud_crop(frame)
+            out["hud"] = self._visible_hud_box(frame)
+            out["match_hud"] = box
+            if hud is None:
+                out["ms"] = (time.perf_counter() - t0) * 1000
+                self.last = out
+                return out
+            hg = cv2.cvtColor(hud, cv2.COLOR_BGR2GRAY)
+            if hg.shape[1] > self.cw or hg.shape[0] > self.ch:
+                out["ms"] = (time.perf_counter() - t0) * 1000
+                self.last = out
+                return out
+            conf, win = self._match_window(hg)
+            if conf >= 0.45 or attempt == 1:
+                break
+            now = time.monotonic()
+            if now - self._cache_recover_t < 0.25:
+                break
+            # 启动时可能正处于换图/遮罩过渡，错误的框选吸附或画布偏移一旦
+            # 被缓存，后续再清晰的画面也会一直被裁错。低置信度时只丢掉
+            # 这些可重建缓存，保留手动框选和黄点连续性状态。
+            self._cache_recover_t = now
+            self._refined_box = None
+            self._hud_patch_offset = None
+            self._last_win = None
         out["conf"] = round(float(conf), 3)
         out["win"] = list(win)
         if conf < 0.45:                       # 窗口被遮挡 / 小地图收起

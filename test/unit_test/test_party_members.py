@@ -13,7 +13,7 @@ import cv2
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
-ASSETS = Path(__file__).resolve().parent / "assets"
+ASSETS = Path(__file__).resolve().parent / "assets" / "party"
 TEST_DATA = tempfile.TemporaryDirectory(prefix="msfarm-party-members-")
 os.environ.setdefault("MAPLE_DATA_DIR", TEST_DATA.name)
 sys.path.insert(0, str(ROOT / "webui"))

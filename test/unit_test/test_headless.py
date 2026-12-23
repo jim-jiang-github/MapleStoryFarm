@@ -332,8 +332,8 @@ code, ds = get("/api/navdbg/state")
 check("GET /api/navdbg/state 200 且字段齐全",
       code == 200 and isinstance(ds, dict)
       and all(k in ds for k in ("mode", "steps", "step_i", "cfg", "info", "goal")))
-check("调试器默认只读出口（自测绝不发真键）",
-      isinstance(ds, dict) and ds.get("cfg", {}).get("input") == "none",
+check("调试器默认跟随全局输入（未启动时不会发真键）",
+      isinstance(ds, dict) and ds.get("cfg", {}).get("input") == "global",
       ds.get("cfg") if isinstance(ds, dict) else ds)
 code, di = get("/api/navdbg/frame")
 check("GET /api/navdbg/frame 返回带标注的 JPEG",

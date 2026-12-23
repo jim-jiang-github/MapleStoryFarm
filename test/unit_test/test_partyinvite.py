@@ -32,7 +32,7 @@ def check(name, cond, got=None):
         print("  FAIL " + name + " -> " + repr(got))
 
 
-image_path = Path(__file__).resolve().parent / "assets" / "party_invite.png"
+image_path = Path(__file__).resolve().parent / "assets" / "party" / "party_invite.png"
 frame = cv2.imread(str(image_path), cv2.IMREAD_COLOR)
 
 print("[0] default state")
@@ -106,7 +106,7 @@ finally:
     partyinvite._input_sender = original_sender
 
 print("[5] 社区功能面板模板与退出按钮坐标")
-panel_path = Path(__file__).parent / "assets" / "party_panel.png"
+panel_path = Path(__file__).parent / "assets" / "party" / "party_panel.png"
 panel = cv2.imread(str(panel_path), cv2.IMREAD_COLOR)
 check("面板测试图片已保存", panel is not None)
 if panel is not None:
@@ -128,7 +128,7 @@ if panel is not None:
               and abs(exit_y - (panel_y + 368.5)) <= 2, (exit_x, exit_y))
 
 print("[6] 退出成功界面识别与关闭按钮坐标")
-left_path = Path(__file__).parent / "assets" / "party_panel_left.png"
+left_path = Path(__file__).parent / "assets" / "party" / "party_panel_left.png"
 left_panel = cv2.imread(str(left_path), cv2.IMREAD_COLOR)
 check("退出成功测试图片已保存", left_panel is not None)
 if left_panel is not None:

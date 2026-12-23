@@ -41,13 +41,14 @@ class StreamPreviewTest(unittest.TestCase):
 
         asyncio.run(run())
 
-    def test_raw_preview_uses_capture_without_annotations(self):
+    def test_raw_preview_can_add_navigation_without_character_annotations(self):
         async def run():
             with (
                 patch.object(stream_route.statusbars, "hp_active", return_value=True),
                 patch.object(stream_route.screen.grabber, "snapshot", return_value="raw") as snapshot,
                 patch.object(stream_route.screen.grabber, "note_sent"),
                 patch.object(stream_route.render, "overlay_char", side_effect=AssertionError("overlay")),
+                patch.object(stream_route.navfeature, "terrain_overlay", return_value="nav") as nav,
                 patch.object(stream_route.login_overlay, "overlay_frame", return_value="login-raw") as login,
                 patch.object(stream_route.render, "encode", return_value=b"image") as encode,
             ):
@@ -56,7 +57,8 @@ class StreamPreviewTest(unittest.TestCase):
                 await response.body_iterator.aclose()
                 self.assertIn(b"image", frame)
                 snapshot.assert_called_once()
-                login.assert_called_once_with("raw")
+                nav.assert_called_once_with("raw")
+                login.assert_called_once_with("nav")
                 encode.assert_called_once_with("login-raw", None, stream_route.settings.JPEG_STREAM_Q)
 
         asyncio.run(run())
@@ -89,6 +91,8 @@ class StreamPreviewTest(unittest.TestCase):
                 patch.object(stream_route.screen.grabber, "note_sent"),
                 patch.object(stream_route.render, "overlay_char", side_effect=AssertionError("character overlay")),
                 patch.object(stream_route.statusbars, "bars_overlay_frame", return_value="bars") as overlay,
+                patch.object(stream_route.navfeature, "terrain_overlay",
+                             side_effect=AssertionError("nav overlay")),
                 patch.object(stream_route.login_overlay, "overlay_frame", return_value="login-bars") as login,
                 patch.object(stream_route.render, "encode", return_value=b"image") as encode,
             ):

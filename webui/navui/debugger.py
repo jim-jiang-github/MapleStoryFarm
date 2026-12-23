@@ -14,7 +14,7 @@ server（避免循环导入），也不自己再开一条抓屏线程。
   - 「重新规划」从角色当前实际位置重新 A*，方便看跳偏之后规划器怎么改主意。
 
 安全（比全自动更严，因为是人在页面上一帧帧盯着）：
-  - 默认只读出口，页面里选了 hid/auto/soft 才发真键；
+  - 默认跟随启动页选定的全局键鼠出口；全局尚未启动时保持只读；
   - 只在游戏窗口前台发键，失焦立刻松键停机；
   - 页面 2.5s 没轮询（关了标签页/断网）立刻松键停机，不让角色一直跑；
   - 急停按钮 / 服务退出都补一次 release_all + HID 全零帧。
@@ -22,6 +22,7 @@ server（避免循环导入），也不自己再开一条抓屏线程。
 from __future__ import annotations
 
 import collections
+import asyncio
 import json
 import math
 import os
@@ -52,6 +53,7 @@ from nav.minidata import navigation_root  # noqa: E402
 from nav.navgraph import (jump_dx_limit, jump_up_for, jump_shape,    # noqa: E402
                           JUMP_MIN_UP, LAND_INSET, SAMPLE, CLIMB_COST)
 from nav.pipeline import MINI_JUMP_MAX                               # noqa: E402
+from nav.locator import normalize_patch_count                        # noqa: E402
 from nav.pilot import VERTICAL_JUMP_DX, JUMP_ARRIVE_X               # noqa: E402
 from nav.stabilizer import (ViewStabilizer, StableLocator,          # noqa: E402
                             MAX_PLAYER_JUMP, MAX_CAM_JUMP,
@@ -129,15 +131,12 @@ CFG_FLOATS = ("anchor_dy", "jump_up", "jump_up_dx", "jump_dx", "jump_min_up",
               "jump_align", "edge_slow", "takeoff_inset",
               "mini_jump", "mini_edge", "stab_player_jump", "stab_cam_jump",
               "stab_switch_frames", "stab_cand_tol", "stab_ema",
-              "cam_dead_zone", "cam_dx", "cam_dy")
+              "cam_dead_zone", "cam_dx", "cam_dy", "locate_patches")
 CFG_BOOLS = ("stab_on", "name_on", "show_frame", "show_annot",
              "rope_anchor", "cruise", "drop_through", "jump_shape",
              "mini_edge_on",
-             "stab_limits_on", "terrain_log_on", "nav_enabled")
-CFG_BOOLS = CFG_BOOLS + ("use_mini_camera",)
-CFG_BOOLS = CFG_BOOLS + ("model_cam",)
-CFG_BOOLS = CFG_BOOLS + ("use_flow",)
-CFG_BOOLS = CFG_BOOLS + ("fusion_enabled",)
+             "stab_limits_on", "terrain_log_on", "nav_enabled",
+             "input_choice_v2")
 CFG_STRS = ("input", "port", "map_id")
 
 
@@ -203,6 +202,8 @@ def _clamp_cfg(cfg):
                               float(cfg.get("cam_dead_zone", CAM_DEAD_ZONE))))
     cfg["cam_dx"] = min(200.0, max(-200.0, float(cfg.get("cam_dx", 0.0))))
     cfg["cam_dy"] = min(200.0, max(-200.0, float(cfg.get("cam_dy", 0.0))))
+    cfg["locate_patches"] = float(normalize_patch_count(
+        cfg.get("locate_patches", 4)))
     # 起跳安全余量：起跳点离所在平台端点 < 该值 = 「危险贴边跳」。规划层给它
     # 加软代价（A* 能避就避）、执行层禁止快续强制松键站稳再跳。**只加代价，
     # 不硬禁**：离线实测硬禁「离端点 ≥8px」会把 13~23px 窄台的爬升链整条
@@ -265,9 +266,56 @@ def _merge_saved(cfg, raw):
                 cfg["hud_box_manual"] = vals
         except (TypeError, ValueError):
             pass
-    if cfg.get("input") not in ("none", "hid", "soft", "auto"):
+    # 旧版默认值是 none；那时全局已经选定 CH9329/软件注入，寻路却仍然只读。
+    # 没有 v2 选择标记的旧文件迁移为跟随全局出口；新版用户显式选“只读”会
+    # 同时写入 input_choice_v2，之后不会被再次迁移。
+    raw_input = raw.get("input")
+    if raw_input == "none" and not raw.get("input_choice_v2"):
+        cfg["input"] = "global"
+    if cfg.get("input") not in ("global", "none", "hid", "soft", "auto"):
         cfg["input"] = "none"
     return _clamp_cfg(cfg)
+
+
+class _GlobalInput:
+    """寻路使用全局 Sender 时，只释放自己按过的键。
+
+    全局 Sender 还同时服务挂机、测谎和自动解锁。直接调用它的 release_all()
+    会把挂机正在按的方向键一起松开，所以这里记录寻路自己按下的键，停机时
+    逐项抬起；CH9329 全量键盘帧由 Sender.__call__ 自己处理。
+    """
+
+    def __init__(self, sender):
+        self.sender = sender
+        self._held = set()
+
+    @property
+    def err(self):
+        return str(getattr(self.sender, "err", "") or "")
+
+    def __call__(self, name, down, force=False):
+        try:
+            result = self.sender(name, bool(down), force=force)
+        except TypeError:
+            # 测试替身或旧自定义 Sender 可能只实现两个参数。
+            result = self.sender(name, bool(down))
+        ok = result[0] if isinstance(result, tuple) and result else result
+        if ok is not False:
+            if down:
+                self._held.add(name)
+            else:
+                self._held.discard(name)
+        return result
+
+    def release_all(self):
+        for name in tuple(self._held):
+            try:
+                result = self.sender(name, False, force=True)
+            except TypeError:
+                result = self.sender(name, False)
+            if not (isinstance(result, tuple) and result
+                    and result[0] is False):
+                self._held.discard(name)
 
 
 def _load_saved(path):
@@ -343,14 +391,11 @@ class NavDebugger:
                     "jump_safety": 12.0, "jump_shape": True,
                     "jump_lead_trim": 0.0,
                     "name_dx": NAME_DX, "name_dy": NAME_DY, "name_on": True,
-                    "input": "none", "port": "", "stab_on": True,
+                    "input": "global", "port": "", "stab_on": True,
+                    "input_choice_v2": False,
                     "stab_limits_on": True,
                     "terrain_log_on": False,
                     "nav_enabled": True,
-                    "use_mini_camera": False,
-                    "model_cam": False,
-                    "use_flow": True,
-                    "fusion_enabled": False,
                     "mini_jump": MINI_JUMP_MAX,
                     "mini_edge_on": True,
                     "mini_edge": 0.0,
@@ -361,6 +406,7 @@ class NavDebugger:
                     "stab_ema": EMA,
                     "cam_dead_zone": CAM_DEAD_ZONE,
                     "cam_dx": 0.0, "cam_dy": 0.0,
+                    "locate_patches": 4.0,
                     "show_frame": True, "show_annot": True,
                     "rope_anchor": True,
                     "hud_box_manual": None,  # manual minimap region [x0,y0,x1,y1]
@@ -413,6 +459,7 @@ class NavDebugger:
         self.frame_jpg = b""
         self._navdbg_page_t = 0.0     # 最近一次有 /navdbg 页面在看的时刻
         self._stream_nav_t = 0.0      # 最近一次 /stream 带 nav=1 来取标注的时刻
+        self._force_refresh_t = 0.0   # 用户点寻路时强制定位管线刷新几帧
         self._last_grab_ts = 0.0      # 上次处理的抓屏帧时间戳（去重用）
         self.frame_no = 0
         self._frame_w = 1100.0       # 标注画布全分辨率宽（点图选目标的换算用）
@@ -435,6 +482,7 @@ class NavDebugger:
         self._last_feet = None
         self._mini_view_stable = None    # 紫框显示值；范围线仍用未平滑的视窗
         self._last_localization_at = 0.0
+        self._anchor_hist = []           # 静止窗口，用于自动校正 anchor_dy
         self.calib = {"running": False, "stage": "", "progress": "",
                       "results": {}}
 
@@ -461,16 +509,13 @@ class NavDebugger:
                                use_nameplate=self.cfg["name_on"],
                                anchor_dy=self.cfg["anchor_dy"],
                                char_provider=getattr(self, "char_provider", None),
-                               teleport_callback=getattr(self, "teleport_callback", None))
+                               teleport_callback=getattr(self, "teleport_callback", None),
+                               patch_count=self.cfg["locate_patches"])
         self.nav.mini_jump_max = (self.cfg["mini_jump"]
                                   if self.cfg["stab_limits_on"]
                                   else float("inf"))
         self.nav.mini_edge_on = bool(self.cfg["mini_edge_on"])
         self.nav.mini_edge = float(self.cfg["mini_edge"])
-        self.nav.use_mini_camera = bool(self.cfg["use_mini_camera"])
-        self.nav.model_cam = bool(self.cfg["model_cam"])
-        self.nav.use_flow = bool(self.cfg.get("use_flow", True))
-        self.nav.fusion_enabled = bool(self.cfg.get("fusion_enabled", False))
         self.nav.cam_dx = float(self.cfg["cam_dx"])
         self.nav.cam_dy = float(self.cfg["cam_dy"])
         self.graph = NavGraph(self.nav.md,
@@ -498,6 +543,39 @@ class NavDebugger:
         box = self.cfg.get("hud_box_manual")
         if box and self.nav is not None:
             self.nav.set_hud_box(box)
+
+    def sync_hud_box(self, box, frame_size=None):
+        """同步基础小地图刷新出来的框，暂停旧导航并等待重新匹配。"""
+        try:
+            vals = [int(round(float(v))) for v in box]
+            if len(vals) != 4 or vals[2] - vals[0] < 40 or vals[3] - vals[1] < 30:
+                raise ValueError
+        except (TypeError, ValueError, OverflowError):
+            return False, "框选坐标无效"
+        with self.lock:
+            self.cfg["hud_box_manual"] = vals
+            if frame_size is not None:
+                self.cfg["hud_box_frame"] = [int(v) for v in frame_size]
+            self.cfg["map_id"] = ""
+            self.map_id = ""
+            self._halt("小地图已刷新，等待重新匹配")
+            self.nav = None
+            self.graph = None
+            self.ov = None
+            self.stab = None
+            self.steps = []
+            self.ids = []
+            self.step_i = 0
+            self.route = None
+            self.trail.clear()
+            self._auto_plan_done = False
+            self.goal = None
+            for key in ("mini_hud", "mini_dot_px", "mini_dot_norm",
+                        "mini_view_norm", "mini_world"):
+                self.info[key] = None
+            self.info["mini_ok"] = False
+            self.err = "小地图已刷新，等待重新匹配"
+        return True, ""
 
     def set_map(self, map_id):
         """手动切换地图：用户在页面选好图号后调用，跳过 HUD 自动识别。"""
@@ -638,6 +716,52 @@ class NavDebugger:
     def touch(self):
         self.last_beat = time.monotonic()
 
+    def refresh_localization(self, timeout=0.8):
+        """Refresh positioning only when the current result is not usable."""
+        self.touch()
+        if not self.ensure():
+            return False, self.err or "定位器还没起来"
+        now = time.monotonic()
+        with self.lock:
+            age = now - float(self._last_localization_at or 0.0)
+            if (0.0 <= age <= 0.25 and self._localization_safe()
+                    and self.ov is not None and self.ov.loc.M is not None):
+                return True, ""
+            mini = self.info or {}
+            mini_conf = mini.get("mini_conf")
+            need_cache_reset = (
+                mini.get("mini_ok") is False
+                and (mini_conf is None or float(mini_conf) < 0.45)
+            )
+            if need_cache_reset and self.nav is not None and self.nav.mini is not None:
+                self.nav.mini.reset_match_cache()
+            started_at = float(self._last_localization_at or 0.0)
+            self._force_refresh_t = now
+        deadline = now + max(0.1, float(timeout))
+        safe = False
+        while time.monotonic() < deadline:
+            with self.lock:
+                safe = (self._last_localization_at > started_at
+                        and self._localization_safe()
+                        and self.ov is not None
+                        and self.ov.loc.M is not None)
+            if safe:
+                break
+            time.sleep(TICK)
+        with self.lock:
+            self._force_refresh_t = 0.0
+            if safe:
+                return True, ""
+            mini_conf = self.info.get("mini_conf")
+            if self.info.get("mini_ok") is False and mini_conf is not None:
+                reason = f"小地图匹配未恢复（置信度 {float(mini_conf):.2f}）"
+            elif self.info.get("dark"):
+                reason = "当前处于换图或黑屏画面"
+            else:
+                reason = "刷新画面后仍未定位到人物，请确认人物和小地图可见"
+            self.err = reason
+            return False, reason
+
     def mark_page(self):
         """只有真正打开 /navdbg 页或拉它的帧时才标记；主页 /stream 的
         状态轮询不算。后台循环据此决定要不要持续渲染 frame_jpg。"""
@@ -659,13 +783,13 @@ class NavDebugger:
                 return False, "标定正在停止，请稍后再试"
             if self.mode == "running":
                 return False, "正在执行路线，先「停止」再标定"
-            if self.cfg["input"] == "none":
+            if not self._has_real_input():
                 return False, ("当前出口是「只读」，标定要真实按键："
-                               "切到软件注入（或 HID）再试")
+                               "先进入 CH9329/软件注入模式，或在页面改按键出口")
             if not self.ensure():
                 return False, self.err or "初始化失败"
             if not self._localization_safe():
-                return False, "融合定位不可靠，不能开始标定"
+                return False, "定位不可靠，不能开始标定"
             if self.cfg["input"] == "soft" and wincap.is_admin() is not True:
                 return False, ("软件注入需要管理员权限（UIPI 会拦普通进程的"
                                "SendInput），请在 WebUI 启动页选择「软件模拟键鼠」重启服务")
@@ -724,7 +848,7 @@ class NavDebugger:
                 nonlocal last_stamp, last_frame_time
                 self._check_calib_stop()
                 stamp = getattr(self.grabber, "stamp", None)
-                if self.cfg.get("fusion_enabled", False) and callable(stamp):
+                if callable(stamp):
                     current_stamp = stamp()
                     if last_stamp is None or current_stamp > last_stamp:
                         last_stamp = current_stamp
@@ -733,15 +857,10 @@ class NavDebugger:
                         raise RuntimeError("画面已过期，标定已停止")
                 frame = self.grabber.snapshot()
                 if frame is None:
-                    if self.cfg.get("fusion_enabled", False):
-                        raise RuntimeError("抓屏失败，标定已停止")
-                    return None
+                    raise RuntimeError("抓屏失败，标定已停止")
                 st = self.nav.update(frame)
-                if (
-                    self.cfg.get("fusion_enabled", False)
-                    and not st["localization"]["safe"]
-                ):
-                    raise RuntimeError("融合定位不可靠，标定已停止")
+                if not st.get("ok"):
+                    raise RuntimeError("全景定位失败，标定已停止")
                 pw = st.get("player_world")
                 if not pw:
                     return None
@@ -988,6 +1107,7 @@ class NavDebugger:
             self._last_feet = None
             self._mini_view_stable = None
             self._last_localization_at = 0.0
+            self._anchor_hist.clear()
             self._dark_frames = 0
             self._last_grab_ts = 0.0
             self.info = {}
@@ -1030,25 +1150,106 @@ class NavDebugger:
 
     # ---- 规划 -----------------------------------------------------------
     def _localization_safe(self):
-        if not self.cfg.get("fusion_enabled", False):
-            return True
-        state = self.info.get("localization") or {}
         return (
-            bool(state.get("safe"))
+            bool(self.info.get("loc_ok"))
             and not self.info.get("stab_bad")
             and self._last_localization_at > 0
             and time.monotonic() - self._last_localization_at <= 0.5
         )
 
+    def _auto_correct_anchor(self, st, pw, feet):
+        """全景定位可靠且人物静止时，用脚下地面线自动校准黄点→脚底偏移。
+
+        不同地图/角色的黄点相对脚底高度并不统一（96px 会让当前地图的脚底
+        落到地面线下方 45px，直接被判「悬空」停机）。全景点云与 foothold
+        共用世界坐标，站立帧的地面残差就是最可靠的 anchor_dy 真值。
+        """
+        if (pw is None or feet is None or self.nav is None
+                or self.graph is None or self.calib["running"]):
+            return None
+        # 自动导航过程中（尤其下落/爬绳/重规划间隙）不做锚点校正：
+        # 半空帧会把脚底吸到错误地面，反而把 anchor_dy 改坏。
+        if self.auto_run or self.mode in ("running", "settling"):
+            return None
+        mini = st.get("mini") or {}
+        if not st.get("ok") or not mini.get("ok"):
+            return None
+        if float(mini.get("conf") or 0.0) < 0.80:
+            return None
+        if st.get("player_source") != "minimap" or (st.get("nameplate") or {}).get("ok"):
+            return None
+        mode = st.get("mode") or (st.get("cam") or {}).get("mode")
+        if mode != "panorama" and float(st.get("loc_conf") or 0.0) < 0.8:
+            return None
+        now = time.monotonic()
+        hist = self._anchor_hist
+        hist.append((now, float(pw[0]), float(pw[1])))
+        while hist and now - hist[0][0] > 0.6:
+            hist.pop(0)
+        if len(hist) < 6 or now - hist[0][0] < 0.18:
+            return None
+        xs = [q[1] for q in hist]
+        ys = [q[2] for q in hist]
+        if max(xs) - min(xs) > 3.0 or max(ys) - min(ys) > 3.0:
+            return None
+        try:
+            hit = self.nav.md.ground_at(feet[0], feet[1], tol=70.0)
+        except Exception:                                   # noqa: BLE001
+            return None
+        if hit is None:
+            return None
+        resid = float(hit[1]) - float(feet[1])
+        # 残差过大通常是小地图相机/黄点定位漂移，不能靠改 anchor_dy 硬吸地面
+        if abs(resid) < 12.0 or abs(resid) > 50.0:
+            return None
+        new_anchor = round(min(140.0, max(20.0,
+                                          self.cfg["anchor_dy"] + resid)), 1)
+        if (abs(new_anchor - self.cfg["anchor_dy"]) < 6.0
+                or abs(float(hit[1]) - (float(pw[1]) + new_anchor)) > 5.0):
+            return None
+        self.cfg["anchor_dy"] = new_anchor
+        if getattr(self.nav, "anchor_dy", None) is not None:
+            self.nav.anchor_dy = new_anchor
+        hist.clear()
+        self._log(f"自动校准 anchor_dy：地面残差 {resid:+.0f}px → "
+                  f"{new_anchor}（黄点→脚底）")
+        try:
+            _save_cfg(self._cfg_file, self.cfg)
+        except OSError as e:                                # noqa: BLE001
+            self._log(f"anchor_dy 自动校准保存失败：{e}")
+        return (float(pw[0]), float(pw[1]) + new_anchor)
+
     def replan(self, pos=None):
         with self.lock:
             return self._replan_locked(pos)
+
+    def start_auto(self, refresh=True):
+        """按当前目标重新规划并立即开始连续自动寻路。"""
+        self.touch()
+        if refresh:
+            ok, msg = self.refresh_localization()
+            if not ok:
+                return False, msg
+        with self.lock:
+            self.auto_run = True
+            self._replan_hist.clear()
+            self._same_replans = 0
+            self._recover_reset()
+        if not self.replan():
+            with self.lock:
+                self.auto_run = False
+            return False, self.err
+        ok, msg = self.step()
+        if not ok:
+            with self.lock:
+                self.auto_run = False
+        return ok, msg
 
     def _replan_locked(self, pos=None):
         """replan 的锁内版本：_tick / 自动连跑里已经持有锁时调用。"""
         self.ensure()
         if not self._localization_safe():
-            self.err = "融合定位尚不可靠，暂不能规划"
+            self.err = "定位尚不可靠或画面已过期，暂不能规划"
             return False
         p = pos or self.info.get("feet") or self.info.get("player_world")
         if p is None:
@@ -1173,15 +1374,21 @@ class NavDebugger:
         margin = JUMP_REDO_MARGIN if margin is None else margin
         ddx = st["to"][0] - float(feet[0])
         ddy = st["to"][1] - float(feet[1])
-        up_eff = jump_up_for(ddx, self.cfg["jump_up"],
-                             self.cfg.get("jump_up_dx", self.cfg["jump_up"]))
+        up_eff = (self.graph.jump_up_for_link(ddx) if self.graph is not None
+                  else jump_up_for(ddx, self.cfg["jump_up"],
+                                   self.cfg.get("jump_up_dx",
+                                                self.cfg["jump_up"])))
+        shape_eff = bool(self.cfg.get("jump_shape", True)
+                         and jump_shape(ddx, ddy) is not None)
         lim = jump_dx_limit(ddy, up_eff, self.cfg["jump_dx"],
                             self.graph.jump_min_up, dx=ddx,
-                            shape=bool(self.cfg.get("jump_shape", True)))
+                            shape=shape_eff)
         lim = _noise_vert_lim(lim, ddx, ddy, up_eff)
         # 姿态约束（垂直 或 45° 斜跳）：包络内但形状做不出来的跳（如
         # dx=-24/dy=-99 的 76° 陡斜跳）同样判不可及，闸门直接重规划。
-        bad_shape = (bool(self.cfg.get("jump_shape", True))
+        bad_shape = (self.graph.link_shape_ok(ddx, ddy) is False
+                     if self.graph is not None
+                     else bool(self.cfg.get("jump_shape", True))
                      and jump_shape(ddx, ddy) is None)
         if lim < 0 or bad_shape or abs(ddx) > lim + margin:
             return (ddx, ddy, lim)
@@ -1205,11 +1412,15 @@ class NavDebugger:
         st = self.steps[self.step_i]
         ddx = st["to"][0] - float(feet[0])
         ddy = st["to"][1] - float(feet[1])
-        up_eff = jump_up_for(ddx, self.cfg["jump_up"],
-                             self.cfg.get("jump_up_dx", self.cfg["jump_up"]))
+        up_eff = (self.graph.jump_up_for_link(ddx) if self.graph is not None
+                  else jump_up_for(ddx, self.cfg["jump_up"],
+                                   self.cfg.get("jump_up_dx",
+                                                self.cfg["jump_up"])))
+        shape_eff = bool(self.cfg.get("jump_shape", True)
+                         and jump_shape(ddx, ddy) is not None)
         lim = jump_dx_limit(ddy, up_eff, self.cfg["jump_dx"],
                             self.graph.jump_min_up, dx=ddx,
-                            shape=bool(self.cfg.get("jump_shape", True)))
+                            shape=shape_eff)
         lim = _noise_vert_lim(lim, ddx, ddy, up_eff)
         shp = jump_shape(ddx, ddy)
         beyond = self._jump_reach(feet, st) is not None
@@ -1218,7 +1429,9 @@ class NavDebugger:
                 "lim": round(lim, 1) if lim >= 0 else None,
                 "margin": round(lim - abs(ddx), 1) if lim >= 0 else None,
                 "shape": shp,
-                "bad_shape": (bool(self.cfg.get("jump_shape", True))
+                "bad_shape": (self.graph.link_shape_ok(ddx, ddy) is False
+                              if self.graph is not None
+                              else bool(self.cfg.get("jump_shape", True))
                               and shp is None),
                 "beyond": bool(beyond), "tight": bool(tight)}
 
@@ -1337,11 +1550,79 @@ class NavDebugger:
         return "\n".join(lines)
 
     # ---- 按键出口（只在用户点「下一步」时才实例化） -----------------------
+    @staticmethod
+    def _global_sender():
+        """读取正在运行的全局键鼠出口。
+
+        寻路不再自己扫串口/新建 Sender：启动页选定的 CH9329 或软件注入已经
+        由 runtime.botrun 的 Sender 持有，重复打开同一个 COM 口会抢设备。
+        HEADLESS、尚未启动生命周期或旧自测里没有全局 Sender 时继续只读，
+        防止测试/初始化阶段意外发真键。
+        """
+        try:
+            from runtime import botrun
+            sender = getattr(botrun.game_bot, "sender", None)
+        except Exception:                                  # noqa: BLE001
+            return None
+        if sender is None or not getattr(sender, "_started", True):
+            return None
+        if not (callable(sender) or hasattr(sender, "__call__")):
+            return None
+        return sender
+
+    def _global_route(self, sender):
+        route = (sender.active_route()
+                 if hasattr(sender, "active_route") else
+                 getattr(sender, "mode", ""))
+        if route not in ("hid", "soft"):
+            raise RuntimeError("全局输入模式尚未就绪")
+        if route == "hid":
+            hid = getattr(sender, "hid", None)
+            alive = getattr(hid, "alive", False) if hid is not None else False
+            try:
+                alive = bool(alive() if callable(alive) else alive)
+            except Exception:                              # noqa: BLE001
+                alive = False
+            if hid is None or not alive:
+                raise RuntimeError(
+                    getattr(sender, "err", "")
+                    or "全局已选择 CH9329 硬件输入，但当前没有可用硬件")
+        if route == "soft" and wincap.is_admin() is not True:
+            raise RuntimeError(
+                "全局输入当前是软件注入，但服务不是管理员：SendInput 会被 "
+                "UIPI 丢弃。请在 WebUI 启动页选择「CH9329F 硬件输入」，"
+                "或选择「软件模拟键鼠」（UAC 点「是」）")
+        return route
+
+    def _has_real_input(self):
+        kind = self.cfg.get("input")
+        if kind == "global":
+            return self._global_sender() is not None
+        return kind in ("hid", "soft", "auto")
+
     def _make_sender(self):
         kind = self.cfg["input"]
         wb = str(Path(__file__).resolve().parent)
         if wb not in sys.path:
             sys.path.insert(0, wb)
+        if kind == "global":
+            sender = self._global_sender()
+            if sender is None:
+                return (lambda n, d: None, lambda: None,
+                        "只读（全局输入尚未启动）", [])
+            try:
+                from runtime import botrun
+                bot_cfg, _ = botrun.game_bot.snapshot()
+            except Exception:                              # noqa: BLE001
+                bot_cfg = {}
+            if bot_cfg.get("on"):
+                raise RuntimeError("挂机正在运行，请先关闭挂机再执行寻路，"
+                                   "避免两套自动输入同时控制角色")
+            route = self._global_route(sender)
+            desc = (str(sender.describe())
+                    if hasattr(sender, "describe") else route)
+            wrapped = _GlobalInput(sender)
+            return wrapped, wrapped.release_all, "全局 " + desc, None
         if kind == "none":
             rec = []
             return (lambda n, d: rec.append((n, bool(d))), lambda: None,
@@ -1388,7 +1669,7 @@ class NavDebugger:
                 return False, "上一步还在执行，等它跑完"
             self.ensure()
             if not self._localization_safe():
-                return False, "融合定位不可靠或画面已过期，不能发键"
+                return False, "定位不可靠或画面已过期，不能发键"
             # 软件注入必须服务本身也是管理员（UIPI 会丢掉低完整性进程的按键）。
             # 提前拦，别让人白点一次还以为角色没动是规划器的问题。
             if self.cfg["input"] == "soft" and wincap.is_admin() is not True:
@@ -1454,8 +1735,8 @@ class NavDebugger:
             self.err = ""
             self.info["last_res"] = None
             self.touch()
-            hint = (" · 只读预览：没发真键，角色不会动，要真动请切到软件注入"
-                    if self.cfg["input"] == "none" else "")
+            hint = (" · 只读预览：没发真键，角色不会动；先进入 CH9329/软件注入模式"
+                    if self.sender_desc.startswith("只读") else "")
             self._log(f"执行 #{self.step_i + 1}/{len(self.steps)} "
                       f"{st['action'].upper()} {st['from']} -> {st['to']} "
                       f"[{self.sender_desc}]{hint}")
@@ -1489,10 +1770,13 @@ class NavDebugger:
             # 看标注时 10Hz 就够；真在跑寻路或打开 /navdbg 页才保持 30Hz。
             with self.lock:
                 now0 = time.monotonic()
+                force = now0 - self._force_refresh_t < 2.0
                 stream_only = (self.mode == "idle" and not self.auto_run
+                               and not force
                                and now0 - self._stream_nav_t < 2.0
                                and now0 - self._navdbg_page_t >= 2.0)
                 idle = (self.mode == "idle" and not self.auto_run
+                        and not force
                         and now0 - self._stream_nav_t >= 2.0
                         and now0 - self._navdbg_page_t >= 2.0)
             tick = TICK * 3 if idle or stream_only else TICK
@@ -1505,6 +1789,7 @@ class NavDebugger:
         with self.lock:
             busy = (self.mode in ("running", "settling")
                     or self.auto_run
+                    or now - self._force_refresh_t < 2.0
                     or now - self._stream_nav_t < 2.0
                     or now - self._navdbg_page_t < 2.0)
         if not busy:
@@ -1514,8 +1799,7 @@ class NavDebugger:
             ts = stamp()
             if ts <= self._last_grab_ts:
                 with self.lock:
-                    if (self.cfg.get("fusion_enabled", False)
-                            and self.mode in ("running", "settling")
+                    if (self.mode in ("running", "settling")
                             and not self._localization_safe()):
                         self.auto_run = False
                         self._auto_next = False
@@ -1525,8 +1809,7 @@ class NavDebugger:
         frame = self.grabber.snapshot()
         if frame is None:
             with self.lock:
-                if (self.cfg.get("fusion_enabled", False)
-                        and self.mode in ("running", "settling")
+                if (self.mode in ("running", "settling")
                         and not self._localization_safe()):
                     self.auto_run = False
                     self._auto_next = False
@@ -1543,13 +1826,14 @@ class NavDebugger:
                 self.info["feet"] = None
                 self.info["source"] = "dark"
                 self.info["cam_mode"] = "dark"
-                if self.cfg.get("fusion_enabled", False):
-                    self.nav.reset_fusion()
-                    self._last_localization_at = 0.0
-                    if self.mode in ("running", "settling"):
-                        self.auto_run = False
-                        self._auto_next = False
-                        self._halt("换图黑屏，定位不可用")
+                self.info["loc_ok"] = False
+                self.info["loc_conf"] = None
+                self.nav.loc.M = None
+                self._last_localization_at = 0.0
+                if self.mode in ("running", "settling"):
+                    self.auto_run = False
+                    self._auto_next = False
+                    self._halt("换图黑屏，定位不可用")
                 if self._dark_frames == 1:
                     self._log("检测到换图黑屏，暂停定位")
                 return
@@ -1568,11 +1852,15 @@ class NavDebugger:
                 self._apply_manual_hud_box()
                 return
             st = self.nav.update(frame)
-            self._last_localization_at = time.monotonic()
+            if st.get("ok"):
+                self._last_localization_at = time.monotonic()
 
             pw, rej, tele = self._stabilize(st)
             feet = ((float(pw[0]), float(pw[1]) + self.cfg["anchor_dy"])
                     if pw else None)
+            fixed = self._auto_correct_anchor(st, pw, feet)
+            if fixed is not None:
+                feet = fixed
             self._last_st = st
             self._last_pw = pw
             self._last_feet = feet
@@ -1590,7 +1878,9 @@ class NavDebugger:
                 "player_world": list(pw) if pw else None,
                 "feet": list(feet) if feet else None,
                 "source": st.get("player_source"),
-                "localization": st.get("localization"),
+                "loc_ok": bool(st.get("ok")),
+                "loc_conf": cam.get("conf"),
+                "loc_patch_boxes": cam.get("patch_boxes") or [],
                 "mini_ok": bool(mini.get("ok")),
                 "mini_conf": mini.get("conf"),
                 "mini_hud": mini.get("hud"),
@@ -1660,7 +1950,7 @@ class NavDebugger:
                 elif not self._localization_safe():
                     self.auto_run = False
                     self._auto_next = False
-                    self._halt("融合定位不可靠")
+                    self._halt("定位不可靠或画面已过期")
                 else:
                     res = self.pilot.tick(feet, dt)
                     self.info["last_res"] = res
@@ -1995,6 +2285,16 @@ class NavDebugger:
         自动纠错续跑（原地连续失败超限才真正停机）。
         """
         try:
+            # 脚底定位常有 ±10px 纵向偏差，图节点吸附后可能一直生成 1 步
+            # 左右微调并触发振荡保护；离目标已足够近就直接判到达。
+            if (self.goal and feet
+                    and abs(float(feet[0]) - float(self.goal[0])) <= 40.0
+                    and abs(float(feet[1]) - float(self.goal[1])) <= 25.0):
+                self.auto_run = False
+                self._auto_next = False
+                self._halt("")
+                self._log("自动寻路：到达目标，停机 ✅")
+                return
             if not self.steps or self.step_i >= len(self.steps):
                 if not self._replan_locked(feet):
                     self.auto_run = False
@@ -2149,6 +2449,7 @@ class NavDebugger:
             out = self.ov.draw(out, geo=None, show_path=False, alpha=0.85)
         except Exception:                                    # noqa: BLE001
             pass
+        _draw_patch_boxes(out, st.get("cam") or {})
         h, w = out.shape[:2]
         self._frame_w = float(w)     # 点图选目标时换算回全分辨率坐标用
 
@@ -2242,18 +2543,16 @@ class NavDebugger:
                 # jump_up_dx（必然更低，贴着垂直上限的斜跳真机跳不上去）。
                 ddx = s["to"][0] - feet[0]
                 ddy = s["to"][1] - feet[1]
-                up_eff = jump_up_for(ddx, self.cfg["jump_up"],
-                                     self.cfg.get("jump_up_dx",
-                                                  self.cfg["jump_up"]))
+                up_eff = self.graph.jump_up_for_link(ddx)
+                shape_eff = bool(self.cfg.get("jump_shape", True)
+                                 and jump_shape(ddx, ddy) is not None)
                 # 与规划器同一份判据（含垂直跳豁免 min_up + 45° 姿态约束），
                 # 判据不一致就会出现「规划器连了边、画面却标红跳不到」的错位。
                 lim = jump_dx_limit(ddy, up_eff, self.cfg["jump_dx"],
                                     self.graph.jump_min_up, dx=ddx,
-                                    shape=bool(self.cfg.get("jump_shape",
-                                                            True)))
+                                    shape=shape_eff)
                 lim = _noise_vert_lim(lim, ddx, ddy, up_eff)
-                bad_shape = (bool(self.cfg.get("jump_shape", True))
-                             and jump_shape(ddx, ddy) is None)
+                bad_shape = not self.graph.link_shape_ok(ddx, ddy)
                 out_reach = (lim < 0 or bad_shape
                              or abs(ddx) > lim + JUMP_REDO_MARGIN)
                 tight = not out_reach and abs(ddx) > lim
@@ -2312,6 +2611,7 @@ class NavDebugger:
     def state(self):
         with self.lock:
             return {
+                "available": True,
                 "ok": self.nav is not None,
                 "setup": dict(zip(("ready", "msg"), self.setup_ready())),
                 "headless": HEADLESS,
@@ -2534,33 +2834,74 @@ def _draw_mini_dot(out, st, frame):
     return out
 
 
-def _draw_cam_view(out, cam_M=None):
+def _draw_patch_boxes(out, cam):
+    """把本帧全景配准实际使用的地形块画成小方框。
+
+    矩形是定位器在当前帧里的屏幕坐标，不经过世界变换：定位失败时 M 为
+    None，也要能直接看到这一帧选了哪些区域。绿框=参与最终共识，红框=
+    匹配到但没被采纳，灰框=纹理不足或没出有效匹配。
+    """
+    boxes = cam.get("patch_boxes") or []
+    for box in boxes:
+        try:
+            x, y, w, h = (int(round(float(v)))
+                          for v in box.get("rect", ()))
+        except (TypeError, ValueError):
+            continue
+        if w <= 0 or h <= 0:
+            continue
+        x0, y0 = max(0, x), max(0, y)
+        x1, y1 = min(out.shape[1] - 1, x + w), min(out.shape[0] - 1, y + h)
+        if x1 <= x0 or y1 <= y0:
+            continue
+        conf = float(box.get("conf") or 0.0)
+        color = ((0, 220, 100) if box.get("used")
+                 else ((0, 90, 255) if conf > 0 else (130, 130, 130)))
+        cv2.rectangle(out, (x0, y0), (x1, y1), color, 1, cv2.LINE_AA)
+        label = f"P{box.get('id', '?')} {conf:.2f}"
+        label_y = max(11, y0)
+        cv2.rectangle(out, (x0, label_y - 11),
+                      (min(x1, x0 + 54), label_y), color, -1)
+        cv2.putText(out, label, (x0 + 2, label_y - 2),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.32, (0, 0, 0), 1,
+                    cv2.LINE_AA)
+    return out
+
+
+def _draw_goal_arrow(out, q):
+    """长按定位后，在主预览上画一个指向目标点的橙色箭头标记。"""
+    x, y = int(q[0]), int(q[1])
+    tip = (x, y - 5)
+    tail = (x, y - 56)
+    cv2.arrowedLine(out, tail, tip, (0, 0, 0), 9, cv2.LINE_AA,
+                    tipLength=0.28)
+    cv2.arrowedLine(out, tail, tip, (60, 130, 255), 5, cv2.LINE_AA,
+                    tipLength=0.28)
+    cv2.circle(out, (x, y), 8, (60, 130, 255), 2, cv2.LINE_AA)
+
+
+def _draw_cam_view(out, locator=None):
     """把小地图推算的视窗（紫色框）映射到大地图画面上。"""
-    nav = getattr(dbg, "nav", None)
-    if nav is None:
-        return out
-    if cam_M is None:
-        last_st = getattr(dbg, "_last_st", None) or {}
-        mini = last_st.get("mini") or {}
-        cam_M = (last_st.get("view_M") or dbg.info.get("cam_M")
-                 or mini.get("camera_M"))
-    if not cam_M:
-        return out
     ov = getattr(dbg, "ov", None)
-    if ov is None or ov.loc is None:
+    loc = locator or (ov.loc if ov is not None else None)
+    if loc is None:
         return out
     try:
-        cam_M = np.asarray(ov.loc.M, float)
+        matrix = loc.M
+        if matrix is None:
+            return out
+        matrix = np.asarray(matrix, float)
+        if matrix.size != 6:
+            return out
+        matrix = matrix.reshape(2, 3)
     except (TypeError, ValueError):
-        cam_M = None
-    if cam_M is None:
         return out
-    M = cam_M.reshape(2, 3)
+    M = matrix
     h, w = out.shape[:2]
     corners = ((0.0, 0.0), (float(w), 0.0), (0.0, float(h)), (float(w), float(h)))
     world = [(M[0, 0] * sx + M[0, 1] * sy + M[0, 2],
               M[1, 0] * sx + M[1, 1] * sy + M[1, 2]) for sx, sy in corners]
-    pts = [ov.loc.to_screen(wx, wy) for wx, wy in world]
+    pts = [loc.to_screen(wx, wy) for wx, wy in world]
     pts = [(int(round(p[0])), int(round(p[1])))
            for p in pts if p is not None]
     if len(pts) < 2:
@@ -2610,7 +2951,9 @@ def _nav_terrain_overlay_full(frame):
 
     与 /navdbg 页那套 _render/_annotate（含路线箭头、跳跃标尺、轨迹）是
     两回事：主页的底层帧来自 YOLO 检测管线，寻路调试元素不进这一层。
-    寻路的可视化先屏蔽掉，等寻路系统重做时再单独接。
+    地形优先使用稳定定位矩阵；全景定位暂时丢失、但小地图已给出
+    view_M 时，用视窗相机兜底投影，避免“地图已识别但整层消失”。
+    跑路期间额外画下一动作；结束后只撤掉下一步，不破坏开关本身。
     """
     global _nav_stream_ensure_t, _terrain_log_prev
     try:
@@ -2656,14 +2999,50 @@ def _nav_terrain_overlay_full(frame):
             if isinstance(box, (list, tuple)) and len(box) == 4:
                 clean = _hud_clean_region(frame, box)
             if dbg.cfg.get("nav_enabled", True):
-                out = dbg.ov.draw(frame, geo=None, show_path=False, alpha=1.0)
+                overlay = dbg.ov
+                if overlay.loc.M is None:
+                    view_m = st.get("view_M")
+                    if isinstance(view_m, (list, tuple)) and len(view_m) >= 2:
+                        fallback_m = np.array(
+                            [[1.0, 0.0, float(view_m[0])],
+                             [0.0, 1.0, float(view_m[1])]], dtype=float)
+                        fallback_loc = StableLocator(dbg.nav.loc)
+                        fallback_loc.set_M(fallback_m)
+                        overlay = Overlay(fallback_loc)
+                out = overlay.draw(frame, geo=None, show_path=False,
+                                   alpha=1.0)
             else:
                 out = frame.copy()
-            _draw_cam_view(out, st.get("view_M"))
+            _draw_cam_view(out, overlay.loc)
             if clean:
                 (x0, y0, x1, y1), pixels = clean
                 out[y0:y1, x0:x1] = pixels
+            active = bool(dbg.auto_run or dbg.mode in ("running", "settling"))
+            if active and 0 <= dbg.step_i < len(dbg.steps):
+                step = dbg.steps[dbg.step_i]
+                a = overlay._p(step["from"][0], step["from"][1])
+                b = overlay._p(step["to"][0], step["to"][1])
+                if a and b:
+                    color = (0, 210, 255)
+                    cv2.arrowedLine(out, a, b, (0, 0, 0), 8,
+                                    cv2.LINE_AA, tipLength=0.18)
+                    cv2.arrowedLine(out, a, b, color, 3,
+                                    cv2.LINE_AA, tipLength=0.18)
+                    cv2.circle(out, b, 12, color, 2, cv2.LINE_AA)
+                    label = (f"NEXT #{dbg.step_i + 1} "
+                             f"{NavDebugger._act_txt(step)}")
+                    cv2.putText(out, label, (b[0] + 16, b[1] - 10),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.55,
+                                (0, 0, 0), 4, cv2.LINE_AA)
+                    cv2.putText(out, label, (b[0] + 16, b[1] - 10),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.55,
+                                color, 2, cv2.LINE_AA)
             _draw_mini_dot(out, st, frame)
+            goal = getattr(dbg, "goal", None)
+            if goal:
+                q = overlay._p(goal[0], goal[1])
+                if q:
+                    _draw_goal_arrow(out, q)
             return out
     except Exception as e:                                   # noqa: BLE001
         try:
@@ -2675,7 +3054,7 @@ def _nav_terrain_overlay_full(frame):
 
 # /stream 每帧都要叠地形层；完整重画会随导航状态 30Hz 重算地图可见段、坐标变换
 # 和所有标注。这里把「画出来的像素」缓存 100ms，期间只把缓存图层贴到新帧上。
-_NAV_OVERLAY_REFRESH = 0.20
+_NAV_OVERLAY_REFRESH = 0.10
 _nav_overlay_cache = {}
 
 
@@ -2686,8 +3065,25 @@ def nav_terrain_overlay(frame):
     if not cfg.get("nav_enabled", True):
         return frame
     box = cfg.get("hud_box_manual")
+    with dbg.lock:
+        active = bool(dbg.auto_run or dbg.mode in ("running", "settling"))
+        step_i = int(dbg.step_i)
+        goal = getattr(dbg, "goal", None)
+        loc_m = dbg.ov.loc.M if dbg.ov is not None else None
+        if loc_m is not None:
+            loc_m_key = (round(float(loc_m[0, 2]), 1),
+                         round(float(loc_m[1, 2]), 1))
+        else:
+            st = dbg._last_st or {}
+            view_m = st.get("view_M")
+            loc_m_key = (tuple(round(float(v), 1) for v in view_m[:2])
+                         if isinstance(view_m, (list, tuple))
+                         and len(view_m) >= 2 else None)
     key = (frame.shape, id(dbg.ov), id(getattr(dbg, "nav", None)),
            bool(cfg.get("nav_enabled", True)),
+           active, step_i, loc_m_key,
+           (round(float(goal[0]), 1), round(float(goal[1]), 1))
+           if goal else None,
            tuple(box) if isinstance(box, (list, tuple)) else None)
     now = time.monotonic()
     cached = _nav_overlay_cache.get(key)
@@ -2710,6 +3106,35 @@ async def _body(request):
         return {}
 
 
+def _state_camera_matrix(st):
+    """Prefer the stable camera, then minimap-derived view/rough cameras."""
+    if not isinstance(st, dict):
+        return None
+    cam = st.get("cam") or {}
+    mini = st.get("mini") or {}
+    raw = cam.get("M") or st.get("view_M") or mini.get("camera_M")
+    if raw is None:
+        return None
+    try:
+        arr = np.asarray(raw, dtype=float)
+    except (TypeError, ValueError):
+        return None
+    if arr.size == 2:
+        return np.array([[1.0, 0.0, float(arr.ravel()[0])],
+                         [0.0, 1.0, float(arr.ravel()[1])]], dtype=float)
+    if arr.size == 6:
+        return arr.reshape(2, 3)
+    return None
+
+
+def _state_screen_to_world(st, sx, sy):
+    matrix = _state_camera_matrix(st)
+    if matrix is None:
+        return None
+    return (matrix[0, 0] * sx + matrix[0, 1] * sy + matrix[0, 2],
+            matrix[1, 0] * sx + matrix[1, 1] * sy + matrix[1, 2])
+
+
 @router.get("/navdbg", response_class=HTMLResponse)
 async def page():
     dbg.touch()
@@ -2724,6 +3149,7 @@ async def page():
 @router.get("/api/navdbg/state")
 async def state():
     dbg.touch()
+    dbg.mark_page()
     dbg.ensure()
     return JSONResponse(dbg.state())
 
@@ -2895,6 +3321,7 @@ async def config(request: Request):
                   "mini_jump", "mini_edge", "stab_player_jump", "stab_cam_jump",
                   "stab_switch_frames", "stab_cand_tol", "stab_ema",
               "cam_dead_zone", "cam_dx", "cam_dy")
+        floats = floats + ("locate_patches",)
         for k in floats + CFG_STRS + CFG_BOOLS:
             if k in d:
                 if k in floats:
@@ -2907,11 +3334,14 @@ async def config(request: Request):
                     dbg.cfg[k] = new
                 else:
                     dbg.cfg[k] = str(d[k])
+        if "input" in d:
+            # 从此以后 none 是用户显式选择，不再被旧版默认值迁移覆盖。
+            dbg.cfg["input_choice_v2"] = True
         if not dbg.cfg.get("nav_enabled", True):
             if dbg.mode in ("running", "settling"):
                 dbg._halt("寻路开关关闭")
             dbg.auto_run = False
-        if dbg.cfg["input"] not in ("none", "hid", "soft", "auto"):
+        if dbg.cfg["input"] not in ("global", "none", "hid", "soft", "auto"):
             dbg.cfg["input"] = "none"
         # 误输入（0 / 负数 / 9999）会把图建成不可达，夹到合理区间再重建
         _clamp_cfg(dbg.cfg)
@@ -2924,19 +3354,9 @@ async def config(request: Request):
                                      else float("inf"))
             dbg.nav.mini_edge_on = bool(dbg.cfg["mini_edge_on"])
             dbg.nav.mini_edge = float(dbg.cfg["mini_edge"])
-            dbg.nav.use_mini_camera = bool(dbg.cfg["use_mini_camera"])
-            dbg.nav.model_cam = bool(dbg.cfg["model_cam"])
-            dbg.nav.use_flow = bool(dbg.cfg.get("use_flow", True))
-            if dbg.nav.fusion_enabled != bool(dbg.cfg.get("fusion_enabled", False)):
-                dbg.nav.reset_fusion()
-                dbg.nav.fusion_enabled = bool(dbg.cfg.get("fusion_enabled", False))
-                dbg._last_localization_at = 0.0
-                if dbg.mode in ("running", "settling"):
-                    dbg.auto_run = False
-                    dbg._auto_next = False
-                    dbg._halt("定位模式已切换")
             dbg.nav.cam_dx = float(dbg.cfg["cam_dx"])
             dbg.nav.cam_dy = float(dbg.cfg["cam_dy"])
+            dbg.nav.set_patch_count(dbg.cfg["locate_patches"])
         if dbg.stab is not None:
             _sync_stab(dbg.stab, dbg.cfg)
         rebuild = any(abs(dbg.cfg[k] - old[k]) > 1e-6 for k in keys)
@@ -2977,6 +3397,7 @@ async def config(request: Request):
                  f"jalign={dbg.cfg.get('jump_align', 0):g} "
                  f"eslow={dbg.cfg.get('edge_slow', 0):g} "
                  f"tinset={dbg.cfg.get('takeoff_inset', 0):g} "
+                 f"配准={int(dbg.cfg['locate_patches'])}块 "
                  f"名字牌={'开' if dbg.cfg['name_on'] else '关'} "
                  f"防抖={'开' if dbg.cfg.get('stab_on', True) else '关'}")
         # 每次应用参数都落盘：服务重启 / 电脑重启都不用重调（原子写）
@@ -2996,25 +3417,35 @@ async def replan():
 
 @router.post("/api/navdbg/goal")
 async def set_goal(request: Request):
-    """点图选目标：页面传来 1100 宽编码图上的像素坐标，换算成世界坐标。
+    """点图选目标：页面传来预览图坐标和 image_width，换算成世界坐标。
 
     y 会尽量吸附到脚下最近的地面上（找不到就用点击原值，A* 的 nearest
-    还会再吸附一次）。设置成功立刻重规划；返回 err 带不可达诊断。
+    还会再吸附一次）。auto=true 时设置成功立刻开始自动寻路；返回 err 带不可达诊断。
     """
     dbg.touch()
     d = await _body(request)
+    if d.get("auto"):
+        fresh, msg = await asyncio.to_thread(dbg.refresh_localization)
+        if not fresh:
+            return JSONResponse({"ok": False, "err": msg,
+                                 "state": dbg.state()})
     with dbg.lock:
         if not dbg.ensure():
             return JSONResponse({"ok": False, "err": "定位器没起来"})
         try:
             x = float(d.get("x"))
             y = float(d.get("y"))
+            source_w = float(d.get("image_width") or 1100)
         except (TypeError, ValueError):
             return JSONResponse({"ok": False, "err": "坐标不是数字"})
-        # 编码图宽固定 1100，等比缩放回全分辨率帧坐标（x/y 同一系数）
-        k = dbg._frame_w / 1100.0
+        if source_w <= 0:
+            return JSONResponse({"ok": False, "err": "预览图宽度无效"})
+        # 预览图可能按显示宽度缩放，等比换算回全分辨率帧坐标（x/y 同一系数）
+        k = dbg._frame_w / source_w
         wpt = (dbg.ov.loc.to_world(x * k, y * k)
                if dbg.ov is not None else None)
+        if wpt is None:
+            wpt = _state_screen_to_world(dbg._last_st, x * k, y * k)
         if wpt is None:
             return JSONResponse({"ok": False,
                                  "err": "相机还没就绪（定位丢失），先等画面出现再点"})
@@ -3024,8 +3455,13 @@ async def set_goal(request: Request):
         dbg.auto_run = False     # 换目标：自动寻路停掉，重新规划后再按
         dbg._log(f"目标设为 ({dbg.goal[0]:.0f},{dbg.goal[1]:.0f})"
                  + ("（已吸附地面）" if hit else "（未吸附地面，A* 会就近吸附）"))
-    ok = dbg.replan()
-    return JSONResponse({"ok": ok, "err": dbg.err, "goal": list(dbg.goal),
+    if d.get("auto"):
+        ok, msg = await asyncio.to_thread(dbg.start_auto, refresh=False)
+    else:
+        ok = dbg.replan()
+        msg = dbg.err
+    return JSONResponse({"ok": ok, "err": "" if ok else msg,
+                         "msg": msg, "goal": list(dbg.goal),
                          "state": dbg.state()})
 
 
@@ -3054,19 +3490,7 @@ async def step():
 @router.post("/api/navdbg/auto")
 async def auto():
     """自动寻路到目标：从当前步开始连续执行（失焦/卡住/换目标即停）。"""
-    dbg.touch()
-    dbg.auto_run = True
-    dbg._replan_hist.clear()   # 新一次自动寻路：振荡检测从头计数
-    dbg._same_replans = 0      # 卡死检测同样从头计数
-    dbg._recover_reset()       # 自动纠错计数同样从头计数
-    # 每次点「自动寻路」都从当前人物位置重规划：旧计划可能是站在地面时
-    # 算的，人后来爬到绳上再点就只会继续执行够不着的 WALK 步。
-    if not dbg.replan():
-        dbg.auto_run = False
-        return JSONResponse({"ok": False, "msg": dbg.err, "state": dbg.state()})
-    ok, msg = dbg.step()
-    if not ok:
-        dbg.auto_run = False
+    ok, msg = await asyncio.to_thread(dbg.start_auto)
     return JSONResponse({"ok": ok, "msg": msg, "state": dbg.state()})
 
 

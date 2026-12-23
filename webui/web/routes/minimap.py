@@ -32,6 +32,13 @@ from bot import config as botconfig
 router = APIRouter()
 _identifier_lock = threading.Lock()
 _identifier_state = {"signature": None, "identifier": None}
+_hud_box_listeners = []
+
+
+def set_hud_box_listener(fn):
+    """注册小地图框刷新通知；基础路由不直接依赖完整寻路模块。"""
+    if fn is not None and fn not in _hud_box_listeners:
+        _hud_box_listeners.append(fn)
 
 
 def _as_box(value):
@@ -263,6 +270,11 @@ def _detect_hud_sync(body):
     except OSError as exc:
         return JSONResponse({"ok": False, "msg": f"保存失败：{exc}"}, status_code=500)
     minimap.reload_profile()
+    for listener in tuple(_hud_box_listeners):
+        try:
+            listener(refined, frame_size)
+        except Exception as exc:                               # noqa: BLE001
+            print(f"[minimap] 同步导航框选失败：{exc}", flush=True)
     print(f"[minimap] 自动刷新 box={refined} point={[int(round(v)) for v in current_point]} "
           f"map={matched_map_id or '-'} automatic={not has_point}", flush=True)
     return JSONResponse({

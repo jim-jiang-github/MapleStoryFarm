@@ -83,6 +83,13 @@ JUMP_FLAT_RISE = 40.0    # rise ≤ 此值的向上跳算「矮台阶/跨缝小�
 VERTICAL_STRICT_DX = 4.0  # 严格垂直：|dx| ≤ 4px（画面上就是一条正竖线）
 JUMP_45_TOL = 6.0         # 严格 45°：||dx| - rise| ≤ 6px（落点平台宽度的容差）
 SHAPE_LAND_INSET = 0.8    # 姿态跳落点内缩系数：窄平台差 1~2px 会卡断短路线
+# 人物碰撞箱半宽：foothold 端点接竖直墙时，人物中心必须离墙至少这么多，
+# 否则按方向键会顶在墙上，或起跳/落点贴墙被弹回（真机 2026-12-23）。
+BODY_HALF_W = 22.0
+# jump_up_dx 是按「全程按住方向键的平跳」标定的；小横漂（dx≤46）只需点一下
+# 方向键，峰值更接近垂直跳。留 4px 容差，避免 60px 竖直台阶被 58px 斜跳
+# 上限卡死，又不把真正的斜跳上限整体放宽。
+DRIFT_UP_TOL = 10.0
 # 起跳点贴边软代价（2026-11-22）：**只加代价，绝不硬禁**。离线实测「起跳点
 # 必须离端点 ≥8px」会让整张地图不可达 —— 大量 13~23px 的窄台几何上只有端点
 # 能起跳，硬禁会把爬升链全切断。改成给贴边跳加代价，A* 有内侧起跳点可选时
@@ -97,6 +104,7 @@ JUMP_SHORT_DX = 80.0           # 横距 ≤ 此值算「短跳」：可以更早
 JUMP_SHORT_INSET = 30.0        # 短跳起跳点离平台端点的目标余量（px）
 SHAPE_DRIFT_MIN_RISE = 40.0  # 高抬升小漂移档的最低抬升：再低就是平跳/小跳
 SHAPE_DRIFT_MAX_DX = 40.0    # 高抬升小漂移档的最大横漂：再大就是 45° 斜跳了
+SHAPE_DRIFT_LINK_DX = 60.0   # 小漂移跳跃连边（含真机安全余量）的最大横漂
 
 
 def jump_shape_strict(dx, dy):
@@ -218,8 +226,11 @@ class NavGraph:
                  jump_min_up=None, land_inset=None, step_len=None,
                  climb_cost=None, jump_up_dx=None, rope_anchor=False,
                  rope_jump_dx=None, drop_dx=None, drop_through=False,
-                 jump_safety=None, jump_shape=False, takeoff_inset=None):
+                 jump_safety=None, jump_shape=False, takeoff_inset=None,
+                 body_half_w=None):
         self.md = md
+        self.body_half_w = (float(getattr(md, "body_half_w", 0.0))
+                            if body_half_w is None else float(body_half_w))
         # A* 内部网格密度（地面采样间距）。只决定图的疏密与可达性：调太大
         # 节点变稀、链路会断。真机走路步长由执行层「连续巡航 + 在线测速」
         # 自行闭环，跟这里无关，不是需要按真机手感标定的「一格长度」。
@@ -268,6 +279,7 @@ class NavGraph:
         # 0.8 倍放宽：窄平台差 1~2px 就会把短路线卡断、A* 绕 100+ 步。
         self._shape_land_pts = set()      # (fid, x)
         self._shape_land_ids = set()      # 节点 id
+        self._walls = []                  # 竖直碰撞墙 [(x, ylo, yhi)]；仅 body_half_w>0 时启用
         # 一次跳跃能水平跨多远。原来写死 165，与 jump_up 完全解耦：用户把
         # jump_up 收紧到 42 时，dy≈0 的平跳仍允许 165px -> 连出真机跳不到的边
         # （真机轨迹里从未成功跨过 >105px）。现在独立可校准。
@@ -299,6 +311,7 @@ class NavGraph:
         self.edges = []                    # [ {to: (cost, action)} ]
         self.inset = []                    # 每个节点距所在段最近端点的距离
         self.seglen = []                   # 每个节点所在 foothold 的长度
+        self.wall_req = []                 # 节点靠竖直墙时所需的最小中心离墙距离
         self.by_fid = defaultdict(list)
         self.grid = defaultdict(list)      # (cx,cy) -> [node ids]
         self.climb_edges = []              # 兼容旧接口：[(kind,x,ya,yb,top,bot)]
@@ -314,9 +327,79 @@ class NavGraph:
         self.edges.append({})
         self.inset.append(0.0)
         self.seglen.append(0.0)
+        self.wall_req.append(0.0)
         self.by_fid[fid].append(i)
         self.grid[(int(x // CELL), int(y // CELL))].append(i)
         return i
+
+    @staticmethod
+    def _is_vertical_foothold(s):
+        """地图导出的竖直碰撞边不是可站立地面，不能当 walk 坡面走。"""
+        return (abs(float(s["x2"]) - float(s["x1"])) <= 1.0
+                and abs(float(s["y2"]) - float(s["y1"])) > 10.0)
+
+    def _wall_sides(self, s):
+        """水平段左右端点是否顶着高于站立面的竖直碰撞墙。"""
+        x1, y1, x2, y2 = (float(s["x1"]), float(s["y1"]),
+                          float(s["x2"]), float(s["y2"]))
+        lo, hi = min(x1, x2), max(x1, x2)
+        y = (y1 + y2) / 2.0
+        left = right = False
+        for v in self.md.footholds:
+            if not self._is_vertical_foothold(v):
+                continue
+            vx = (float(v["x1"]) + float(v["x2"])) / 2.0
+            vlo = min(float(v["y1"]), float(v["y2"]))
+            vhi = max(float(v["y1"]), float(v["y2"]))
+            # 只有从脚下往上长的墙才挡人；平台下方的峭壁不挡沿顶面走。
+            if not (vlo < y - 3.0 and y <= vhi + 5.0):
+                continue
+            if abs(lo - vx) <= 2.0:
+                left = True
+            if abs(hi - vx) <= 2.0:
+                right = True
+        return left, right
+
+    def _stand_bounds(self, s):
+        """考虑人物碰撞半宽后，这段水平地面允许人物中心停留的 x 区间。"""
+        x1, y1, x2, y2 = (float(s["x1"]), float(s["y1"]),
+                          float(s["x2"]), float(s["y2"]))
+        lo, hi = min(x1, x2), max(x1, x2)
+        y = (y1 + y2) / 2.0
+        slo, shi = lo, hi
+        for v in self.md.footholds:
+            if not self._is_vertical_foothold(v):
+                continue
+            vx = (float(v["x1"]) + float(v["x2"])) / 2.0
+            vlo = min(float(v["y1"]), float(v["y2"]))
+            vhi = max(float(v["y1"]), float(v["y2"]))
+            if not (vlo < y - 3.0 and y <= vhi + 5.0):
+                continue
+            if vx <= lo + self.body_half_w:
+                slo = max(slo, vx + self.body_half_w)
+            elif vx >= hi - self.body_half_w:
+                shi = min(shi, vx - self.body_half_w)
+        return slo, shi
+
+    def jump_up_for_link(self, dx):
+        """连边/执行闸门共用的跳跃峰值上限：小横漂给 jump_up_dx 一点容差。"""
+        up = jump_up_for(dx, self.jump_up, self.jump_up_dx)
+        if (self.body_half_w > 0
+                and self.jump_up_dx is not None
+                and abs(dx) <= SHAPE_DRIFT_LINK_DX
+                and up < self.jump_up):
+            return min(self.jump_up, up + DRIFT_UP_TOL)
+        return up
+
+    def link_shape_ok(self, dx, dy):
+        """连边姿态：标准严格两档；有碰撞半宽的地图额外放行墙前小漂移。"""
+        if not self.jump_shape:
+            return True
+        if jump_shape_strict(dx, dy) is not None:
+            return True
+        return bool(self.body_half_w > 0 and dy < 0
+                    and -dy >= SHAPE_DRIFT_MIN_RISE
+                    and abs(dx) <= SHAPE_DRIFT_LINK_DX)
 
     def _safe_landing(self, j):
         """j 能不能当跳/落的落脚点：离所在平台两端至少 land_inset。
@@ -326,9 +409,12 @@ class NavGraph:
         """
         if self.land_inset <= 0:
             return True
-        need = min(self.land_inset, self.seglen[j] * 0.5 - 1e-6)
+        need = max(min(self.land_inset, self.seglen[j] * 0.5 - 1e-6),
+                   self.wall_req[j])
         if j in self._shape_land_ids:       # 按 45°/垂直反推的精确落点
-            need *= SHAPE_LAND_INSET
+            need = max(self.wall_req[j],
+                       min(self.land_inset, self.seglen[j] * 0.5 - 1e-6)
+                       * SHAPE_LAND_INSET)
         return self.inset[j] >= need
 
     def _takeoff_penalty(self, i, dx=None):
@@ -378,13 +464,15 @@ class NavGraph:
         执行闸门/画面仍用宽容差的 jump_shape()，真机站位偏几像素不会
         被判成「跳不到」而无限重规划。
         """
-        if self.jump_shape and jump_shape_strict(dx, dy) is None:
+        if not self.link_shape_ok(dx, dy):
             return False
+        shape_eff = (self.jump_shape
+                     and jump_shape_strict(dx, dy) is not None)
         if not jump_feasible(dx, dy, up=up, dxmax=self.jump_dx, min_up=mu,
-                             shape=self.jump_shape):
+                             shape=shape_eff):
             return False
         lim = jump_dx_limit(dy, up, self.jump_dx, mu, dx=dx,
-                            shape=self.jump_shape)
+                            shape=shape_eff)
         return abs(dx) <= lim - self.jump_safety
 
     def _slope_takeoff_ok(self, fid, jdir):
@@ -507,6 +595,8 @@ class NavGraph:
         """
         segs = []
         for s in self.md.footholds:
+            if self.body_half_w > 0 and self._is_vertical_foothold(s):
+                continue
             x1, y1, x2, y2 = s["x1"], s["y1"], s["x2"], s["y2"]
             # 近水平段放宽到 |dy|≤14：地图上有不少带一点坡度的窄台子
             # （真机 2026-11-21 蓝箭头案例：段265 |dy|=7 / 段266 |dy|=9），
@@ -518,6 +608,8 @@ class NavGraph:
             L = hi - lo
             need = min(self.land_inset, L * 0.5 - 1e-6)
             pad = need * (1.0 - SHAPE_LAND_INSET)
+            wlo, whi = (self._stand_bounds(s) if self.body_half_w > 0
+                        else (lo, hi))
             # 空判也按放宽后的可站区间算：L=20/30 的窄平台 need=L/2，
             # 旧判定（内缩后为空就整段跳过）把它们排除出锚点候选 →
             # 高处窄平台永远没有跳边，A* 只能绕整个地图走 100+ 步
@@ -525,18 +617,24 @@ class NavGraph:
             if hi - need + pad <= lo + need - pad:
                 continue
             segs.append((int(s["id"]), lo, hi, need,
-                         (y1 + y2) / 2.0, s))
-        for fidB, _blo, _bhi, needB, yB, sB in segs:
+                         (y1 + y2) / 2.0, s, wlo, whi))
+        for fidB, _blo, _bhi, needB, yB, sB, wblo, wbhi in segs:
             # 落点按 SHAPE_LAND_INSET 放宽：和 _safe_landing 白名单同一份
             # 系数，否则反推出的 xt 会比实际允许的落点窄 1~2px，短路线
             # 那一跳就凭空消失，A* 只能绕整个楼梯区。
             pad = needB * (1.0 - SHAPE_LAND_INSET)
-            oklo, okhi = _blo + needB - pad, _bhi - needB + pad
-            for fidA, alo, ahi, _needA, yA, sA in segs:
+            oklo = max(_blo + needB - pad, wblo)
+            okhi = min(_bhi - needB + pad, wbhi)
+            if oklo > okhi:
+                continue
+            for fidA, alo, ahi, _needA, yA, sA, walo, wahi in segs:
                 if fidA == fidB:
                     continue
                 rise0 = yA - yB
                 if not (0.0 < rise0 <= self.jump_up):
+                    continue
+                takeoff_lo, takeoff_hi = max(alo, walo), min(ahi, wahi)
+                if takeoff_lo > takeoff_hi:
                     continue
                 # 目标平台可站区间的两端 + 中点当候选落点；窄平台自然合并。
                 # 斜段用实际 y：候选先按平均 rise 粗筛，再用 _seg_y_at 精算，
@@ -548,7 +646,7 @@ class NavGraph:
                         continue
                     for dxs in (0.0, rise0, -rise0):
                         xs = xt - dxs
-                        if not (alo <= xs <= ahi):
+                        if not (takeoff_lo <= xs <= takeoff_hi):
                             continue
                         yAx = self._seg_y_at(sA, xs)
                         if yAx is None:
@@ -562,7 +660,7 @@ class NavGraph:
                             xs2 = xt + rise
                         else:
                             xs2 = xs
-                        if not (alo <= xs2 <= ahi):
+                        if not (takeoff_lo <= xs2 <= takeoff_hi):
                             continue
                         yAx2 = (self._seg_y_at(sA, xs2)
                                 if xs2 != xs else yAx)
@@ -611,6 +709,22 @@ class NavGraph:
         # 0b) 严格姿态跳锚点：让规划器主动构造正垂直 / 正 45° 的跳
         if self.jump_shape:
             self._add_shape_anchors(anchors)
+        # 0c) 竖直墙碰撞半宽的内侧边界锚点：人物中心能站到墙前 BODY_HALF_W，
+        # 站位与起跳/落点都从这里取，避免贴墙被弹回。
+        if self.body_half_w > 0:
+            for s in md.footholds:
+                if self._is_vertical_foothold(s):
+                    continue
+                x1, y1 = float(s["x1"]), float(s["y1"])
+                x2, y2 = float(s["x2"]), float(s["y2"])
+                if abs(y2 - y1) > 14.0:
+                    continue
+                lo, hi = min(x1, x2), max(x1, x2)
+                slo, shi = self._stand_bounds(s)
+                for bx in (slo, shi):
+                    if lo + 1.0 <= bx <= hi - 1.0:
+                        anchors[int(s["id"])].append((abs(bx - x1), bx,
+                                                      (y1 + y2) / 2.0))
 
         # 1) 采样 + 段内行走边
         for s in md.footholds:
@@ -632,10 +746,41 @@ class NavGraph:
                 self.inset[i] = min(t, L - t)
             self._endpoint_nodes.add(ids[0])
             self._endpoint_nodes.add(ids[-1])
-            for a, b in zip(ids, ids[1:]):
-                c = math.hypot(self.nodes[b][0] - self.nodes[a][0],
-                               self.nodes[b][1] - self.nodes[a][1]) * WALK_COST
-                self._link(a, b, c, "walk", both=True)
+            # 竖直碰撞边保留采样节点（绳梯吸附/旧图节点数依赖它们），
+            # 但绝不能连成 walk 坡面 —— 人物按方向键爬不上竖直墙。
+            if not self._is_vertical_foothold(s):
+                for a, b in zip(ids, ids[1:]):
+                    if self.wall_req[a] > 0 or self.wall_req[b] > 0:
+                        continue
+                    c = math.hypot(self.nodes[b][0] - self.nodes[a][0],
+                                   self.nodes[b][1] - self.nodes[a][1]) * WALK_COST
+                    self._link(a, b, c, "walk", both=True)
+
+        # 1a) 竖直墙碰撞半宽：靠墙的采样节点留作绳梯吸附，但不许走/跳落贴墙
+        if self.body_half_w > 0:
+            walls = []
+            for v in md.footholds:
+                if self._is_vertical_foothold(v):
+                    walls.append(((float(v["x1"]) + float(v["x2"])) / 2.0,
+                                  min(float(v["y1"]), float(v["y2"])),
+                                  max(float(v["y1"]), float(v["y2"]))))
+            self._walls = walls
+            for i, (x, y, fid) in enumerate(self.nodes):
+                for vx, vlo, vhi in walls:
+                    if (vlo < y - 3.0 and y <= vhi + 5.0
+                            and abs(x - vx) < self.body_half_w):
+                        self.wall_req[i] = self.body_half_w
+                        break
+        # 撤回刚连的入墙 walk 边（节点仍保留给绳梯吸附）
+        for i, req in enumerate(self.wall_req):
+            if req <= 0:
+                continue
+            for j in list(self.edges[i]):
+                if self.edges[i][j][1] == "walk":
+                    del self.edges[i][j]
+            for j, e in enumerate(self.edges):
+                if i in e and e[i][1] == "walk":
+                    del e[i]
 
         # 1b) 标记姿态跳的精确落点节点（内缩按 SHAPE_LAND_INSET 放宽）
         for fid, xt in self._shape_land_pts:
@@ -649,6 +794,8 @@ class NavGraph:
             if not nxt or nxt not in md._by_id:
                 continue
             t = md._by_id[nxt]
+            if self._is_vertical_foothold(s) or self._is_vertical_foothold(t):
+                continue
             ax, ay, bx, by = s["x2"], s["y2"], t["x1"], t["y1"]
             d = math.hypot(bx - ax, by - ay)
             if d > 60:
@@ -661,6 +808,8 @@ class NavGraph:
                      + (self.nodes[i][1] - ay) ** 2)
             ib = min(B, key=lambda i: (self.nodes[i][0] - bx) ** 2
                      + (self.nodes[i][1] - by) ** 2)
+            if self.wall_req[ia] > 0 or self.wall_req[ib] > 0:
+                continue
             self._link(ia, ib, max(1.0, d), "walk", both=True)
 
         # 3) 绳梯：两端吸附到地面，连双向 climb 边
@@ -732,7 +881,7 @@ class NavGraph:
                 if not self._safe_landing(j):
                     continue
                 mu = self.jump_min_up
-                up = jump_up_for(dx, self.jump_up, self.jump_up_dx)
+                up = self.jump_up_for_link(dx)
                 # 贴边起跳加软代价：A* 有内侧起跳点可替代时优先选，选不到
                 # 也仍保留该边（硬禁会切断窄台爬升链，见 TAKEOFF_EDGE_COST）。
                 pen = self._takeoff_penalty(i, dx)
@@ -855,7 +1004,12 @@ class NavGraph:
                 d = abs(wx - x)
                 if d > ROPE_GRAB_DX or d >= bd:
                     continue
-                if not (ya + 12 < wy < yb - 12):
+                if not (ya - 5.0 < wy < yb - 12):
+                    continue
+                # 已经站上顶端平台（脚底落在地面线上）就不算还在梯上；
+                # 离平台线几 px 以下、x 贴梯 = 挂在梯顶，必须继续按上翻上去。
+                g = self.md.ground_at(wx, wy, tol=20.0)
+                if g is not None and abs(float(g[1]) - wy) <= 4.0:
                     continue
                 bd, best = d, {"x": x, "ya": ya, "yb": yb, "kind": kind}
         return best
@@ -917,24 +1071,28 @@ class NavGraph:
           climb: rope_x, rope(ya,yb), climb_dir(up/down), need_jump, height
         """
         out = []
-        # 起点在绳上、A* 首步又不是爬绳：先按「下」落到绳底，再走地面步。
+        # 起点在绳上、A* 首步又不是爬绳：按上下方向离开绳子再走地面步。
+        # 靠近绳顶时按「上」翻上平台；其余按「下」落到绳底。
         # 否则执行器会对着半空发 WALK，人物一动不动。
         if start_xy is not None and (not acts or acts[0] != "climb"):
             rope = self.on_rope(*start_xy)
             if rope is not None:
+                sy = float(start_xy[1])
+                near_top = sy <= rope["ya"] + 15.0
+                dest_y = rope["ya"] if near_top else rope["yb"]
                 out.append({
                     "action": "climb",
                     "from": [round(float(start_xy[0]), 1),
-                             round(float(start_xy[1]), 1)],
-                    "to": [round(rope["x"], 1), round(rope["yb"], 1)],
+                             round(sy, 1)],
+                    "to": [round(rope["x"], 1), round(dest_y, 1)],
                     "dx": 0.0,
-                    "dy": round(rope["yb"] - float(start_xy[1]), 1),
+                    "dy": round(dest_y - sy, 1),
                     "dir": 0,
                     "rope_x": rope["x"],
                     "rope": [rope["ya"], rope["yb"]],
-                    "climb_dir": "down",
+                    "climb_dir": "up" if near_top else "down",
                     "need_jump": False,
-                    "height": rope["yb"] - rope["ya"],
+                    "height": abs(dest_y - sy),
                 })
         for k, act in enumerate(acts or []):
             a, b = self.nodes[ids[k]], self.nodes[ids[k + 1]]
@@ -968,16 +1126,18 @@ class NavGraph:
                     "height": info.get("height", abs(dy)),
                 })
             elif act == "jump":
-                up = jump_up_for(dx, self.jump_up, self.jump_up_dx)
+                up = self.jump_up_for_link(dx)
+                shape_eff = (self.jump_shape
+                             and jump_shape_strict(dx, dy) is not None)
                 st["feasible"] = jump_feasible(dx, dy, up=up,
                                                dxmax=self.jump_dx,
                                                min_up=self.jump_min_up,
-                                               shape=self.jump_shape)
+                                               shape=shape_eff)
                 st["dx_max"] = round(jump_dx_limit(dy, up,
                                                    self.jump_dx,
                                                    self.jump_min_up,
                                                    dx=dx,
-                                                   shape=self.jump_shape), 1)
+                                                   shape=shape_eff), 1)
                 # 起跳点离所在平台端点多远；< takeoff_inset = 「危险贴边跳」。
                 # 写进 step 本身，执行层（巡航分段/单步页）据此禁止快续、
                 # 强制松键站稳后再起跳 —— 脚下 0px 余量时带着惯性进 jump
@@ -986,6 +1146,12 @@ class NavGraph:
                 st["takeoff_edge"] = bool(self.takeoff_inset > 0
                                           and self.inset[ids[k]]
                                           < self.takeoff_inset)
+                # 墙前起跳必须站到墙前半宽边界，差几 px 提前跳就会撞墙/够不到落点
+                tx, ty, _ = self.nodes[ids[k]]
+                st["takeoff_wall"] = bool(self.body_half_w > 0 and any(
+                    vlo < ty - 3.0 and ty <= vhi + 5.0
+                    and abs(tx - vx) <= self.body_half_w + 2.0
+                    for vx, vlo, vhi in self._walls))
             if act == "drop":
                 # 从非端点节点落下 = 下穿软平台（按住下+点跳），执行器据此
                 # 选「原地按住下再点跳」而不是「走出去」
@@ -1052,7 +1218,7 @@ class NavGraph:
                 cx, cy = x0 + cand * ux, y0 + cand * uy
                 cd = st["to"][0] - cx
                 cyd = st["to"][1] - cy
-                cup = jump_up_for(cd, self.jump_up, self.jump_up_dx)
+                cup = self.jump_up_for_link(cd)
                 if ((relax_strict or jump_shape_strict(cd, cyd) is not None)
                         and jump_feasible(cd, cyd, up=cup,
                                           dxmax=self.jump_dx,
@@ -1067,7 +1233,7 @@ class NavGraph:
             pf = prev["from"]
             ndx = st["to"][0] - nx
             ndy = st["to"][1] - ny
-            up = jump_up_for(ndx, self.jump_up, self.jump_up_dx)
+            up = self.jump_up_for_link(ndx)
             if ((not relax_strict and jump_shape_strict(ndx, ndy) is None)
                     or not jump_feasible(ndx, ndy, up=up,
                                          dxmax=self.jump_dx,
@@ -1116,10 +1282,13 @@ class NavGraph:
             if act != "jump":
                 continue
             a, b = self.nodes[ids[k]], self.nodes[ids[k + 1]]
-            if not jump_feasible(b[0] - a[0], b[1] - a[1],
-                                 up=jump_up_for(b[0] - a[0], self.jump_up,
-                                                self.jump_up_dx),
+            dx, dy = b[0] - a[0], b[1] - a[1]
+            shape_eff = (self.jump_shape
+                         and jump_shape_strict(dx, dy) is not None)
+            if (not self.link_shape_ok(dx, dy)
+                    or not jump_feasible(dx, dy,
+                                 up=self.jump_up_for_link(dx),
                                  dxmax=self.jump_dx, min_up=self.jump_min_up,
-                                 shape=self.jump_shape):
+                                 shape=shape_eff)):
                 return False
         return True

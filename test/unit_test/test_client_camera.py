@@ -88,7 +88,7 @@ class ClientCameraPipelineTests(unittest.TestCase):
         pipe._client_clamp = (0.0, 321.0, True, False)
         cam = {
             "ok": True,
-            "mode": "flow",
+            "mode": "panorama",
             "M": [[1.0, 0.0, 23.0], [0.0, 1.0, 444.0]],
         }
 
@@ -105,7 +105,7 @@ class ClientCameraPipelineTests(unittest.TestCase):
         pipe._client_clamp = (0.0, 0.0, False, False)
         cam = {
             "ok": True,
-            "mode": "flow",
+            "mode": "panorama",
             "M": [[1.0, 0.0, 123.0], [0.0, 1.0, 234.0]],
         }
         self.assertFalse(
@@ -119,7 +119,7 @@ class ClientCameraPipelineTests(unittest.TestCase):
         pipe._client_clamp = (0.0, 100.0, False, True)
         cam = {
             "ok": True,
-            "mode": "flow",
+            "mode": "panorama",
             "M": [[1.0, 0.0, 123.0], [0.0, 1.0, 234.0]],
         }
         self.assertFalse(
