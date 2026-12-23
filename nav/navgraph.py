@@ -279,7 +279,7 @@ class NavGraph:
         # 0.8 倍放宽：窄平台差 1~2px 就会把短路线卡断、A* 绕 100+ 步。
         self._shape_land_pts = set()      # (fid, x)
         self._shape_land_ids = set()      # 节点 id
-        self._walls = []                  # 竖直碰撞墙 [(x, ylo, yhi)]；仅 body_half_w>0 时启用
+        self._walls = []                  # 竖直碰撞墙 [(layer, x, ylo, yhi)]；仅 body_half_w>0 时启用
         # 一次跳跃能水平跨多远。原来写死 165，与 jump_up 完全解耦：用户把
         # jump_up 收紧到 42 时，dy≈0 的平跳仍允许 165px -> 连出真机跳不到的边
         # （真机轨迹里从未成功跨过 >105px）。现在独立可校准。
@@ -307,6 +307,14 @@ class NavGraph:
         # 视觉上就是「明明能直接上去，却绕一大圈」。调小它（如 0.5）就会
         # 优先走绳梯。默认保持原行为，离线/自测零回归。
         self.climb_cost = CLIMB_COST if climb_cost is None else float(climb_cost)
+        # down_jump（annotations version >= 10）：按 from_fh -> spans 索引，
+        # 只约束「平台中间下穿」drop，不约束平台端点走出去的 walk-off。
+        # 老地图没有该字段时保持旧逻辑。
+        self._down_jump_enabled = False
+        self._down_jump_map_forbidden = False
+        self._down_jump_max_drop = DROP_MAX
+        self._down_jump_by_fh = defaultdict(list)
+        self._init_down_jump()
         self.nodes = []                    # [(x, y, fid)]
         self.edges = []                    # [ {to: (cost, action)} ]
         self.inset = []                    # 每个节点距所在段最近端点的距离
@@ -321,6 +329,68 @@ class NavGraph:
         self._build()
 
     # ---- 基础工具 -------------------------------------------------------
+    def _init_down_jump(self):
+        md = self.md
+        try:
+            version = int(getattr(md, "annotations_version", 0) or 0)
+        except (TypeError, ValueError):
+            version = 0
+        dj = getattr(md, "down_jump", None)
+        if version < 10 or not isinstance(dj, dict):
+            return
+        self._down_jump_enabled = True
+        self._down_jump_map_forbidden = bool(dj.get("map_forbidden", False))
+        try:
+            self._down_jump_max_drop = float(dj.get("max_drop", DROP_MAX))
+        except (TypeError, ValueError):
+            self._down_jump_max_drop = DROP_MAX
+        for sp in dj.get("spans") or []:
+            if not isinstance(sp, dict):
+                continue
+            try:
+                fid = int(sp["from_fh"])
+                x0 = float(sp["x0"])
+                x1 = float(sp["x1"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            self._down_jump_by_fh[fid].append({
+                "x0": min(x0, x1),
+                "x1": max(x0, x1),
+                "can_down_jump": bool(sp.get("can_down_jump")),
+                "target_fh": sp.get("target_fh"),
+                "drop": sp.get("drop"),
+                "reason": sp.get("reason"),
+            })
+
+    def _can_down_jump(self, x, from_fh, target_fh=None):
+        """世界坐标 x 是否允许从 from_fh 下穿到 target_fh。"""
+        if not self._down_jump_enabled or self._down_jump_map_forbidden:
+            return False
+        try:
+            x = float(x)
+            fid = int(from_fh)
+            target = None if target_fh is None else int(target_fh)
+        except (TypeError, ValueError):
+            return False
+        for sp in self._down_jump_by_fh.get(fid, ()):
+            if x < sp["x0"] - 1e-6 or x > sp["x1"] + 1e-6:
+                continue
+            if not sp["can_down_jump"]:
+                continue
+            if target is not None:
+                try:
+                    if (sp["target_fh"] is None
+                            or int(sp["target_fh"]) != target):
+                        continue
+                except (TypeError, ValueError):
+                    continue
+            drop = sp["drop"]
+            if (isinstance(drop, (int, float))
+                    and drop > self._down_jump_max_drop):
+                continue
+            return True
+        return False
+
     def _add(self, x, y, fid):
         i = len(self.nodes)
         self.nodes.append((x, y, fid))
@@ -344,9 +414,12 @@ class NavGraph:
                           float(s["x2"]), float(s["y2"]))
         lo, hi = min(x1, x2), max(x1, x2)
         y = (y1 + y2) / 2.0
+        s_layer = int(s.get("layer") or 0)
         left = right = False
         for v in self.md.footholds:
             if not self._is_vertical_foothold(v):
+                continue
+            if int(v.get("layer") or 0) != s_layer:
                 continue
             vx = (float(v["x1"]) + float(v["x2"])) / 2.0
             vlo = min(float(v["y1"]), float(v["y2"]))
@@ -366,9 +439,12 @@ class NavGraph:
                           float(s["x2"]), float(s["y2"]))
         lo, hi = min(x1, x2), max(x1, x2)
         y = (y1 + y2) / 2.0
+        s_layer = int(s.get("layer") or 0)
         slo, shi = lo, hi
         for v in self.md.footholds:
             if not self._is_vertical_foothold(v):
+                continue
+            if int(v.get("layer") or 0) != s_layer:
                 continue
             vx = (float(v["x1"]) + float(v["x2"])) / 2.0
             vlo = min(float(v["y1"]), float(v["y2"]))
@@ -761,12 +837,17 @@ class NavGraph:
             walls = []
             for v in md.footholds:
                 if self._is_vertical_foothold(v):
-                    walls.append(((float(v["x1"]) + float(v["x2"])) / 2.0,
+                    walls.append((int(v.get("layer") or 0),
+                                  (float(v["x1"]) + float(v["x2"])) / 2.0,
                                   min(float(v["y1"]), float(v["y2"])),
                                   max(float(v["y1"]), float(v["y2"]))))
             self._walls = walls
             for i, (x, y, fid) in enumerate(self.nodes):
-                for vx, vlo, vhi in walls:
+                fh = md._by_id.get(int(fid)) or {}
+                flayer = int(fh.get("layer") or 0)
+                for wlayer, vx, vlo, vhi in walls:
+                    if wlayer != flayer:
+                        continue
                     if (vlo < y - 3.0 and y <= vhi + 5.0
                             and abs(x - vx) < self.body_half_w):
                         self.wall_req[i] = self.body_half_w
@@ -909,10 +990,14 @@ class NavGraph:
                     lim = self.drop_dx_limit(dy)
                     # 下穿软平台：站平台中间按住 下+点跳 落到正下方，
                     # 不必走到端点；水平偏移很小（基本原地往下穿）
-                    if ((i in self._endpoint_nodes and abs(dx) <= lim
-                         and dy <= DROP_MAX)
-                            or (self.drop_through and abs(dx) <= DROP_THRU_DX
-                                and dy <= DROP_MAX)):
+                    walkoff_ok = (i in self._endpoint_nodes
+                                  and abs(dx) <= lim and dy <= DROP_MAX)
+                    through_ok = (self.drop_through
+                                  and abs(dx) <= DROP_THRU_DX
+                                  and dy <= DROP_MAX)
+                    if through_ok and self._down_jump_enabled:
+                        through_ok = self._can_down_jump(x, fid, fid2)
+                    if walkoff_ok or through_ok:
                         self._link(i, j,
                                    dy * 0.30 + abs(dx) * 0.5 + DROP_COST,
                                    "drop")
@@ -932,6 +1017,7 @@ class NavGraph:
             "rope_jump_dx": self.rope_jump_dx,
             "drop_dx": self.drop_dx,
             "drop_through": self.drop_through,
+            "down_jump": self._down_jump_enabled,
         }
 
     # ---- 目标 -----------------------------------------------------------
@@ -1148,10 +1234,14 @@ class NavGraph:
                                           < self.takeoff_inset)
                 # 墙前起跳必须站到墙前半宽边界，差几 px 提前跳就会撞墙/够不到落点
                 tx, ty, _ = self.nodes[ids[k]]
+                fid_k = self.nodes[ids[k]][2]
+                fh_k = self.md._by_id.get(int(fid_k)) or {}
+                layer_k = int(fh_k.get("layer") or 0)
                 st["takeoff_wall"] = bool(self.body_half_w > 0 and any(
-                    vlo < ty - 3.0 and ty <= vhi + 5.0
+                    wlayer == layer_k
+                    and vlo < ty - 3.0 and ty <= vhi + 5.0
                     and abs(tx - vx) <= self.body_half_w + 2.0
-                    for vx, vlo, vhi in self._walls))
+                    for wlayer, vx, vlo, vhi in self._walls))
             if act == "drop":
                 # 从非端点节点落下 = 下穿软平台（按住下+点跳），执行器据此
                 # 选「原地按住下再点跳」而不是「走出去」

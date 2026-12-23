@@ -473,6 +473,11 @@ class NavDebugger:
         self.calib_stop_evt = threading.Event()
         self._prev_t = None
         self._auto_plan_done = False     # 首次定位成功时自动出一次计划
+        self._last_move_dir = 0
+        self._last_move_x = None
+        self._dir_flip_count = 0
+        self._last_edge_note_log = 0.0
+        self._last_edge_t = 0.0
         self.map_id = MAP_ID             # 当前流水线用的地图
         self._last_anchor_replan = 0.0
         self._dark_frames = 0            # 换图黑屏过渡帧数
@@ -482,6 +487,9 @@ class NavDebugger:
         self._last_feet = None
         self._mini_view_stable = None    # 紫框显示值；范围线仍用未平滑的视窗
         self._last_localization_at = 0.0
+        self._last_frame_at = 0.0
+        self._cam_lost_since = 0.0
+        self._last_loc_log = 0.0
         self._anchor_hist = []           # 静止窗口，用于自动校正 anchor_dy
         self.calib = {"running": False, "stage": "", "progress": "",
                       "results": {}}
@@ -1107,7 +1115,14 @@ class NavDebugger:
             self._last_feet = None
             self._mini_view_stable = None
             self._last_localization_at = 0.0
+            self._last_frame_at = 0.0
+            self._cam_lost_since = 0.0
             self._anchor_hist.clear()
+            self._last_move_dir = 0
+            self._last_move_x = None
+            self._dir_flip_count = 0
+            self._last_edge_note_log = 0.0
+            self._last_edge_t = 0.0
             self._dark_frames = 0
             self._last_grab_ts = 0.0
             self.info = {}
@@ -1156,6 +1171,68 @@ class NavDebugger:
             and self._last_localization_at > 0
             and time.monotonic() - self._last_localization_at <= 0.5
         )
+
+    def _localization_safe_for_run(self):
+        """运行期定位闸门：允许跳跃瞬间全景配准短暂丢失。
+
+        跳跃时画面运动/遮挡会让局部全景匹配偶尔失败 1~2 帧，这时小地图
+        和稳定器仍握着上一次可信坐标。旧逻辑一帧 cam_ok=False 就立刻
+        auto_run=False + _halt，下一轮从半空旧坐标重规划，表现为走到台阶
+        前突然折返、来回走动。这里只给 0.35s 宽限，超时仍严格停机。
+        """
+        if self._localization_safe():
+            self._cam_lost_since = 0.0
+            return True
+        now = time.monotonic()
+        s = self._last_st or {}
+        cam = s.get("cam") or {}
+        mini = s.get("mini") or {}
+        fresh = (0.0 < self._last_frame_at
+                 and now - self._last_frame_at <= 0.5)
+        stab_bad = bool(self.info.get("stab_bad"))
+        cam_lost = cam.get("ok") is False
+        usable = (
+            fresh
+            and (cam_lost or stab_bad)
+            and bool(mini.get("ok"))
+            and self.info.get("feet") is not None
+            and self.stab is not None
+            and self.stab.pw is not None
+            and not self.stab.teleport
+        )
+        if usable:
+            if self._cam_lost_since <= 0.0:
+                self._cam_lost_since = now
+                self._log_loc_state(
+                    "稳定器短暂拒绝，沿用稳定坐标继续" if stab_bad
+                    else "全景短暂丢失，沿用稳定坐标继续", s)
+            limit = 2.0 if (stab_bad and not cam_lost) else 0.35
+            if now - self._cam_lost_since <= limit:
+                return True
+        self._cam_lost_since = 0.0
+        return False
+
+    def _log_loc_state(self, why, st=None, throttle=0.5):
+        """定位失效时打印一次完整诊断，避免只看到「定位不可靠」一句话。"""
+        now = time.monotonic()
+        if now - float(getattr(self, "_last_loc_log", 0.0)) < throttle:
+            return
+        self._last_loc_log = now
+        s = st or self._last_st or {}
+        cam = s.get("cam") or {}
+        mini = s.get("mini") or {}
+        age = (now - self._last_localization_at
+               if self._last_localization_at > 0 else -1.0)
+        self._log(
+            f"[loc] {why} cam_ok={cam.get('ok')} "
+            f"cam_conf={cam.get('conf')} cam_mode={cam.get('mode')} "
+            f"mini_ok={mini.get('ok')} mini_conf={mini.get('conf')} "
+            f"loc_ok={self.info.get('loc_ok')} "
+            f"stab_bad={self.info.get('stab_bad')} "
+            f"stab_hold={self.info.get('stab_hold')} "
+            f"fg={self.info.get('fg')} "
+            f"age={age:.2f}s step={self.step_i + 1}/{len(self.steps)} "
+            f"feet={self.info.get('feet')} pw={self.info.get('player_world')}")
 
     def _auto_correct_anchor(self, st, pw, feet):
         """全景定位可靠且人物静止时，用脚下地面线自动校准黄点→脚底偏移。
@@ -1234,6 +1311,11 @@ class NavDebugger:
             self.auto_run = True
             self._replan_hist.clear()
             self._same_replans = 0
+            self._last_move_dir = 0
+            self._last_move_x = None
+            self._dir_flip_count = 0
+            self._last_edge_note_log = 0.0
+            self._last_edge_t = 0.0
             self._recover_reset()
         if not self.replan():
             with self.lock:
@@ -1250,6 +1332,7 @@ class NavDebugger:
         self.ensure()
         if not self._localization_safe():
             self.err = "定位尚不可靠或画面已过期，暂不能规划"
+            self._log_loc_state("重规划前定位不安全")
             return False
         p = pos or self.info.get("feet") or self.info.get("player_world")
         if p is None:
@@ -1290,6 +1373,23 @@ class NavDebugger:
             self._same_replans = 0
         self._log(f"重新规划：{len(self.steps)} 步，代价 {self.cost}，"
                   f"起点 ({p[0]:.0f},{p[1]:.0f})")
+        if self.steps:
+            s0 = self.steps[0]
+            dx0 = float(s0["to"][0]) - float(s0["from"][0])
+            dy0 = float(s0["to"][1]) - float(s0["from"][1])
+            self._log(
+                f"  ├ 首步 {s0['action']} {s0['from']}->{s0['to']} "
+                f"dx={dx0:.1f} dy={dy0:.1f} "
+                f"shape={jump_shape(dx0, dy0) or 'None'} "
+                f"可跳={s0.get('feasible')} 落点安全={s0.get('land_safe')}")
+            d0 = 1 if dx0 > 0.5 else (-1 if dx0 < -0.5 else 0)
+            if (self.auto_run and d0 and self._last_move_dir
+                    and d0 != self._last_move_dir
+                    and time.monotonic() - self._last_edge_t < 1.0):
+                self._log(f"[边缘折返] 重规划首步反向 "
+                          f"{'右→左' if self._last_move_dir > 0 else '左→右'} "
+                          f"{s0['from']}->{s0['to']} "
+                          f"起点 ({p[0]:.0f},{p[1]:.0f})")
         return True
 
     def _oscillating(self):
@@ -1358,6 +1458,11 @@ class NavDebugger:
         """
         if nxt is None:
             return False
+        # 跳跃决策点：只要从当前实际站位仍满足执行闸门，就直接沿用原计划
+        # 的起跳点，不再整条 A* 重规划。A* 的起点吸附会在相邻节点间摆动，
+        # 把「本来能跳上去」的步改成先回头再跳，是台阶前折返的主要来源。
+        if nxt["action"] == "jump":
+            return self._jump_reach(feet, nxt) is None
         xlim = (WALK_REUSE_X if nxt["action"] == "walk" else REUSE_X_OTHER)
         return (abs(feet[0] - nxt["from"][0]) <= xlim
                 and abs(feet[1] - nxt["from"][1]) <= WALK_CHAIN_Y_DEV)
@@ -1371,28 +1476,48 @@ class NavDebugger:
         但留 margin 裕量：超线一点点仍交给 Pilot 去试，超出裕量才拦。
         可及返回 None；不可及返回 (dx, dy, lim) 供日志与停机提示。
         """
+        d = self._jump_gate_detail(feet, st, margin=margin)
+        if not d["ok"]:
+            return (d["dx"], d["dy"], d["lim"])
+        return None
+
+    def _jump_gate_detail(self, feet, st, margin=None):
+        """执行前跳跃闸门的完整诊断（日志/画面/state 共用一份数字）。"""
         margin = JUMP_REDO_MARGIN if margin is None else margin
-        ddx = st["to"][0] - float(feet[0])
-        ddy = st["to"][1] - float(feet[1])
+        ddx = float(st["to"][0]) - float(feet[0])
+        ddy = float(st["to"][1]) - float(feet[1])
         up_eff = (self.graph.jump_up_for_link(ddx) if self.graph is not None
                   else jump_up_for(ddx, self.cfg["jump_up"],
                                    self.cfg.get("jump_up_dx",
                                                 self.cfg["jump_up"])))
-        shape_eff = bool(self.cfg.get("jump_shape", True)
-                         and jump_shape(ddx, ddy) is not None)
+        shp = jump_shape(ddx, ddy)
+        shape_eff = bool(self.cfg.get("jump_shape", True) and shp is not None)
         lim = jump_dx_limit(ddy, up_eff, self.cfg["jump_dx"],
                             self.graph.jump_min_up, dx=ddx,
                             shape=shape_eff)
         lim = _noise_vert_lim(lim, ddx, ddy, up_eff)
-        # 姿态约束（垂直 或 45° 斜跳）：包络内但形状做不出来的跳（如
-        # dx=-24/dy=-99 的 76° 陡斜跳）同样判不可及，闸门直接重规划。
-        bad_shape = (self.graph.link_shape_ok(ddx, ddy) is False
-                     if self.graph is not None
-                     else bool(self.cfg.get("jump_shape", True))
-                     and jump_shape(ddx, ddy) is None)
-        if lim < 0 or bad_shape or abs(ddx) > lim + margin:
-            return (ddx, ddy, lim)
-        return None
+        # 执行闸门用宽容差 jump_shape()；严格两档只约束规划连边。
+        # 实际站位有 2~4px 抖动，拿严格 45°/小漂移去复核会把能跳的步拦死。
+        bad_shape = (bool(self.cfg.get("jump_shape", True))
+                     and shp is None)
+        over = abs(ddx) > lim + margin
+        if bad_shape:
+            why = "shape"
+        elif lim < 0:
+            why = "lim<0"
+        elif over:
+            why = "over_margin"
+        else:
+            why = "ok"
+        return {
+            "plan_from": st.get("from"), "plan_to": st.get("to"),
+            "feet": [round(float(feet[0]), 1), round(float(feet[1]), 1)],
+            "dx": ddx, "dy": ddy, "up": up_eff, "lim": lim,
+            "shape": shp, "bad_shape": bad_shape,
+            "margin": float(margin),
+            "ok": bool(lim >= 0 and not bad_shape and not over),
+            "why": why,
+        }
 
     def _cur_reach(self):
         """当前步 JUMP 从**实际站位**的可及性诊断（state.reach，页面常驻）。
@@ -1429,9 +1554,7 @@ class NavDebugger:
                 "lim": round(lim, 1) if lim >= 0 else None,
                 "margin": round(lim - abs(ddx), 1) if lim >= 0 else None,
                 "shape": shp,
-                "bad_shape": (self.graph.link_shape_ok(ddx, ddy) is False
-                              if self.graph is not None
-                              else bool(self.cfg.get("jump_shape", True))
+                "bad_shape": (bool(self.cfg.get("jump_shape", True))
                               and shp is None),
                 "beyond": bool(beyond), "tight": bool(tight)}
 
@@ -1804,6 +1927,7 @@ class NavDebugger:
                         self.auto_run = False
                         self._auto_next = False
                         self._halt("画面或定位已过期")
+                        self._log_loc_state("抓屏帧未更新")
                 return                # 没有新帧，别重复跑定位/渲染
             self._last_grab_ts = ts
         frame = self.grabber.snapshot()
@@ -1814,6 +1938,7 @@ class NavDebugger:
                     self.auto_run = False
                     self._auto_next = False
                     self._halt("抓屏失败或定位已过期")
+                    self._log_loc_state("抓屏为空")
             return
         with self.lock:
             now = time.monotonic()
@@ -1854,6 +1979,9 @@ class NavDebugger:
             st = self.nav.update(frame)
             if st.get("ok"):
                 self._last_localization_at = time.monotonic()
+            self._last_frame_at = time.monotonic()
+            if not st.get("ok") and self.mode == "running":
+                self._log_loc_state("全景配准失败", st)
 
             pw, rej, tele = self._stabilize(st)
             feet = ((float(pw[0]), float(pw[1]) + self.cfg["anchor_dy"])
@@ -1947,13 +2075,25 @@ class NavDebugger:
                     self._halt("页面 2.5s 没轮询")
                 elif feet is None:
                     self._halt("人物定位丢失")
-                elif not self._localization_safe():
+                elif not self._localization_safe_for_run():
                     self.auto_run = False
                     self._auto_next = False
                     self._halt("定位不可靠或画面已过期")
+                    self._log_loc_state("运行期安全闸门不满足")
                 else:
                     res = self.pilot.tick(feet, dt)
                     self.info["last_res"] = res
+                    note = getattr(self.pilot, "note", "") or ""
+                    if ("prewalk-back" in note or "backoff" in note) and (
+                            now - self._last_edge_note_log >= 0.4):
+                        self._last_edge_note_log = now
+                        pst = getattr(self.pilot, "step", None) or {}
+                        self._log(
+                            f"[边缘回退] #{self.step_i + 1} {note} "
+                            f"pos=({feet[0]:.0f},{feet[1]:.0f}) "
+                            f"计划 {pst.get('from')}->{pst.get('to')} "
+                            f"takeoff_edge={pst.get('takeoff_edge')} "
+                            f"inset={pst.get('takeoff_inset')}")
                     state = res["state"]
                     if state == "step_done" and self._cruise_active:
                         # 巡航段内部换步：Pilot 仍按住方向键继续走，这里只
@@ -2060,18 +2200,25 @@ class NavDebugger:
                                 _save_cfg(self._cfg_file, self.cfg)
                             except OSError:                  # noqa: BLE001
                                 pass
-                        # 自动寻路模式：完成一步**不立刻续跑**（那一帧坐标往往
-                        # 还在惯性/空中/定位滞后里）。但也不是一刀切：平地
-                        # walk→walk 同向且没走偏时直接续下一步，否则 52 步
-                        # 的路线会有近 30 秒耗在每步 0.45s 的校对上。
-                        # cruise 开的巡航段末一定是决策点（跳/爬/落/拐弯/
-                        # 终点），下面的快续条件天然不成立 → 进 settling。
+                        # 自动寻路模式：直线段由 cruise 合并成一次连续执行，
+                        # 只有走到决策点（跳/爬/落/拐弯/贴边/终点）才松键
+                        # 停顿一下，用稳定坐标确认是否到位再续跑。快续只留给
+                        # cruise 关闭时的同向 walk 链，跳/拐点一律进 settling。
                         self._auto_next = (self.auto_run
                                            and res["state"] != "stuck")
                         if self._auto_next:
                             prev = self.steps[self.step_i - 1]
                             nxt = (self.steps[self.step_i]
                                    if self.step_i < len(self.steps) else None)
+                            decision_point = bool(
+                                nxt is None
+                                or prev["action"] != "walk"
+                                or nxt["action"] != "walk"
+                                or nxt.get("dir") != prev.get("dir")
+                                or nxt.get("takeoff_edge"))
+                            if nxt and (nxt.get("takeoff_edge")
+                                        or nxt.get("takeoff_wall")):
+                                self._last_edge_t = time.monotonic()
                             # walk 是水平动作：快续距离只看 x。y 上 feet 与
                             # 图节点常有几十 px 的定位系统偏差（真机实测 30px
                             # 恒差曾让欧氏 dev 永远 >14 → 快续死活不触发，
@@ -2097,7 +2244,8 @@ class NavDebugger:
                             danger_jump = bool(
                                 nxt and nxt["action"] == "jump"
                                 and nxt.get("takeoff_edge"))
-                            if (nxt and ydev <= WALK_CHAIN_Y_DEV
+                            if (nxt and not decision_point
+                                    and ydev <= WALK_CHAIN_Y_DEV
                                     and not danger_jump
                                     and (dev <= CHAIN_ANY_DEV
                                          or (prev["action"] == "walk"
@@ -2117,21 +2265,30 @@ class NavDebugger:
                                 self._settle_hist.clear()
                                 self.mode = "settling"
                                 self._log(
-                                    f"贴边起跳：松键等 {gap:.2f}s + 站稳再跳"
+                                    f"决策点贴边（edge={nxt.get('takeoff_edge')} "
+                                    f"wall={nxt.get('takeoff_wall')}）："
+                                    f"松键等 {gap:.2f}s + 站稳再续"
                                     f"（起跳点余量 "
                                     f"{nxt.get('takeoff_inset', 0):.0f}px）"
                                     if danger_jump else
-                                    f"步间校对：松键等 {gap:.2f}s "
-                                    f"+ 坐标站稳（≤{SETTLE_EPS:.0f}px）")
+                                    f"决策点停顿：松键等 {gap:.2f}s "
+                                    f"+ 坐标站稳（≤{SETTLE_EPS:.0f}px）"
+                                    + (f" [贴边 inset="
+                                       f"{nxt.get('takeoff_inset', 0):.0f}px]"
+                                       if nxt and (nxt.get("takeoff_edge")
+                                                   or nxt.get("takeoff_wall"))
+                                       else ""))
 
             # 步间校对：坐标持续刷新，站稳且过了停顿才用**最新** feet 重规划续跑。
             # 不再用步完成那一帧的旧坐标，这正是延迟累积的根治点。
             if self.mode == "settling":
-                if (not fg or feet is None or not self._localization_safe()
+                if (not fg or feet is None
+                        or not self._localization_safe_for_run()
                         or time.monotonic() - self.last_beat > HEARTBEAT_SEC):
                     self.auto_run = False
                     self._auto_next = False
                     self._halt("步间校对期间闸门不满足")
+                    self._log_loc_state("步间校对准入失败")
                 else:
                     now = time.monotonic()
                     # 滑动窗口稳定判定：最近 SETTLE_FRAMES 帧互相都在
@@ -2288,7 +2445,7 @@ class NavDebugger:
             # 脚底定位常有 ±10px 纵向偏差，图节点吸附后可能一直生成 1 步
             # 左右微调并触发振荡保护；离目标已足够近就直接判到达。
             if (self.goal and feet
-                    and abs(float(feet[0]) - float(self.goal[0])) <= 40.0
+                    and abs(float(feet[0]) - float(self.goal[0])) <= 22.0
                     and abs(float(feet[1]) - float(self.goal[1])) <= 25.0):
                 self.auto_run = False
                 self._auto_next = False
@@ -2311,17 +2468,54 @@ class NavDebugger:
             self._cruise_n = len(seg)
             self._cruise_active = self._cruise_n > 1
             st = seg[0]
+            if st["action"] == "walk":
+                mdx = float(st["to"][0]) - float(st["from"][0])
+                mdir = 1 if mdx > 0.5 else (-1 if mdx < -0.5 else 0)
+                if mdir:
+                    last_dir = getattr(self, "_last_move_dir", 0)
+                    flips = getattr(self, "_dir_flip_count", 0)
+                    if last_dir and mdir != last_dir:
+                        flips += 1
+                        setattr(self, "_dir_flip_count", flips)
+                        if flips <= 20:
+                            self._log(
+                                f"[osc] 方向翻转#{flips} "
+                                f"step#{self.step_i + 1} "
+                                f"{'右' if last_dir > 0 else '左'}→"
+                                f"{'右' if mdir > 0 else '左'} "
+                                f"{st['from']}->{st['to']} feet={feet}")
+                    else:
+                        setattr(self, "_dir_flip_count", flips)
+                    setattr(self, "_last_move_dir", mdir)
+                    setattr(self, "_last_move_x", float(st["from"][0]))
             # 执行前闸门：jump 步从**实际站位**复核可及性。规划器是从规划
             # 起点判可行的，人物落点有偏差时贴线跳会必失败——不可及就从
             # 当前位置重规划（多半能找到先走两步再跳的可行起跳点），原地
             # 反复不可及由纠错守门停机，别无限空转。
             if st["action"] == "jump" and feet:
-                need = self._jump_reach(feet, st)
+                detail = self._jump_gate_detail(feet, st)
+                pdx = float(st["to"][0]) - float(st["from"][0])
+                pdy = float(st["to"][1]) - float(st["from"][1])
+                self._log(
+                    f"[jump-gate] #{self.step_i + 1} "
+                    f"计划 {st['from']}->{st['to']} "
+                    f"plan_dx={pdx:.1f} plan_dy={pdy:.1f} "
+                    f"plan_shape={jump_shape(pdx, pdy) or 'None'} "
+                    f"实际 feet=({detail['feet'][0]:.1f},{detail['feet'][1]:.1f}) "
+                    f"实际dx={detail['dx']:.1f} dy={detail['dy']:.1f} "
+                    f"up={detail['up']:.1f} lim={detail['lim']:.1f} "
+                    f"margin={detail['margin']:.0f} "
+                    f"shape={detail['shape'] or 'None'} "
+                    f"bad_shape={detail['bad_shape']} "
+                    f"通过={detail['ok']} 原因={detail['why']}")
+                need = (None if detail["ok"] else
+                        (detail["dx"], detail["dy"], detail["lim"]))
                 if need is not None:
                     ddx, ddy, lim = need
                     self._log(f"当前步 JUMP 从实际站位不可及："
                               f"NEED dx={ddx:.0f} dy={ddy:.0f} "
-                              f"LIM={lim:.0f} → 从当前位置重新规划")
+                              f"LIM={lim:.0f} 原因={detail['why']} "
+                              f"→ 从当前位置重新规划")
                     if not self._stuck_recover_ok(feet):
                         self.err = (f"跳不上去：目的点要 dx={ddx:.0f}/"
                                     f"dy={ddy:.0f}，当前参数最多 LIM={lim:.0f}"
@@ -2552,7 +2746,8 @@ class NavDebugger:
                                     self.graph.jump_min_up, dx=ddx,
                                     shape=shape_eff)
                 lim = _noise_vert_lim(lim, ddx, ddy, up_eff)
-                bad_shape = not self.graph.link_shape_ok(ddx, ddy)
+                bad_shape = (bool(self.cfg.get("jump_shape", True))
+                             and jump_shape(ddx, ddy) is None)
                 out_reach = (lim < 0 or bad_shape
                              or abs(ddx) > lim + JUMP_REDO_MARGIN)
                 tight = not out_reach and abs(ddx) > lim

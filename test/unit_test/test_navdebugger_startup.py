@@ -283,6 +283,77 @@ class NavDebuggerStartupTests(unittest.TestCase):
         self.assertAlmostEqual(float(m[0, 2]), -396.0, places=3)
         self.assertAlmostEqual(float(m[1, 2]), -99.0, places=3)
 
+    def test_jump_gate_uses_planned_shape_and_allows_small_position_noise(self):
+        fake = SimpleNamespace(
+            graph=SimpleNamespace(
+                jump_up_for_link=lambda _dx: 75.0,
+                jump_min_up=30.0),
+            cfg={"jump_up": 90.0, "jump_up_dx": 75.0, "jump_dx": 105.0,
+                 "jump_shape": True},
+        )
+        st = {"from": [340.5, 485.0], "to": [405.0, 425.0]}
+        detail = navdebug.NavDebugger._jump_gate_detail(
+            fake, (339.0, 482.0), st)
+        self.assertTrue(detail["ok"], detail)
+        self.assertEqual(detail["why"], "ok")
+        far = navdebug.NavDebugger._jump_gate_detail(
+            fake, (300.0, 482.0), st)
+        self.assertFalse(far["ok"], far)
+
+    def test_run_gate_tolerates_brief_panorama_loss_during_jump(self):
+        import time
+        fake = SimpleNamespace(
+            _localization_safe=lambda: False,
+            _last_st={"cam": {"ok": False}, "mini": {"ok": True}},
+            info={"feet": [729.0, 362.3], "stab_bad": True},
+            stab=SimpleNamespace(pw=(729.0, 312.3), teleport=False),
+            _last_frame_at=time.monotonic(),
+            _cam_lost_since=0.0,
+            _last_loc_log=0.0,
+            step_i=0,
+            steps=[{"action": "jump"}],
+            _log_loc_state=lambda *a, **kw: None,
+        )
+        gate = navdebug.NavDebugger._localization_safe_for_run
+        self.assertTrue(gate(fake))
+        self.assertTrue(gate(fake))
+        fake._cam_lost_since -= 0.4
+        self.assertFalse(gate(fake))
+        fake._last_st["mini"]["ok"] = False
+        fake._cam_lost_since = 0.0
+        self.assertFalse(gate(fake))
+
+    def test_run_gate_tolerates_brief_stabilizer_rejection_after_climb(self):
+        import time
+        fake = SimpleNamespace(
+            _localization_safe=lambda: False,
+            _last_st={"cam": {"ok": True}, "mini": {"ok": True}},
+            info={"feet": [971.3, 134.2], "stab_bad": True},
+            stab=SimpleNamespace(pw=(971.3, 83.6), teleport=False),
+            _last_frame_at=time.monotonic(),
+            _cam_lost_since=0.0,
+            _last_loc_log=0.0,
+            step_i=43,
+            steps=[{"action": "walk"}],
+            _log_loc_state=lambda *a, **kw: None,
+        )
+        gate = navdebug.NavDebugger._localization_safe_for_run
+        self.assertTrue(gate(fake))
+        fake._cam_lost_since -= 1.5
+        self.assertTrue(gate(fake))
+        fake._cam_lost_since -= 0.6
+        self.assertFalse(gate(fake))
+
+    def test_plan_reusable_keeps_reachable_jump_without_replan(self):
+        jump = {"action": "jump", "from": [726.0, 360.0],
+                "to": [795.0, 365.0], "dx": 69.0, "dy": 5.0}
+        fake = SimpleNamespace(_jump_reach=lambda _feet, _st: None)
+        self.assertTrue(
+            navdebug.NavDebugger._plan_reusable(fake, (714.0, 362.0), jump))
+        fake._jump_reach = lambda _feet, _st: (69.0, 5.0, 50.0)
+        self.assertFalse(
+            navdebug.NavDebugger._plan_reusable(fake, (714.0, 362.0), jump))
+
 
     def test_refresh_localization_clears_minimap_cache_and_waits_for_fresh_frame(self):
         import time

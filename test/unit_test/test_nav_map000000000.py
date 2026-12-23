@@ -88,6 +88,26 @@ class Map000000000NavigationTests(unittest.TestCase):
         climb_jumps = [s for s in steps
                        if s["action"] == "jump" and s["dy"] <= -50.0]
         self.assertEqual(len(climb_jumps), 2, "两级 60px 台阶各需要一次安全跳")
+
+    def test_background_wall_on_other_layer_does_not_force_flat_jump(self):
+        """上层(0)的竖直墙不应挡住中层(2)平台的水平行走。"""
+        ids, acts, _cost = self.graph.path((826.0, 362.0), (70.0, 485.0))
+        self.assertIsNotNone(ids)
+        steps = self.graph.steps(ids, acts, start_xy=(826.0, 362.0))
+        flat_jumps = [
+            s for s in steps
+            if s["action"] == "jump" and abs(float(s["dy"])) < 5.0
+            and abs(float(s["from"][0]) - 765.0) < 5.0
+            and abs(float(s["to"][0]) - 694.2) < 5.0
+        ]
+        self.assertEqual(flat_jumps, [], "不应为了跨过另一层的竖墙而平跳")
+        crossings = [
+            s for s in steps
+            if s["action"] == "walk" and abs(float(s["dy"])) < 1.0
+            and min(float(s["from"][0]), float(s["to"][0])) <= 720.0
+            <= max(float(s["from"][0]), float(s["to"][0]))
+        ]
+        self.assertTrue(crossings, "中层平台应连续走过 x=726 的背景墙线")
         for s in climb_jumps:
             self.assertTrue(s["feasible"], s)
             self.assertTrue(s["land_safe"], s)

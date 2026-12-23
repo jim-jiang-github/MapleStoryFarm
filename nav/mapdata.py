@@ -59,6 +59,12 @@ class MapData:
         dw = map_dir(map_id)
         self.map_id = int(map_id) if str(map_id).strip().isdigit() else map_id
         ann = json.loads((dw / "annotations.json").read_text(encoding="utf-8"))
+        try:
+            self.annotations_version = int(ann.get("version") or 0)
+        except (TypeError, ValueError):
+            self.annotations_version = 0
+        down_jump = ann.get("down_jump")
+        self.down_jump = down_jump if isinstance(down_jump, dict) else None
         fm = ann["fullmap"]
         # 可选：地图导出带竖直碰撞墙时，人物中心需要离墙的碰撞半宽（px）。
         # 老地图没有这个字段 → 0，规划器保持原行为。

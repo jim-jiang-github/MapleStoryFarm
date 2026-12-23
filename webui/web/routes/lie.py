@@ -3,6 +3,7 @@
 from fastapi import Body
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi import APIRouter
+from starlette.concurrency import run_in_threadpool
 
 from runtime import lie
 from runtime import lie_validation
@@ -35,6 +36,16 @@ async def lie_start(force: int = 1):
 @router.post("/api/lie/stop")
 async def lie_stop():
     return JSONResponse(lie.stop_tracker())
+
+
+@router.post("/api/lie/benchmark")
+async def lie_benchmark(payload: dict = Body(default={})):
+    """采集所选测谎模型在当前设备上的真实推理帧率与波动。"""
+    data = payload or {}
+    result = await run_in_threadpool(
+        lie.benchmark_model, data.get("model_mode"), data.get("seconds", 10.0)
+    )
+    return JSONResponse(result, status_code=200 if result.get("ok") else 400)
 
 
 @router.post("/api/lie/release_mouse")

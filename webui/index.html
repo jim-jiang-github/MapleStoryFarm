@@ -362,6 +362,24 @@
   }
   .lie-section .row.conf { min-height:22px; }
   .lie-section #lieModelSel { width:100%; min-width:0; font-family:inherit; }
+  #lieDockPanel #lieBenchBtn {
+    flex:1 1 auto; width:100%; position:relative; overflow:hidden;
+    padding:3px 8px; font-size:11px; cursor:pointer;
+  }
+  #lieDockPanel #lieBenchBtn.running {
+    color:#71717a; cursor:not-allowed;
+    background:linear-gradient(90deg,
+      #d4d4d8 0%, #d4d4d8 var(--bench-progress, 0%),
+      #f5f5f4 var(--bench-progress, 0%), #f5f5f4 100%);
+  }
+  #lieDockPanel #lieBenchBtn:disabled {
+    opacity:1; color:#71717a; cursor:not-allowed;
+  }
+  #lieDockPanel .lie-bench-result {
+    margin:1px 0 4px; color:var(--muted); font-size:10.5px; line-height:1.4;
+  }
+  #lieDockPanel .lie-bench-result.ok { color:#15803d; }
+  #lieDockPanel .lie-bench-result.bad { color:#dc2626; }
   #lieDockPanel .lie-section { margin:0; padding:0; border-top:0; }
   #lieDockPanel .lie-head {
     display:flex; align-items:center; justify-content:space-between; gap:6px;
@@ -3348,6 +3366,13 @@
                 <span class="k">测谎模型</span>
                 <span class="v"><select id="lieModelSel" title="模型列表来自资源目录中的 model.json；测谎运行中不可切换"></select></span>
               </div>
+              <div class="row conf">
+                <span class="k">帧率检测</span>
+                <span class="v">
+                  <button type="button" id="lieBenchBtn" title="采集 10 秒当前模型的真实推理帧率与波动">检测帧率</button>
+                </span>
+              </div>
+              <div id="lieBenchResult" class="lie-bench-result">—</div>
               <details id="lieLogPanel" hidden>
                 <summary id="lieLogBtn" title="查看/收起测谎日志">测谎日志</summary>
                 <pre id="lieLog"></pre>
@@ -5976,6 +6001,7 @@
   const lieSaveFrames = $("lieSaveFrames"), lieStopBotOnFail = $("lieStopBotOnFail");
   const lieAlarm = $("lieAlarm");
   const lieModelSel = $("lieModelSel");
+  const lieBenchBtn = $("lieBenchBtn");
   const lieReleaseHint = $("lieReleaseHint");
   let lieCurrentHotkeyLabel = "Ctrl+Alt+F12";
   let lieRecordingHotkey = false;
@@ -6270,6 +6296,55 @@
       toast("切换失败: " + e, true);
       await pollLie();
     } finally {
+      lieModelSel.disabled = !!(lieState && lieState.running);
+    }
+  });
+  lieBenchBtn.addEventListener("click", async () => {
+    const btn = lieBenchBtn;
+    const out = $("lieBenchResult");
+    const seconds = 10;
+    const startedAt = performance.now();
+    let raf = 0;
+    const paintProgress = () => {
+      const pct = Math.min(99,
+        (performance.now() - startedAt) / (seconds * 1000) * 100);
+      btn.style.setProperty("--bench-progress", pct.toFixed(1) + "%");
+      btn.textContent = "检测中 " + Math.floor(pct) + "%";
+      raf = requestAnimationFrame(paintProgress);
+    };
+    btn.disabled = true;
+    btn.classList.add("running");
+    btn.style.setProperty("--bench-progress", "0%");
+    btn.textContent = "检测中 0%";
+    lieModelSel.disabled = true;
+    out.className = "lie-bench-result";
+    out.textContent = "正在采集 10 秒，请稍候…";
+    raf = requestAnimationFrame(paintProgress);
+    try {
+      const r = await postJSON("/api/lie/benchmark", {
+        model_mode: lieModelSel.value,
+        seconds: seconds
+      });
+      cancelAnimationFrame(raf);
+      btn.style.setProperty("--bench-progress", "100%");
+      btn.textContent = "检测完成";
+      out.className = "lie-bench-result ok";
+      out.textContent = "平均 " + r.avg_fps + " 帧/秒 · 波动 ±" + r.fluctuation_fps
+        + " 帧/秒（P5~P95 " + r.p05_fps + "~" + r.p95_fps
+        + "，单帧 " + r.avg_ms + " ms，" + r.frames + " 帧）";
+      toast("测谎模型帧率 " + r.avg_fps + " 帧/秒 ±" + r.fluctuation_fps);
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    } catch (e) {
+      cancelAnimationFrame(raf);
+      out.className = "lie-bench-result bad";
+      out.textContent = String(e.message || e);
+      toast("帧率检测失败: " + e, true);
+    } finally {
+      cancelAnimationFrame(raf);
+      btn.classList.remove("running");
+      btn.style.removeProperty("--bench-progress");
+      btn.textContent = "检测帧率";
+      btn.disabled = false;
       lieModelSel.disabled = !!(lieState && lieState.running);
     }
   });

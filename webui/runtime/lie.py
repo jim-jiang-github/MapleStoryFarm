@@ -437,6 +437,7 @@ _model = None
 _models = {}
 _model_devices = {}
 _model_lock = threading.Lock()
+_bench_lock = threading.Lock()
 
 
 def invalidate_model():
@@ -689,6 +690,8 @@ def set_config(patch):
         if str(patch.get("model_mode") or "").strip() not in LIE_MODES:
             return {**status(), "error": "未知的测谎模型模式"}
         with _state_lock:
+            if _state.get("bench_running"):
+                return {**status(), "error": "帧率检测进行中，稍后再切换模型"}
             blocked = _state["running"] and requested != _state["model_mode"]
             changed = requested != _state["model_mode"]
         if blocked:
@@ -2098,9 +2101,9 @@ def resolve_model_device(mode=None):
     return dev
 
 
-def _load_model():
-    global _model, WEIGHTS
-    mode = _model_mode()
+def _load_model_for_mode(mode):
+    global WEIGHTS
+    mode = _normalise_lie_mode(mode)
     if mode not in LIE_MODES:
         refresh_models()
     with _model_lock:
@@ -2119,8 +2122,14 @@ def _load_model():
                     f"测谎模型加载失败（{LIE_MODES[mode]['label']}）："
                     f"{type(e).__name__}: {e}"
                 ) from e
-        _model = _models[mode]
-        return _model
+        return _models[mode]
+
+
+def _load_model():
+    global _model
+    mode = _model_mode()
+    _model = _load_model_for_mode(mode)
+    return _model
 
 
 def _predict_lie(core, frame, conf):
@@ -2129,6 +2138,93 @@ def _predict_lie(core, frame, conf):
     imgsz = cfg.get("imgsz") or core.MODEL_IMGSZ
     return model.predict(frame, imgsz=imgsz, conf=conf, verbose=False,
                          device=resolve_model_device())[0]
+
+
+def _benchmark_frame():
+    """取一帧与真实测谎同尺寸的画面；没有抓屏时退回合成图，保证纯推理可比。"""
+    frame = screen.grabber.snapshot()
+    if frame is None or not getattr(frame, "size", 0):
+        rng = np.random.default_rng(0)
+        return (rng.integers(20, 120, (TRACK_H, TRACK_W, 3),
+                             dtype=np.uint8), "synthetic")
+    h, w = frame.shape[:2]
+    x0, y0, x1, y1 = GAME_LIE_ROI
+    sx, sy = w / RECORD_W, h / RECORD_H
+    crop = frame[int(y0 * sy):int(y1 * sy), int(x0 * sx):int(x1 * sx)]
+    if crop.size == 0:
+        crop = frame
+    if crop.shape[:2] != (TRACK_H, TRACK_W):
+        crop = cv2.resize(crop, (TRACK_W, TRACK_H),
+                          interpolation=cv2.INTER_AREA)
+    return crop, "game"
+
+
+def benchmark_model(mode=None, seconds=10.0):
+    """采集若干秒的真实推理耗时，给出平均帧率与波动（P5~P95）。"""
+    with _state_lock:
+        if _state["running"]:
+            return {"ok": False, "error": "测谎运行中不能测帧率"}
+        if _state.get("bench_running"):
+            return {"ok": False, "error": "帧率检测正在进行中"}
+    if not _bench_lock.acquire(blocking=False):
+        return {"ok": False, "error": "帧率检测正在进行中"}
+    try:
+        mode = _normalise_lie_mode(mode or _model_mode())
+        seconds = max(3.0, min(10.0, float(seconds or 10.0)))
+        with _state_lock:
+            _state["bench_running"] = True
+        _suspend_bot_and_detector()
+        try:
+            core = _load_track_core()
+            model = _load_model_for_mode(mode)
+            dev = resolve_model_device(mode)
+            cfg = LIE_MODES.get(mode, {})
+            imgsz = cfg.get("imgsz") or core.MODEL_IMGSZ
+            frame, source = _benchmark_frame()
+            # 预热两次，排除首次加载/显存分配的一次性开销。
+            for _ in range(2):
+                model.predict(frame, imgsz=imgsz, conf=LIVE_DET_CONF,
+                              verbose=False, device=dev)[0]
+            dts = []
+            t_end = time.perf_counter() + seconds
+            while time.perf_counter() < t_end:
+                t0 = time.perf_counter()
+                model.predict(frame, imgsz=imgsz, conf=LIVE_DET_CONF,
+                              verbose=False, device=dev)[0]
+                dts.append((time.perf_counter() - t0) * 1000.0)
+            if not dts:
+                return {"ok": False, "error": "没有采集到有效推理帧"}
+            arr = np.asarray(dts, dtype=float)
+            total_s = float(arr.sum() / 1000.0)
+            avg_ms = float(arr.mean())
+            p05_ms, p95_ms = (float(v) for v in np.percentile(arr, [5, 95]))
+            p05_fps = 1000.0 / p95_ms
+            p95_fps = 1000.0 / p05_ms
+            return {
+                "ok": True,
+                "mode": mode,
+                "label": cfg.get("label") or mode,
+                "device": str(dev),
+                "seconds": round(total_s, 2),
+                "frames": len(dts),
+                "avg_fps": round(len(dts) / total_s, 1),
+                "avg_ms": round(avg_ms, 1),
+                "min_fps": round(1000.0 / float(arr.max()), 1),
+                "max_fps": round(1000.0 / float(arr.min()), 1),
+                "p05_fps": round(p05_fps, 1),
+                "p95_fps": round(p95_fps, 1),
+                "fluctuation_fps": round(max(0.0, (p95_fps - p05_fps) / 2.0), 1),
+                "std_ms": round(float(arr.std()), 1),
+                "frame_source": source,
+            }
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": f"帧率检测失败：{type(e).__name__}: {e}"}
+        finally:
+            _restore_bot_and_detector()
+    finally:
+        with _state_lock:
+            _state["bench_running"] = False
+        _bench_lock.release()
 
 
 def _suspend_bot_and_detector():
@@ -2951,6 +3047,8 @@ def start_tracker(reason="手动启动", abs_box=None, force=False,
         if os.environ.get("MAPLE_HEADLESS") == "1":
             return {"ok": False, "msg": "无头自测不接管鼠标"}
         with _state_lock:
+            if _state.get("bench_running"):
+                return {"ok": False, "msg": "帧率检测进行中，请稍后再启动测谎"}
             if _state["running"]:
                 return {"ok": False, "msg": "测谎已经在运行"}
         focus_ok, focus_msg = _focus_game_for_lie()
