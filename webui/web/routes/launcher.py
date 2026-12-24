@@ -5,7 +5,7 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Body, Request
 from fastapi.responses import JSONResponse
 
-from infra import launcher, paths as apppaths, resources
+from infra import bootstrap, launcher, paths as apppaths, resources
 from inputs import hid as hidinput
 from runtime import botrun
 
@@ -40,10 +40,23 @@ def _input_device_status():
     """只读探测当前是否接了会应答 CH9329 协议的串口设备。"""
     config, _status = botrun.game_bot.snapshot()
     configured_port = str(config.get("hid_port") or "").strip()
+    reason = "not_configured"
     if configured_port:
-        port = configured_port if hidinput.probe(configured_port) else ""
+        if hidinput.probe(configured_port):
+            port, reason = configured_port, "configured_port"
+        else:
+            # COM 号可能因驱动重枚举而变化。配置口暂时没应答时仍扫一次，
+            # 不能因为旧的 hid_port 配置直接把在线硬件判成未连接。
+            port = hidinput.find_port() or ""
+            reason = ("configured_port_unavailable+scan_found" if port
+                      else "configured_port_unavailable+scan_no_response")
     else:
         port = hidinput.find_port() or ""
+        reason = "scan_found" if port else "scan_no_response"
+    bootstrap._log(
+        f"输入设备探测 configured={configured_port or '-'} "
+        f"available={bool(port)} port={port or '-'} reason={reason}"
+    )
     return {
         "ok": True,
         "available": bool(port),
@@ -62,6 +75,7 @@ def input_device():
 def start_launcher(request: Request, payload: dict = Body(...)):
     """校验资源后进入 CH9329F 硬件输入模式，或启动软件模拟/调试服务接管当前端口。"""
     mode = str((payload or {}).get("mode") or "").strip().lower()
+    automatic = bool((payload or {}).get("automatic"))
     if mode not in launcher.MODES:
         return JSONResponse(
             {"ok": False, "error": "不支持的启动模式"},
@@ -85,6 +99,18 @@ def start_launcher(request: Request, payload: dict = Body(...)):
             "error": "资源文件不完整，请先导入资源数据包。",
             "resources": resource_status,
         }, status_code=409)
+
+    # 自动选择曾因一次串口瞬态超时把 admin 发给 UAC。真正提权前再探测一次；
+    # 此时硬件已应答就直接进入正常权限的 CH9329 模式。用户手动点“软件注入”
+    # 不受此保护限制，仍是明确选择。
+    if mode == "admin" and automatic:
+        device = _input_device_status()
+        if device["available"]:
+            bootstrap._log(
+                "自动软件回退复核发现 CH9329，取消管理员启动并进入 normal "
+                f"port={device['port']}"
+            )
+            mode = "normal"
 
     try:
         # 首次打开时资源不完整、导入后才变完整的进程需要重新装配一次，

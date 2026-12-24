@@ -394,34 +394,94 @@ test("preview picture controls fade while minimap refresh stays visible", () => 
   assert.equal(classes.has("controls-awake"), false);
 });
 
-test("mobile hides the navigation panel and starts auto walk after a three second preview hold", () => {
+test("mobile hides the navigation panel and starts auto walk after a 1.5 second preview hold", () => {
   assert.match(html,
     /body\.phone-preview #navToggle, body\.phone-preview #navPanel \{ display: none !important; \}/);
   assert.match(html, /id="navLongPress"[\s\S]*?id="navLongPressRing"[\s\S]*?id="navLongPressText"/);
   const source = html.slice(
-    html.indexOf("  const NAV_LONG_PRESS_MS = 3000;"),
+    html.indexOf("  const NAV_LONG_PRESS_MS = 1500;"),
     html.indexOf("  const hudRefresh = document.getElementById(\"hudRefreshBtn\")"));
-  assert.match(source, /NAV_LONG_PRESS_MS = 3000/);
+  assert.match(source, /NAV_LONG_PRESS_MS = 1500/);
   assert.match(source, /paintNavLongPress\(elapsed\)/);
   assert.match(source, /elapsed >= NAV_LONG_PRESS_MS/);
   assert.match(source, /fetch\("\/api\/navdbg\/goal"/);
-  assert.match(source, /image_width: state\.imageWidth, auto: true/);
+  assert.match(source, /x, y, image_width: state\.imageWidth, auto,/);
+  assert.match(source, /submitNavGoal\(done, !done\.previewOnly\)/);
   assert.match(source, /已设置目标，开始自动寻路/);
 });
 
-test("desktop preview also supports three second hold to auto walk", () => {
+test("desktop preview also supports 1.5 second hold to auto walk", () => {
   const source = html.slice(
-    html.indexOf("  const NAV_LONG_PRESS_MS = 3000;"),
+    html.indexOf("  const NAV_LONG_PRESS_MS = 1500;"),
     html.indexOf("  const hudRefresh = document.getElementById(\"hudRefreshBtn\")"));
-  assert.match(source, /tileWrap\.addEventListener\("pointerdown", \(event\) => \{\s*if \(event\.button !== 0 \|\| navLongPressState\) return;/);
+  assert.match(source, /const previewHold = desktop && event\.button === 2/);
   assert.match(source, /const desktop = !mobilePreview\.matches;/);
   assert.match(source, /mmRangeDrag \|\| mmRangeHit\(event\)/);
   assert.match(source, /window\.addEventListener\("pointermove"/);
-  assert.match(source, /submitNavGoal\(done\)/);
+  assert.match(source, /submitNavGoal\(done, !done\.previewOnly\)/);
   assert.match(source, /tileWrap\.addEventListener\("contextmenu"/);
   assert.match(source, /tileWrap\.addEventListener\("selectstart"/);
   assert.match(html, /body\.phone-preview #tileWrap \*?:not\(input\):not\(textarea\)/);
   assert.match(html, /id="view"[^>]*draggable="false"/);
+});
+
+test("desktop right-button hold previews the route without starting auto walk", () => {
+  assert.match(html, /#navLongPress\.preview \.progress \{ stroke: #f59e0b; \}/);
+  assert.match(html, /previewOnly: previewHold/);
+  assert.match(html, /window\.navRoutePreviewContextUntil = Date\.now\(\) \+ 900/);
+  assert.match(html, /submitNavGoal\(done, !done\.previewOnly\)/);
+  assert.match(html, /data\.reachable !== true/);
+
+  const sourceStart = html.indexOf(
+    "  async function submitNavGoal(state, auto = true) {");
+  const source = html.slice(
+    sourceStart,
+    html.indexOf("  tileWrap.addEventListener(\"pointerdown\"",
+                 sourceStart));
+  const calls = [];
+  const toasts = [];
+  let refreshed = 0;
+  let goalOk = true;
+  const context = {
+    toast: (message, error) => toasts.push({ message, error: Boolean(error) }),
+    refreshSetup: () => { refreshed++; },
+    fetch: async (_url, options) => {
+      calls.push(JSON.parse(options.body));
+      return {
+        ok: true,
+        json: async () => (goalOk
+          ? { ok: true, reachable: true }
+          : { ok: false, reachable: false, err: "不可达：测试目标" }),
+      };
+    },
+  };
+  vm.createContext(context);
+  vm.runInContext(source + "\nthis.__submitNavGoal = submitNavGoal;", context);
+  const state = {
+    viewRect: { left: 10, top: 20, width: 800, height: 600 },
+    clientX: 410,
+    clientY: 320,
+    imageWidth: 1600,
+    imageHeight: 1200,
+    previewOnly: true,
+  };
+  return context.__submitNavGoal(state, false).then(() => {
+    assert.deepEqual(calls, [{
+      x: 800, y: 600, image_width: 1600, auto: false,
+    }]);
+    assert.equal(refreshed, 1);
+    assert.deepEqual(toasts.at(-1), {
+      message: "路线可达，已标出完整预规划路线", error: false,
+    });
+    goalOk = false;
+    return context.__submitNavGoal(state, false);
+  }).then(() => {
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1].auto, false);
+    assert.deepEqual(toasts.at(-1), {
+      message: "不可达：测试目标", error: true,
+    });
+  });
 });
 
 test("minimap overlay is aligned to the rendered picture and its size is refreshed after stream switches", () => {

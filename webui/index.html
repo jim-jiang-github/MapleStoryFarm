@@ -220,6 +220,8 @@
   #navLongPress circle { fill: none; stroke-width: 5; }
   #navLongPress .track { stroke: rgba(226, 232, 240, .34); }
   #navLongPress .progress { stroke: #22c55e; stroke-linecap: round; }
+  #navLongPress.preview .progress { stroke: #f59e0b; }
+  #navLongPress.preview b { font-size: 16px; }
   #navLongPress b { position: relative; font-size: 21px; color: #fff; text-shadow: 0 1px 4px #0009; }
   #lockUnlockLayer {
     position: absolute; inset: 0; z-index: 100; display: grid; place-items: center;
@@ -2543,7 +2545,9 @@
       startupFooter.hidden = false;
       const navigationMaps = latestResourceStatus?.mapdata?.navigation_maps;
       optionalNavPanel.hidden = !(resourcesReady && navigationMaps === 0);
-      chooseMode(device.available ? "normal" : "admin");
+      // 硬件在线走无需管理员的 CH9329；只有没探测到硬件才自动回退软件注入。
+      // 后端在弹 UAC 前还会复核一次，避免串口瞬态超时造成错误提权。
+      chooseMode(device.available ? "normal" : "admin", { automatic: true });
     } finally {
       autoChoicePending = false;
     }
@@ -2894,7 +2898,7 @@
     }
   }
 
-  async function chooseMode(mode) {
+  async function chooseMode(mode, options = {}) {
     if (finished || switching || !Object.prototype.hasOwnProperty.call(MODE_LABELS, mode)) return;
     if (mode === "debug" && (!debugModeAvailable || isMobileStartupView())) {
       showModeError(isMobileStartupView()
@@ -2927,7 +2931,7 @@
       const response = await rawFetch("/api/launcher/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode }),
+        body: JSON.stringify({ mode, automatic: !!options.automatic }),
       });
       let data = {};
       try { data = await response.json(); } catch (_) { /* 保留状态码错误 */ }
@@ -3238,7 +3242,7 @@
           <span class="r"><span class="k">成功</span><span class="v ok" id="lieMobileSuccess">0</span></span>
           <span class="r"><span class="k">失败</span><span class="v bad" id="lieMobileFail">0</span></span>
         </div>
-        <div id="mobileNavHint">长按画面 3 秒自动寻路</div>
+        <div id="mobileNavHint">长按画面 1.5 秒自动寻路</div>
         <div id="navLongPress" aria-hidden="true">
           <svg viewBox="0 0 78 78"><circle class="track" cx="39" cy="39" r="32"/><circle class="progress" id="navLongPressRing" cx="39" cy="39" r="32"/></svg>
           <b id="navLongPressText">3</b>
@@ -3601,7 +3605,7 @@
     <div style="display:flex;align-items:center;justify-content:space-between;padding:10px 14px;border-bottom:1px solid #334155">
       <b style="color:#dbe6f0">自动寻路 · 已整合</b>
       <div style="display:flex;align-items:center;gap:8px">
-        <button id="navPickGoalBtn" type="button" title="在预览画面点击目标点，人物会自动寻路过去" style="background:#173c2d;border:1px solid #2c815e;color:#9af0c4;border-radius:7px;padding:6px 10px;cursor:pointer">预览点选目标</button>
+        <button id="navPickGoalBtn" type="button" title="左键点击目标会自动寻路；电脑端也可在预览画面右键长按 1.5 秒，只预览路线和可达性" style="background:#173c2d;border:1px solid #2c815e;color:#9af0c4;border-radius:7px;padding:6px 10px;cursor:pointer">预览点选目标</button>
         <button id="hudRefreshBtn" type="button" title="自动识别左上角小地图并重新匹配大地图" style="background:#243141;border:1px solid #37506b;color:#dbe6f0;border-radius:7px;padding:6px 10px;cursor:pointer">刷新小地图区域</button>
         <button id="navClose" type="button" style="background:#243141;border:1px solid #37506b;color:#dbe6f0;border-radius:7px;padding:6px 10px;cursor:pointer">收起</button>
       </div>
@@ -5369,6 +5373,7 @@
   /* ---------- 画布交互 ---------- */
   maskLayer.addEventListener("contextmenu", (e) => {
     e.preventDefault();
+    if (Date.now() < Number(window.navRoutePreviewContextUntil || 0)) return;
     if (mmCal) return;
     const p = toNorm(e);
     const hit = masks.slice().reverse().find((m) => inside(m, p));
@@ -10022,14 +10027,14 @@
     }
   });
 
-  const NAV_LONG_PRESS_MS = 3000;
+  const NAV_LONG_PRESS_MS = 1500;
   const NAV_LONG_PRESS_RING = 2 * Math.PI * 32;
   let navLongPressState = null;
   let navGoalSuppressClickUntil = 0;
 
   function hideNavLongPress() {
     navLongPressState = null;
-    if (navLongPressEl) navLongPressEl.classList.remove("on");
+    if (navLongPressEl) navLongPressEl.classList.remove("on", "preview");
   }
 
   function cancelNavLongPress() {
@@ -10047,12 +10052,13 @@
       navLongPressRing.style.strokeDashoffset = String(NAV_LONG_PRESS_RING * (1 - progress));
     }
     if (navLongPressText) {
-      navLongPressText.textContent = String(Math.max(1, Math.ceil(
-        (NAV_LONG_PRESS_MS - elapsed) / 1000)));
+      navLongPressText.textContent = navLongPressState?.previewOnly
+        ? "路线" : String(Math.max(1, Math.ceil(
+          (NAV_LONG_PRESS_MS - elapsed) / 1000)));
     }
   }
 
-  async function submitNavGoal(state) {
+  async function submitNavGoal(state, auto = true) {
     const rect = state.viewRect;
     const nx = (state.clientX - rect.left) / rect.width;
     const ny = (state.clientY - rect.top) / rect.height;
@@ -10064,15 +10070,21 @@
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          x, y, image_width: state.imageWidth, auto: true,
+          x, y, image_width: state.imageWidth, auto,
         }),
         cache: "no-store",
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || data.ok === false) {
-        toast(data.err || data.msg || "目标设置失败", true);
+        refreshSetup();
+        toast(data.err || data.msg
+          || (auto ? "目标设置失败" : "目标不可到达"), true);
+      } else if (!auto && data.reachable !== true) {
+        refreshSetup();
+        toast("服务仍在运行旧版本，请重启服务后再试", true);
       } else {
-        toast("已设置目标，开始自动寻路");
+        toast(auto ? "已设置目标，开始自动寻路"
+          : "路线可达，已标出完整预规划路线");
         refreshSetup();
       }
     } catch (e) {
@@ -10081,11 +10093,12 @@
   }
 
   tileWrap.addEventListener("pointerdown", (event) => {
-    if (event.button !== 0 || navLongPressState) return;
+    const desktop = !mobilePreview.matches;
+    const previewHold = desktop && event.button === 2;
+    if ((event.button !== 0 && !previewHold) || navLongPressState) return;
     if (window.navAvailable === false || window.navSetupReady !== true
         || window.mmCalOn || window.mmZoomOn || mobileRangeEditing) return;
     if (event.target.closest?.("button, input, select, .preview-controls, #lieMobileHud, #profileDock, #navHudMask, #mmLayer, #autoUnlockLayer")) return;
-    const desktop = !mobilePreview.matches;
     if (desktop && (drag || editMode || barCal || addArmed
                     || mmRangeDrag || mmRangeHit(event))) return;
     if (!view.naturalWidth || !view.naturalHeight) return;
@@ -10101,6 +10114,7 @@
       viewRect,
       imageWidth: view.naturalWidth,
       imageHeight: view.naturalHeight,
+      previewOnly: previewHold,
       startedAt: performance.now(),
       raf: 0,
     };
@@ -10109,6 +10123,7 @@
       navLongPressEl.style.left = left + "px";
       navLongPressEl.style.top = top + "px";
       navLongPressEl.classList.add("on");
+      navLongPressEl.classList.toggle("preview", previewHold);
     }
     paintNavLongPress(0);
 
@@ -10119,8 +10134,11 @@
       if (elapsed >= NAV_LONG_PRESS_MS) {
         const done = { ...state };
         navGoalSuppressClickUntil = Date.now() + 700;
+        if (done.previewOnly) {
+          window.navRoutePreviewContextUntil = Date.now() + 900;
+        }
         hideNavLongPress();
-        submitNavGoal(done);
+        submitNavGoal(done, !done.previewOnly);
         return;
       }
       state.raf = requestAnimationFrame(tick);
@@ -10139,7 +10157,10 @@
   });
   window.addEventListener("pointercancel", cancelNavLongPress);
   tile.addEventListener("contextmenu", (event) => {
-    if (navLongPressState) event.preventDefault();
+    if (navLongPressState
+        || Date.now() < Number(window.navRoutePreviewContextUntil || 0)) {
+      event.preventDefault();
+    }
   });
   tileWrap.addEventListener("contextmenu", (event) => {
     if (mobilePreview.matches

@@ -51,11 +51,19 @@ class AutoRunner:
                  on_event=None, tick=DEFAULT_TICK, max_seconds=180.0,
                  replan_every=None, anchor_dy=0.0, walk_lead=0.0,
                  jump_lead=None, speed_brake=0.0, cruise=False,
-                 jump_align=None, edge_slow=None):
+                 jump_align=None, edge_slow=None, goal_tolerance=None):
         self.graph = graph
         self.observe = observe
         self.send = send
         self.goal = tuple(goal) if goal else graph.top_goal()
+        # 历史 CLI/自测把 goal 当成“到达顶端带”，因此默认保留宽松的 x 容差。
+        # 点击地图任意精确目标（WebUI 同场景）必须显式传 (22, 25)，否则会在
+        # 还离目标两百多像素时误报 reached。
+        self.goal_tolerance = (
+            None if goal_tolerance is None
+            else (max(0.0, float(goal_tolerance[0])),
+                  max(0.0, float(goal_tolerance[1])))
+        )
         self.fg = fg or (lambda: True)
         self.focus = focus or (lambda: True)
         self.on_event = on_event or (lambda kind, data: None)
@@ -72,6 +80,8 @@ class AutoRunner:
         # cruise：段内换步不松方向键（单步页连续巡航同款；默认关，离线零回归）
         _tol = {"walk_lead": walk_lead, "speed_brake": speed_brake,
                 "cruise": bool(cruise)}
+        if self.goal_tolerance is not None:
+            _tol["goal_eps"] = self.goal_tolerance[0]
         if jump_lead is not None:
             _tol["jump_lead"] = jump_lead
         # jump_align：起跳前预对齐容差（None = 用 Pilot 默认 10px；0 = 关）
@@ -114,12 +124,25 @@ class AutoRunner:
         ids, acts, cost = self.graph.path(pw, self.goal)
         if ids is None:
             return None, None
-        steps = self.graph.steps(ids, acts)
+        steps = self.graph.steps(
+            ids, acts, start_xy=tuple(pw), goal_xy=self.goal)
         return steps, {"cost": cost, "raw": len(acts), "steps": len(steps)}
 
     def _reached(self, pw):
         gx, gy = self.goal
-        return pw[1] <= gy + GOAL_Y_TOL and abs(pw[0] - gx) <= GOAL_X_TOL
+        if self.goal_tolerance is None:
+            return pw[1] <= gy + GOAL_Y_TOL and abs(pw[0] - gx) <= GOAL_X_TOL
+        x_tol, y_tol = self.goal_tolerance
+        if abs(pw[1] - gy) > y_tol or abs(pw[0] - gx) > x_tol:
+            return False
+        # 精确点击目标必须是“已经站稳在地面上”。只比较 y 会在下落/爬梯
+        # 擦过目标高度时提前停机（最终停在目标上方 10~20px），用户看到的
+        # 就是路线走完了但人物没真正落到点。
+        md = getattr(self.graph, "md", None)
+        ground_at = getattr(md, "ground_at", None)
+        if ground_at is not None:
+            return ground_at(pw[0], pw[1], tol=8.0) is not None
+        return True
 
     # ---- 单帧推进 -------------------------------------------------------
     def step_once(self, pw=None, frame=None, dt=None, force_dt=None):

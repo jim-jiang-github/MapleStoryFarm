@@ -203,6 +203,21 @@ good, via = s6.set_keys(("attack", "jump"), True)
 check(good and via == "hid", f"硬件批量发送成功：{(good, via)!r}")
 check(batch == [(("attack", "jump"), True)], f"两个键只提交一次：{batch!r}")
 
+pulses = []
+
+
+class _PulseHardware:
+    alive = True
+
+    def hold(self, name, ms):
+        pulses.append((name, ms))
+
+
+s6.hid = _PulseHardware()
+good, via = s6.pulse("right", 20)
+check(good and via == "hid" and pulses == [("right", 20)],
+      f"硬件短按直接调用 hold：{pulses!r}")
+
 soft_batch = []
 old_send_keys = sendinput.send_keys
 sendinput.send_keys = lambda names, down: (

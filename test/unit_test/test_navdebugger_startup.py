@@ -69,7 +69,7 @@ class NavDebuggerStartupTests(unittest.TestCase):
             mode="idle",
             auto_run=False,
             calib={"running": False},
-            cfg={"anchor_dy": 96.0},
+            cfg={"anchor_dy": 53.3, "mini_anchor_dy": 96.0},
             nav=SimpleNamespace(
                 md=SimpleNamespace(ground_at=lambda x, y, tol=70.0:
                                    ({"id": 28}, 485.0)),
@@ -86,9 +86,57 @@ class NavDebuggerStartupTests(unittest.TestCase):
             feet = navdebug.NavDebugger._auto_correct_anchor(
                 fake, st, (342.4, 434.4), (342.4, 530.4))
         self.assertEqual(feet, (342.4, 485.0))
-        self.assertEqual(fake.cfg["anchor_dy"], 50.6)
+        self.assertEqual(fake.cfg["anchor_dy"], 53.3)
+        self.assertEqual(fake.cfg["mini_anchor_dy"], 50.6)
         self.assertEqual(fake.nav.anchor_dy, 50.6)
         save.assert_called_once()
+
+    def test_grounded_minimap_fallback_repairs_low_nameplate_anchor(self):
+        dbg = navdebug.NavDebugger.__new__(navdebug.NavDebugger)
+        dbg.cfg = {"anchor_dy": 53.3, "mini_anchor_dy": 40.7}
+        dbg.nav = SimpleNamespace(md=SimpleNamespace(
+            ground_at=lambda _x, y, tol=8.0:
+            ({"id": 15}, 125.0) if abs(y - 125.0) <= tol else None))
+        st = {
+            "ok": True,
+            "player_source": "nameplate",
+            "player_world": (923.156, 84.3),
+            "mini": {"ok": True, "world": (920.3, 84.3)},
+        }
+
+        repaired, used = dbg._repair_grounded_source(st, "walk")
+
+        self.assertTrue(used)
+        self.assertEqual(repaired["player_source"], "minimap")
+        self.assertEqual(repaired["player_world"], [920.3, 84.3])
+        self.assertTrue(repaired["ground_fallback"])
+        self.assertEqual(st["player_source"], "nameplate")
+
+        _same, used_jump = dbg._repair_grounded_source(st, "jump")
+        self.assertFalse(used_jump)
+
+        st["player_world"] = (923.156, 71.7)
+        _same, used_grounded = dbg._repair_grounded_source(st, "walk")
+        self.assertFalse(used_grounded)
+
+    def test_stabilizer_accepts_continuous_nameplate_when_mini_disagrees(self):
+        from nav.stabilizer import ViewStabilizer
+
+        def frame(pw, consistent):
+            return {
+                "player_world": [pw[0], pw[1]],
+                "cam": {"M": [[1.0, 0.0, pw[0] - 500.0],
+                               [0.0, 1.0, pw[1] - 300.0]], "ok": True},
+                "mini": {"conf": 0.90},
+                "consistent": consistent,
+            }
+
+        stab = ViewStabilizer()
+        stab.update(frame((100.0, 200.0), True))
+        pw, _M = stab.update(frame((105.0, 200.0), False))
+
+        self.assertFalse(stab.last_rejected)
+        self.assertGreater(pw[0], 100.0)
 
     def test_preview_goal_uses_resized_image_coordinates_and_starts_auto(self):
         class GoalDebugger:
@@ -102,6 +150,10 @@ class NavDebuggerStartupTests(unittest.TestCase):
                 self.world_points = []
                 self.to_world_result = to_world_result
                 self.auto_started = 0
+                self.replanned = 0
+                self.halted = 0
+                self.err = ""
+                self.replan_ok = True
                 self.ov = SimpleNamespace(loc=SimpleNamespace(
                     to_world=lambda x, y: self.world_points.append((x, y))
                     or self.to_world_result))
@@ -120,13 +172,19 @@ class NavDebuggerStartupTests(unittest.TestCase):
             def _log(self, _message):
                 pass
 
+            def _halt(self, _why):
+                self.halted += 1
+                self.auto_run = False
+
             def start_auto(self, refresh=True):
                 self.auto_started += 1
                 self.auto_run = True
                 return True, "ok"
 
-            def replan(self):
-                return True
+            def replan(self, preview=False):
+                self.replanned += 1
+                self.preview = preview
+                return self.replan_ok
 
             def state(self):
                 return {"goal": self.goal, "auto_run": self.auto_run}
@@ -148,6 +206,78 @@ class NavDebuggerStartupTests(unittest.TestCase):
         self.assertEqual(dbg.world_points, [(683.0, 409.8)])
         self.assertEqual(dbg.auto_started, 1)
         self.assertTrue(data["state"]["auto_run"])
+
+    def test_preview_goal_plans_without_starting_auto_or_movement(self):
+        class GoalDebugger:
+            def __init__(self):
+                self.lock = threading.RLock()
+                self._frame_w = 1366.0
+                self._last_st = {}
+                self.goal = None
+                self.auto_run = True
+                self.err = ""
+                self.replanned = 0
+                self.halted = 0
+                self.replan_ok = True
+                self.preview = False
+                self.ov = SimpleNamespace(loc=SimpleNamespace(
+                    to_world=lambda _x, _y: (100.0, 200.0)))
+                self.nav = SimpleNamespace(md=SimpleNamespace(
+                    ground_at=lambda x, y, tol=60.0: None))
+
+            def touch(self):
+                pass
+
+            def ensure(self):
+                return True
+
+            def _log(self, _message):
+                pass
+
+            def _halt(self, _why):
+                self.halted += 1
+                self.auto_run = False
+
+            def replan(self, preview=False):
+                self.replanned += 1
+                self.preview = preview
+                return self.replan_ok
+
+            def start_auto(self, refresh=True):
+                raise AssertionError("路线预览不能启动自动寻路")
+
+            def state(self):
+                return {"goal": self.goal, "auto_run": self.auto_run}
+
+        dbg = GoalDebugger()
+        app = FastAPI()
+        app.include_router(navdebug.router)
+        with patch.object(navdebug, "dbg", dbg):
+            with TestClient(app) as client:
+                response = client.post("/api/navdbg/goal", json={
+                    "x": 400, "y": 240, "image_width": 800, "auto": False,
+                })
+
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertTrue(data["ok"])
+        self.assertTrue(data["reachable"])
+        self.assertFalse(data["state"]["auto_run"])
+        self.assertEqual(dbg.replanned, 1)
+        self.assertEqual(dbg.halted, 1)
+        self.assertTrue(dbg.preview)
+
+        dbg.replan_ok = False
+        dbg.err = "不可达：测试目标"
+        with patch.object(navdebug, "dbg", dbg):
+            with TestClient(app) as client:
+                response = client.post("/api/navdbg/goal", json={
+                    "x": 400, "y": 240, "image_width": 800, "auto": False,
+                })
+        data = response.json()
+        self.assertFalse(data["ok"])
+        self.assertFalse(data["reachable"])
+        self.assertEqual(data["err"], "不可达：测试目标")
 
     def test_preview_goal_falls_back_to_minimap_view_camera(self):
         # Reuse the same endpoint contract when the panorama locator has no M
@@ -198,6 +328,50 @@ class NavDebuggerStartupTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.json()["ok"])
         self.assertEqual(dbg.goal, (693.0, 429.8))
+
+    def test_unreachable_preview_keeps_reachable_prefix_and_red_tail(self):
+        import collections
+
+        walk = {"action": "walk", "from": [0.0, 0.0],
+                "to": [10.0, 0.0], "dx": 10.0, "dy": 0.0, "dir": 1}
+        blocked = {"from": [10.0, 0.0], "to": [100.0, 100.0]}
+        dbg = navdebug.NavDebugger.__new__(navdebug.NavDebugger)
+        dbg.ensure = lambda: True
+        dbg._localization_safe = lambda: True
+        dbg.info = {"feet": [0.0, 0.0]}
+        dbg.goal = (100.0, 100.0)
+        dbg.graph = SimpleNamespace(
+            path=lambda _start, _goal: (None, None, float("inf")),
+            partial_path=lambda _start, _goal: (
+                [0, 1], ["walk"], 1.0, blocked),
+            steps=lambda _ids, _acts, start_xy=None, goal_xy=None: [walk],
+        )
+        dbg._diagnose = lambda _pos: "不可达：测试目标"
+        dbg._route_breakdown = lambda _ids, _acts: {
+            "counts": {"walk": 1}}
+        dbg.log = collections.deque(maxlen=20)
+        dbg.ids = []
+        dbg.steps = []
+        dbg.step_i = 0
+        dbg.cost = None
+        dbg.route = None
+        dbg.route_preview = False
+        dbg.route_reachable = None
+        dbg.route_blocked = None
+        dbg._auto_plan_done = False
+        dbg._cruise_active = True
+        dbg._cruise_n = 3
+        dbg._force_replan = True
+
+        ok = dbg._replan_locked(preview=True)
+
+        self.assertFalse(ok)
+        self.assertEqual(dbg.steps, [walk])
+        self.assertTrue(dbg.route_preview)
+        self.assertFalse(dbg.route_reachable)
+        self.assertEqual(dbg.route_blocked, blocked)
+        self.assertFalse(dbg._cruise_active)
+        self.assertTrue(any("绿色可达 1 步" in line for line in dbg.log))
 
     def test_navdbg_polling_routes_return_safely_before_navigation_starts(self):
         dbg = self._unbound_debugger()
@@ -348,17 +522,17 @@ class NavDebuggerStartupTests(unittest.TestCase):
         import collections
         dbg = navdebug.NavDebugger.__new__(navdebug.NavDebugger)
         dbg._settle_step = {
-            "action": "walk", "from": [1005.0, 365.0],
-            "to": [975.0, 365.0], "dx": -30.0,
+            "action": "walk", "from": [1085.0, 365.0],
+            "to": [1005.0, 365.0], "dx": -80.0,
         }
         dbg.pilot = SimpleNamespace(speed=120.0)
         dbg.cfg = {"speed_brake": 0.10}
         dbg._cfg_file = Path("unused.json")
         dbg.log = collections.deque(maxlen=10)
         with patch.object(navdebug, "_save_cfg") as save:
-            dbg._learn_walk_brake((947.0, 362.0))
+            dbg._learn_walk_brake((945.0, 362.0))
         self.assertGreater(dbg.cfg["speed_brake"], 0.20)
-        self.assertLessEqual(dbg.cfg["speed_brake"], 0.30)
+        self.assertLessEqual(dbg.cfg["speed_brake"], 0.50)
         self.assertTrue(any("[walk-brake]" in line for line in dbg.log))
         save.assert_called_once()
 
@@ -371,6 +545,186 @@ class NavDebuggerStartupTests(unittest.TestCase):
         fake._jump_reach = lambda _feet, _st: (69.0, 5.0, 50.0)
         self.assertFalse(
             navdebug.NavDebugger._plan_reusable(fake, (714.0, 362.0), jump))
+
+    def test_plan_reusable_keeps_climb_within_rope_approach_window(self):
+        climb = {"action": "climb", "from": [975.0, 365.0],
+                 "to": [975.0, 125.0], "rope_x": 975.0}
+        fake = SimpleNamespace(cfg={"rope_jump_dx": 100.0})
+        self.assertTrue(navdebug.NavDebugger._plan_reusable(
+            fake, (1055.0, 362.0), climb))
+        self.assertFalse(navdebug.NavDebugger._plan_reusable(
+            fake, (1080.0, 362.0), climb))
+
+    def test_fall_to_lower_floor_forces_replan_instead_of_reusing_route(self):
+        jump = {"action": "jump", "from": [700.0, 365.0],
+                "to": [760.0, 365.0]}
+        self.assertFalse(navdebug.NavDebugger._left_planned_route(
+            "jump", (758.0, 382.0), jump))
+        self.assertTrue(navdebug.NavDebugger._left_planned_route(
+            "jump", (758.0, 425.0), jump),
+            "比计划落点低一层时必须丢弃旧路线并从实际位置重规划")
+        self.assertTrue(navdebug.NavDebugger._left_planned_route(
+            "jump", (840.0, 365.0), jump))
+
+    def test_cruise_splits_last_walk_before_climb(self):
+        def walk(x0, x1):
+            return {"action": "walk", "dir": 1 if x1 > x0 else -1,
+                    "from": [x0, 365.0], "to": [x1, 365.0]}
+
+        dbg = navdebug.NavDebugger.__new__(navdebug.NavDebugger)
+        dbg.steps = [walk(800.0, 840.0), walk(840.0, 900.0),
+                     walk(900.0, 975.0),
+                     {"action": "climb", "from": [975.0, 365.0],
+                      "to": [975.0, 125.0], "rope_x": 975.0}]
+        self.assertEqual(dbg._cruise_span(0), 2,
+                         "跳/爬前最后一个 walk 应单独成段，先减速再对齐")
+
+    def test_cruise_merges_walk_grid_points_into_one_endpoint(self):
+        def walk(x0, x1, *, precise=False):
+            return {"action": "walk", "dir": 1 if x1 > x0 else -1,
+                    "from": [x0, 125.0], "to": [x1, 125.0],
+                    "dx": x1 - x0, "dy": 0.0, "precise": precise}
+
+        seg = [walk(945.0, 975.0), walk(975.0, 1005.0),
+               walk(1005.0, 1045.0, precise=True)]
+        merged = navdebug.NavDebugger._merge_cruise_steps(seg)
+
+        self.assertEqual(len(merged), 1)
+        self.assertEqual(merged[0]["from"], [945.0, 125.0])
+        self.assertEqual(merged[0]["to"], [1045.0, 125.0])
+        self.assertEqual(merged[0]["dx"], 100.0)
+        self.assertEqual(merged[0]["merged_walk"], 3)
+        self.assertTrue(merged[0]["precise"])
+
+    def test_first_execution_step_does_not_call_short_cruise_head_a_noop(self):
+        def walk(x0, x1):
+            return {"action": "walk", "dir": -1 if x1 < x0 else 1,
+                    "from": [x0, 485.0], "to": [x1, 485.0],
+                    "dx": x1 - x0, "dy": 0.0}
+
+        dbg = navdebug.NavDebugger.__new__(navdebug.NavDebugger)
+        dbg.cfg = {"cruise": True}
+        dbg.steps = [walk(325.2, 315.0), walk(315.0, 307.2),
+                     walk(307.2, 299.8), walk(299.8, 31.0)]
+
+        first = dbg._first_execution_step()
+
+        self.assertEqual(first["from"], [325.2, 485.0])
+        self.assertEqual(first["to"], [31.0, 485.0])
+        self.assertEqual(first["dx"], -294.2)
+        self.assertGreater(abs(first["dx"]), navdebug.CHAIN_ANY_DEV,
+                           "连续巡航必须按整段位移判断，不能被首个8px网格误杀")
+
+    def test_route_preview_draws_completed_and_planned_steps(self):
+        overlay = SimpleNamespace(_p=lambda x, y: (float(x), float(y)))
+        dbg = SimpleNamespace(step_i=1, steps=[
+            {"action": "walk", "from": [10.0, 20.0], "to": [40.0, 20.0]},
+            {"action": "walk", "from": [40.0, 20.0], "to": [70.0, 20.0]},
+            {"action": "jump", "from": [70.0, 20.0], "to": [85.0, 55.0]},
+        ])
+        out = np.zeros((80, 100, 3), dtype=np.uint8)
+        navdebug._draw_route_preview(out, dbg, overlay)
+        self.assertTrue(np.any(out == navdebug.COLOR_DONE),
+                        "已执行的预规划步骤应保留暗绿路线")
+        self.assertTrue(np.any(out == navdebug.COLOR_REACHABLE),
+                        "规划器确认可达的后续步骤应显示为绿色")
+        self.assertTrue(np.any(out == navdebug.COLOR_NODE),
+                        "后续节点应显示紫色点")
+
+    def test_route_preview_includes_first_step_before_auto_starts(self):
+        overlay = SimpleNamespace(_p=lambda x, y: (float(x), float(y)))
+        dbg = SimpleNamespace(step_i=0, steps=[{
+            "action": "walk", "from": [10.0, 20.0], "to": [60.0, 20.0],
+        }])
+        out = np.zeros((50, 80, 3), dtype=np.uint8)
+        navdebug._draw_route_preview(out, dbg, overlay)
+        self.assertTrue(np.any(out == navdebug.COLOR_REACHABLE))
+
+    def test_route_preview_marks_unreachable_tail_in_red(self):
+        overlay = SimpleNamespace(_p=lambda x, y: (float(x), float(y)))
+        dbg = SimpleNamespace(
+            step_i=0,
+            steps=[{
+                "action": "walk", "from": [5.0, 10.0],
+                "to": [30.0, 10.0],
+            }],
+            route_preview=True,
+            route_reachable=False,
+            route_blocked={"from": [30.0, 10.0], "to": [70.0, 35.0]},
+        )
+        out = np.zeros((60, 90, 3), dtype=np.uint8)
+        navdebug._draw_route_preview(out, dbg, overlay)
+        self.assertTrue(np.any(out == navdebug.COLOR_REACHABLE),
+                        "最远可达部分应保持绿色")
+        self.assertTrue(np.any(out == navdebug.COLOR_REST),
+                        "断开到目标的最后一段应显示为红色")
+
+    def test_route_preview_merges_continuous_walk_steps_into_one_span(self):
+        steps = [
+            {"action": "walk", "dir": 1,
+             "from": [0.0, 20.0], "to": [40.0, 20.0]},
+            {"action": "walk", "dir": 1,
+             "from": [40.0, 20.0], "to": [80.0, 20.0]},
+            {"action": "walk", "dir": 1,
+             "from": [80.0, 20.0], "to": [120.0, 20.0]},
+            {"action": "jump", "dir": 1,
+             "from": [120.0, 20.0], "to": [160.0, 0.0]},
+        ]
+        spans = list(navdebug._route_display_spans(steps, step_i=0))
+        self.assertEqual([(a, b, first["action"], last["to"])
+                          for a, b, first, last, _done in spans], [
+            (0, 2, "walk", [120.0, 20.0]),
+            (3, 3, "jump", [160.0, 0.0]),
+        ])
+
+    def test_to_climb_walk_uses_low_frequency_direction_taps(self):
+        from nav.pilot import Pilot, ROPE_APPROACH_TAP
+        step = {"action": "walk", "from": [900.0, 365.0],
+                "to": [975.0, 365.0], "dx": 75.0, "dy": 0.0,
+                "dir": 1, "to_climb": True}
+        pilot = Pilot(lambda _name, _down: None)
+        pilot.set_plan([step])
+        pilot._begin_step((920.0, 362.0))
+        pilot.total_t = 0.0
+        done, want = pilot._control(step, "walk", 920.0, 362.0, 0.05)
+        self.assertFalse(done)
+        self.assertEqual(want, {"right"})
+        pilot.total_t = ROPE_APPROACH_TAP + 0.02
+        done, want = pilot._control(step, "walk", 924.0, 362.0, 0.05)
+        self.assertFalse(done)
+        self.assertEqual(want, set(),
+                         "进入绳梯接近区后应松开方向键，不能持续按住冲过绳心")
+
+    def test_climb_at_rope_bottom_uses_slow_approach_without_overriding_backoff(self):
+        from nav.pilot import Pilot
+
+        step = {"action": "climb", "from": [975.0, 365.0],
+                "to": [975.0, 125.0], "dx": 0.0, "dy": -240.0,
+                "dir": 0, "rope_x": 975.0, "rope": [125.0, 365.0],
+                "climb_dir": "up"}
+        pilot = Pilot(lambda _name, _down: None,
+                      tol={"rope_jump_dx": 100, "speed_brake": 0.30})
+        pilot.set_plan([step])
+        pilot._begin_step((920.0, 365.0))
+        done, want = pilot._control(step, "climb", 920.0, 365.0, 0.05)
+        self.assertFalse(done)
+        self.assertEqual(want, {"right"})
+        pilot.current_speed = 100.0
+        done, want = pilot._control(step, "climb", 940.0, 365.0, 0.05)
+        self.assertEqual(want, {"right"})
+        # 剩余 33px，小于“预测滑行 30px + 4px 余量”：提前松键制动。
+        done, want = pilot._control(step, "climb", 942.0, 365.0, 0.05)
+        self.assertFalse(done)
+        self.assertEqual(want, set())
+
+        close = Pilot(lambda _name, _down: None,
+                      tol={"rope_jump_dx": 100})
+        close.set_plan([step])
+        close._begin_step((985.0, 365.0))
+        done, want = close._control(step, "climb", 985.0, 365.0, 0.05)
+        self.assertFalse(done)
+        self.assertEqual(want, {"right"},
+                         "绳心附近几像素的危险窗口仍应保留原有后退抓绳逻辑")
 
 
     def test_refresh_localization_clears_minimap_cache_and_waits_for_fresh_frame(self):
@@ -412,6 +766,21 @@ class NavDebuggerStartupTests(unittest.TestCase):
             ok, msg = dbg.refresh_localization()
         self.assertTrue(ok, msg)
         reset.assert_not_called()
+
+    def test_exact_goal_requires_ground_and_rejects_midair_pass(self):
+        from navui import debugger as navdebug
+
+        dbg = navdebug.NavDebugger.__new__(navdebug.NavDebugger)
+        dbg.goal = (640.0, 425.0)
+        dbg.nav = SimpleNamespace(md=SimpleNamespace(
+            ground_at=lambda _x, y, tol=8.0: ("ground", 425.0)
+            if abs(y - 425.0) <= tol else None))
+
+        self.assertTrue(dbg._at_goal((640.0, 425.0)))
+        self.assertTrue(dbg._at_goal((645.0, 426.0)))
+        self.assertFalse(dbg._at_goal((647.0, 425.0)), "横向超过 6px")
+        self.assertFalse(dbg._at_goal((640.0, 439.0)),
+                         "下落途中擦过目标高度不能算到达")
 
 
 if __name__ == "__main__":

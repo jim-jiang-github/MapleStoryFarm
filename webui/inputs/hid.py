@@ -283,25 +283,34 @@ class HidKeyboard:
         return buf.hex(" ").upper()
 
 
-def probe(port, baud=9600, timeout=0.25):
-    """试一下这个口是不是 CH9329。只读不写键盘，安全。"""
+def probe(port, baud=9600, timeout=0.25, retries=3):
+    """试一下这个口是不是 CH9329。只读不写键盘，安全。
+
+    启动页与软件回退前会探测硬件。CH9329 在 USB/串口刚打开时偶尔来不及
+    返回 INFO，单次 250ms 超时会造成错误提权；这里默认做三次短重试。
+    """
     try:
         import serial
     except ImportError:  # pragma: no cover
         return False
-    try:
-        with serial.Serial(port, baud, timeout=timeout) as s:
-            s.reset_input_buffer()
-            s.write(_frame(CMD_INFO))
-            t0 = time.time()
-            buf = b""
-            while time.time() - t0 < timeout:
-                buf += s.read(32)
-                if len(buf) >= 6:
-                    break
-            return buf[:2] == FRAME_HEAD
-    except Exception:  # noqa: BLE001
-        return False
+    for attempt in range(max(1, int(retries))):
+        try:
+            with serial.Serial(port, baud, timeout=timeout) as s:
+                s.reset_input_buffer()
+                s.write(_frame(CMD_INFO))
+                t0 = time.time()
+                buf = b""
+                while time.time() - t0 < timeout:
+                    buf += s.read(32)
+                    if len(buf) >= 6:
+                        break
+                if buf[:2] == FRAME_HEAD:
+                    return True
+        except Exception:  # noqa: BLE001
+            pass
+        if attempt + 1 < retries:
+            time.sleep(0.06)
+    return False
 
 
 def list_ports():

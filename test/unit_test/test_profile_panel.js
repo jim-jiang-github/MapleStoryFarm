@@ -222,7 +222,11 @@ test("startup device screen appears first and selects the input mode automatical
   assert.equal(html.includes('M2.5 6.2 4.8 8.4 9.4 3.7'), true);
   assert.equal(html.includes("const AUTO_SPLASH_MS = 1200"), true);
   assert.equal(html.includes("async function startAutoChoice()"), true);
-  assert.equal(html.includes('chooseMode(device.available ? "normal" : "admin")'), true);
+  assert.equal(
+    html.includes('chooseMode(device.available ? "normal" : "admin", { automatic: true })'),
+    true,
+  );
+  assert.equal(html.includes("自动启动不会请求管理员权限"), false);
   assert.equal(html.includes('rawFetch("/api/launcher/input-device"'), true);
   assert.equal(html.includes("waitForStartupBlocker()"), true);
   assert.equal(html.includes("if (!startupInputBlocked()) finish();"), true);

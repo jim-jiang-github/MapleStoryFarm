@@ -161,6 +161,8 @@ def _clear_current_template():
         charfinder.char_state["tpl_w"] = None
         charfinder.char_state["size"] = (0, 0)
         charfinder.char_state["box"] = None
+        charfinder.char_state["last_box"] = None
+        charfinder.char_state["nav_hint"] = None
         charfinder.char_state["score"] = 0.0
         charfinder.char_state["ts"] = 0.0
         charfinder.char_state["misses"] = 0

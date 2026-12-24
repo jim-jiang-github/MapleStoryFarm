@@ -22,15 +22,17 @@ import math
 from .mapdata import MapData
 
 # 模拟器物理常数（刻意与 navgraph 的椭圆参数不同，避免"自己验自己"）
-WALK = 190.0        # 地面水平速度 px/s
+WALK = 123.4        # 地面水平速度 px/s（真机 2 次标定中位数）
 CLIMB = 165.0       # 绳梯竖直速度 px/s
-GRAV = 1400.0       # 重力 px/s²
-V0 = 648.0          # 起跳初速 → 最大高度 ≈ V0²/(2g) ≈ 150px
-AIR_SPEED = 205.0   # 空中水平速度 px/s
+GRAV = 1735.0       # 重力 px/s²（真机方向跳抛物线拟合）
+V0 = 517.5          # 起跳初速 → 最大高度 ≈ V0²/(2g) ≈ 77px
+AIR_SPEED = 124.9   # 空中水平速度 px/s（真机方向跳拟合）
 HMAX = V0 * V0 / (2 * GRAV)
 ALIGN = 18.0        # 绳梯 x 对齐容差
 REACH = 40.0        # 站在地面能直接抓住绳梯底端的最大落差
 GROUND_TOL = 70.0   # 走路时脚下地面 y 的搜索容差
+WALK_DECEL = 177.0  # 松键后约 43px 停住（与真机 0.348s 等效提前量一致）
+AIR_GLIDE_SEC = 0.24  # 空中松方向后仍按当前横速滑行的可见响应延迟
 
 
 def sim_reachable(dx, dy):
@@ -54,7 +56,7 @@ class SimWorld:
     """一台假的冒险岛。sender 接口 + advance(dt) + player_world()。"""
 
     def __init__(self, md_or_id=102000000, start=(2265.0, 1935.0), noise=0.0,
-                 anchor_dy=0.0):
+                 anchor_dy=0.0, air_physics=False, walk_inertia=False):
         """start 是「脚底」坐标（与 NavGraph 节点同一系）。
 
         anchor_dy：模拟真实流水线里 player_world 是「人物中心/小地图黄点」而非
@@ -66,11 +68,20 @@ class SimWorld:
         self.x, self.y = float(start[0]), float(start[1])
         self.noise = float(noise)
         self.anchor_dy = float(anchor_dy)
+        # 连续空中物理。关闭时保留旧的“起跳瞬间选择最高落点”模型，避免
+        # 既有手动测试零回归；精确落点验收开启，空中左右键逐帧控制。
+        self.air_physics = bool(air_physics)
+        self.walk_inertia = bool(walk_inertia)
         self._keys = set()
         self._prev_jump = False
         self.mode = "ground"         # ground / rope / air
         self.rope = None
         self.air = None              # (target_x, target_y, t, T)
+        self.vy = 0.0
+        self.vx = 0.0
+        self._air_coast_t = 0.0
+        self._standing_layer = None
+        self._drop_ignore_y = None
         self.events = []             # 记录 (t, name, down)，便于断言按键时序
         self.t = 0.0
         self._rng = 0
@@ -78,6 +89,7 @@ class SimWorld:
         g = self._ground(self.x, self.y)
         if g:
             self.y = g[1]
+            self._standing_layer = g[0].get("layer")
 
     # ---- sender 接口 ----------------------------------------------------
     def __call__(self, name, down):
@@ -120,6 +132,230 @@ class SimWorld:
                 best, gap = (s, y), d
         return best
 
+    def _wall_blocked(self, old_x, new_x, y, layer):
+        """同一地形层里，竖直 foothold 是墙；不能横穿。"""
+        if abs(new_x - old_x) < 1e-9 or layer is None:
+            return new_x
+        half_w = float(getattr(self.md, "body_half_w", 0.0) or 0.0)
+        result = new_x
+        for s in self.md.footholds:
+            if abs(s["x2"] - s["x1"]) >= 1.0 or s.get("layer") != layer:
+                continue
+            wall_x = float(s["x1"])
+            lo, hi = sorted((float(s["y1"]), float(s["y2"])))
+            # 与 NavGraph._wall_sides 同一几何语义：只有在平台面**下方**
+            # 已经延伸出来的墙才挡人。墙从站立面本身向下伸出时，人物可以
+            # 从平台边缘走出去下落，不能被当成横向栏杆。
+            if not (lo < y - 3.0 and y <= hi + 5.0):
+                continue
+            if old_x < wall_x <= new_x:
+                # 人物已经贴住/进入墙侧时，不能因为半个碰撞箱而瞬间倒传
+                # 十几像素；真实输入只会停止前进，不会把人弹回身后。
+                result = min(result, max(old_x, wall_x - half_w))
+            elif old_x > wall_x >= new_x:
+                result = max(result, min(old_x, wall_x + half_w))
+        return result
+
+    def _separate_from_walls(self, x, y, layer):
+        """把已经与竖墙重叠的人物中心推回最近的可站一侧。
+
+        空中横向越过高台边沿后竖直下落时，旧模型只检查“本帧横向是否
+        穿过墙”，会允许半身卡在墙里直到落地。游戏里的碰撞箱会把人物留
+        在墙外至少半个身宽，这里只在真正处于墙体高度范围时做分离。
+        """
+        if layer is None:
+            return x
+        half_w = float(getattr(self.md, "body_half_w", 0.0) or 0.0)
+        if half_w <= 0:
+            return x
+        result = x
+        for s in self.md.footholds:
+            if abs(s["x2"] - s["x1"]) >= 1.0 or s.get("layer") != layer:
+                continue
+            wall_x = float(s["x1"])
+            lo, hi = sorted((float(s["y1"]), float(s["y2"])))
+            if not (lo < y - 3.0 and y <= hi + 5.0):
+                continue
+            if wall_x - half_w < result < wall_x + half_w:
+                result = (wall_x - half_w if result <= wall_x
+                          else wall_x + half_w)
+        return result
+
+    def _next_ground_below(self, x, y):
+        """下穿时找正下方最高的一层地面；不把墙线当地板。"""
+        best = None
+        for s in self.md.footholds:
+            sy = self.md.seg_y_at(s, x)
+            if sy is None or sy <= y + 8.0 or sy - y > 620.0:
+                continue
+            if best is None or sy < best[1]:
+                best = (s, sy)
+        return best
+
+    def _advance_air_physics(self, dt, keys):
+        """角色逐帧受左右键控制的抛物线运动，平台只在下降段落地。"""
+        jump_edge = "jump" in keys and not self._prev_jump
+        self._prev_jump = "jump" in keys
+        left = "left" in keys
+        right = "right" in keys
+        up = "up" in keys
+        down = "down" in keys
+        direction = 1 if right else (-1 if left else 0)
+
+        if self.mode == "rope":
+            r = self.rope
+            ya, yb = sorted((float(r["y1"]), float(r["y2"])))
+            if up:
+                self.y -= CLIMB * dt
+            elif down:
+                self.y += CLIMB * dt
+            self.x = float(r["x"])
+            g = self._ground(self.x, self.y)
+            if (left or right or jump_edge) and g is not None:
+                self.mode, self.rope = "ground", None
+                self.y = g[1]
+                self._standing_layer = g[0].get("layer")
+            elif self.y <= ya:
+                self.y = ya
+                self.mode, self.rope = "ground", None
+                if g is not None:
+                    self.y = g[1]
+                    self._standing_layer = g[0].get("layer")
+            elif self.y >= yb:
+                self.y = yb
+                self.mode, self.rope = "ground", None
+                if g is not None:
+                    self.y = g[1]
+                    self._standing_layer = g[0].get("layer")
+            else:
+                self.y = max(ya, min(yb, self.y))
+            return
+
+        if self.mode == "air":
+            # 上键靠近绳/梯即可抓住；抓取判定与旧模型一致，但空中坐标由
+            # 逐帧输入产生，不再在起跳瞬间偷偷选择落点。
+            if up:
+                r = self._rope_near(self.x)
+                if r is not None:
+                    ya, yb = sorted((float(r["y1"]), float(r["y2"])))
+                    if ya - 8.0 <= self.y <= yb + 12.0:
+                        self.mode, self.rope = "rope", r
+                        self.x = float(r["x"])
+                        self.y = max(ya, min(yb, self.y))
+                        self.vx = self.vy = 0.0
+                        return
+
+            old_x, old_y = self.x, self.y
+            if direction:
+                self.vx = direction * AIR_SPEED
+                self._air_coast_t = 0.0
+            elif self.vx and self._air_coast_t < AIR_GLIDE_SEC:
+                self._air_coast_t += dt
+            else:
+                self.vx = 0.0
+            nx = old_x + self.vx * dt
+            nx = self._wall_blocked(old_x, nx, old_y, self._standing_layer)
+            vy0 = self.vy
+            ny = old_y + vy0 * dt + 0.5 * GRAV * dt * dt
+            self.vy = vy0 + GRAV * dt
+            self.x = self._separate_from_walls(
+                nx, ny, self._standing_layer)
+            self.y = ny
+
+            # 单向下落：只有垂直速度向下时才会落到平台。取本帧最先撞到
+            # （y 最小）的水平/斜坡地面，并落回精确交点。
+            if self.vy >= 0.0:
+                hit = None
+                ignore_y = self._drop_ignore_y
+                land_x = self.x
+                for s in self.md.footholds:
+                    sy = self.md.seg_y_at(s, land_x)
+                    if sy is None:
+                        continue
+                    if ignore_y is not None and sy <= ignore_y:
+                        continue
+                    if old_y <= sy + 0.5 and ny >= sy:
+                        if hit is None or sy < hit[1]:
+                            hit = (s, sy)
+                if hit is not None:
+                    self.x = self._separate_from_walls(
+                        self.x, hit[1], hit[0].get("layer"))
+                    self.y = hit[1]
+                    self.mode, self.air = "ground", None
+                    self._standing_layer = hit[0].get("layer")
+                    self.vx = self.vy = 0.0
+                    self._drop_ignore_y = None
+            return
+
+        # ---- 地面 ----
+        g_now = self._ground(self.x, self.y)
+        if g_now is not None:
+            self._standing_layer = g_now[0].get("layer")
+        r = self._rope_near(self.x) if (up or down) else None
+        if r is not None and up and not jump_edge:
+            ya, yb = sorted((float(r["y1"]), float(r["y2"])))
+            if (yb - self.y) <= REACH:
+                self.mode, self.rope = "rope", r
+                self.x = float(r["x"])
+                self.y = min(self.y, yb)
+                self.vx = self.vy = 0.0
+                return
+
+        if jump_edge:
+            if down:
+                below = self._next_ground_below(self.x, self.y)
+                if below is not None:
+                    self.mode, self.air = "air", None
+                    self._drop_ignore_y = self.y + 4.0
+                    self._air_coast_t = 0.0
+                    self.vx = direction * AIR_SPEED
+                    self.vy = 0.0
+                    return
+            # 起跳当帧先开始上升，后续每帧才根据左右键改变水平速度。
+            self.mode = "air"
+            self.vy = -V0
+            self.vx = direction * AIR_SPEED
+            self._air_coast_t = 0.0
+            self._drop_ignore_y = None
+            return
+
+        if self.walk_inertia:
+            if direction:
+                self.vx = float(direction) * WALK
+            elif abs(self.vx) > 0.0:
+                dec = WALK_DECEL * dt
+                self.vx = (0.0 if abs(self.vx) <= dec
+                           else self.vx - math.copysign(dec, self.vx))
+        elif direction:
+            self.vx = float(direction) * WALK
+        else:
+            self.vx = 0.0
+
+        if self.vx:
+            ox = self.x
+            nx = self._wall_blocked(
+                ox, ox + self.vx * dt, self.y, self._standing_layer
+            )
+            g = self._ground(nx, self.y)
+            # 地面搜索只允许平滑坡面；旧 GROUND_TOL=70 会把 60px 高台
+            # 当“可步行上去”，凭空传送。
+            same_ground = (g is not None
+                           and abs(g[1] - self.y) <= max(12.0, WALK * dt + 2.0))
+            if same_ground:
+                self.x, self.y = nx, g[1]
+            elif abs(nx - ox) > 1e-6 or down:
+                # 走出平台边缘自然下落；down 只是让玩家主动走下边缘。
+                self.x, self.y = nx, self.y
+                self.mode, self.air = "air", None
+                self.vx = (direction * AIR_SPEED
+                           if direction else math.copysign(AIR_SPEED, self.vx))
+                self.vy = 0.0
+                self._drop_ignore_y = self.y + 4.0
+            else:
+                self.vx = 0.0
+            if same_ground and abs(nx - ox) < 1e-6:
+                self.vx = 0.0
+
     def _rope_near(self, x):
         best, gap = None, ALIGN
         for r in list(self.md.ropes) + list(self.md.ladders):
@@ -133,6 +369,11 @@ class SimWorld:
         pts = []
         for s in self.md.footholds:
             x1, y1, x2, y2 = s["x1"], s["y1"], s["x2"], s["y2"]
+            # WZ 的 0/1/2/3... 竖直段是墙/攀爬碰撞线，不是可以落脚的平台。
+            # 旧实现把它们也按 16px 采样，人物一跳就会被吸到墙中间并悬空，
+            # 之后规划器又找不到对应地面，形成假的 no_progress。
+            if self.air_physics and abs(x2 - x1) < 1.0:
+                continue
             n = max(1, int(math.ceil(math.hypot(x2 - x1, y2 - y1) / 16.0)))
             for k in range(n + 1):
                 pts.append((x1 + (x2 - x1) * k / n, y1 + (y2 - y1) * k / n, s))
@@ -164,6 +405,9 @@ class SimWorld:
         dt = max(0.0, min(0.2, float(dt)))
         self.t += dt
         keys = self._keys
+        if self.air_physics:
+            self._advance_air_physics(dt, keys)
+            return
         jump = "jump" in keys
         jump_edge = jump and not self._prev_jump
         self._prev_jump = jump

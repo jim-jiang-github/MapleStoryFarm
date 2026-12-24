@@ -116,6 +116,70 @@ class Map000000000NavigationTests(unittest.TestCase):
         ]
         self.assertTrue(crossings, "中层平台应连续走过 x=726 的背景墙线")
 
+    def test_segmented_platform_seams_are_not_fake_drop_endpoints(self):
+        seam = self.graph.nearest(765.0, 365.0)
+        self.assertNotIn(
+            seam, self.graph._endpoint_nodes,
+            "x=765 是 WZ 平台接缝，不能生成走到这里就掉落的 drop")
+
+    def test_bottom_left_can_reach_top_right_and_reach_uses_clicked_goal(self):
+        graph = NavGraph(
+            self.md, jump_up=90.0, jump_up_dx=75.0, jump_dx=105.0,
+            jump_min_up=30.0, land_inset=24.0, step_len=40.0,
+            climb_cost=1.9, rope_anchor=True, rope_jump_dx=100.0,
+            drop_dx=90.0, drop_through=True, jump_safety=0.0,
+            takeoff_inset=0.0, jump_shape=True)
+        start, goal = (57.0, 602.3), (1094.0, 125.0)
+        ids, acts, cost = graph.path(start, goal)
+        self.assertIsNotNone(ids, "左下角应能通过分段台阶和右侧梯子到达右上平台")
+        self.assertLess(cost, float("inf"))
+        steps = graph.steps(ids, acts, start_xy=start)
+        climbs = [s for s in steps if s["action"] == "climb"]
+        self.assertTrue(climbs)
+        self.assertTrue(any(s.get("to_climb") for s in steps))
+        diag = graph.reach(start, goal)
+        self.assertTrue(diag["goal_reachable"])
+        self.assertAlmostEqual(diag["goal_y"], 125.0, delta=2.0,
+                               msg="诊断必须使用实际点击目标，不能拿默认顶端代替")
+
+    def test_down_through_drop_is_marked_through_on_continuous_platform(self):
+        graph = NavGraph(
+            self.md, jump_up=90.0, jump_up_dx=75.0, jump_dx=105.0,
+            jump_min_up=30.0, land_inset=24.0, step_len=40.0,
+            climb_cost=1.9, rope_anchor=True, rope_jump_dx=100.0,
+            drop_dx=90.0, drop_through=True, jump_safety=0.0,
+            takeoff_inset=0.0, jump_shape=True)
+        ids, acts, _cost = graph.path((121.0, 482.0), (1091.0, 485.0))
+        self.assertIsNotNone(ids)
+        steps = graph.steps(ids, acts, start_xy=(121.0, 482.0))
+        drops = [s for s in steps if s["action"] == "drop"]
+        self.assertTrue(any(s.get("through") for s in drops))
+        bad = [s for s in drops
+               if not s.get("through") and abs(s["from"][0] - 765.0) < 2.0]
+        self.assertEqual(bad, [], "不能把平台接缝当成普通平台边缘下跳")
+
+    def test_partial_path_returns_reachable_prefix_and_blocked_segment(self):
+        graph = NavGraph.__new__(NavGraph)
+        graph.nodes = [(0.0, 0.0, 1), (10.0, 0.0, 1),
+                       (100.0, 100.0, 2)]
+        graph.edges = [{1: (1.0, "walk")},
+                       {0: (1.0, "walk")}, {}]
+        graph.nearest = lambda wx, wy: min(
+            range(len(graph.nodes)),
+            key=lambda i: ((graph.nodes[i][0] - wx) ** 2
+                           + (graph.nodes[i][1] - wy) ** 2))
+        graph.on_rope = lambda _x, _y: None
+
+        ids, acts, cost, blocked = graph.partial_path(
+            (0.0, 0.0), (100.0, 100.0))
+
+        self.assertEqual(ids, [0, 1])
+        self.assertEqual(acts, ["walk"])
+        self.assertAlmostEqual(cost, 1.0)
+        self.assertEqual(blocked, {
+            "from": [10.0, 0.0], "to": [100.0, 100.0],
+        })
+
 
 if __name__ == "__main__":
     unittest.main()

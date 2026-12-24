@@ -53,6 +53,8 @@ char_state = {
     "tpl_w": None,        # 裁紧 + 平滑后的白字掩码：实际参与匹配的就是它
     "size": (0, 0),
     "box": None,          # 最近一次命中的框 [x1,y1,x2,y2]（全分辨率）
+    "last_box": None,     # 清框后仍保留的上次可信位置，供遮挡时局部重捕获
+    "nav_hint": None,     # 寻路小地图粗定位给出的屏幕脚底提示 (x,y,expire_ts)
     "dir": "above",       # 箭头恒朝上（名字牌在脚下）。原来的「朝下/朝上」选项已去掉。
     "scale": 1.0,         # 匹配用的缩放（上传的图和实际画面像素尺度不一致时自动标定）
     "calib_w": None,      # 标定尺度时的画面宽度：名字牌像素尺寸 ∝ 窗口宽度，靠它自愈
@@ -195,20 +197,23 @@ CHAR_DIST_PENALTY = 0.05   # 多候选时对「离上次位置远」的轻微惩
 # 跟踪可以比「重新捕获」松一点：名字牌被怪名/伤害数字压住一角时分数会从 0.92 掉到
 # 0.78 左右，但位置纹丝不动。这种照收，否则会闪一下「丢了」再重找，看着就是框在闪。
 # 前提是峰值离原位置不超过 CHAR_TRACK_PX（真的没动），位置对不上就老实判丢。
-CHAR_TRACK_DROP = 0.06
-CHAR_TRACK_PX = 8.0
+CHAR_TRACK_DROP = 0.10
+CHAR_TRACK_PX = 12.0
 # 名字牌被怪名 / 掉落物 / 对话框盖住一角时，整块模板分数会掉到门限以下。
 # 用模板左 / 中 / 右三段在旧框附近兜底匹配，只要一段仍清楚、位置也紧贴旧框，
 # 就按整块名字牌的位置继续跟，不让 ME 标记在挂机途中突然消失。
 CHAR_PARTIAL_MIN_SCORE = 0.62
-CHAR_PARTIAL_NEAR_PX = 12.0
+CHAR_PARTIAL_NEAR_PX = 48.0
+CHAR_PARTIAL_GLOBAL_MIN = 0.68
+CHAR_PARTIAL_SMALL_MIN_SCORE = 0.70
 # 屏幕 HUD 区（底部状态栏/顶部/左右两条）里也印着玩家名字，而且那处白字的形状和
 # 名字牌完全一样（实测分数 0.92，只比真身低 0.06）。人物走出画面时全图搜索会锁到
 # 那儿去，看起来就是「框突然跳到左下角」。落在这些区域里的候选要额外扣分。
 CHAR_HUD_PENALTY = 0.12
 CHAR_HUD_BOTTOM = 0.90     # y > 90%H；底部角色栏/状态栏里的同名文字比这还低
 CHAR_HUD_TOP = 0.05        # y < 5%H
-CHAR_HUD_SIDE = 0.09       # x < 9%W 或 x > 91%W（左侧小地图 / 右侧任务栏）
+CHAR_HUD_SIDE = 0.09       # 左侧 9% 是小地图/任务提示；不能整条惩罚右侧，目标 2
+                           # 在相机右边界钳制时会站在画面 x≈93% 的位置。
 
 # ---- 人物框的防抖 / 防跳变 ----
 # 局部搜索已经把位置约束在上一帧附近，但「附近」在 ±200px 宽搜时足够装下另一行
@@ -319,6 +324,8 @@ def _set_char_tpl(gray, scale=1.0):
         char_state["size"] = (w, h)
         char_state["scale"] = scale
         char_state["box"] = None
+        char_state["last_box"] = None
+        char_state["nav_hint"] = None
         char_state["score"] = 0.0
         char_state["misses"] = 0
         char_state["pending"] = None
@@ -483,6 +490,8 @@ def reload_profile():
             "tpl_w": None,
             "size": (0, 0),
             "box": None,
+            "last_box": None,
+            "nav_hint": None,
             "scale": 1.0,
             "calib_w": None,
             "score": 0.0,
@@ -561,32 +570,83 @@ def _local_search_partial(g, tpl_w, box, radius):
     if x2 - x1 < tw * 0.6 or y2 - y1 < th:
         return None
     local = _white_map(g[y1:y2, x1:x2])
+    best = None
+    for frac in (0.60, 0.40, 0.30, 0.25):
+        seg_w = max(8, int(round(tw * frac)))
+        starts = tuple(sorted({0, max(0, (tw - seg_w) // 2), tw - seg_w}))
+        floor = (CHAR_PARTIAL_MIN_SCORE if frac >= 0.5
+                 else CHAR_PARTIAL_SMALL_MIN_SCORE)
+        for sx in starts:
+            seg = tpl_w[:, sx:sx + seg_w]
+            sh, sw = seg.shape[:2]
+            if local.shape[0] < sh or local.shape[1] < sw:
+                continue
+            res = cv2.matchTemplate(local, seg, cv2.TM_CCOEFF_NORMED)
+            _, mx, _, loc = cv2.minMaxLoc(res)
+            if mx < floor:
+                continue
+            if (loc[0] <= 1 or loc[1] <= 1 or
+                    loc[0] >= res.shape[1] - 2 or loc[1] >= res.shape[0] - 2):
+                continue
+            fx, fy = x1 + loc[0] - sx, y1 + loc[1]
+            if fx < 0 or fy < 0 or fx + tw > W or fy + th > H:
+                continue
+            full = [fx, fy, fx + tw, fy + th]
+            if _hud_penalty(full, W, H) > 0:
+                continue
+            dist = _bbox_dist(full, box)
+            if dist > CHAR_PARTIAL_NEAR_PX:
+                continue
+            # 单字片段更容易出现 1~2 字的平移歧义，用距离做轻微排序惩罚。
+            val = float(mx) - 0.002 * dist
+            if best is None or val > best[0]:
+                best = (val, full, float(mx))
+    return None if best is None else (best[1], best[2])
+
+
+def _global_partial_search(g, tpl_w, ref=None):
+    """没有历史框时，用未遮挡的名字牌片段在整幅画面重新锁定。
+
+    角色站在梯子/前景后面时整块名牌分数可能低于 0.80，但剩余字仍可稳定
+    匹配。只靠局部兜底解决不了“服务刚启动时刚好被遮挡、还没有旧框”的情况，
+    因此在全画面按左/中/右三段搜索，并重罚底部/侧边 HUD 里的同名文字。
+    """
+    th, tw = tpl_w.shape[:2]
+    H, W = g.shape[:2]
+    fw = _white_map(g)
     seg_w = max(12, int(round(tw * 0.6)))
     starts = (0, max(0, (tw - seg_w) // 2), tw - seg_w)
+    diag = (W * W + H * H) ** 0.5
+    if ref is None:
+        ref_xy = (W / 2.0, H * 0.55)
+    else:
+        ref_xy = _bbox_center(ref)
     best = None
     for sx in starts:
         seg = tpl_w[:, sx:sx + seg_w]
-        sh, sw = seg.shape[:2]
-        if local.shape[0] < sh or local.shape[1] < sw:
+        if seg.shape[0] >= fw.shape[0] or seg.shape[1] >= fw.shape[1]:
             continue
-        res = cv2.matchTemplate(local, seg, cv2.TM_CCOEFF_NORMED)
-        _, mx, _, loc = cv2.minMaxLoc(res)
-        if mx < CHAR_PARTIAL_MIN_SCORE:
-            continue
-        if (loc[0] <= 1 or loc[1] <= 1 or
-                loc[0] >= res.shape[1] - 2 or loc[1] >= res.shape[0] - 2):
-            continue
-        fx, fy = x1 + loc[0] - sx, y1 + loc[1]
-        if fx < 0 or fy < 0 or fx + tw > W or fy + th > H:
-            continue
-        full = [fx, fy, fx + tw, fy + th]
-        if _hud_penalty(full, W, H) > 0:
-            continue
-        if _bbox_dist(full, box) > CHAR_PARTIAL_NEAR_PX:
-            continue
-        if best is None or mx > best[1]:
-            best = (full, float(mx))
-    return best
+        res = cv2.matchTemplate(fw, seg, cv2.TM_CCOEFF_NORMED)
+        for score, px, py in _best_peaks(res, 5):
+            if score < CHAR_PARTIAL_MIN_SCORE:
+                continue
+            fx, fy = px - sx, py
+            if fx < 0 or fy < 0 or fx + tw > W or fy + th > H:
+                continue
+            full = [fx, fy, fx + tw, fy + th]
+            # 部分模板比整块更容易在 HUD/小地图里刷到高相似度；扣分仍可能
+            # 被 0.9+ 的假峰压过真实遮挡名牌，这一级直接排除 HUD 候选。
+            hud = _hud_penalty(full, W, H)
+            if hud > 0:
+                continue
+            cx, cy = _bbox_center(full)
+            d = ((cx - ref_xy[0]) ** 2 + (cy - ref_xy[1]) ** 2) ** 0.5
+            val = float(score) - CHAR_DIST_PENALTY * (d / diag)
+            if best is None or val > best[0]:
+                best = (val, float(score), full)
+    if best is None or best[1] < CHAR_PARTIAL_GLOBAL_MIN:
+        return None
+    return best[2], best[1]
 
 
 def _track_ok(hit, lb, thresh):
@@ -604,9 +664,21 @@ def _hud_penalty(box, W, H):
     """Penalize top and bottom HUD areas that repeat the player name."""
     cx = (box[0] + box[2]) / 2.0 / W
     cy = (box[1] + box[3]) / 2.0 / H
-    if cy > CHAR_HUD_BOTTOM or cy < CHAR_HUD_TOP:
+    if (cy > CHAR_HUD_BOTTOM or cy < CHAR_HUD_TOP
+            or cx < CHAR_HUD_SIDE):
         return CHAR_HUD_PENALTY
     return 0.0
+
+
+def set_nav_hint(x, y, ttl=1.0):
+    """记录寻路粗定位给出的屏幕脚底提示，供遮挡时局部重捕获。
+
+    小地图黄点只有约一格（十几像素）精度，但足够把名字牌搜索限制在
+    很小的窗口内；精确坐标再由露出的任意名字片段恢复。
+    """
+    with char_lock:
+        char_state["nav_hint"] = (
+            float(x), float(y), time.time() + max(0.1, float(ttl)))
 
 
 def find_char(frame):
@@ -617,7 +689,11 @@ def find_char(frame):
     """
     with char_lock:
         tpl_w = char_state["tpl_w"]
-        last = char_state["box"]
+        current_box = char_state["box"]
+        # 清框只是告诉控制层“当前帧没有可靠锚点”，不应丢掉最后可信位置。
+        # 名牌被梯子/平台遮住时还要靠它在附近继续局部重捕获。
+        last = current_box or char_state.get("last_box")
+        hint = char_state.get("nav_hint")
         misses = char_state["misses"]
         thresh = char_state["thresh"]
     if tpl_w is None:
@@ -641,6 +717,14 @@ def find_char(frame):
         if partial is not None:
             return partial[0], partial[1]
 
+    if hint is not None and time.time() <= float(hint[2]):
+        hx, hy = float(hint[0]), float(hint[1])
+        seed = [hx - tw / 2.0, hy - th / 2.0,
+                hx + tw / 2.0, hy + th / 2.0]
+        partial = _local_search_partial(g, tpl_w, seed, CHAR_LOCAL_RADIUS)
+        if partial is not None:
+            return partial[0], partial[1]
+
     fw = _white_map(g)
     res = cv2.matchTemplate(fw, tpl_w, cv2.TM_CCOEFF_NORMED)
     cands = _best_peaks(res, 5)
@@ -655,15 +739,28 @@ def find_char(frame):
     best = None
     for sc, x, y in cands:
         box = [x, y, x + tw, y + th]
+        # HUD 中的同名文字（人物栏/任务栏/小地图）不是场景角色。整块与部分
+        # 重捕获统一直接排除，避免松门限时把分数 0.9+ 的 UI 文字锁成人物。
+        if _hud_penalty(box, W, H) > 0:
+            continue
         d = (((x + tw / 2.0) - ref[0]) ** 2
              + ((y + th / 2.0) - ref[1]) ** 2) ** 0.5
-        val = sc - CHAR_DIST_PENALTY * (d / diag) - _hud_penalty(box, W, H)
+        val = sc - CHAR_DIST_PENALTY * (d / diag)
         if best is None or val > best[0]:
             best = (val, sc, x, y)
+    if best is None:
+        return None, 0.0
     val, sc, x, y = best
-    if val < thresh:
-        return None, float(sc)
-    return [x, y, x + tw, y + th], float(sc)
+    # 全图重新捕获与局部跟踪采用同一松门限，否则名牌被平台/梯子遮住一角后
+    # 分数落在两者之间：跟踪能用、丢框后却永远重新捕获不到。HUD 同名文字已有
+    # 固定惩罚，再保留 0.70 的全局底线。
+    accept = max(0.70, thresh - CHAR_TRACK_DROP)
+    if val >= accept:
+        return [x, y, x + tw, y + th], float(sc)
+    partial = _global_partial_search(g, tpl_w, last)
+    if partial is not None:
+        return partial
+    return None, float(sc)
 
 
 def _bbox_center(b):
@@ -881,6 +978,7 @@ def char_loop():
                 # 到点就把标记收掉，别在旧位置留一个「幽灵 ME」。
                 if ev != "hold":
                     char_state["ts"] = now
+                    char_state["last_box"] = shown
                     face_box = shown
                 # 老配置没有 calib_w（不知道模板是按多宽的画面标定的）：既然这个
                 # 尺度在当前画面上真认到了人，就把当前画面宽度记成标定宽度。

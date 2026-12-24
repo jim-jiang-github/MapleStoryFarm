@@ -2055,7 +2055,7 @@ check("reach 接线：state() 暴露 reach / 画面分档 TIGHT+余量 M= / 页�
 # ---- 连续巡航 + 在线测速（step_len 与执行步长解耦）-----------------------
 check("cruise / speed_brake 默认值与夹紧范围",
       _d3.cfg["cruise"] is True and _d3.cfg["speed_brake"] == 0.10
-      and navdebug._clamp_cfg(dict(_base, speed_brake=99))["speed_brake"] == 0.30
+      and navdebug._clamp_cfg(dict(_base, speed_brake=99))["speed_brake"] == 0.50
       and navdebug._clamp_cfg(dict(_base, speed_brake=-1))["speed_brake"] == 0.0)
 check("连续巡航接线：_cruise_span / Pilot tol cruise / 段内 step_done 不 halt",
       "_cruise_span" in _nd

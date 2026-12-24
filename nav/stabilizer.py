@@ -72,9 +72,10 @@ class ViewStabilizer:
         conf = mini.get("conf")
         if conf is not None and float(conf) < MIN_MINI_CONF:
             return True
-        # 名牌换算坐标与小地图粗坐标偏差 > 90px：这一级多半认错牌子了
-        if st.get("consistent") is False:
-            return True
+        # consistent=False 只表示名牌与粗坐标差值超过诊断阈值，不能直接
+        # 当坏帧：移动中黄点会短暂落后约 50px，而全景高置信时名牌才是
+        # 精确且连续的控制坐标。单帧大跳变仍由下面的 player_jump/cam_jump
+        # 和调用方的 foothold 落地校验把关。
         if (st.get("cam") or {}).get("ok") is False:
             return True
         if self.pw is None:

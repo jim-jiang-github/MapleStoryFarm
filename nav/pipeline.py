@@ -41,6 +41,10 @@ CONSISTENCY_TOL = 48.0
 # 本帧不采信。不能用小地图粗 M 反投影来筛 —— 那个 M 带「人物在画面
 # 48.5%」的粗假设（本图实测偏 ~177px），会把站在屏幕边缘的正确锚点误杀。
 ANCHOR_JUMP_MAX = 240.0
+# 连续多帧都指向同一个新位置时接受为新锚点，避免一次启动误点把真名牌
+# 永久挡在 240px 连续性闸门外。
+ANCHOR_SWITCH_FRAMES = 4
+ANCHOR_CAND_TOL = 80.0
 # 黄点世界坐标单帧最大合理位移：人物移动/相机平移都远小于此值。黄点偶尔
 # 会锁到画面里别的黄色物体（掉落物/特效），世界坐标瞬间跳一大截 —— 超限
 # 直接判这帧黄点误识别，不采信、不喂给 hint，也不作为回退坐标。
@@ -99,6 +103,8 @@ class NavPipeline:
         self.frames = 0
         self._prev_mini_world = None
         self._prev_anchor = None
+        self._anchor_cand = None
+        self._anchor_cand_n = 0
         self._ground_world = None
         self._air_frames = 0
         self._view_m = None           # 只用于渲染视窗框的缓冲相机
@@ -405,10 +411,28 @@ class NavPipeline:
                     if (math.hypot(a[0] - self._prev_anchor[0],
                                    a[1] - self._prev_anchor[1])
                             > ANCHOR_JUMP_MAX):
-                        name = dict(_no_name, ms=name.get("ms", 0.0))
-                        a = None
+                        if (self._anchor_cand is not None
+                                and math.hypot(
+                                    a[0] - self._anchor_cand[0],
+                                    a[1] - self._anchor_cand[1])
+                                <= ANCHOR_CAND_TOL):
+                            self._anchor_cand_n += 1
+                        else:
+                            self._anchor_cand, self._anchor_cand_n = a, 1
+                        if self._anchor_cand_n >= ANCHOR_SWITCH_FRAMES:
+                            self._anchor_cand = None
+                            self._anchor_cand_n = 0
+                        else:
+                            name = dict(_no_name, ms=name.get("ms", 0.0))
+                            a = None
+                    else:
+                        self._anchor_cand = None
+                        self._anchor_cand_n = 0
                 if a is not None:
                     self._prev_anchor = a
+            else:
+                self._anchor_cand = None
+                self._anchor_cand_n = 0
         plate = {"ok": False, "conf": 0.0, "box": None, "screen": None,
                  "ms": 0.0}
 
@@ -475,9 +499,11 @@ class NavPipeline:
             d = math.hypot(player_world[0] - mini["world"][0],
                            player_world[1] - mini["world"][1])
             consistent = d <= CONSISTENCY_TOL
-            if not consistent:
-                # 名牌锚点与黄点对不上：放弃本帧名牌，改用小地图粗坐标。
-                # 全景配准每帧仍从粗坐标重新搜索，不依赖被拒绝的锚点。
+            if not consistent and not pano_trusted:
+                # 全景配准本身不可信时，无法判断是全景还是黄点漂移，退回
+                # 小地图粗坐标兜底。全景高置信时则继续相信连续跟踪的名牌：
+                # 真机移动中黄点/粗定位会比人物晚约 50px，反过来丢弃精确
+                # 名牌会让控制坐标冻结，并让镜头推算跟着错误黄点抖动。
                 player_world = list(mini["world"])
                 source = "minimap"
 

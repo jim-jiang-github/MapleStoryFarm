@@ -274,6 +274,55 @@ class Sender:
                 return self._hid_keys(keys, down)
             return self._soft_keys(keys, down)
 
+    def pulse(self, name, ms=20):
+        """精确短按一个键：在同一个出口内完成按下→等待→强制抬起。
+
+        控制循环的帧周期通常 40~70ms，靠上下两帧做“微调”会让角色滑出
+        几十像素。串口/系统层直接做 20ms 级脉冲，抬键放在 finally 里，
+        即使等待或发送异常也不会卡键。
+        """
+        name = str(name or "")
+        if not name:
+            return False, self.active_route()
+        wait = max(0.005, min(0.12, float(ms) / 1000.0))
+        with self._exclusive_lock:
+            if self._exclusive_owner:
+                self.err = "自动输入已暂停：正在解锁屏幕"
+                return False, self.active_route()
+            route = self.active_route()
+            if route == "hid":
+                k = self.hid
+                if k is None or not self._hid_alive(k):
+                    message = self.err or "CH9329 不可用，请检查串口和硬件连接"
+                    if k is not None:
+                        self._drop_hid(message)
+                    self.err = message
+                    return False, "hid"
+                try:
+                    if hasattr(k, "hold"):
+                        k.hold(name, max(1, int(round(wait * 1000))))
+                    else:
+                        k(name, True)
+                        try:
+                            time.sleep(wait)
+                        finally:
+                            k(name, False)
+                    self.err = ""
+                    return True, "hid"
+                except Exception as e:  # noqa: BLE001
+                    self._drop_hid(f"CH9329 输入失败: {e}")
+                    return False, "hid"
+            ok_down = sendinput.send_key(name, True)
+            if ok_down < 1:
+                self.err = "软件输入被系统拦下：请改用 CH9329F 硬件输入"
+                return False, "soft"
+            try:
+                time.sleep(wait)
+            finally:
+                ok_up = sendinput.send_key(name, False)
+            self.err = "" if ok_up >= 1 else "软件抬键失败"
+            return ok_up >= 1, "soft"
+
     def __call__(self, name, down, force=False):
         with self._exclusive_lock:
             if down and self._exclusive_owner and not force:
