@@ -68,11 +68,12 @@ from nav.calibration import (TrajectoryFitError,                   # noqa: E402
 
 MAP_ID = 102000000
 TICK = 0.033                 # 30Hz：抓屏/定位/控制
-HEARTBEAT_SEC = 2.5         # 页面多久没轮询就松键停机
+# WebUI 轮询只用于刷新调试面板，不参与寻路执行状态和停机判断。
 TRAIL_MAX = 240
 SETTLE_EPS = 6.0            # 步间校对：脚底坐标连续帧位移 < 这个才算站稳
 SETTLE_FRAMES = 3           # 需要连续几帧稳定
 SETTLE_MAX_WAIT = 2.5       # 步间校对最长等待（超出强制续跑，防卡死）
+GROUND_X_TOL = 8.0          # 踩地判定的脚底横向误差（定位/平台边缘）
 WALK_CHAIN_DEV = 14.0       # 走路链快续：实际位置离下一步起点 ≤ 这个就不停顿
 WALK_CHAIN_Y_DEV = 60.0     # 快续/沿用的 y 容差：feet 与图节点的纵向差多半是
                             # 定位系统偏差（名字牌/锚定校准几十 px），不算走偏
@@ -147,8 +148,9 @@ CFG_BOOLS = ("stab_on", "name_on", "show_frame", "show_annot",
              "stab_limits_on", "terrain_log_on", "nav_enabled",
              "input_choice_v2")
 CFG_STRS = ("input", "port", "map_id")
-GOAL_ARRIVE_X = 6.0
+GOAL_ARRIVE_X = 8.0
 GOAL_ARRIVE_Y = 8.0
+SETTLE_MOVE_EPS = 1.5       # 单帧位移 ≤1.5px 才算「没有在滑行」
 
 
 def _clamp_cfg(cfg):
@@ -492,6 +494,7 @@ class NavDebugger:
         self.settle_stable = 0
         self.settle_jitter = 0.0     # 最近窗口内脚底坐标的最大抖动（显示用）
         self._settle_hist = collections.deque(maxlen=SETTLE_FRAMES)
+        self._still_n = 0           # 连续静止帧数（跨 running/settling，判断真停稳）
         self.frame_jpg = b""
         self._navdbg_page_t = 0.0     # 最近一次有 /navdbg 页面在看的时刻
         self._stream_nav_t = 0.0      # 最近一次 /stream 带 nav=1 来取标注的时刻
@@ -519,6 +522,7 @@ class NavDebugger:
         self._last_anchor_replan = 0.0
         self._dark_frames = 0            # 换图黑屏过渡帧数
         self._last_render_t = 0.0        # 标注渲染节流（浏览器 200ms 拉一次）
+        self._last_pilot_tick = 0.0      # 上一帧真正进入 Pilot 的时刻
         self._last_st = None             # 最近一次 nav.update 的状态，主页复用同一套标注逻辑
         self._last_pw = None             # 最近一次平滑后的玩家世界坐标
         self._last_pw_source = None
@@ -561,7 +565,8 @@ class NavDebugger:
             return False
         try:
             return self.nav.md.ground_at(
-                float(feet[0]), float(feet[1]), tol=tol) is not None
+                float(feet[0]), float(feet[1]), tol=tol,
+                x_tol=GROUND_X_TOL) is not None
         except Exception:                                  # noqa: BLE001
             return False
 
@@ -592,7 +597,8 @@ class NavDebugger:
             return st, False
         try:
             hit = self.nav.md.ground_at(
-                float(mini_feet[0]), float(mini_feet[1]), tol=12.0)
+                float(mini_feet[0]), float(mini_feet[1]), tol=12.0,
+                x_tol=GROUND_X_TOL)
         except Exception:                                  # noqa: BLE001
             hit = None
         snapped = list(mini_world)
@@ -831,6 +837,36 @@ class NavDebugger:
         if why:
             self._log(f"停机：{why}")
         self.info["last_halt"] = why
+
+    def _finish_arrival(self, msg="自动寻路：到达目标，停机 ✅"):
+        """到达后释放按键，并把本轮路线/目标/轨迹从画面上清干净。"""
+        self.auto_run = False
+        self._auto_next = False
+        self._halt("")
+        self.err = ""
+        self.steps = []
+        self.ids = []
+        self.step_i = 0
+        self.cost = None
+        self.route = None
+        self.route_preview = False
+        self.route_reachable = None
+        self.route_blocked = None
+        self.goal = None
+        self.trail.clear()
+        self._cruise_active = False
+        self._cruise_n = 0
+        self.settle_until = 0.0
+        self.settle_deadline = 0.0
+        self._settle_hist.clear()
+        self._auto_plan_done = True
+        self._settle_step = None
+        self._force_replan = False
+        self._last_pilot_tick = 0.0
+        self._still_n = 0
+        self._pilot_trace_prev = []
+        self.pilot = None
+        self._log(msg)
 
     def touch(self):
         self.last_beat = time.monotonic()
@@ -1651,11 +1687,8 @@ class NavDebugger:
             feet_now = (self.info.get("feet")
                         if isinstance(self.info, dict) else None)
             if feet_now and self._at_goal(feet_now):
-                self.auto_run = False
-                self._auto_next = False
-                self.err = ""
-                self._halt("")
-                self._log("自动寻路：当前位置已在目标范围内，无需移动")
+                self._finish_arrival(
+                    "自动寻路：当前位置已在目标范围内，无需移动")
                 return True, ""
             self.auto_run = True
             self._replan_hist.clear()
@@ -1849,6 +1882,51 @@ class NavDebugger:
         fell = float(feet[1]) - float(exp[1])
         return (max(dx, dy) > STEP_DEVIATION_MAX
                 or fell >= FALL_OFF_ROUTE_DY)
+
+    @staticmethod
+    def _auto_roll_continue(prev, nxt, feet, force_replan=False):
+        """不需要精确坐标的动作衔接：落地续平路、直接下跳、直接上绳。
+
+        向上跳前的起跳点、绳梯起跳点和最终目标仍由 Pilot 精确到像素；
+        这里只免掉决策点外层的 0.45s 停顿。
+        """
+        if force_replan or not prev or not nxt or not feet:
+            return False
+        pa, na = prev.get("action"), nxt.get("action")
+        fx, fy = float(feet[0]), float(feet[1])
+        nf = nxt.get("from") or ()
+        if len(nf) < 2 or abs(fy - float(nf[1])) > WALK_CHAIN_Y_DEV:
+            return False
+
+        if na == "walk" and pa in ("jump", "drop", "climb"):
+            direction = int(nxt.get("dir") or 0)
+            nt = nxt.get("to") or ()
+            if not direction and len(nt) >= 1:
+                delta = float(nt[0]) - float(nf[0])
+                direction = 1 if delta > 0 else (-1 if delta < 0 else 0)
+            if direction and len(nt) >= 1:
+                return ((float(nt[0]) - fx) * direction
+                        > GOAL_ARRIVE_X)
+            return False
+        if na == "drop" and pa in ("walk", "drop"):
+            return True
+        if na == "climb" and pa == "walk":
+            return True
+        if na == "walk" and pa == "walk":
+            direction = int(nxt.get("dir") or 0)
+            nt = nxt.get("to") or ()
+            if not direction:
+                direction = int(prev.get("dir") or 0)
+            if (direction and int(prev.get("dir") or direction) == direction
+                    and len(nt) >= 1):
+                # 高速误判、画面延迟或定位跳动都会让上一段提前结束。
+                # 此时如果人还没到下一段起点就硬续跑，Pilot 会拿旧锚点
+                # 当起点，轻则多停一次，重则从几十像素外提前进入点按微调。
+                # 离开下一段起点较远时先进入步间校对/重规划。
+                near_next = abs(fx - float(nf[0])) <= WALK_CHAIN_DEV
+                return (near_next
+                        and (float(nt[0]) - fx) * direction > GOAL_ARRIVE_X)
+        return False
 
     def _recover_reset(self):
         """回到正轨（落点符合预期 / 新一次自动寻路）：清空纠错计数。"""
@@ -2319,6 +2397,8 @@ class NavDebugger:
                                     "goal_eps": GOAL_ARRIVE_X})
             self.pilot.set_plan([st])
             self.pilot.begin(feet)
+            self._last_pilot_tick = 0.0
+            self._still_n = 0
             self.mode = "running"
             self.err = ""
             self.info["last_res"] = None
@@ -2483,7 +2563,15 @@ class NavDebugger:
                 feet = fixed
             self._last_st = st
             self._last_pw = pw
+            prev_feet = self._last_feet
             self._last_feet = feet
+            if feet is None or prev_feet is None:
+                self._still_n = 0
+            elif max(abs(float(feet[0]) - float(prev_feet[0])),
+                     abs(float(feet[1]) - float(prev_feet[1]))) <= SETTLE_MOVE_EPS:
+                self._still_n = min(SETTLE_FRAMES + 1, self._still_n + 1)
+            else:
+                self._still_n = 0
             fg = wincap.is_foreground(self.hwnd)
 
             mini = st.get("mini") or {}
@@ -2574,12 +2662,11 @@ class NavDebugger:
                     self._auto_plan_done = True
                     self.replan(feet)
 
-            # 执行中：前台 / 心跳 / 定位 三道闸门，任一不满足立刻松键
+            # 执行中：前台 / 定位两道闸门，任一不满足立刻松键。
+            # WebUI 只是观察器，页面关闭、切后台或短暂断开不能终止服务端任务。
             if self.mode == "running":
                 if not fg:
                     self._halt("游戏窗口失焦")
-                elif time.monotonic() - self.last_beat > HEARTBEAT_SEC:
-                    self._halt("页面 2.5s 没轮询")
                 elif feet is None:
                     self._halt("人物定位丢失")
                 elif not self._localization_safe_for_run():
@@ -2590,7 +2677,17 @@ class NavDebugger:
                 else:
                     tick_action = (getattr(self.pilot, "step", None)
                                    or {}).get("action")
-                    res = self.pilot.tick(feet, dt)
+                    # Pilot 的速度辨识与预测刹车必须用真实帧间隔。抓屏未更新
+                    # 时后台循环会提前 return，循环 dt 每次都被重置；直接传
+                    # dt 会把 0.12s 的画面位移算成 0.03s，速度飙到三四百，
+                    # 巡航在离终点一百多像素时就被「预测刹车」误判完成。
+                    tick_now = time.monotonic()
+                    last_tick = float(getattr(self, "_last_pilot_tick", 0.0))
+                    pilot_dt = (dt if last_tick <= 0.0
+                                else max(0.01,
+                                         min(0.2, tick_now - last_tick)))
+                    self._last_pilot_tick = tick_now
+                    res = self.pilot.tick(feet, pilot_dt)
                     self.info["last_res"] = res
                     note = getattr(self.pilot, "note", "") or ""
                     if ("prewalk-back" in note or "backoff" in note) and (
@@ -2739,14 +2836,14 @@ class NavDebugger:
                             prev = self.steps[self.step_i - 1]
                             nxt = (self.steps[self.step_i]
                                    if self.step_i < len(self.steps) else None)
+                            roll = self._auto_roll_continue(
+                                prev, nxt, feet, self._force_replan)
                             decision_point = bool(
                                 nxt is None
                                 or prev["action"] != "walk"
                                 or nxt["action"] != "walk"
                                 or nxt.get("dir") != prev.get("dir")
-                                or nxt.get("takeoff_edge")
-                                or nxt.get("to_jump")
-                                or nxt.get("to_climb"))
+                                or nxt.get("takeoff_edge"))
                             if nxt and (nxt.get("takeoff_edge")
                                         or nxt.get("takeoff_wall")):
                                 self._last_edge_t = time.monotonic()
@@ -2775,7 +2872,14 @@ class NavDebugger:
                             danger_jump = bool(
                                 nxt and nxt["action"] == "jump"
                                 and nxt.get("takeoff_edge"))
-                            if (nxt and not decision_point
+                            if roll:
+                                self._auto_next = False
+                                self._log(
+                                    f"直接续跑：{prev['action']} → "
+                                    f"{nxt['action']}，不停顿 "
+                                    f"pos=({feet[0]:.0f},{feet[1]:.0f})")
+                                self._continue_auto(feet)
+                            elif (nxt and not decision_point
                                     and ydev <= WALK_CHAIN_Y_DEV
                                     and not danger_jump
                                     and (dev <= CHAIN_ANY_DEV
@@ -2794,7 +2898,20 @@ class NavDebugger:
                                 self.settle_stable = 0
                                 self.settle_jitter = 0.0
                                 self._settle_hist.clear()
-                                self._settle_step = prev
+                                # 巡航段结束要按合并后的整段位移学习刹车；
+                                # 最后一个原始网格步常只有 8~15px，旧逻辑
+                                # 因 dx<60 直接跳过，speed_brake 永远学不到
+                                # 真实滑行量，终点前总要多补一条微调步。
+                                if was_cruise:
+                                    c0 = self._cruise_start
+                                    c1 = min(c0 + self._cruise_n,
+                                             len(self.steps))
+                                    seg_done = self._merge_cruise_steps(
+                                        self.steps[c0:c1])
+                                    self._settle_step = (seg_done[0]
+                                                         if seg_done else prev)
+                                else:
+                                    self._settle_step = prev
                                 self.mode = "settling"
                                 self._log(
                                     f"决策点贴边（edge={nxt.get('takeoff_edge')} "
@@ -2814,9 +2931,15 @@ class NavDebugger:
             # 步间校对：坐标持续刷新，站稳且过了停顿才用**最新** feet 重规划续跑。
             # 不再用步完成那一帧的旧坐标，这正是延迟累积的根治点。
             if self.mode == "settling":
+                # 先判到达，再检查前台/定位闸门：已经走到点击目标 8px 内时，
+                # 短暂失焦不能把它改写成「步间校对失败」。
+                # 但必须是「已经停住」的到达：下落/滑行途中擦过目标圈也会
+                # 落在 8px 内，这时候松键还会靠惯性滑出去几十像素。
+                if self._settled_at_goal(feet):
+                    self._finish_arrival()
+                    return
                 if (not fg or feet is None
-                        or not self._localization_safe_for_run()
-                        or time.monotonic() - self.last_beat > HEARTBEAT_SEC):
+                        or not self._localization_safe_for_run()):
                     self.auto_run = False
                     self._auto_next = False
                     self._halt("步间校对期间闸门不满足")
@@ -2846,7 +2969,8 @@ class NavDebugger:
                     grounded = False
                     try:
                         grounded = self.nav.md.ground_at(
-                            feet[0], feet[1], tol=40.0) is not None
+                            feet[0], feet[1], tol=40.0,
+                            x_tol=GROUND_X_TOL) is not None
                         # 人在绳/梯上本来就不踩地：这是合法校对起点。
                         # 没有这个例外，CLIMB 超时卡住后会一直等落地，
                         # 最后被「下落中定位悬空」停机。
@@ -2881,11 +3005,7 @@ class NavDebugger:
                         # （真机 2026-11-21 实测）。只有真走偏 / 没有下一步
                         # 才重规划。
                         if self._at_goal(feet):
-                            self.auto_run = False
-                            self._auto_next = False
-                            self.err = ""
-                            self._halt("")
-                            self._log("自动寻路：到达目标，停机 ✅")
+                            self._finish_arrival()
                             return
                         nxt = (self.steps[self.step_i]
                                if self.step_i < len(self.steps) else None)
@@ -2972,7 +3092,7 @@ class NavDebugger:
                 break
             j += 1
         if (j < len(self.steps)
-                and self.steps[j]["action"] in ("jump", "climb")
+                and self.steps[j]["action"] == "jump"
                 and j - 1 > i):
             return j - 1
         return max(i + 1, j)
@@ -3022,11 +3142,7 @@ class NavDebugger:
         """
         try:
             if self._at_goal(feet):
-                self.auto_run = False
-                self._auto_next = False
-                self.err = ""
-                self._halt("")
-                self._log("自动寻路：到达目标，停机 ✅")
+                self._finish_arrival()
                 return
             if not self.steps or self.step_i >= len(self.steps):
                 if not self._replan_locked(feet):
@@ -3125,6 +3241,7 @@ class NavDebugger:
                                     "cruise": self._cruise_active})
             self.pilot.set_plan(seg)
             self.pilot.begin(feet)
+            self._last_pilot_tick = 0.0
             self.mode = "running"
             self.err = ""
             self.touch()
@@ -3138,12 +3255,13 @@ class NavDebugger:
             self._halt(f"自动寻路异常：{e}")
 
     def _at_goal(self, feet):
-        """精确点击目标：6px 横向、8px 纵向，且脚底必须踩在地面上。"""
+        """精确点击目标：8px 横向、8px 纵向，且脚底必须踩在地面上。"""
         if not self.goal or not feet:
             return False
         try:
             grounded = self.nav.md.ground_at(
-                float(feet[0]), float(feet[1]), tol=8.0) is not None
+                float(feet[0]), float(feet[1]), tol=8.0,
+                x_tol=GROUND_X_TOL) is not None
         except Exception:                         # noqa: BLE001
             grounded = False
         return (grounded
@@ -3151,6 +3269,16 @@ class NavDebugger:
                 <= GOAL_ARRIVE_X
                 and abs(float(feet[1]) - float(self.goal[1]))
                 <= GOAL_ARRIVE_Y)
+
+    def _settled_at_goal(self, feet):
+        """坐标在目标圈内且连续多帧静止，才允许直接判到达。
+
+        下落或滑行末尾可能从目标圈内穿过；只看位置就停机，松键后的惯性
+        会把人物带出圈外（真机 2026-12-24 实测又滑了 40px）。单看一帧
+        位移也会在减速的随机静止帧误判，必须连续 SETTLE_FRAMES 帧都稳。
+        """
+        return bool(feet is not None and self._at_goal(feet)
+                    and self._still_n >= SETTLE_FRAMES)
 
     # ---- 跳跃标尺线 -------------------------------------------------------
     def _draw_reach(self, out, feet, w, h):
@@ -4371,12 +4499,18 @@ async def set_goal(request: Request):
                                  "err": "相机还没就绪（定位丢失），先等画面出现再点"})
         wx, wy = float(wpt[0]), float(wpt[1])
         hit = dbg.nav.md.ground_at(wx, wy, tol=60.0)
+        # 任何一次新目标都必须彻底退出上一轮 running/settling 并释放按键。
+        # 旧实现只在「仅预览」时 halt；上一轮若卡在 settling/心跳失败，
+        # auto=true 的新目标保持旧的 running 状态，start_auto 会直接拒绝
+        # 「上一步还在执行」，表现就是到点后再点寻路完全不动。
+        dbg.auto_run = False
+        dbg._auto_next = False
+        dbg.settle_until = 0.0
+        dbg.settle_deadline = 0.0
+        dbg._settle_step = None
+        dbg._still_n = 0
+        dbg._halt("")
         dbg.goal = (wx, float(hit[1]) if hit else wy)
-        dbg.auto_run = False     # 换目标：自动寻路停掉，重新规划后再按
-        if not want_auto:
-            # 右键长按只做路线预览；即使此前正在自动跑，也先松键停下。
-            dbg._auto_next = False
-            dbg._halt("")
         dbg._log(f"目标设为 ({dbg.goal[0]:.0f},{dbg.goal[1]:.0f})"
                  + ("（已吸附地面）" if hit else "（未吸附地面，A* 会就近吸附）"))
     if want_auto:
@@ -4397,8 +4531,14 @@ async def goal_top():
     with dbg.lock:
         if not dbg.ensure():
             return JSONResponse({"ok": False, "err": "定位器没起来"})
-        dbg.goal = dbg.graph.top_goal()
         dbg.auto_run = False
+        dbg._auto_next = False
+        dbg.settle_until = 0.0
+        dbg.settle_deadline = 0.0
+        dbg._settle_step = None
+        dbg._still_n = 0
+        dbg._halt("")
+        dbg.goal = dbg.graph.top_goal()
         dbg._log(f"目标恢复顶端 ({dbg.goal[0]:.0f},{dbg.goal[1]:.0f})")
     ok = dbg.replan()
     return JSONResponse({"ok": ok, "err": dbg.err, "goal": list(dbg.goal),

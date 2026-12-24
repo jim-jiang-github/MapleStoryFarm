@@ -51,7 +51,8 @@ class AutoRunner:
                  on_event=None, tick=DEFAULT_TICK, max_seconds=180.0,
                  replan_every=None, anchor_dy=0.0, walk_lead=0.0,
                  jump_lead=None, speed_brake=0.0, cruise=False,
-                 jump_align=None, edge_slow=None, goal_tolerance=None):
+                 jump_align=None, edge_slow=None, goal_tolerance=None,
+                 rope_jump_dx=None):
         self.graph = graph
         self.observe = observe
         self.send = send
@@ -80,6 +81,9 @@ class AutoRunner:
         # cruise：段内换步不松方向键（单步页连续巡航同款；默认关，离线零回归）
         _tol = {"walk_lead": walk_lead, "speed_brake": speed_brake,
                 "cruise": bool(cruise)}
+        if rope_jump_dx is None:
+            rope_jump_dx = getattr(graph, "rope_jump_dx", 0.0)
+        _tol["rope_jump_dx"] = max(0.0, float(rope_jump_dx or 0.0))
         if self.goal_tolerance is not None:
             _tol["goal_eps"] = self.goal_tolerance[0]
         if jump_lead is not None:
@@ -141,7 +145,7 @@ class AutoRunner:
         md = getattr(self.graph, "md", None)
         ground_at = getattr(md, "ground_at", None)
         if ground_at is not None:
-            return ground_at(pw[0], pw[1], tol=8.0) is not None
+            return ground_at(pw[0], pw[1], tol=8.0, x_tol=8.0) is not None
         return True
 
     # ---- 单帧推进 -------------------------------------------------------

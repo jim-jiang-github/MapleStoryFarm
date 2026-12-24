@@ -99,6 +99,37 @@ class SimWorld:
         else:
             self._keys.discard(name)
 
+    def pulse(self, name, ms=40):
+        """模拟 CH9329/系统的短按脉冲。
+
+        真机标定下 40ms 方向脉冲从静止只推进约 2~6px，不会把角色加速到
+        全速再滑行 40px。普通 ``__call__`` 在离散仿真里把任何方向状态都按
+        整帧全速处理，不能拿它替代短按；这里按同一行走速度换算可见位移。
+        """
+        duration = max(1.0, min(250.0, float(ms))) / 1000.0
+        self.events.append((round(self.t, 3), name, True))
+        self.events.append((round(self.t, 3), name, False))
+        direction = 1.0 if name == "right" else (-1.0 if name == "left" else 0.0)
+        if not direction or self.mode != "ground":
+            return False, "sim"
+        nx = self._wall_blocked(
+            self.x, self.x + direction * WALK * duration,
+            self.y, self._standing_layer,
+        )
+        ground = self._ground(nx, self.y)
+        if (ground is not None
+                and abs(ground[1] - self.y) <= max(12.0, WALK * duration + 2.0)):
+            self.x, self.y = nx, ground[1]
+            self.vx = 0.0
+        elif abs(nx - self.x) > 1e-6:
+            self.x = nx
+            self.mode = "air"
+            self.air = None
+            self.vx = direction * AIR_SPEED
+            self.vy = 0.0
+            self._drop_ignore_y = self.y + 4.0
+        return True, "sim"
+
     @property
     def held(self):
         return set(self._keys)
@@ -406,6 +437,12 @@ class SimWorld:
         self.t += dt
         keys = self._keys
         if self.air_physics:
+            self._advance_air_physics(dt, keys)
+            return
+        # 走出平台边缘/下跳后没有预选落点（air=None），旧模型却仍按
+        # ``tx, ty, t, T = self.air`` 解包，下一帧直接 TypeError。
+        # 这类自由落体复用逐帧空中物理，直到落到正下方平台或抓到绳梯。
+        if self.mode == "air" and self.air is None:
             self._advance_air_physics(dt, keys)
             return
         jump = "jump" in keys

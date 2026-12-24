@@ -878,57 +878,61 @@ grab_step = dict(climb_step)
 rec_g = Rec()
 pg = Pilot(rec_g, tol={"rope_jump_dx": 80})
 pg.set_plan([grab_step])
-pg._begin_step((2145.0, 1900.0))       # 离绳 40px：> 对齐容差、≤ rope_jump_dx
-pg.tick((2145.0, 1900.0), DT)
-# 绳底就在脚边（yb=1922，脚底 1900，差 22 ≤ 站立抓取范围）：走路对齐，
-# 绝不提前跳 —— 真机 2026-11-22「还没到绳子就起跳」事故的根因。
+pg._begin_step((2145.0, 1940.0))       # 绳底地面外 40px
+pg.tick((2145.0, 1940.0), DT)
+# 离绳 40px 时已经在提前斜跳窗口内，直接朝绳起跳。
 held_g = set(pg._held)
-check("离绳 40px 但绳底在脚边 → 走路对齐不跳（rope_anchor 常态）",
-      held_g <= {"right"} and pg._grab_n == 0
-      and not any(n == "jump" and down for n, down in rec_g.ev),
+check("离绳 40px → 直接朝绳斜跳，不再先走到绳心",
+      held_g == {"right", "up"} and pg._grab_n == 1
+      and any(n == "jump" and down for n, down in rec_g.ev),
       (held_g, pg._grab_n, rec_g.ev[:6]))
-# 绳底悬空（底端比脚底高 60px）才允许斜跳抓绳
+# 绳底悬空时同样在进入窗口后提前斜跳。
 grab_high = dict(climb_step, rope=[1727.0, 1840.0])   # 底 1840，脚 1900 → 差 60
 rec_g2 = Rec()
 pg2 = Pilot(rec_g2, tol={"rope_jump_dx": 80})
 pg2.set_plan([grab_high])
-pg2._begin_step((2145.0, 1900.0))
-pg2.tick((2145.0, 1900.0), DT)
+pg2._begin_step((2145.0, 1940.0))
+pg2.tick((2145.0, 1940.0), DT)
 held_g2 = set(pg2._held)
-check("绳底悬空够不着 → 离绳 40px 直接斜跳抓绳（上+方向+跳）",
-      "up" in held_g2 and ("left" in held_g2 or "right" in held_g2)
+check("绳底悬空且离绳 40px → 朝绳斜跳抓取",
+      held_g2 == {"right", "up"} and pg2._grab_n == 1
       and any(n == "jump" and down for n, down in rec_g2.ev),
       (held_g2, rec_g2.ev[:6]))
-st_g2 = pg2.tick((2143.0, 1868.0), DT)  # 净上升 32px > ROPE_RISE_MIN → 判抓住
-check("抓绳净上升足够 → 锁存对齐、松开方向只按 up",
-      pg2._rope_aligned and "up" in pg2._held
-      and "left" not in pg2._held and "right" not in pg2._held,
-      (pg2._rope_aligned, pg2._held))
+rec_g3 = Rec()
+pg3 = Pilot(rec_g3)
+pg3.set_plan([grab_high])
+pg3.begin((2187.0, 1940.0))              # 距绳心 2px：直接判对齐并起跳抓绳
+pg3.tick((2187.0, 1940.0), DT)
+check("直接走到绳心后 → 原地按上并起跳抓绳，不再横移",
+      "up" in pg3._held and "left" not in pg3._held
+      and "right" not in pg3._held
+      and any(n == "jump" and down for n, down in rec_g3.ev),
+      (pg3._held, rec_g3.ev[:6], pg3.note))
 rec_o = Rec()
 po = Pilot(rec_o)                      # 不开 rope_jump_dx
 po.set_plan([grab_step])
-po._begin_step((2145.0, 1900.0))
-po.tick((2145.0, 1900.0), DT)
+po._begin_step((2145.0, 1940.0))
+po.tick((2145.0, 1940.0), DT)
 check("默认不开 rope_jump_dx 仍是走路对齐（离线零回归）",
       set(po._held) <= {"left", "right"} and "jump" not in po._held, po._held)
 
-# 新默认（rope_jump_dx=100）：离绳 ≤100px 一律跳抓，>100px 才走近
+# 默认 rope_jump_dx=100：进入 100px 窗口即提前斜跳
 rec_f = Rec()
 pf = Pilot(rec_f, tol={"rope_jump_dx": 100})
 far_step = dict(grab_step, rope=[1727.0, 1840.0])     # 绳底悬空，跳才有意义
 pf.set_plan([far_step])
-pf._begin_step((2095.0, 1900.0))       # 离绳 90px：新默认窗口内
-pf.tick((2095.0, 1900.0), DT)
-check("离绳 90px（新默认 100 窗口内）直接跳抓绳并计次",
-      "up" in pf._held and any(n == "jump" and down for n, down in rec_f.ev)
-      and pf._grab_n == 1 and "jumpgrab n=1" in (pf.note or ""),
+pf._begin_step((2095.0, 1940.0))       # 离绳 90px
+pf.tick((2095.0, 1940.0), DT)
+check("离绳 90px → 直接朝绳斜跳抓取",
+      pf._held == {"right", "up"} and pf._grab_n == 1
+      and any(n == "jump" and down for n, down in rec_f.ev),
       (pf._held, pf._grab_n, pf.note))
 rec_w = Rec()
 pw = Pilot(rec_w, tol={"rope_jump_dx": 100})
 pw.set_plan([dict(grab_step)])
-pw._begin_step((2035.0, 1900.0))       # 离绳 150px：超出窗口，走近
-pw.tick((2035.0, 1900.0), DT)
-check("离绳 150px 超出窗口仍走近对齐（不空跳）",
+pw._begin_step((2035.0, 1940.0))       # 离绳 150px：同样直接走近
+pw.tick((2035.0, 1940.0), DT)
+check("离绳 150px 仍在窗口外，继续走且不提前跳",
       set(pw._held) <= {"left", "right"} and pw._grab_n == 0,
       (pw._held, pw._grab_n))
 
@@ -1171,57 +1175,38 @@ check("路径 jump 步全部 shape 合法且 feasible",
       len([s for s in _st18 if s["action"] == "jump"]))
 
 # ---------------------------------------------------------------- [N19]
-print("[N19] 绳底近距后退：4~16px 差一点对齐不硬抓，退出去斜跳抓绳")
-# 真机 2026-11-21：离绳 5~15px 时旧逻辑判「已对齐」按上爬，手够不着绳、
-# 原地补跳空中又不推方向 → 反复原地干跳抓空。用户结论：往后退一点，
-# 离绳远一点再斜跳，空中方向键自带对齐，成功率高得多。
-# rope_x=2185（climb_step 复用 N4b 的绳）。① 差 10px → 后退远离绳：
+print("[N19] 绳梯提前斜跳抓绳，绳心内直接按上/起跳")
+# rope_x=2185（climb_step 复用 N4b 的绳）。① 差 10px → 直接斜跳抓绳：
 rec_b = Rec()
 pb = Pilot(rec_b, tol={"rope_jump_dx": 100})
 pb.set_plan([climb_step])
-pb._begin_step((2195.0, 1900.0))                 # 人物在绳右 10px，delta=-10
-done_b, want_b = pb._control(climb_step, "climb", 2195.0, 1900.0, DT)
+pb._begin_step((2195.0, 1940.0))                 # 人物在绳右 10px，delta=-10
+done_b, want_b = pb._control(climb_step, "climb", 2195.0, 1940.0, DT)
 pb._apply(want_b)
-check("离绳 10px 不判对齐：朝远离绳方向后退（right）",
-      "right" in want_b and "right" in pb._held and pb.note.startswith("backoff"),
+check("离绳 10px：朝绳斜跳（left+up+jump），不先走到绳心也不后退",
+      want_b == {"left", "up"} and "left" in pb._held
+      and "right" not in pb._held and pb._grab_n == 1,
       (want_b, pb.note))
-# ② 退过 20px（人物 2216，delta=-31）→ 落入斜跳窗口，先停稳再跳：
-rec_b.ev.clear()
-done_b, want_b = pb._control(climb_step, "climb", 2216.0, 1900.0, DT)
-pb._apply(want_b)
-check("退过 16px 后先停稳（松键等惯性归零，不立刻跳）",
-      want_b == set() and "settle" in pb.note
-      and not any(n == "jump" and d for n, d in rec_b.ev),
-      (want_b, rec_b.ev, pb.note))
-_settle_k = 0
-while _settle_k < 12 and not any(n == "jump" and d for n, d in rec_b.ev):
-    _settle_k += 1
-    done_b, want_b = pb._control(climb_step, "climb", 2216.0, 1900.0, DT)
-    pb._apply(want_b)
-check("停稳后进入斜跳抓绳（朝绳方向 + 上 + 跳）",
-      want_b == {"up", "left"}
-      and any(n == "jump" and d for n, d in rec_b.ev)
-      and "jumpgrab" in pb.note, (want_b, rec_b.ev, pb.note))
-# ③ ≤4px 几乎完全对齐 → 旧路径直接按上爬：
+# ② ≤4px 已对齐 → 直接按上爬：
 pc3 = Pilot(Rec(), tol={"rope_jump_dx": 100})
 pc3.set_plan([climb_step])
-pc3._begin_step((2188.0, 1900.0))                # delta=-3
-done_c, want_c = pc3._control(climb_step, "climb", 2188.0, 1900.0, DT)
-check("离绳 3px 直接判对齐按上爬（旧路径保留）", want_c == {"up"}, want_c)
-# ④ rope_jump_dx=0（显式关斜跳）→ 4~16px 保持旧对齐行为：
+pc3._begin_step((2188.0, 1940.0))                # delta=-3
+done_c, want_c = pc3._control(climb_step, "climb", 2188.0, 1940.0, DT)
+check("离绳 3px 直接判对齐按上爬", want_c == {"up"}, want_c)
+# ③ 显式关闭提前斜跳时回退到精确走到绳心：
 pd0 = Pilot(Rec(), tol={"rope_jump_dx": 0})
 pd0.set_plan([climb_step])
-pd0._begin_step((2195.0, 1900.0))
-done_d, want_d = pd0._control(climb_step, "climb", 2195.0, 1900.0, DT)
-check("rope_jump_dx=0 时 4~16px 旧行为（判对齐按上）", want_d == {"up"}, want_d)
-# ⑤ 悬空补跳空中推方向阈值放宽：差 8px 也朝绳推（旧阈值 16px 不推）：
+pd0._begin_step((2195.0, 1940.0))
+done_d, want_d = pd0._control(climb_step, "climb", 2195.0, 1940.0, DT)
+check("rope_jump_dx=0 回退精确对齐，不提前起跳", want_d == {"left"}, want_d)
+# ④ 对齐后绳底悬空，原地起跳；仅定位漂移到 4px 外才补方向：
 pj8 = Pilot(Rec(), tol={"rope_jump_dx": 0})
 pj8.set_plan([climb_step])
 pj8._begin_step((2193.0, 1900.0))                # delta=-8
 pj8._rope_aligned, pj8._rope_y0, pj8._rope_best_y = True, 1900.0, 1900.0
 pj8.t, pj8.total_t = 2.0, 2.0                    # 超过 ROPE_STALL_SEC 触发补跳
 done_e, want_e = pj8._control(climb_step, "climb", 2193.0, 1900.0, DT)
-check("悬空补跳空中差 8px 朝绳推方向（旧阈值 16 不推）",
+check("悬空补跳时差 8px 才朝绳心补方向",
       "left" in want_e, want_e)
 
 # ---------------------------------------------------------------- [N20]

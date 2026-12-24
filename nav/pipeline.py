@@ -36,6 +36,9 @@ from .nameplate import NAME_DX, NAME_DY
 
 # 名牌世界坐标与小地图粗坐标的容许偏差（超过则判定某一级跟丢）
 CONSISTENCY_TOL = 48.0
+# 全景相机高置信时通常允许名牌略领先黄点；但两者相差这么大只能是名牌锁到了
+# 别的白字/另一名玩家，必须立即回退小地图粗坐标，不能把控制带偏。
+CONSISTENCY_HARD_TOL = 180.0
 # 外部人物锚点（provider）的连续性闸门：人物/相机正常跟随都是平滑移动，
 # 锚点屏幕位置单帧瞬移超过此值 = 全画面模板把别的相似名牌认成人物了，
 # 本帧不采信。不能用小地图粗 M 反投影来筛 —— 那个 M 带「人物在画面
@@ -499,11 +502,12 @@ class NavPipeline:
             d = math.hypot(player_world[0] - mini["world"][0],
                            player_world[1] - mini["world"][1])
             consistent = d <= CONSISTENCY_TOL
-            if not consistent and not pano_trusted:
+            if not consistent and (not pano_trusted
+                                   or d > CONSISTENCY_HARD_TOL):
                 # 全景配准本身不可信时，无法判断是全景还是黄点漂移，退回
-                # 小地图粗坐标兜底。全景高置信时则继续相信连续跟踪的名牌：
-                # 真机移动中黄点/粗定位会比人物晚约 50px，反过来丢弃精确
-                # 名牌会让控制坐标冻结，并让镜头推算跟着错误黄点抖动。
+                # 小地图粗坐标兜底。全景高置信且差值不大时继续相信连续跟踪
+                # 的名牌：真机移动中黄点/粗定位会比人物晚约 50px，反过来丢弃
+                # 精确名牌会让控制坐标冻结，并让镜头推算跟着错误黄点抖动。
                 player_world = list(mini["world"])
                 source = "minimap"
 

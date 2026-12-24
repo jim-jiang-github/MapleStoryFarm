@@ -188,8 +188,28 @@ class GoalSixNavigationTests(unittest.TestCase):
         self.assertEqual(steps[0]["action"], "walk")
         self.assertEqual(steps[1]["action"], "jump")
         self.assertTrue(steps[0]["to_jump"])
+        self.assertTrue(steps[0]["to_jump_up"])
         self.assertAlmostEqual(steps[0]["to"][0], steps[1]["from"][0], places=1)
+
+    def test_walk_before_downward_jump_is_not_marked_as_upward_precision(self):
+        graph = self.graphs["calibrated"]
+        steps = graph.steps(
+            [1, 0, 58], ["walk", "jump"],
+            start_xy=(726.0, 330.0), goal_xy=(675.0, 365.0),
+        )
+        self.assertEqual([step["action"] for step in steps],
+                         ["walk", "jump"])
+        self.assertTrue(steps[0]["to_jump"])
+        self.assertFalse(steps[0]["to_jump_up"])
         self.assertLessEqual(abs(float(steps[0]["dx"])), 20.0)
+
+    def test_grounded_allows_small_edge_localization_error(self):
+        md = self.md
+        exact = md.ground_at(365.0, 425.0, tol=8.0)
+        tolerant = md.ground_at(365.0, 425.0, tol=8.0, x_tol=8.0)
+        self.assertIsNone(exact, "严格寻路吸附仍须留在平台 x 区间内")
+        self.assertIsNotNone(tolerant)
+        self.assertAlmostEqual(float(tolerant[1]), 425.0)
 
     def test_wall_side_start_never_snaps_into_wall_collision(self):
         graph = self.graphs["calibrated"]

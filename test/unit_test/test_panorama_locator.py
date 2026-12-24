@@ -294,6 +294,16 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(fallback["player_source"], "minimap")
             self.assertAlmostEqual(fallback["cam"]["M"][0][2], true_tx, delta=0.5)
 
+            # 全景相机高置信时也不能无条件相信名牌：名牌与小地图相差近 200px
+            # 明显是锁到了别的白字，必须继续用小地图粗坐标兜底。
+            current_name.update(ok=True, conf=0.95, screen=[870.0, 450.0])
+            mismatched = pipe.update(frame)
+            self.assertTrue(mismatched["ok"])
+            self.assertEqual(mismatched["player_source"], "minimap")
+            self.assertAlmostEqual(mismatched["player_world"][0], 986.0, delta=1.0)
+            self.assertAlmostEqual(mismatched["player_world"][1], 602.0, delta=1.0)
+            self.assertFalse(mismatched["consistent"])
+
 
 class CameraBoundaryTests(unittest.TestCase):
     def make_pipe(self, bounds=(0.0, 0.0, 1800.0, 1000.0), edge=0.0):

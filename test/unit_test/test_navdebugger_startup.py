@@ -71,7 +71,7 @@ class NavDebuggerStartupTests(unittest.TestCase):
             calib={"running": False},
             cfg={"anchor_dy": 53.3, "mini_anchor_dy": 96.0},
             nav=SimpleNamespace(
-                md=SimpleNamespace(ground_at=lambda x, y, tol=70.0:
+                md=SimpleNamespace(ground_at=lambda x, y, tol=70.0, x_tol=0.0:
                                    ({"id": 28}, 485.0)),
                 anchor_dy=96.0),
             graph=object(),
@@ -95,7 +95,7 @@ class NavDebuggerStartupTests(unittest.TestCase):
         dbg = navdebug.NavDebugger.__new__(navdebug.NavDebugger)
         dbg.cfg = {"anchor_dy": 53.3, "mini_anchor_dy": 40.7}
         dbg.nav = SimpleNamespace(md=SimpleNamespace(
-            ground_at=lambda _x, y, tol=8.0:
+            ground_at=lambda _x, y, tol=8.0, x_tol=0.0:
             ({"id": 15}, 125.0) if abs(y - 125.0) <= tol else None))
         st = {
             "ok": True,
@@ -158,7 +158,7 @@ class NavDebuggerStartupTests(unittest.TestCase):
                     to_world=lambda x, y: self.world_points.append((x, y))
                     or self.to_world_result))
                 self.nav = SimpleNamespace(md=SimpleNamespace(
-                    ground_at=lambda x, y, tol=60.0: None))
+            ground_at=lambda x, y, tol=60.0, x_tol=0.0: None))
 
             def touch(self):
                 pass
@@ -223,7 +223,7 @@ class NavDebuggerStartupTests(unittest.TestCase):
                 self.ov = SimpleNamespace(loc=SimpleNamespace(
                     to_world=lambda _x, _y: (100.0, 200.0)))
                 self.nav = SimpleNamespace(md=SimpleNamespace(
-                    ground_at=lambda x, y, tol=60.0: None))
+            ground_at=lambda x, y, tol=60.0, x_tol=0.0: None))
 
             def touch(self):
                 pass
@@ -292,7 +292,7 @@ class NavDebuggerStartupTests(unittest.TestCase):
                 self.ov = SimpleNamespace(loc=SimpleNamespace(
                     to_world=lambda _x, _y: None))
                 self.nav = SimpleNamespace(md=SimpleNamespace(
-                    ground_at=lambda x, y, tol=60.0: None))
+            ground_at=lambda x, y, tol=60.0, x_tol=0.0: None))
 
             def touch(self):
                 pass
@@ -305,6 +305,9 @@ class NavDebuggerStartupTests(unittest.TestCase):
 
             def _log(self, _message):
                 pass
+
+            def _halt(self, _why):
+                self.auto_run = False
 
             def start_auto(self, refresh=True):
                 self.auto_run = True
@@ -566,7 +569,7 @@ class NavDebuggerStartupTests(unittest.TestCase):
         self.assertTrue(navdebug.NavDebugger._left_planned_route(
             "jump", (840.0, 365.0), jump))
 
-    def test_cruise_splits_last_walk_before_climb(self):
+    def test_cruise_keeps_last_walk_before_climb_for_early_jump(self):
         def walk(x0, x1):
             return {"action": "walk", "dir": 1 if x1 > x0 else -1,
                     "from": [x0, 365.0], "to": [x1, 365.0]}
@@ -576,8 +579,8 @@ class NavDebuggerStartupTests(unittest.TestCase):
                      walk(900.0, 975.0),
                      {"action": "climb", "from": [975.0, 365.0],
                       "to": [975.0, 125.0], "rope_x": 975.0}]
-        self.assertEqual(dbg._cruise_span(0), 2,
-                         "跳/爬前最后一个 walk 应单独成段，先减速再对齐")
+        self.assertEqual(dbg._cruise_span(0), 3,
+                         "抓绳前平路并入巡航，进入斜跳窗口后直接交给 climb")
 
     def test_cruise_merges_walk_grid_points_into_one_endpoint(self):
         def walk(x0, x1, *, precise=False):
@@ -677,25 +680,27 @@ class NavDebuggerStartupTests(unittest.TestCase):
             (3, 3, "jump", [160.0, 0.0]),
         ])
 
-    def test_to_climb_walk_uses_low_frequency_direction_taps(self):
-        from nav.pilot import Pilot, ROPE_APPROACH_TAP
+    def test_to_climb_walk_ends_at_early_jump_window(self):
+        from nav.pilot import Pilot
         step = {"action": "walk", "from": [900.0, 365.0],
                 "to": [975.0, 365.0], "dx": 75.0, "dy": 0.0,
                 "dir": 1, "to_climb": True}
-        pilot = Pilot(lambda _name, _down: None)
+        pilot = Pilot(lambda _name, _down: None, tol={"rope_jump_dx": 100})
         pilot.set_plan([step])
         pilot._begin_step((920.0, 362.0))
-        pilot.total_t = 0.0
         done, want = pilot._control(step, "walk", 920.0, 362.0, 0.05)
-        self.assertFalse(done)
-        self.assertEqual(want, {"right"})
-        pilot.total_t = ROPE_APPROACH_TAP + 0.02
-        done, want = pilot._control(step, "walk", 924.0, 362.0, 0.05)
-        self.assertFalse(done)
-        self.assertEqual(want, set(),
-                         "进入绳梯接近区后应松开方向键，不能持续按住冲过绳心")
+        self.assertTrue(done)
+        self.assertEqual(want, set())
 
-    def test_climb_at_rope_bottom_uses_slow_approach_without_overriding_backoff(self):
+        far = Pilot(lambda _name, _down: None, tol={"rope_jump_dx": 100})
+        far.set_plan([step])
+        far._begin_step((850.0, 362.0))
+        done, want = far._control(step, "walk", 850.0, 362.0, 0.05)
+        self.assertFalse(done)
+        self.assertEqual(want, {"right"},
+                         "离绳 125px 时仍继续走，进入 100px 窗口就交给斜跳")
+
+    def test_climb_inside_window_jumps_diagonally_to_rope(self):
         from nav.pilot import Pilot
 
         step = {"action": "climb", "from": [975.0, 365.0],
@@ -708,23 +713,180 @@ class NavDebuggerStartupTests(unittest.TestCase):
         pilot._begin_step((920.0, 365.0))
         done, want = pilot._control(step, "climb", 920.0, 365.0, 0.05)
         self.assertFalse(done)
-        self.assertEqual(want, {"right"})
-        pilot.current_speed = 100.0
-        done, want = pilot._control(step, "climb", 940.0, 365.0, 0.05)
-        self.assertEqual(want, {"right"})
-        # 剩余 33px，小于“预测滑行 30px + 4px 余量”：提前松键制动。
-        done, want = pilot._control(step, "climb", 942.0, 365.0, 0.05)
-        self.assertFalse(done)
-        self.assertEqual(want, set())
+        self.assertEqual(want, {"right", "up"})
+        self.assertTrue(pilot.jumped)
+        self.assertIn("jumpgrab", pilot.note)
 
-        close = Pilot(lambda _name, _down: None,
+        exact = Pilot(lambda _name, _down: None,
                       tol={"rope_jump_dx": 100})
-        close.set_plan([step])
-        close._begin_step((985.0, 365.0))
-        done, want = close._control(step, "climb", 985.0, 365.0, 0.05)
+        exact.set_plan([step])
+        exact._begin_step((975.0, 365.0))
+        done, want = exact._control(step, "climb", 975.0, 365.0, 0.05)
         self.assertFalse(done)
-        self.assertEqual(want, {"right"},
-                         "绳心附近几像素的危险窗口仍应保留原有后退抓绳逻辑")
+        self.assertEqual(want, {"up"},
+                         "已经停在绳子正下方时直接按上，不再横移或起跳")
+
+    def test_auto_roll_continues_only_non_precision_action_chains(self):
+        roll = navdebug.NavDebugger._auto_roll_continue
+        feet = (100.0, 365.0)
+        prev_jump = {"action": "jump", "from": [80.0, 365.0],
+                     "to": [100.0, 365.0]}
+        prev_drop = {"action": "drop", "from": [100.0, 300.0],
+                     "to": [100.0, 365.0]}
+        prev_climb = {"action": "climb", "from": [100.0, 180.0],
+                      "to": [100.0, 365.0]}
+        walk = {"action": "walk", "from": [100.0, 365.0],
+                "to": [180.0, 365.0], "dir": 1}
+        drop = {"action": "drop", "from": [100.0, 365.0],
+                "to": [100.0, 480.0]}
+        climb = {"action": "climb", "from": [100.0, 365.0],
+                 "to": [100.0, 125.0], "rope_x": 100.0}
+        walk_to_climb = {"action": "walk", "from": [100.0, 365.0],
+                         "to": [180.0, 365.0], "dir": 1,
+                         "to_climb": True}
+        walk_to_walk = {"action": "walk", "from": [100.0, 365.0],
+                        "to": [180.0, 365.0], "dir": 1}
+        jump = {"action": "jump", "from": [100.0, 365.0],
+                "to": [160.0, 300.0], "dir": 1}
+
+        self.assertTrue(roll(prev_jump, walk, feet))
+        self.assertTrue(roll(prev_drop, walk, feet))
+        self.assertTrue(roll(prev_climb, walk, feet))
+        self.assertTrue(roll(walk, drop, feet))
+        self.assertTrue(roll(walk, climb, feet))
+        self.assertTrue(roll(walk, walk_to_climb, feet),
+                        "抓绳前的最后一段平路应直接续跑，不滑到绳心附近")
+        self.assertTrue(roll(walk, walk_to_walk, feet),
+                        "普通同向平路直接续跑，不在每个网格节点停顿")
+        self.assertFalse(roll(walk, jump, feet),
+                         "普通 walk 不能带着速度直接接向上跳")
+        self.assertFalse(roll(prev_jump, walk, feet, force_replan=True))
+        self.assertFalse(roll(walk, walk_to_walk, (20.0, 365.0)),
+                         "上一段提前结束时，离下一段起点很远必须先校对/重规划")
+
+    def test_webui_polling_is_not_an_execution_safety_gate(self):
+        import inspect
+
+        source = inspect.getsource(navdebug.NavDebugger._tick)
+        self.assertNotIn("HEARTBEAT_SEC", source)
+        self.assertNotIn("last_beat", source)
+        self.assertIn("WebUI 只是观察器", source)
+
+    def test_finish_arrival_clears_route_goal_and_trail_and_releases_keys(self):
+        import collections
+        dbg = navdebug.NavDebugger.__new__(navdebug.NavDebugger)
+        dbg.lock = threading.RLock()
+        dbg.pilot = Mock()
+        dbg.release = Mock()
+        dbg.mode = "settling"
+        dbg.auto_run = True
+        dbg._auto_next = True
+        dbg.err = "old"
+        dbg.steps = [{"action": "walk"}]
+        dbg.ids = [1]
+        dbg.step_i = 1
+        dbg.cost = 10.0
+        dbg.route = {"walk": 1}
+        dbg.route_preview = True
+        dbg.route_reachable = False
+        dbg.route_blocked = {"from": [0, 0], "to": [1, 1]}
+        dbg.goal = (100.0, 365.0)
+        dbg.trail = collections.deque([(100.0, 365.0)])
+        dbg._cruise_active = True
+        dbg._cruise_n = 3
+        dbg._auto_plan_done = False
+        dbg._settle_step = {"action": "walk"}
+        dbg._pilot_trace_prev = ["trace"]
+        dbg._force_replan = True
+        dbg._settle_hist = collections.deque([(100.0, 365.0)])
+        dbg.settle_until = 999.0
+        dbg.settle_deadline = 999.0
+        dbg.info = {}
+        dbg.log = collections.deque(maxlen=20)
+
+        dbg._finish_arrival()
+
+        self.assertFalse(dbg.auto_run)
+        self.assertFalse(dbg._auto_next)
+        self.assertEqual(dbg.mode, "idle")
+        self.assertIsNone(dbg.goal)
+        self.assertEqual(dbg.steps, [])
+        self.assertEqual(dbg.ids, [])
+        self.assertEqual(dbg.step_i, 0)
+        self.assertFalse(dbg.route_preview)
+        self.assertIsNone(dbg.route_reachable)
+        self.assertIsNone(dbg.route_blocked)
+        self.assertEqual(len(dbg.trail), 0)
+        self.assertIsNone(dbg.pilot)
+        dbg.release.assert_called_once_with()
+        self.assertTrue(dbg._auto_plan_done)
+
+    def test_new_goal_always_clears_previous_settling_before_start_auto(self):
+        class GoalDebugger:
+            def __init__(self):
+                self.lock = threading.RLock()
+                self._frame_w = 1366.0
+                self._last_st = {}
+                self.goal = None
+                self.auto_run = False
+                self._auto_next = True
+                self.mode = "settling"
+                self.settle_until = 123.0
+                self.settle_deadline = 456.0
+                self._settle_step = {"action": "walk"}
+                self.halted = 0
+                self.auto_started = 0
+                self.ncalls = []
+                self.ov = SimpleNamespace(loc=SimpleNamespace(
+                    to_world=lambda _x, _y: (100.0, 200.0)))
+                self.nav = SimpleNamespace(md=SimpleNamespace(
+            ground_at=lambda x, y, tol=60.0, x_tol=0.0: ({"id": 1}, 365.0)))
+
+            def touch(self):
+                pass
+
+            def ensure(self):
+                return True
+
+            def refresh_localization(self, timeout=1.5):
+                return True, ""
+
+            def _log(self, _message):
+                pass
+
+            def _halt(self, _why):
+                self.halted += 1
+                self.mode = "idle"
+                self._auto_next = False
+
+            def start_auto(self, refresh=True):
+                self.auto_started += 1
+                self.auto_run = True
+                return True, "ok"
+
+            def state(self):
+                return {"goal": self.goal, "auto_run": self.auto_run,
+                        "mode": self.mode}
+
+        dbg = GoalDebugger()
+        app = FastAPI()
+        app.include_router(navdebug.router)
+        with patch.object(navdebug, "dbg", dbg):
+            with TestClient(app) as client:
+                response = client.post("/api/navdbg/goal", json={
+                    "x": 400, "y": 240,
+                    "image_width": 800, "auto": True,
+                })
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["ok"])
+        self.assertEqual(dbg.halted, 1)
+        self.assertEqual(dbg.mode, "idle")
+        self.assertEqual(dbg.settle_until, 0.0)
+        self.assertEqual(dbg.settle_deadline, 0.0)
+        self.assertIsNone(dbg._settle_step)
+        self.assertFalse(dbg._auto_next)
+        self.assertEqual(dbg.auto_started, 1)
 
 
     def test_refresh_localization_clears_minimap_cache_and_waits_for_fresh_frame(self):
@@ -773,14 +935,30 @@ class NavDebuggerStartupTests(unittest.TestCase):
         dbg = navdebug.NavDebugger.__new__(navdebug.NavDebugger)
         dbg.goal = (640.0, 425.0)
         dbg.nav = SimpleNamespace(md=SimpleNamespace(
-            ground_at=lambda _x, y, tol=8.0: ("ground", 425.0)
+            ground_at=lambda _x, y, tol=8.0, x_tol=0.0: ("ground", 425.0)
             if abs(y - 425.0) <= tol else None))
 
         self.assertTrue(dbg._at_goal((640.0, 425.0)))
         self.assertTrue(dbg._at_goal((645.0, 426.0)))
-        self.assertFalse(dbg._at_goal((647.0, 425.0)), "横向超过 6px")
+        self.assertTrue(dbg._at_goal((648.0, 425.0)), "8px 验收带内应算到达")
+        self.assertFalse(dbg._at_goal((649.0, 425.0)), "横向超过 8px")
         self.assertFalse(dbg._at_goal((640.0, 439.0)),
                          "下落途中擦过目标高度不能算到达")
+
+    def test_goal_arrival_requires_consecutive_still_frames(self):
+        dbg = navdebug.NavDebugger.__new__(navdebug.NavDebugger)
+        dbg.goal = (640.0, 425.0)
+        dbg.nav = SimpleNamespace(md=SimpleNamespace(
+            ground_at=lambda _x, y, tol=8.0, x_tol=0.0: ("ground", 425.0)
+            if abs(y - 425.0) <= tol else None))
+
+        dbg._still_n = navdebug.SETTLE_FRAMES - 1
+        self.assertFalse(dbg._settled_at_goal((641.0, 425.0)),
+                         "静止帧数不够时，滑行中经过目标圈不算到达")
+        dbg._still_n = navdebug.SETTLE_FRAMES
+        self.assertTrue(dbg._settled_at_goal((641.0, 425.0)))
+        dbg._still_n = navdebug.SETTLE_FRAMES
+        self.assertFalse(dbg._settled_at_goal((650.0, 425.0)))
 
 
 if __name__ == "__main__":

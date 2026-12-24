@@ -6,10 +6,8 @@
   jump   按住 朝向方向 + 点一下 Alt（起跳），空中按 x 反馈松/续方向，落地判完成
           —— 只有 NavGraph.jump_feasible() 判为可行的跳才会进计划，够不到的距离
              规划器根本不会连边（「自己判断哪些跳得上去」）
-  climb  离绳 ≤4px 直接按 上 爬；4~16px（差一点对齐）先朝远离绳方向退
-         出去再斜跳；16px 外直接朝绳斜跳抓绳（rope_jump_dx 窗口内）——
-         空中方向键自带对齐，比硬凑精确站位成功率高；绳底悬空够不到时
-         (need_jump)先点一下 Alt 跳起再按 上 抓绳；下绳按 下
+  climb  向上抓绳时在 rope_jump_dx 窗口内提前朝绳心斜跳并按 上 抓绳；
+         已站在绳心附近才直接按 上，绳底悬空时原地起跳。下绳按 下
   drop   按住 朝向方向 + 下，走出平台边缘自然落下
 
 设计要点：
@@ -61,46 +59,41 @@ EDGE_SLOW = 60.0         # 离行走方向侧平台边缘多少 px 内开始降�
 EDGE_TAP = 0.05          # 慢速区每次点按方向键的时长（秒）
 EDGE_PERIOD = 0.16       # 点按周期（秒）；占空比 ≈31%，速度降到约 1/3
 PRECISION_NUDGE_MAX = 60.0  # 停止后剩下这么短的定位步，用“点一下→等响应”逼近
-PRECISION_PULSE_GAP = 0.40  # 一次方向点按后等画面响应/滑行结束的时长
-PRECISION_STILL = 0.10      # 画面连续静止这么久才允许下一次点按
+PRECISION_TAIL_MAX = 32.0   # 普通终点只 precision_walk 最后 32px；更远交给预测刹车连续走
+PRECISION_JUMP_MAX = 28.0   # 跳板起跳点只在最后 28px 进入点按精定位；
+                            # 60px 就开始逐次点按会明显拖慢并放大抖动。
+PRECISION_PULSE_GAP = 0.28  # 一次方向点按后的最短等待；真机可见响应约 0.1~0.2s
+PRECISION_STILL = 0.08      # 画面连续静止这么久才允许下一次点按（防滑行中连按）
 PRECISION_TAP_MS = 40.0     # 硬件/系统层短按时长；控制帧脉冲会多按住一整个 tick
 PRECISION_EPS = 4.0         # 精定位到达阈值
 PRECISION_GOAL_EPS = 8.0    # 点击终点的默认验收带；调用方可传自己的目标容差
+PRECISION_BRAKE_SPEED = 24.0  # 进入精定位时速度还超过此值就先松键滑停，
+                              # 否则会带着惯性点一下直接冲过目标再退回来。
 PRECISION_TIMEOUT = 20.0    # 精定位按脉冲节拍逐次收敛，不能用普通连续行走的 4 秒超时
 LAND_Y = 26.0            # jump/drop 落地 y 容差
 LAND_X = 16.0            # jump 提前完成判定的 x 容差（空中掠过目标高度不算）
 LAND_STABLE = 4.0        # y 连续变化小于这个才算站稳（排除空中掠过目标高度）
 CLIMB_DONE_Y = 3.0       # 爬绳到达 rope 顶端/底端的容差；顶端要继续按上直到
                         # 真正翻上平台，差 9px 松键会挂在梯顶按右不动
-ROPE_ALIGN_X = 16.0      # 对齐绳梯 x 的容差（rope_jump_dx=0 时的旧行为阈值）
-ROPE_GRAB_DX = 40.0      # 判定起步已在绳上的 x 容差：抓绳半径 + 定位噪声
-ROPE_GRAB_X = 4.0        # 离绳 ≤ 此值才算"真正对齐"（直接按上爬）。4~16px 是
-                         # 最危险的区间：看着对齐了，按上/原地跳都蹭不到绳
-                         # （差几 px 手够不着，原地跳空中又不推方向）——
-                         # 处理办法是朝远离绳方向退出去，交给斜跳抓绳窗口
-                         # （真机 2026-11-21 用户结论：往后退一点再斜着跳，
-                         # 空中方向键自带对齐，比硬凑精确对齐成功率高得多）
+ROPE_ALIGN_X = 16.0      # 抓绳后锁存/起步在绳上的横向定位容差
+ROPE_GRAB_X = 4.0        # 离绳 ≤ 此值才视为精确贴合（空中补方向阈值）
 ROPE_STALL_SEC = 0.7     # 按住上却这么久没净上升 -> 判定够不到绳，跳起来再抓。
+ROPE_ALIGN_SPEED = 12.0  # 绳心精调前速度降到此值以下，避免带着滑行惯性过冲
 #   必须 < 卡住检测的 0.9s 窗口（STUCK_WINDOW*0.75），否则「干按上不动」的
 #   停顿会被 stuck 先判死，补跳永远等不到（真机绳底悬空 23px 实测死锁）。
 ROPE_JUMP_GAP = 6.0      # 绳底比脚底高出这个数 → 站着肯定够不到，立刻起跳抓
-ROPE_BACKOFF_X = 20.0    # 后退对齐的目标距离：退到离绳这么远就停稳起跳。
-                         # 26 太远（起跳点离绳更远了），20 = 退一点点刚好。
 ROPE_RISE_MIN = 20.0     # 视为"真的在往上爬"的最小净上升像素
 # 真机试跑暴露：角色爬到绳顶会站上旁边平台，脚底 y 往往比 rope 端点低 40~50px，
 # 硬等 y<=端点 永远不成立 -> 顶着 up 到 stuck -> 跳回底层 -> 死循环。
 # 与 jump/drop 同一套哲学：净上升够 + 站稳即完成，外层从实际位置重新 A*。
 CLIMB_SETTLE_RISE = 60.0   # 允许"站稳即完成"的最小净上升
 CLIMB_SETTLE_SEC = 0.6     # 起步 0.6s 内不判站稳（避免爬绳中途短暂停顿误判）
+CLIMB_TOP_BAND = 60.0      # 站稳完成只认绳顶附近：绳顶自动翻平台后脚底
+                           # 可比端点多出几十像素，但不能把半空短暂停顿当成
+                           # 已经爬到顶（那会提前松上键滑回绳底）。
 CLIMB_TOP_FRAMES = 3       # 绳顶连续命中才松上键：真机松键后还会自动翻上平台
 JUMP_TAP_SEC = 0.06      # Alt 点按时长
 ROPE_JUMP_RETRY = 0.55   # 抓绳够不到时，隔多久补一次跳
-ROPE_STAND_REACH = 40.0  # 站在地上按"上"能直接抓住绳底的最大高度差。
-                         # 绳底在这个范围内就走路对齐，不跳（rope_anchor
-                         # 的锚点节点都在绳底地面，跳反而提前起跳脱手）。
-ROPE_APPROACH_SLOW = 70.0  # 绳梯前 70px 内改用低频点按，防松键惯性冲过绳心
-ROPE_APPROACH_TAP = 0.04
-ROPE_APPROACH_PERIOD = 0.26
 JUMP_AIR_GLIDE = 0.12    # 空中松方向后的残余漂移时间（秒）：实测速度越快
                          # 提前量越大，避免落窄平台时惯性滑出边缘。
 # 上升段抓屏延迟+松键后漂移的真机实测约 0.24s（125px/s × 0.24s≈30px）。
@@ -113,7 +106,12 @@ DROP_THRU_RETRY = 0.55   # 点跳后没穿下去（没离地），隔多久补�
 # 就不用再人工标定「一格多走几像素」。默认 speed_brake=0 完全关闭。
 SPEED_WINDOW = 0.45      # 测速滑动窗口（秒）
 SPEED_MIN_SAMPLES = 4    # 窗口内至少这么多帧才估计
-SPEED_MAX = 600.0        # 速度上限 px/s：超过视为定位跳变/传送，不采信
+SPEED_MIN_SPAN = 0.12    # 窗口至少跨这么久才估速，避免短基线放大定位噪声
+SPEED_MIN_DRIFT = 24.0   # 窗口净位移折算速度低于此值视为原地抖动
+SPEED_MAX = 260.0        # 速度上限 px/s：超过视为定位跳变/传送，不采信
+                         # 本机标定常速约 137px/s；600 会把一次定位跳帧
+                         # 当成 400px/s 的瞬时速度，预测刹车直接把长巡航
+                         # 在离终点百余像素处判完成。
 BRAKE_LAG_MAX = 0.50     # speed_brake 上限（秒，含输入/画面响应延迟）
 
 # 每类动作的超时（秒），超时即判 stuck
@@ -169,9 +167,8 @@ class Pilot:
         # 松键惯性滑出去掉落。0 = 关闭（旧行为）。默认 60。
         self.edge_slow = min(200.0, max(0.0,
                             float(self.tol.get("edge_slow", EDGE_SLOW))))
-        # rope_jump_dx = 斜跳上绳距离：向上爬绳时离绳水平距离在
-        # (ROPE_ALIGN_X, 该值] 内就不走到正下方，朝绳方向跳起来按上直接抓
-        # （玩家惯用操作，省掉精确对齐的走位与步间校对）。0 = 旧行为。
+        # rope_jump_dx：向上爬绳时，进入绳心这么远就提前朝绳斜跳抓取。
+        # 0 = 关闭提前斜跳，回到精确走到绳心再按上的兼容模式。
         self.rope_jump_dx = max(0.0, float(self.tol.get("rope_jump_dx", 0.0)))
         # 连续巡航：一次 set_plan 里多个同向 walk 步连着跑，段内换步**不松
         # 方向键**（AutoRunner 同款语义）。只由单步页自动寻路的巡航段开启，
@@ -186,9 +183,8 @@ class Pilot:
             PRECISION_EPS,
             float(self.tol.get("goal_eps", PRECISION_GOAL_EPS) or 0.0))
         self.speed = 0.0              # 最近一次按住方向键行走的实测速度 px/s
-        self.current_speed = 0.0      # 最近两帧的真实速度，松键滑行时也会下降
-        self._motion_sample = None    # (total_t, x)
-        self._speed_hist = deque()    # (total_t, x)，只在平地行走时采
+        self.current_speed = 0.0      # 滑动窗口的稳健速度；松键滑行时也会下降
+        self._speed_hist = deque()    # (total_t, x)，平地行走/滑行采样
         self._held = set()
         self._pulses = {}          # name -> 剩余按住秒数（Alt 点按用）
         self._peak_y = None        # 本步最高点（y 最小），判「已从顶点下降」
@@ -299,15 +295,10 @@ class Pilot:
         self._rope_aligned = False      # 一旦对齐就锁住，不再因 x 噪声退回左右
         self._rope_y0 = None            # 进入爬绳时的 y，用来算净上升
         self._rope_best_y = None        # 爬绳过程中的最小 y（最高点）
-        self._rope_dir0 = 0             # 起跳时朝绳的方向（判断是否已越过绳心）
-        self._rope_passed = False       # 空中已越过绳心 → 松方向只按上
-        self._rope_backoff = False      # 主动后退过：说明本来就要跳抓
+        self._rope_dir0 = 0             # 斜跳抓绳时朝绳方向（避免越过绳心）
+        self._rope_passed = False       # 空中已越过绳心，只按上不再推方向
         self._rope_xerr_t = 0.0         # 锁存后 x 持续偏离绳心的累计时长
         self._rope_xerr_y0 = None       # 偏离窗口起点的 y（判断有没有净上升）
-        self._rope_settle_x = None      # 后退停稳检测的基准 x
-        self._rope_settle_n = 0         # 连续静止帧数
-        self._rope_jdir0 = 0            # 补跳起跳时朝绳的方向
-        self._rope_jpassed = False      # 补跳空中已越过绳心 → 松方向只按上
         self._climb_lastx = None        # 上一帧 x（判断爬绳时还在滑行）
         self._climb_moving = False      # 本帧是否仍在明显移动（>2px/帧）
         self._grab_n = 0                # 本步跳抓绳的次数（诊断用）
@@ -319,7 +310,7 @@ class Pilot:
             rx = float(self.step["rope_x"])
             ya, yb = self.step.get("rope") or (None, None)
             x0, y0 = player_world[0], player_world[1]
-            if (ya is not None and abs(x0 - rx) <= ROPE_GRAB_DX
+            if (ya is not None and abs(x0 - rx) <= ROPE_ALIGN_X
                     and min(ya, yb) + 8 <= y0 <= max(ya, yb) - 8):
                 self._rope_aligned = True
                 self._rope_y0 = y0
@@ -342,61 +333,63 @@ class Pilot:
 
     # ---- 斜跳抓绳 ---------------------------------------------------------
     def _rope_jump_grab(self, x, delta, y, dt):
-        """向上爬绳且离绳不远时的替代对齐：朝绳方向跳起来按上直接抓。
+        """离绳还有一段距离时，朝绳心斜跳并按住上去抓。
 
-        净上升超过 ROPE_RISE_MIN 就认为抓到了（锁存对齐，交给正常爬绳阶段）；
-        起跳弧线本身也会上升 20px+，误判时下个阶段「按住上没净上升」的
-        stalled 检测会补跳再抓，自愈。一直抓不到最终由 stuck/超时兜底。
-        _grab_n 记跳了几次（轨迹面板 note 里可见），真机排查「跳了好几次
-        都抓不到」时直接看这个数——通常说明绳底比跳跃峰值还高。
+        旧实现会先走到离绳几像素，再故意向外退，最后重新斜跳。这里不再
+        后退：进入 rope_jump_dx 窗口就直接从当前位置起跳。空中朝绳心推
+        方向，接近或越过绳心就松开方向键，只保留 Up 抓绳。
         """
-        if self._rope_y0 is None:            # 进入抓绳模式的基准 y
+        if self._rope_y0 is None:
             self._rope_y0 = y
             self._rope_best_y = y
             self._rope_dir0 = 1 if delta > 0 else -1
             self._rope_passed = False
-            self._rope_settle_x = None
         self._rope_best_y = min(self._rope_best_y, y)
-        if self._rope_y0 - self._rope_best_y > ROPE_RISE_MIN:
-            # 抓住了：以最高点为基准重新计净上升，方向键交给阶段 2 松开
+        rised = self._rope_y0 - self._rope_best_y
+        prev_x = getattr(self, "_prev_x", None)
+        x_stable = prev_x is None or abs(x - prev_x) <= 3.0
+
+        # 真的升到绳上后锁存对齐。用横向距离约束，避免只看起跳弧线
+        # 上升 20px 就把一次抓空的跳跃误判为已抓住；空中方向修正一直
+        # 按到绳心 7px 内。还要 x 连续帧基本静止：斜跳横穿绳子时也会
+        # 短暂经过 7px 内且高度上升，但下一帧会继续飞出去（真机 2026-12-24
+        # 实测在 x=977 误确认，随后飞到 x=1043 才发现其实没抓住）。
+        grab_x = ROPE_GRAB_X + 3.0
+        if rised >= ROPE_RISE_MIN and abs(delta) <= grab_x and x_stable:
             self._rope_aligned = True
+            # 真正抓到绳后锁死补跳，避免攀爬阶段重复发送 Jump 把人物震下绳。
+            self._rope_started_on = True
             self._rope_y0 = self._rope_best_y
             return False, {UP}
+
         want = {UP}
         dirk = _dir_key(delta)
-        # 空中方向修正只按到"贴近绳子"为止：全程按住会整个人飞过绳子再
-        # 掉回来，只能反复补跳（真机 jumpgrab n=3~5 抓不到的主因）。
-        # 已越过绳心（delta 变号）或 |dx| 已很小都立刻松方向，只按上抓绳。
         if not self._rope_passed and delta * self._rope_dir0 < 0:
             self._rope_passed = True
-        if dirk and not self._rope_passed and abs(delta) > ROPE_GRAB_X + 3.0:
+        # 空中方向修正一直保持到绳心 7px 内。停得太早（旧版 16px）会让
+        # 斜跳差十几像素根本够不到绳，落地后又补跳，看起来像「抓住又跳下来」。
+        if dirk and not self._rope_passed and abs(delta) > grab_x:
             want.add(dirk)
-        # 后退停稳：带着后退惯性直接起跳 = 人还在向远离绳方向滑，
-        # 跳跃方向错、直接飞出平台（真机 2026-11-22）。先松键等 x
-        # 连续 3 帧不动（≈0.15s），再按住朝绳方向点跳。
-        if self._rope_backoff and not self.jumped:
-            if self._rope_settle_x is None:
-                self._rope_settle_x, self._rope_settle_n = x, 0
-            elif abs(x - self._rope_settle_x) > 1.5:
-                self._rope_settle_x, self._rope_settle_n = x, 0
-            else:
-                self._rope_settle_n += 1
-            if self._rope_settle_n < 3:
-                self.note = (f"settle n={self._rope_settle_n} "
-                             f"d={abs(delta):.0f}")
-                return False, set()
-            self._rope_settle_x = None
+
         if not self.jumped:
             self._pulse(JUMP)
             self.jumped = True
             self.last_jump_t = self.t
             self._grab_n += 1
-        elif self.t - self.last_jump_t > ROPE_JUMP_RETRY:
-            self._pulse(JUMP)                # 落回地面没抓到：隔一会儿补一跳
+        elif (self.t - self.last_jump_t > ROPE_JUMP_RETRY
+              and y >= self._rope_y0 - 8.0
+              and not self._rope_started_on):
+            # 上一次弧线已经落回起跳面仍没抓住：按当前位置重新计一次弧线。
+            self._rope_y0 = y
+            self._rope_best_y = y
+            self._rope_dir0 = 1 if delta > 0 else -1
+            self._rope_passed = False
+            self._pulse(JUMP)
             self.last_jump_t = self.t
             self._grab_n += 1
-        self.note = (f"jumpgrab n={self._grab_n} "
-                     f"d={abs(delta):.0f} rise={self._rope_y0 - self._rope_best_y:.0f}")
+
+        self.note = (f"jumpgrab n={self._grab_n} d={abs(delta):.0f} "
+                     f"rise={rised:.0f}")
         return False, want
 
     # ---- 卡住检测 -------------------------------------------------------
@@ -485,44 +478,61 @@ class Pilot:
 
     # ---- 在线速度辨识 -----------------------------------------------------
     def _track_speed(self, x, act, want):
-        """从连续帧位移在线测人物水平速度（px/s）。
+        """用滑动窗口的相邻帧速度中位数估计水平速度。
 
-        只在平地 walk 且按住左右键时采样：空中、静止、动作切换都不污染。
-        窗口 SPEED_WINDOW 秒，至少 4 帧；速度上限挡定位跳变/传送尖峰。
-        段内换步不清窗口 —— 速度本来就该跨步连续测。
+        旧实现用最近两帧直接相除，帧间隔偏短或定位跳动一帧就会把
+        正常约 110~140px/s 的角色算成 200px/s 以上，预测刹车随即将
+        长巡航在离终点几十像素处判完成。这里保留最近 SPEED_WINDOW
+        秒的位置，逐相邻帧算速度并取中位数；单帧尖峰不会控制结果。
         """
-        # current_speed 每帧都从位置变化更新：松键后人物可能继续滑行，
-        # 刹车提前量必须跟着衰减。旧实现只在一路按着方向键时更新，滑行
-        # 阶段一直用过期高速，最终停在目标前 15~25px 反复重规划。
-        if act in ("walk", "climb") and self._motion_sample is not None:
-            t0, x0 = self._motion_sample
-            span = self.total_t - t0
-            if span > 1e-6:
-                v = abs(x - x0) / span
-                self.current_speed = v if v <= SPEED_MAX else 0.0
-        elif act not in ("walk", "climb"):
+        if act not in ("walk", "climb"):
             self.current_speed = 0.0
-        if act in ("walk", "climb"):
-            self._motion_sample = (self.total_t, x)
-        else:
-            self._motion_sample = None
+            self._speed_hist.clear()
+            return
+
+        self._speed_hist.append((self.total_t, float(x)))
+        while (self._speed_hist
+               and self.total_t - self._speed_hist[0][0] > SPEED_WINDOW):
+            self._speed_hist.popleft()
+
+        samples = list(self._speed_hist)
+        if len(samples) >= SPEED_MIN_SAMPLES:
+            window_span = samples[-1][0] - samples[0][0]
+            velocities = []
+            for (t0, x0), (t1, x1) in zip(samples, samples[1:]):
+                span = t1 - t0
+                if span < 0.015:
+                    continue
+                v = abs(x1 - x0) / span
+                # 定位瞬移/传送产生的高速区间整段排除；中位数挡住
+                # 普通单帧尖峰，窗口净位移再压掉原地正负抖动。
+                if v <= SPEED_MAX:
+                    velocities.append(v)
+            if window_span >= SPEED_MIN_SPAN and velocities:
+                ordered = sorted(velocities)
+                mid = len(ordered) // 2
+                if len(ordered) % 2:
+                    measured = ordered[mid]
+                else:
+                    measured = (ordered[mid - 1] + ordered[mid]) / 2.0
+                net_speed = abs(samples[-1][1] - samples[0][1]) / window_span
+                if net_speed > SPEED_MAX:
+                    # 传送/大幅跳变后旧窗口不再代表当前速度。
+                    self._speed_hist.clear()
+                    self._speed_hist.append(samples[-1])
+                    self.current_speed = 0.0
+                elif net_speed < SPEED_MIN_DRIFT:
+                    self.current_speed = 0.0
+                else:
+                    self.current_speed = min(measured, net_speed)
+            else:
+                self.current_speed = 0.0
 
         if (act not in ("walk", "climb")
                 or not ({LEFT, RIGHT} & set(want))):
             return
-        h = self._speed_hist
-        h.append((self.total_t, x))
-        while h and self.total_t - h[0][0] > SPEED_WINDOW:
-            h.popleft()
-        if len(h) < SPEED_MIN_SAMPLES:
-            return
-        t0, x0 = h[0]
-        t1, x1 = h[-1]
-        if t1 - t0 < 0.12:
-            return
-        v = abs(x1 - x0) / (t1 - t0)
-        if v <= SPEED_MAX:
-            self.speed = v
+        if len(samples) >= SPEED_MIN_SAMPLES and velocities:
+            self.speed = self.current_speed
 
     # ---- 边缘降速微调 -----------------------------------------------------
     def _near_edge(self, st, x, delta):
@@ -563,6 +573,12 @@ class Pilot:
         """
         self._precision_active = True
         dirk = RIGHT if delta > 0 else LEFT
+        if (self._nudge_phase is None
+                and abs(self.current_speed) > PRECISION_BRAKE_SPEED):
+            # 还带着明显滑行速度：先完全松键让这一帧的惯性走完，
+            # 等 current_speed 衰减后再发第一个精确脉冲。
+            self.note = f"precision brake v={self.current_speed:.0f}"
+            return False, set()
         if self._nudge_phase == "pressing":
             # 上一帧已经发出按下。本帧先抬起；真正的画面位移会稍后出现。
             self._nudge_phase = "settling"
@@ -594,7 +610,10 @@ class Pilot:
         done = abs(delta) <= eps
         crossed = bool(planned and delta * planned < 0)
         if not done and crossed:
-            done = bool(to_jump or abs(delta) <= eps + abs(planned) * 2.0)
+            # 终点精定位必须留在调用方同一验收带内（_at_goal 8px），
+            # 不能额外放宽 2px 让上层又判「还没到」启动下一轮微调。
+            # 跳板越线则允许立即收住，随后马上起跳，不再往回退。
+            done = bool(to_jump or abs(delta) <= eps)
         if done:
             self._nudge_phase = None
             self._precision_active = False
@@ -627,18 +646,23 @@ class Pilot:
         if act == "walk":
             delta = tx - x
             planned = 1 if dx > 0 else -1 if dx < 0 else 0
+            precise = bool(st.get("precise"))
             # 在线测速 → 预测刹车：松键后按当前速度惯性前冲 v*brake_lag，
             # 提前这么多触发到达正好抵消过冲；speed_brake=0 时退回旧行为。
             brake_speed = self.current_speed
-            self.arrive_x = (ARRIVE_X + self.walk_lead
+            # 精确终点按自身验收带（8px）做预测刹车；普通网格路点仍用
+            # ARRIVE_X(14px)。否则精确终点总在目标前 14px 就结束，外层
+            # 只能再补一条微调步，平白多一次停顿和重规划。
+            base_stop = (self.precision_goal_eps if precise
+                         else ARRIVE_X + self.walk_lead)
+            self.arrive_x = (base_stop
                              + brake_speed * self.brake_lag)
             # 微调步：计划步长比「基础到达余量」（ARRIVE_X+walk_lead）还短
             # —— 沿用 arrive_x 会一帧不按键就「已到达」（见 WALK_NUDGE_EPS
             # 注释）。这种步改用紧容差 + 惯性预测项，逼它真的按键走完，
             # 锚点才能站准；分类用计划步长（稳定），不用随速度变的 arrive_x。
-            precise = bool(st.get("precise"))
             precise_near = (precise
-                            and abs(delta) <= PRECISION_NUDGE_MAX)
+                            and abs(delta) <= PRECISION_TAIL_MAX)
             nudge = precise or abs(dx) <= ARRIVE_X + self.walk_lead
             # 跳板接近步：**读 step 自带标记**（规划器在完整路线里写好）。
             # 不能用 plan[i+1] 判断 —— 自动寻路的连续巡航把 jump 切到另一段、
@@ -646,23 +670,33 @@ class Pilot:
             # 「参数没效果、人还是掉下去」的根因。起跳点常贴平台边缘，
             # 普通到达余量（14+lead+brake 可达 50px）和 45px 越线容忍会让
             # 人冲过边缘直接掉下去：紧到达 + 取消越线捷径 + 贴边降速。
+            # 所有跨平台 JUMP 都可能是“缺口边缘起跳”，需要对齐；drop
+            # 和绳梯斜抓不需要逐像素精定位。
             to_jump = bool(st.get("to_jump"))
             to_climb = bool(st.get("to_climb"))
-            to_drop = bool(st.get("to_drop"))
+            jump_climb = bool(to_climb and self.rope_jump_dx > 0)
             # 终点精确落点始终脱离巡航停稳；巡航只负责中间长直路，不能把
             # 终点精度交给带刹车间隙的 `arrive_x`，否则距离 31px 会被误
             # 当成“已到达”。跳板接近步在巡航中仍保持连续移动，临近边缘
             # 自然转入慢速/跳步，避免每一次点按都触发长刹停而滑出平台。
-            if (abs(delta) <= PRECISION_NUDGE_MAX
+            edge_precision = to_jump or (to_climb and not jump_climb)
+            precision_limit = (PRECISION_JUMP_MAX if edge_precision
+                               else PRECISION_TAIL_MAX)
+            if (abs(delta) <= precision_limit
                     and (precise
-                         or ((to_jump or to_drop) and not self.cruise))):
-                return self._precision_walk(x, delta, dt, planned, to_jump)
+                         or (edge_precision
+                             and (not self.cruise or to_climb)))):
+                return self._precision_walk(x, delta, dt, planned,
+                                            edge_precision)
             # 边缘降速区：跳板接近步 + 人已离行走方向侧平台边缘 ≤ edge_slow
             # → 短脉冲点按低速微调，松键时速度本就低、惯性过冲自然小。
             slow = precise_near or (to_jump and self._near_edge(st, x, delta))
-            if to_climb:
+            if jump_climb:
+                # 给下一帧 CLIMB 留出提前斜跳窗口；不需要走到绳心。
+                ax = self.rope_jump_dx
+            elif to_climb:
                 ax = WALK_NUDGE_EPS + brake_speed * self.brake_lag
-            elif to_jump or to_drop:
+            elif to_jump:
                 # 慢速区不加 brake 预测项：脉冲测速会失真，且低速本身
                 # 惯性就小；固定紧容差逼它真的走到起跳点再停。
                 # 但容差必须至少覆盖一帧的移动量：离线/轻惯性时一帧可能
@@ -677,7 +711,7 @@ class Pilot:
             else:
                 ax = self.arrive_x
             done = abs(delta) <= ax
-            if not done and not to_jump and not precise:
+            if not done and not to_jump and not to_climb and not precise:
                 done = (planned and delta * planned < 0
                         and abs(delta) < (WALK_NUDGE_CROSS if nudge else 45))
             if not done and to_jump:
@@ -687,14 +721,11 @@ class Pilot:
                 done = bool(planned and delta * planned < 0)
             self.note = (f"d={delta:.0f} ax={ax:.0f}"
                          + (" N" if nudge else "") + (" J" if to_jump else "")
+                         + (" C" if to_climb else "")
                          + (" S" if slow else "") + (" P" if precise else ""))
             if not done:
                 dirk = RIGHT if delta > 0 else LEFT
-                if to_climb and abs(delta) <= ROPE_APPROACH_SLOW:
-                    phase = self.total_t % ROPE_APPROACH_PERIOD
-                    want = {dirk} if phase < ROPE_APPROACH_TAP else set()
-                else:
-                    want = self._slow_keys(dirk, slow)
+                want = self._slow_keys(dirk, slow)
             elif (self.cruise and self.i + 1 < len(self.plan)
                   and self.plan[self.i + 1]["action"] == "walk"):
                 # 巡航段内换步：方向键保持按住，下一帧直接走向下一个节点，
@@ -847,63 +878,60 @@ class Pilot:
             self._climb_moving = (self._climb_lastx is not None
                                   and abs(x - self._climb_lastx) > 2.0)
             self._climb_lastx = x
-            # 阶段 1：对齐绳梯 x —— **带锁存**。真机小地图黄点定位有 ±16~32px
-            # 噪声，x 会反复穿越 ROPE_ALIGN_X；若每次都退回按左右，就会松开 up
-            # 让角色脱绳下滑，实测 8 秒里 step 卡在 10/55、y 上下震荡。
-            # 一旦对齐成功就锁住，之后无论 x 怎么抖都保持按上。
+            # 阶段 1：向上抓绳时提前斜跳。进入 rope_jump_dx 窗口就从
+            # 当前位置朝绳心起跳，不再先走到绳下，也不先向外退。只有已经
+            # 停在绳心 4px 内才跳过斜跳，直接按上或原地起跳抓绳。
             if not self._rope_aligned:
                 delta = rx - x
                 ad = abs(delta)
-                # 需要先退出一小段再跳抓时，把阈值留出 8px 回差。旧版
-                # 以 20px 为边界，角色刚过 20 就被慢速接近分支推回 16px，
-                # 永远到不了跳抓分支，真机在绳子旁来回横跳十几秒。
-                approach_floor = max(
-                    ROPE_ALIGN_X,
-                    ROPE_BACKOFF_X + 8.0 if self.rope_jump_dx > 0 else 0.0)
-                if (up and abs(y - yb) <= 8.0 and ad > approach_floor
-                        and not self._rope_backoff):
-                    # 绳底就在脚边：按在线测得的滑行距离提前松键，直接
-                    # 刹到绳心，不再用固定占空比点按（那种点按在一个 1.2s
-                    # 卡住窗口里可能只挪 6px，随后被误判 STUCK）。
-                    dirk = _dir_key(delta)
-                    stop_dist = self.current_speed * self.brake_lag
-                    want = ({dirk} if ad > stop_dist + 4.0 else set())
-                    self.note = (f"rope-align d={ad:.0f} "
-                                 f"stop={stop_dist:.0f}")
-                    return False, want
-                # 斜跳上绳（默认方式）：向上爬且离绳水平距离在 (对齐容差,
-                # rope_jump_dx] 内就不走到正下方像素级对齐，朝绳方向跳起来
-                # 按上直接抓——空中按住方向键自带对齐修正，成功率远高于
-                # 「先精确对齐再按上」。抓空回落由补跳续命（_grab_n 计次），
-                # 一直抓不到最终由 stuck/超时兜底交外层重规划。
-                # 前提：绳底悬空够不着（底端比脚底高 REACH 以上）。绳底就在
-                # 脚边时（rope_anchor 常态）走过去按上就行，跳只会「还没到
-                # 绳子就起跳」白白掉下来。
-                if (up and self.rope_jump_dx > 0
-                        and ROPE_BACKOFF_X < ad <= self.rope_jump_dx
-                        and ((y - yb) > ROPE_STAND_REACH
-                             or self._rope_backoff
-                             or self._rope_y0 is not None)):
-                    return self._rope_jump_grab(x, delta, y, dt)
-                if up and self.rope_jump_dx > 0 \
-                        and ROPE_GRAB_X < ad <= ROPE_BACKOFF_X:
-                    # 差几像素"看似对齐"：直接判对齐按上，手够不着绳只会
-                    # 原地干跳（空中推方向的条件 |dx|>16 此时不满足）。
-                    # 朝**远离绳**方向退出去——后退几帧越过 ROPE_ALIGN_X
-                    # 就落入上面的斜跳窗口，由 _rope_jump_grab 带方向跳抓。
-                    # 远离绳方向必然朝人物所在侧的平台内部，不会踩空。
-                    self.note = f"backoff d={ad:.0f}"
-                    self._rope_backoff = True
-                    return False, {_dir_key(-delta)}
-                if abs(delta) > ROPE_ALIGN_X:
-                    return False, {RIGHT if delta > 0 else LEFT}
-                if self._climb_moving:
-                    # 还在滑行：先不锁存不按上，松键等惯性归零再对齐
-                    self.note = f"slide d={delta:.0f}"
-                    return False, set()
-                self._rope_aligned = True
-                self._rope_y0 = y
-                self._rope_best_y = y
+                if up and self.rope_jump_dx > 0:
+                    # 已经起跳就始终交给 _rope_jump_grab：它在空中继续
+                    # 朝绳修正，直到确认升上绳才锁存。若这里仅因水平
+                    # 进入 16px 就直接锁存，会提前松开方向键，人物带着
+                    # 惯性飞过绳子（真机 2026-12-24 实测到 x=1041）。
+                    if ad <= ROPE_ALIGN_X and not self.jumped:
+                        self._rope_aligned = True
+                        self._rope_y0 = y
+                        self._rope_best_y = y
+                        self._rope_passed = False
+                        # 已经处在绳身范围内才算真的抓在绳上。站在绳底
+                        # 平台上时仍允许随后由阶段 2 起跳抓绳。
+                        if (min(ya, yb) + 8.0 <= y
+                                <= max(ya, yb) - 8.0):
+                            self._rope_started_on = True
+                    elif ad <= self.rope_jump_dx or self.jumped:
+                        return self._rope_jump_grab(x, delta, y, dt)
+                    else:
+                        self.note = (f"rope approach d={delta:.0f} "
+                                     f"jump<={self.rope_jump_dx:.0f}")
+                        return False, {_dir_key(delta)}
+                else:
+                    # rope_jump_dx=0 或向下抓绳时保留精确对齐回退。
+                    if ad > PRECISION_NUDGE_MAX:
+                        stop_margin = (abs(self.current_speed) * self.brake_lag
+                                       + 8.0)
+                        if (self._climb_moving
+                                or abs(self.current_speed) > ROPE_ALIGN_SPEED):
+                            if ad > PRECISION_NUDGE_MAX + stop_margin:
+                                return False, {_dir_key(delta)}
+                            self.note = (f"rope-brake d={delta:.0f} "
+                                         f"v={self.current_speed:.0f}")
+                            return False, set()
+                        return False, {_dir_key(delta)}
+                    if (self._climb_moving
+                            or abs(self.current_speed) > ROPE_ALIGN_SPEED):
+                        self.note = (f"rope-brake d={delta:.0f} "
+                                     f"v={self.current_speed:.0f}")
+                        return False, set()
+                    planned = 1 if delta > 0 else -1
+                    done, want = self._precision_walk(
+                        x, delta, dt, planned, to_jump=True)
+                    if not done:
+                        self.note = f"rope {self.note}"
+                        return False, want
+                    self._rope_aligned = True
+                    self._rope_y0 = y
+                    self._rope_best_y = y
 
             # 阶段 2：按上/下爬
             want = {UP if up else DOWN}
@@ -912,31 +940,43 @@ class Pilot:
             # 说明其实没抓到绳（抓空落地/定位漂移），解除锁存重新对齐。
             # 真机 2026-11-22：锁存后按住上干等 → STUCK 1.2s 才兜底重规划。
             if abs(rx - x) > ROPE_ALIGN_X:
-                self._rope_xerr_t += dt
-                if self._rope_xerr_t == dt:      # 偏离窗口起点，记基准 y
-                    self._rope_xerr_y0 = y
-                if self._rope_xerr_t > 0.5 and self._rope_xerr_y0 - y < ROPE_RISE_MIN:
-                    # x 持续偏离且 y 没有净上升 = 真没抓到绳（抓空/漂移），
-                    # 解锁重新对齐；y 还在升就是定位噪声，保持锁存。
-                    self._rope_aligned = False
-                    self._rope_y0 = None
-                    self._rope_best_y = None
-                    self._rope_backoff = False
-                    self._rope_passed = False
-                    self._rope_settle_x = None
-                    self._rope_jdir0 = 0
-                    self._rope_jpassed = False
+                # 只要已经确认抓上绳（上升过 ROPE_RISE_MIN），x 的定位
+                # 抖动绝不能触发解除锁存并补跳 —— 那会把正在爬绳的人物
+                # 直接震下来。未确认抓绳时才允许重新对齐。
+                if getattr(self, "_rope_started_on", False):
                     self._rope_xerr_t = 0.0
-                    self.jumped = False
-                    self.note = f"unlatch d={rx - x:.0f}"
-                    return False, set()
-                elif self._rope_xerr_t > 0.5:
-                    self._rope_xerr_t = 0.0      # 有净上升：当作噪声放过
+                else:
+                    self._rope_xerr_t += dt
+                    if self._rope_xerr_t == dt:      # 偏离窗口起点，记基准 y
+                        self._rope_xerr_y0 = y
+                    if (self._rope_xerr_t > 0.5
+                            and self._rope_xerr_y0 - y < ROPE_RISE_MIN):
+                        # x 持续偏离且 y 没有净上升 = 确实没抓到绳，
+                        # 解锁重新对齐。
+                        self._rope_aligned = False
+                        self._rope_y0 = None
+                        self._rope_best_y = None
+                        self._rope_dir0 = 0
+                        self._rope_passed = False
+                        self._rope_xerr_t = 0.0
+                        self.jumped = False
+                        self.note = f"unlatch d={rx - x:.0f}"
+                        return False, set()
+                    elif self._rope_xerr_t > 0.5:
+                        self._rope_xerr_t = 0.0
             else:
                 self._rope_xerr_t = 0.0
             if up:
                 self._rope_best_y = min(self._rope_best_y, y)
                 rised = self._rope_y0 - self._rope_best_y
+                prev_x = getattr(self, "_prev_x", None)
+                x_stable = prev_x is None or abs(x - prev_x) <= 3.0
+                if (not getattr(self, "_rope_started_on", False)
+                        and rised >= ROPE_RISE_MIN
+                        and abs(rx - x) <= ROPE_ALIGN_X and x_stable):
+                    # 持续上升且 x 在绳心附近停住：确认已经在绳上，
+                    # 后续任何补跳分支都不再发送 Jump。
+                    self._rope_started_on = True
                 # 够不到绳（按住上却迟迟没净上升）→ 跳起来再按上抓绳。
                 # 三条触发线互为兜底：
                 #   a. 数据驱动：绳底比脚底高 > ROPE_JUMP_GAP（悬空）→ 立刻跳，
@@ -955,31 +995,17 @@ class Pilot:
                         self._pulse(JUMP)
                         self.jumped = True
                         self.last_jump_t = self.t
-                        self._rope_jdir0 = (1 if (rx - x) > 0 else -1
-                                            if abs(rx - x) > 1.0 else 0)
-                        self._rope_jpassed = False
+                        self._grab_n += 1
                     elif (self.t - self.last_jump_t > ROPE_JUMP_RETRY
                           and y > yb + ROPE_JUMP_GAP
                           and rised < ROPE_RISE_MIN):
                         self._pulse(JUMP)
                         self.last_jump_t = self.t
-                        self._rope_jdir0 = (1 if (rx - x) > 0 else -1
-                                            if abs(rx - x) > 1.0 else 0)
-                        self._rope_jpassed = False
-                    # 空中朝绳方向推一把：人还离绳有水平距离时原地直上直下
-                    # 永远蹭不到绳（抓绳时按住左右键不影响攀爬）。阈值用
-                    # ROPE_GRAB_X：差 4px 以上就该空中修正，16px 太宽——
-                    # 「看似对齐」的原地补跳正是抓空的主因（真机 2026-11-21）
-                    # 但只推到贴近绳心为止：全程按住会整个人飞过绳子再掉到
-                    # 平台外面（真机 2026-11-22 掉下去的主因）。越过绳心
-                    # （delta 变号）立刻松方向只按上。
+                        self._grab_n += 1
+                    # 只有绳心发生定位漂移时才在空中补一点方向，正常直接
+                    # 原地起跳按上抓绳，不再来回横跳。
                     dk = _dir_key(rx - x)
-                    if (not self._rope_jpassed
-                            and self._rope_jdir0
-                            and (rx - x) * self._rope_jdir0 < 0):
-                        self._rope_jpassed = True
-                    if (dk and not self._rope_jpassed
-                            and abs(rx - x) > ROPE_GRAB_X):
+                    if dk and abs(rx - x) > ROPE_GRAB_X:
                         want.add(dk)
             edge = ya if up else yb
             if up:
@@ -987,7 +1013,11 @@ class Pilot:
                 # 间跳两帧。旧版单帧越过 edge+3 就松 UP，结果人还挂在绳上，
                 # 随后自动翻台把位置甩到另一侧并触发安全停机。要求连续
                 # 3 帧都落在绳顶小带内再完成，期间保持 UP。
-                near_top = edge - 8.0 <= y <= edge + 5.0
+                # 到顶判定只设上界：抓绳上升较快时一帧就能从 131 跳到
+                # 113/102，旧的 [edge-8, edge+5] 窄带会被整段跨过，结果
+                # 一直按着上键冲过平台（真机 2026-12-24 实测到 y=60 卡住）。
+                # 连续 3 帧都在绳顶以上即确认，仍保留抗单帧定位噪声的能力。
+                near_top = y <= edge + 5.0
                 self._climb_top_n = self._climb_top_n + 1 if near_top else 0
                 done = self._climb_top_n >= CLIMB_TOP_FRAMES
             else:
@@ -997,13 +1027,15 @@ class Pilot:
             # 但人还贴在绳心（x 没偏离）时必须继续按上翻上平台，否则
             # 停在梯顶 y=edge+9 松键，下一步 WALK 按右完全不生效。
             if (not done and up and self.t > CLIMB_SETTLE_SEC
-                    and y > edge + 15.0):
+                    and edge + 15.0 < y <= edge + CLIMB_TOP_BAND):
                 rised = self._rope_y0 - self._rope_best_y
                 if rised >= CLIMB_SETTLE_RISE and self._y_stable(y, dt):
                     done = True
             rise_n = ((self._rope_y0 - self._rope_best_y)
                       if self._rope_y0 is not None else 0.0)
-            self.note = (f"al={int(self._rope_aligned)} rise={rise_n:.0f} "
+            self.note = (f"al={int(self._rope_aligned)} "
+                         f"grip={int(getattr(self, '_rope_started_on', False))} "
+                         f"grabs={self._grab_n} rise={rise_n:.0f} "
                          f"rx={rx:.0f}")
             return done, want
 

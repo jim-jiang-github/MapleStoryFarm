@@ -156,14 +156,198 @@ class PrecisionNudgeTest(unittest.TestCase):
         self.assertEqual(status["state"], "plan_done")
         self.assertGreaterEqual(sender.pulses, 8)
 
-    def test_rope_backoff_enters_jump_grab_instead_of_oscillating(self):
+    def test_ordinary_goal_tail_uses_predictive_braking_before_final_pulses(self):
         events = []
 
-        def send(name, down):
-            events.append((name, bool(down)))
+        class PulseSender:
+            def __call__(self, name, down):
+                events.append(("set", name, bool(down)))
 
-        pilot = Pilot(send, tol={"rope_jump_dx": 100.0,
-                                 "speed_brake": 0.344})
+            def pulse(self, name, ms):
+                events.append(("pulse", name, float(ms)))
+                return True, "hid"
+
+        pilot = Pilot(PulseSender(), tol={"goal_eps": 6.0,
+                                           "speed_brake": 0.333})
+        pilot.set_plan([{
+            "action": "walk", "from": [100.0, 200.0],
+            "to": [160.0, 200.0], "dx": 60.0, "dy": 0.0,
+            "dir": 1, "precise": True,
+        }])
+        pilot.begin((100.0, 200.0))
+
+        status = pilot.tick((100.0, 200.0), 0.05)
+
+        self.assertEqual(status["state"], "running")
+        self.assertEqual(status["keys"], ["right"],
+                         "60px 的普通终点应继续连续走，由测速预测刹车，不做逐格点按")
+        self.assertNotIn("pulse", [event[0] for event in events])
+
+    def test_precision_waits_for_motion_to_slow_before_first_pulse(self):
+        events = []
+
+        class PulseSender:
+            def __call__(self, name, down):
+                events.append((name, bool(down)))
+
+            def pulse(self, name, ms):
+                events.append(("pulse-" + name, float(ms)))
+                return True, "hid"
+
+        pilot = Pilot(PulseSender(), tol={"goal_eps": 8.0})
+        pilot.set_plan([{
+            "action": "walk", "from": [100.0, 200.0],
+            "to": [120.0, 200.0], "dx": 20.0, "dy": 0.0,
+            "dir": 1, "precise": True,
+        }])
+        pilot.begin((100.0, 200.0))
+        pilot.current_speed = 120.0
+
+        status = pilot.tick((100.0, 200.0), 0.05)
+
+        self.assertEqual(status["keys"], [])
+        self.assertIn("precision brake", pilot.note)
+        self.assertEqual(events, [],
+                         "滑行速度还高时不能先点一下，否则会冲过终点")
+
+        pilot.current_speed = 8.0
+        pilot.tick((100.0, 200.0), 0.05)
+        self.assertEqual(events, [("pulse-right", 40.0)])
+
+    def test_jump_plateau_tail_only_starts_short_pulse_near_takeoff_point(self):
+        events = []
+
+        class PulseSender:
+            def __call__(self, name, down):
+                events.append(("set", name, bool(down)))
+
+            def pulse(self, name, ms):
+                events.append(("pulse", name, float(ms)))
+                return True, "hid"
+
+        pilot = Pilot(PulseSender())
+        pilot.set_plan([{
+            "action": "walk", "from": [100.0, 200.0],
+            "to": [160.0, 200.0], "dx": 60.0, "dy": 0.0,
+            "dir": 1, "to_jump": True,
+        }])
+        pilot.begin((100.0, 200.0))
+
+        pilot.tick((100.0, 200.0), 0.05)
+
+        self.assertEqual(events, [("set", "right", True)],
+                         "离起跳点还有 60px 时应继续正常巡航，不能过早逐次点按")
+        self.assertEqual(pilot._control(
+            pilot.step, "walk", 131.0, 200.0, 0.05)[1], {"right"})
+        pilot.current_speed = 0.0
+        pilot.tick((132.0, 200.0), 0.05)
+        self.assertIn(("pulse", "right", 40.0), events,
+                      "进入最后 28px 后才改用短脉冲精定位")
+
+    def test_speed_estimator_ignores_one_frame_position_spike(self):
+        pilot = Pilot(lambda _name, _down: None)
+        pilot.set_plan([{
+            "action": "walk", "from": [0.0, 200.0],
+            "to": [500.0, 200.0], "dx": 500.0, "dy": 0.0, "dir": 1,
+        }])
+        pilot.begin((0.0, 200.0))
+
+        # 正常约 136px/s，中间一帧定位多跳 13px，会形成 260px/s 尖峰。
+        for t, x in ((0.05, 6.8), (0.10, 13.6), (0.15, 20.4),
+                     (0.20, 46.4), (0.25, 53.2), (0.30, 60.0),
+                     (0.35, 66.8)):
+            pilot.total_t = t
+            pilot._track_speed(x, "walk", {"right"})
+
+        self.assertLess(pilot.current_speed, 160.0)
+        self.assertLess(pilot.speed, 160.0)
+        self.assertGreater(pilot.current_speed, 110.0)
+
+    def test_speed_estimator_does_not_turn_stationary_jitter_into_motion(self):
+        pilot = Pilot(lambda _name, _down: None)
+        pilot.set_plan([{
+            "action": "walk", "from": [0.0, 200.0],
+            "to": [100.0, 200.0], "dx": 100.0, "dy": 0.0, "dir": 1,
+        }])
+        pilot.begin((0.0, 200.0))
+
+        jitter = (0.0, 2.7, -1.8, 2.4, -2.6, 1.4, 0.3, -2.2,
+                  2.9, -1.2, 1.8, -2.7, 2.0, -0.8, 1.1, -1.9)
+        for index, x in enumerate(jitter):
+            pilot.total_t = (index + 1) * 0.04
+            pilot._track_speed(x, "walk", {"right"})
+
+        self.assertLess(pilot.current_speed, 30.0,
+                        "原地定位来回抖动不能被估成高速，否则精定位会空等刹车")
+
+    def test_downward_jump_approach_also_uses_precision_pulses(self):
+        events = []
+
+        class PulseSender:
+            def __call__(self, name, down):
+                events.append(("set", name, bool(down)))
+
+            def pulse(self, name, ms):
+                events.append(("pulse", name, float(ms)))
+                return True, "hid"
+
+        pilot = Pilot(PulseSender())
+        pilot.set_plan([{
+            "action": "walk", "from": [100.0, 200.0],
+            "to": [160.0, 200.0], "dx": 60.0, "dy": 0.0,
+            "dir": 1, "to_jump": True, "to_jump_up": False,
+        }])
+        pilot.begin((134.0, 200.0))
+
+        status = pilot.tick((134.0, 200.0), 0.05)
+
+        self.assertEqual(status["state"], "running")
+        self.assertEqual(status["keys"], [])
+        self.assertEqual(events, [("pulse", "right", 40.0)],
+                         "离起跳点 26px 时，向下跳同样进入短脉冲精定位")
+
+    def test_to_climb_walk_stops_when_early_jump_window_is_reached(self):
+        events = []
+
+        class PulseSender:
+            def __call__(self, name, down):
+                events.append(("set", name, bool(down)))
+
+            def pulse(self, name, ms):
+                events.append(("pulse", name, float(ms)))
+                return True, "hid"
+
+        pilot = Pilot(PulseSender(), tol={"rope_jump_dx": 100.0})
+        pilot.set_plan([{
+            "action": "walk", "from": [100.0, 200.0],
+            "to": [260.0, 200.0], "dx": 160.0, "dy": 0.0,
+            "dir": 1, "to_climb": True,
+        }])
+        pilot.begin((100.0, 200.0))
+
+        status = pilot.tick((100.0, 200.0), 0.05)
+        self.assertEqual(status["keys"], ["right"])
+        self.assertNotIn("pulse", [event[0] for event in events])
+
+        done, want = pilot._control(
+            pilot.step, "walk", 170.0, 200.0, 0.05)
+        self.assertTrue(done)
+        self.assertEqual(want, set(),
+                         "离绳 90px 已进入斜跳窗口，停止继续走到绳心")
+
+    def test_rope_jumps_diagonally_before_reaching_center(self):
+        events = []
+
+        class PulseSender:
+            def __call__(self, name, down):
+                events.append(("set", name, bool(down)))
+
+            def pulse(self, name, ms):
+                events.append(("pulse", name, float(ms)))
+                return True, "hid"
+
+        pilot = Pilot(PulseSender(), tol={"rope_jump_dx": 100.0,
+                                          "speed_brake": 0.30})
         step = {
             "action": "climb", "from": [975.0, 365.0],
             "to": [975.0, 125.0], "dx": 0.0, "dy": -240.0,
@@ -171,20 +355,200 @@ class PrecisionNudgeTest(unittest.TestCase):
             "climb_dir": "up", "need_jump": False,
         }
         pilot.set_plan([step])
-        pilot.begin((989.0, 365.0))
+        pilot.begin((1000.0, 365.0))
 
-        status = pilot.tick((989.0, 365.0), 0.05)
+        status = pilot.tick((1000.0, 365.0), 0.05)
         self.assertEqual(status["state"], "running")
-        self.assertTrue(status["keys"] == ["right"])
+        self.assertIn(("set", "left", True), events)
+        self.assertIn(("set", "up", True), events)
+        self.assertIn(("set", "jump", True), events)
+        self.assertFalse(any(name == "right" for _, name, _ in events))
+        self.assertIn("jumpgrab", pilot.note)
+        self.assertNotIn("backoff", pilot.note)
 
-        pilot.tick((995.0, 365.0), 0.05)
-        # 退过 28px 回差后，不能再被“慢速接近”推回阈值内。
-        for _ in range(5):
-            status = pilot.tick((1004.0, 365.0), 0.05)
+    def test_fast_rope_approach_jumps_diagonally_inside_window(self):
+        events = []
+
+        def send(name, down):
+            events.append((name, bool(down)))
+
+        pilot = Pilot(send, tol={"rope_jump_dx": 100.0,
+                                 "speed_brake": 0.30})
+        step = {
+            "action": "climb", "from": [975.0, 365.0],
+            "to": [975.0, 125.0], "dx": 0.0, "dy": -240.0,
+            "rope_x": 975.0, "rope": [125.0, 365.0],
+            "climb_dir": "up", "need_jump": False,
+        }
+        pilot.set_plan([step])
+        pilot.begin((1060.0, 365.0))
+        pilot.current_speed = 120.0
+
+        status = pilot.tick((1060.0, 365.0), 0.05)
+
         self.assertEqual(status["state"], "running")
-        self.assertIn(("jump", True), events)
+        self.assertEqual(status["keys"], ["left", "up"],
+                         "离绳 85px 已在窗口内，应直接朝绳斜跳")
         self.assertIn(("left", True), events)
         self.assertIn(("up", True), events)
+        self.assertIn(("jump", True), events)
+        self.assertIn("jumpgrab", pilot.note)
+
+    def test_midair_rope_jump_does_not_latch_at_sixteen_pixels(self):
+        """跳起后横移到绳旁 16px 不能立刻锁存对齐，否则会松开方向飞过绳。"""
+        pilot = Pilot(lambda _name, _down: None,
+                      tol={"rope_jump_dx": 100.0})
+        step = {
+            "action": "climb", "from": [975.0, 365.0],
+            "to": [975.0, 125.0], "dx": 0.0, "dy": -240.0,
+            "rope_x": 975.0, "rope": [125.0, 365.0],
+            "climb_dir": "up", "need_jump": False,
+        }
+        pilot.set_plan([step])
+        pilot.begin((1000.0, 365.0))
+        pilot.tick((1000.0, 365.0), 0.05)
+        self.assertTrue(pilot.jumped)
+
+        status = pilot.tick((990.0, 365.0), 0.05)
+
+        self.assertEqual(status["state"], "running")
+        self.assertFalse(pilot._rope_aligned,
+                         "还在空中，不应把进入 16px 当成已经抓住绳")
+        self.assertIn("left", status["keys"],
+                      "空中继续朝绳修正，直到真正升上绳")
+        self.assertIn("up", status["keys"])
+
+    def test_rope_walks_only_until_entering_early_jump_window(self):
+        pilot = Pilot(lambda _name, _down: None,
+                      tol={"rope_jump_dx": 100.0})
+        step = {
+            "action": "climb", "from": [975.0, 365.0],
+            "to": [975.0, 125.0], "dx": 0.0, "dy": -240.0,
+            "rope_x": 975.0, "rope": [125.0, 365.0],
+            "climb_dir": "up", "need_jump": False,
+        }
+        pilot.set_plan([step])
+        pilot.begin((1080.0, 365.0))
+
+        done, want = pilot._control(
+            step, "climb", 1080.0, 365.0, 0.05)
+        self.assertFalse(done)
+        self.assertEqual(want, {"left"})
+        self.assertIn("rope approach", pilot.note)
+        self.assertFalse(pilot.jumped)
+
+    def test_rope_bottom_jumps_only_after_direct_alignment(self):
+        events = []
+
+        class PulseSender:
+            def __call__(self, name, down):
+                events.append((name, bool(down)))
+
+            def pulse(self, name, ms):
+                events.append(("pulse", name, float(ms)))
+                return True, "hid"
+
+        pilot = Pilot(PulseSender(), tol={"rope_jump_dx": 100.0})
+        step = {
+            "action": "climb", "from": [975.0, 365.0],
+            "to": [975.0, 125.0], "dx": 0.0, "dy": -240.0,
+            "rope_x": 975.0, "rope": [125.0, 345.0],
+            "climb_dir": "up", "need_jump": True,
+        }
+        pilot.set_plan([step])
+        pilot.begin((976.0, 365.0))
+
+        status = pilot.tick((976.0, 365.0), 0.05)
+
+        self.assertEqual(status["state"], "running")
+        self.assertIn("up", status["keys"])
+        self.assertIn(("jump", True), events)
+        self.assertNotIn(("left", True), events)
+        self.assertNotIn(("right", True), events)
+
+    def test_grabbed_rope_does_not_rejump_when_x_localization_drifts(self):
+        events = []
+
+        class PulseSender:
+            def __call__(self, name, down):
+                events.append((name, bool(down)))
+
+            def pulse(self, name, ms):
+                events.append(("pulse-" + name, float(ms)))
+                return True, "hid"
+
+            def release_all(self):
+                pass
+
+        pilot = Pilot(PulseSender(), tol={"rope_jump_dx": 100.0})
+        step = {
+            "action": "climb", "from": [975.0, 365.0],
+            "to": [975.0, 125.0], "dx": 0.0, "dy": -240.0,
+            "rope_x": 975.0, "rope": [125.0, 365.0],
+            "climb_dir": "up", "need_jump": False,
+        }
+        pilot.set_plan([step])
+        pilot.begin((1000.0, 365.0))
+
+        # 斜跳、上升并确认抓绳。
+        pilot.tick((1000.0, 365.0), 0.05)
+        self.assertEqual(pilot._grab_n, 1)
+        for i in range(1, 16):
+            x = 1000.0 - i * 2.5
+            y = 365.0 - i * 8.0
+            pilot.tick((x, y), 0.05)
+        self.assertTrue(pilot._rope_aligned)
+        self.assertTrue(pilot._rope_started_on)
+        jumps_before = pilot._grab_n
+
+        # 抓住以后定位 x 噪声偏到 20px 外并持续超过 0.5s，人物实际还在绳上
+        # 缓慢上升。旧逻辑会 unlatch 并重新发送 Jump，把人物震下绳。
+        for k in range(20):
+            status = pilot.tick((995.0, 245.0 - 2.0 * k), 0.05)
+        self.assertEqual(status["state"], "running")
+        self.assertEqual(pilot._grab_n, jumps_before,
+                         "已确认抓绳后不得因为 x 定位抖动再次发送 Jump")
+        self.assertNotIn(("pulse-jump", 40.0), events[-5:])
+
+    def test_near_rope_position_climbs_up_without_jump(self):
+        events = []
+
+        def send(name, down):
+            events.append((name, bool(down)))
+
+        pilot = Pilot(send, tol={"rope_jump_dx": 100.0})
+        step = {
+            "action": "climb", "from": [975.0, 365.0],
+            "to": [975.0, 125.0], "dx": 0.0, "dy": -240.0,
+            "rope_x": 975.0, "rope": [125.0, 363.0],
+            "climb_dir": "up", "need_jump": False,
+        }
+        pilot.set_plan([step])
+        pilot.begin((965.0, 365.0))
+
+        status = pilot.tick((965.0, 365.0), 0.05)
+
+        self.assertEqual(status["state"], "running")
+        self.assertEqual(status["keys"], ["up"])
+        self.assertNotIn(("jump", True), events)
+
+    def test_climb_top_confirm_survives_large_upward_frame_steps(self):
+        """快速上升跳过绳顶窄带时也必须及时松上键，不能继续冲高。"""
+        pilot = Pilot(lambda _name, _down: None,
+                      tol={"rope_jump_dx": 100.0})
+        step = {
+            "action": "climb", "from": [975.0, 365.0],
+            "to": [975.0, 125.0], "dx": 0.0, "dy": -240.0,
+            "rope_x": 975.0, "rope": [125.0, 365.0],
+            "climb_dir": "up", "need_jump": False,
+        }
+        pilot.set_plan([step])
+        pilot.begin((975.0, 140.0))
+        done = False
+        for y in (150.0, 120.0, 105.0, 90.0):
+            done, want = pilot._control(step, "climb", 975.0, y, 0.05)
+            self.assertEqual(want, {"up"})
+        self.assertTrue(done, "连续 3 帧越过绳顶应完成，而不是继续按上冲过头")
 
     def test_drop_through_releases_down_after_leaving_current_platform(self):
         events = []

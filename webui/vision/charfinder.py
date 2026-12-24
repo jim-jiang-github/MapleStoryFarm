@@ -212,8 +212,14 @@ CHAR_PARTIAL_SMALL_MIN_SCORE = 0.70
 CHAR_HUD_PENALTY = 0.12
 CHAR_HUD_BOTTOM = 0.90     # y > 90%H；底部角色栏/状态栏里的同名文字比这还低
 CHAR_HUD_TOP = 0.05        # y < 5%H
-CHAR_HUD_SIDE = 0.09       # 左侧 9% 是小地图/任务提示；不能整条惩罚右侧，目标 2
+CHAR_HUD_SIDE = 0.09       # 左上角 9% 宽是小地图；不能整条惩罚右侧，目标 2
                            # 在相机右边界钳制时会站在画面 x≈93% 的位置。
+CHAR_HUD_LEFT_BOTTOM = 0.25  # 左侧 HUD 只占左上角；底部平台的角色也能站在最左边，
+                             # 不能因为 x<9% 就把真实名字牌整条丢掉（真机实测）。
+# 小地图粗定位给的屏幕提示与旧框差太远 = 旧框已经跟到别的白字（怪物名/掉落数字/
+# 其他角色）。此时不再用旧框做局部续命，改从提示附近重找。
+CHAR_HINT_TRUST_PX = 160.0
+CHAR_HINT_RADIUS = 90
 
 # ---- 人物框的防抖 / 防跳变 ----
 # 局部搜索已经把位置约束在上一帧附近，但「附近」在 ±200px 宽搜时足够装下另一行
@@ -665,7 +671,7 @@ def _hud_penalty(box, W, H):
     cx = (box[0] + box[2]) / 2.0 / W
     cy = (box[1] + box[3]) / 2.0 / H
     if (cy > CHAR_HUD_BOTTOM or cy < CHAR_HUD_TOP
-            or cx < CHAR_HUD_SIDE):
+            or (cx < CHAR_HUD_SIDE and cy < CHAR_HUD_LEFT_BOTTOM)):
         return CHAR_HUD_PENALTY
     return 0.0
 
@@ -704,6 +710,17 @@ def find_char(frame):
     if th >= H or tw >= W:
         return None, 0.0
 
+    hint_box = None
+    if hint is not None and time.time() <= float(hint[2]):
+        hx, hy = float(hint[0]), float(hint[1])
+        hint_box = [hx - tw / 2.0, hy - th / 2.0,
+                    hx + tw / 2.0, hy + th / 2.0]
+        if (last is not None
+                and _bbox_dist(last, hint_box) > CHAR_HINT_TRUST_PX):
+            # 旧框离小地图提示太远：它已经锁在别的相似白字上，不能再用
+            # 局部兜底把它永久续命；先从小地图给出的真实位置附近找回。
+            last = None
+
     # 已经锁在底部角色栏时，局部搜索只会在错误位置附近越跟越死，直接回全图重找。
     if (last is not None and misses <= CHAR_REACQ_MISS
             and _hud_penalty(last, W, H) == 0):
@@ -717,11 +734,12 @@ def find_char(frame):
         if partial is not None:
             return partial[0], partial[1]
 
-    if hint is not None and time.time() <= float(hint[2]):
-        hx, hy = float(hint[0]), float(hint[1])
-        seed = [hx - tw / 2.0, hy - th / 2.0,
-                hx + tw / 2.0, hy + th / 2.0]
-        partial = _local_search_partial(g, tpl_w, seed, CHAR_LOCAL_RADIUS)
+    if hint_box is not None:
+        hit = _local_search(g, tpl_w, hint_box, CHAR_HINT_RADIUS)
+        if hit is not None and hit[1] >= max(0.70, thresh - CHAR_TRACK_DROP):
+            return hit
+        partial = _local_search_partial(
+            g, tpl_w, hint_box, CHAR_HINT_RADIUS)
         if partial is not None:
             return partial[0], partial[1]
 
@@ -731,8 +749,9 @@ def find_char(frame):
     if not cands:
         return None, 0.0
 
-    if last is not None:
-        ref = ((last[0] + last[2]) / 2.0, (last[1] + last[3]) / 2.0)
+    focus = hint_box if hint_box is not None else last
+    if focus is not None:
+        ref = ((focus[0] + focus[2]) / 2.0, (focus[1] + focus[3]) / 2.0)
     else:
         ref = (W / 2.0, H * 0.55)
     diag = (W * W + H * H) ** 0.5
@@ -757,7 +776,7 @@ def find_char(frame):
     accept = max(0.70, thresh - CHAR_TRACK_DROP)
     if val >= accept:
         return [x, y, x + tw, y + th], float(sc)
-    partial = _global_partial_search(g, tpl_w, last)
+    partial = _global_partial_search(g, tpl_w, focus)
     if partial is not None:
         return partial
     return None, float(sc)

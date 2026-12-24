@@ -1675,6 +1675,10 @@ class NavGraph:
         for k, st in enumerate(out):
             st["to_jump"] = (k + 1 < len(out)
                              and out[k + 1]["action"] == "jump")
+            st["to_jump_up"] = bool(
+                st["to_jump"]
+                and float(out[k + 1]["to"][1]) < float(out[k + 1]["from"][1])
+            )
             st["to_climb"] = (k + 1 < len(out)
                               and out[k + 1]["action"] == "climb")
             st["to_drop"] = bool(

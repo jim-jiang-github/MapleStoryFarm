@@ -1651,7 +1651,7 @@ check("rope_anchor 绳梯锚点：页面默认开 / 建图两处透传 / 重建 
       and b'id="ropeanchor"' in _dh2
       and "绳梯锚点".encode("utf-8") in _dh2)
 
-check("rope_jump_dx 斜跳上绳全链路：默认 100 / 夹紧 0..160 / 建图+Pilot tol 透传 / "
+check("rope_jump_dx 斜跳建图兼容：默认 100 / 夹紧 0..160 / 建图+Pilot tol 透传 / "
       "重建 keys 含它 / 页面输入框与说明 / CLI 接线",
       _d3.cfg["rope_jump_dx"] == 100.0
       and navdebug._clamp_cfg(dict(_base, rope_jump_dx=999))["rope_jump_dx"] == 160.0
@@ -1665,15 +1665,18 @@ check("rope_jump_dx 斜跳上绳全链路：默认 100 / 夹紧 0..160 / 建图+
       and all(x in _na for x in ("--rope-jump-dx", "rope_jump_dx=args.rope_jump_dx",
                                  '"rope_jump_dx": getattr'))
       and "rope_jump_dx" in _ng and "ROPE_JUMP_COST" in _ng
-      and "rope_jump_dx" in _np and "_rope_jump_grab" in _np)
-check("绳底近距后退接线：4~16px 退出去斜跳（差几像素硬抓必失败）+ "
-      "补跳空中推方向放宽到 ROPE_GRAB_X",
+      and "rope_jump_dx" in _np)
+check("绳梯进入提前斜跳窗口后直接斜跳抓绳，不再先走到绳心或向外退",
       "ROPE_GRAB_X" in _np
-      and "_dir_key(-delta)" in _np
-      and "backoff" in _np
-      and "ROPE_ALIGN_X < ad <= self.rope_jump_dx" in _np
-      and "ROPE_GRAB_X < ad <= ROPE_ALIGN_X" in _np
-      and "abs(rx - x) > ROPE_GRAB_X" in _np)
+      and "ROPE_ALIGN_SPEED" in _np
+      and "PRECISION_NUDGE_MAX" in _np
+      and "delta = rx - x" in _np
+      and "_precision_walk(" in _np
+      and "abs(rx - x) > ROPE_GRAB_X" in _np
+      and "_rope_jump_grab" in _np
+      and "jump_climb" in _np
+      and "ROPE_JUMP_RETRY" in _np
+      and "backoff" not in _np)
 check("walk 微调步接线：Δ步 ≤ ARRIVE_X+walk_lead 用紧容差 WALK_NUDGE_EPS "
       "真的走过去（锚点对齐步不再原地虚报到达）",
       "WALK_NUDGE_EPS" in _np

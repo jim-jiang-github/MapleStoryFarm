@@ -154,13 +154,27 @@ class MapData:
             return None
         return y1 + (y2 - y1) * (x - x1) / (x2 - x1)
 
-    def ground_at(self, wx, wy, tol=8.0):
-        """找角色脚下最近的地面：返回 (seg, 站立y)；找不到返回 None。"""
+    def ground_at(self, wx, wy, tol=8.0, x_tol=0.0):
+        """找角色脚下最近的地面：返回 (seg, 站立y)；找不到返回 None。
+
+        ``x_tol`` 只用于判断人物是否踩地：脚底定位有几像素横向误差时，
+        站在平台边缘仍应算落地。寻路连边和点击吸附保留默认 0。
+        """
         best, gap = None, tol
+        margin = max(0.0, float(x_tol or 0.0))
         for s in self.footholds:
             y = self.seg_y_at(s, wx)
             if y is None:
-                continue
+                if margin <= 0.0:
+                    continue
+                x1, x2 = float(s["x1"]), float(s["x2"])
+                lo, hi = sorted((x1, x2))
+                if wx < lo - margin or wx > hi + margin:
+                    continue
+                clamped_x = lo if wx < lo else hi if wx > hi else wx
+                y = self.seg_y_at(s, clamped_x)
+                if y is None:
+                    continue
             d = abs(y - wy)
             if d < gap:
                 best, gap = (s, y), d
