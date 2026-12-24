@@ -82,6 +82,37 @@ class CalibrationFitTest(unittest.TestCase):
         self.assertAlmostEqual(got["horizontal_dx"], 126.0 * 0.56,
                                delta=0.2)
 
+    def test_summary_jointly_fits_multiple_noisy_flights(self):
+        gravity, vy, ground = 1820.0, 520.0, 600.0
+        airtime = 2.0 * vy / gravity
+        trials = []
+        for delay, bias in ((0.12, 0.0), (0.18, 0.7), (0.09, -0.5)):
+            trajectory = [(delay, 100.0, ground)]
+            for step in range(1, 16):
+                t = step * 0.04
+                y = ground - vy * t + 0.5 * gravity * t * t + bias
+                trajectory.append((delay + t, 100.0, y))
+            trajectory.append((delay + airtime, 100.0, ground))
+            trials.append({
+                "peak_height": vy * vy / (2.0 * gravity),
+                "observed_peak": vy * vy / (2.0 * gravity),
+                "airtime": 0.50,
+                "horizontal_speed": 130.0,
+                "takeoff_vy_up": 480.0,
+                "gravity": 2100.0,
+                "from": [100.0, ground],
+                "ground_y": ground,
+                "trajectory": trajectory,
+            })
+
+        got = summarize_jump_trials(trials)
+
+        self.assertAlmostEqual(got["gravity"], gravity, delta=30.0)
+        self.assertAlmostEqual(got["takeoff_vy_up"], vy, delta=5.0)
+        self.assertAlmostEqual(got["airtime"], airtime, delta=0.01)
+        self.assertAlmostEqual(got["horizontal_dx"], 130.0 * airtime,
+                               delta=1.5)
+
     def test_walk_fit_excludes_input_latency_and_measures_coast(self):
         samples = [(i * 0.05, 100.0 + 125.0 * i * 0.05) for i in range(17)]
         # release at 0.80s; 125px/s 逐渐滑行，累计额外 18px

@@ -35,28 +35,35 @@ WALK_DECEL = 177.0  # 松键后约 43px 停住（与真机 0.348s 等效提前�
 AIR_GLIDE_SEC = 0.24  # 空中松方向后仍按当前横速滑行的可见响应延迟
 
 
-def sim_reachable(dx, dy):
+def sim_reachable(dx, dy, *, air_speed=None, gravity=None, takeoff_v0=None):
     """抛物线模型：一次跳跃能否到达相对位移 (dx,dy)。
 
     与 navgraph.jump_feasible（椭圆包络）独立。上升 rise 时，人物在下降段
     t=(V0+sqrt(V0²-2g·rise))/g 才落到该高度，这期间最多水平飞 AIR_SPEED·t。
     实测该模型在 rise∈[0,120] 上比椭圆宽松，因此规划器认可的跳，模拟器都能落。
     """
+    air_speed = AIR_SPEED if air_speed is None else float(air_speed)
+    gravity = GRAV if gravity is None else float(gravity)
+    takeoff_v0 = V0 if takeoff_v0 is None else float(takeoff_v0)
     rise = max(0.0, -dy)
-    if rise > HMAX:
+    hmax = takeoff_v0 * takeoff_v0 / (2.0 * gravity)
+    if rise > hmax:
         return False
-    disc = V0 * V0 - 2 * GRAV * rise
-    t = (V0 + math.sqrt(max(0.0, disc))) / GRAV
+    disc = takeoff_v0 * takeoff_v0 - 2 * gravity * rise
+    t = (takeoff_v0 + math.sqrt(max(0.0, disc))) / gravity
     if dy > 0:                       # 往下跳：多一段下落时间，飞得更远
-        t += math.sqrt(2 * dy / GRAV)
-    return abs(dx) <= AIR_SPEED * t + 14.0
+        t += math.sqrt(2 * dy / gravity)
+    return abs(dx) <= air_speed * t + 14.0
 
 
 class SimWorld:
     """一台假的冒险岛。sender 接口 + advance(dt) + player_world()。"""
 
     def __init__(self, md_or_id=102000000, start=(2265.0, 1935.0), noise=0.0,
-                 anchor_dy=0.0, air_physics=False, walk_inertia=False):
+                 anchor_dy=0.0, air_physics=False, walk_inertia=False,
+                 walk_speed=None, climb_speed=None, gravity=None,
+                 takeoff_v0=None, air_speed=None, walk_decel=None,
+                 air_glide_sec=None):
         """start 是「脚底」坐标（与 NavGraph 节点同一系）。
 
         anchor_dy：模拟真实流水线里 player_world 是「人物中心/小地图黄点」而非
@@ -72,6 +79,18 @@ class SimWorld:
         # 既有手动测试零回归；精确落点验收开启，空中左右键逐帧控制。
         self.air_physics = bool(air_physics)
         self.walk_inertia = bool(walk_inertia)
+        # 角色装备会改变基础移动参数。None / 非正数沿用模块标定值；
+        # from_calibration() 可以把当前角色的一键标定结果注入模拟器。
+        self.walk_speed = self._physics_value(walk_speed, WALK)
+        self.climb_speed = self._physics_value(
+            climb_speed, CLIMB)
+        self.gravity = self._physics_value(gravity, GRAV)
+        self.takeoff_v0 = self._physics_value(takeoff_v0, V0)
+        self.air_speed = self._physics_value(air_speed, AIR_SPEED)
+        self.walk_decel = self._physics_value(walk_decel, WALK_DECEL)
+        self.air_glide_sec = self._nonnegative_value(
+            air_glide_sec, AIR_GLIDE_SEC)
+        self.hmax = self.takeoff_v0 * self.takeoff_v0 / (2.0 * self.gravity)
         self._keys = set()
         self._prev_jump = False
         self.mode = "ground"         # ground / rope / air
@@ -90,6 +109,50 @@ class SimWorld:
         if g:
             self.y = g[1]
             self._standing_layer = g[0].get("layer")
+
+    @staticmethod
+    def _physics_value(value, default):
+        if value is None:
+            return float(default)
+        value = float(value)
+        if not math.isfinite(value) or value <= 0.0:
+            # 0 是 navdbg 中“该角色尚未标定此项”的哨兵值。
+            return float(default)
+        return value
+
+    @staticmethod
+    def _nonnegative_value(value, default):
+        if value is None:
+            return float(default)
+        value = float(value)
+        if not math.isfinite(value) or value < 0.0:
+            return float(default)
+        return value
+
+    @classmethod
+    def from_calibration(cls, md_or_id, cfg, **kwargs):
+        """按角色 navdbg 配置建立模拟世界。
+
+        ``cfg`` 是 NavDebugger 保存的字典。旧配置没有新字段时回退到
+        内置标定值，因此升级前创建的角色也能运行同一套地图回归。
+        """
+        cfg = cfg if isinstance(cfg, dict) else {}
+        values = {
+            "walk_speed": cfg.get("walk_speed"),
+            "gravity": cfg.get("jump_gravity"),
+            "takeoff_v0": cfg.get("jump_takeoff_vy"),
+            "air_speed": cfg.get("jump_air_speed"),
+        }
+        # 兼容仅保存了滞空时间的旧标定：g*T/2 可还原起跳初速。
+        if not values["takeoff_v0"]:
+            gravity = float(cfg.get("jump_gravity") or 0.0)
+            airtime = float(cfg.get("jump_airtime") or 0.0)
+            if gravity > 0.0 and airtime > 0.0:
+                values["takeoff_v0"] = gravity * airtime / 2.0
+        for key, value in values.items():
+            if value is not None and float(value) > 0.0:
+                kwargs.setdefault(key, value)
+        return cls(md_or_id, **kwargs)
 
     # ---- sender 接口 ----------------------------------------------------
     def __call__(self, name, down):
@@ -113,19 +176,20 @@ class SimWorld:
         if not direction or self.mode != "ground":
             return False, "sim"
         nx = self._wall_blocked(
-            self.x, self.x + direction * WALK * duration,
+            self.x, self.x + direction * self.walk_speed * duration,
             self.y, self._standing_layer,
         )
         ground = self._ground(nx, self.y)
         if (ground is not None
-                and abs(ground[1] - self.y) <= max(12.0, WALK * duration + 2.0)):
+                and abs(ground[1] - self.y) <= max(
+                    12.0, self.walk_speed * duration + 2.0)):
             self.x, self.y = nx, ground[1]
             self.vx = 0.0
         elif abs(nx - self.x) > 1e-6:
             self.x = nx
             self.mode = "air"
             self.air = None
-            self.vx = direction * AIR_SPEED
+            self.vx = direction * self.air_speed
             self.vy = 0.0
             self._drop_ignore_y = self.y + 4.0
         return True, "sim"
@@ -237,9 +301,9 @@ class SimWorld:
             r = self.rope
             ya, yb = sorted((float(r["y1"]), float(r["y2"])))
             if up:
-                self.y -= CLIMB * dt
+                self.y -= self.climb_speed * dt
             elif down:
-                self.y += CLIMB * dt
+                self.y += self.climb_speed * dt
             self.x = float(r["x"])
             g = self._ground(self.x, self.y)
             if (left or right or jump_edge) and g is not None:
@@ -278,17 +342,17 @@ class SimWorld:
 
             old_x, old_y = self.x, self.y
             if direction:
-                self.vx = direction * AIR_SPEED
+                self.vx = direction * self.air_speed
                 self._air_coast_t = 0.0
-            elif self.vx and self._air_coast_t < AIR_GLIDE_SEC:
+            elif self.vx and self._air_coast_t < self.air_glide_sec:
                 self._air_coast_t += dt
             else:
                 self.vx = 0.0
             nx = old_x + self.vx * dt
             nx = self._wall_blocked(old_x, nx, old_y, self._standing_layer)
             vy0 = self.vy
-            ny = old_y + vy0 * dt + 0.5 * GRAV * dt * dt
-            self.vy = vy0 + GRAV * dt
+            ny = old_y + vy0 * dt + 0.5 * self.gravity * dt * dt
+            self.vy = vy0 + self.gravity * dt
             self.x = self._separate_from_walls(
                 nx, ny, self._standing_layer)
             self.y = ny
@@ -339,26 +403,26 @@ class SimWorld:
                     self.mode, self.air = "air", None
                     self._drop_ignore_y = self.y + 4.0
                     self._air_coast_t = 0.0
-                    self.vx = direction * AIR_SPEED
+                    self.vx = direction * self.air_speed
                     self.vy = 0.0
                     return
             # 起跳当帧先开始上升，后续每帧才根据左右键改变水平速度。
             self.mode = "air"
-            self.vy = -V0
-            self.vx = direction * AIR_SPEED
+            self.vy = -self.takeoff_v0
+            self.vx = direction * self.air_speed
             self._air_coast_t = 0.0
             self._drop_ignore_y = None
             return
 
         if self.walk_inertia:
             if direction:
-                self.vx = float(direction) * WALK
+                self.vx = float(direction) * self.walk_speed
             elif abs(self.vx) > 0.0:
-                dec = WALK_DECEL * dt
+                dec = self.walk_decel * dt
                 self.vx = (0.0 if abs(self.vx) <= dec
                            else self.vx - math.copysign(dec, self.vx))
         elif direction:
-            self.vx = float(direction) * WALK
+            self.vx = float(direction) * self.walk_speed
         else:
             self.vx = 0.0
 
@@ -371,15 +435,17 @@ class SimWorld:
             # 地面搜索只允许平滑坡面；旧 GROUND_TOL=70 会把 60px 高台
             # 当“可步行上去”，凭空传送。
             same_ground = (g is not None
-                           and abs(g[1] - self.y) <= max(12.0, WALK * dt + 2.0))
+                           and abs(g[1] - self.y) <= max(
+                               12.0, self.walk_speed * dt + 2.0))
             if same_ground:
                 self.x, self.y = nx, g[1]
             elif abs(nx - ox) > 1e-6 or down:
                 # 走出平台边缘自然下落；down 只是让玩家主动走下边缘。
                 self.x, self.y = nx, self.y
                 self.mode, self.air = "air", None
-                self.vx = (direction * AIR_SPEED
-                           if direction else math.copysign(AIR_SPEED, self.vx))
+                self.vx = (direction * self.air_speed
+                           if direction
+                           else math.copysign(self.air_speed, self.vx))
                 self.vy = 0.0
                 self._drop_ignore_y = self.y + 4.0
             else:
@@ -423,7 +489,9 @@ class SimWorld:
                 continue
             if dir_sign and dx * dir_sign < -8:
                 continue
-            if not sim_reachable(dx, dy):
+            if not sim_reachable(
+                    dx, dy, air_speed=self.air_speed,
+                    gravity=self.gravity, takeoff_v0=self.takeoff_v0):
                 continue
             # 越高越好，同时惩罚横向距离（别一跳飞过整片平台）
             sc = (-dy) * 1.0 - abs(dx) * 0.25
@@ -468,7 +536,8 @@ class SimWorld:
                 p = t / T
                 # 抛物线：先升高再回落，水平匀速
                 self.x = self._air_x0 + (tx - self._air_x0) * p
-                rise = min(HMAX, max(20.0, -min(0.0, ty - self._air_y0)))
+                rise = min(self.hmax,
+                           max(20.0, -min(0.0, ty - self._air_y0)))
                 arc = 4 * p * (1 - p) * rise
                 self.y = self._air_y0 + (ty - self._air_y0) * p - arc
                 self.air = (tx, ty, t, T)    # ← 必须写回，否则时间冻结在第一帧
@@ -478,9 +547,9 @@ class SimWorld:
             r = self.rope
             ya, yb = min(r["y1"], r["y2"]), max(r["y1"], r["y2"])
             if up:
-                self.y -= CLIMB * dt
+                self.y -= self.climb_speed * dt
             elif down:
-                self.y += CLIMB * dt
+                self.y += self.climb_speed * dt
             self.x = r["x"]
             if left or right or jump_edge:      # 左右/跳 = 离开绳子
                 self.mode = "ground"
@@ -549,7 +618,7 @@ class SimWorld:
 
         # 平地行走
         if dir_sign:
-            nx = self.x + dir_sign * WALK * dt
+            nx = self.x + dir_sign * self.walk_speed * dt
             g = self._ground(nx, self.y)
             if g is not None:
                 self.x, self.y = nx, g[1]

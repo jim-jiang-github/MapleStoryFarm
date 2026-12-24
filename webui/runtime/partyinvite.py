@@ -798,7 +798,8 @@ def _record_click(kind, x, y, width, height, route):
         pass
 
 
-def click_point(point, kind, frame_point=None, frame=None, focus=True, park=True):
+def click_point(point, kind, frame_point=None, frame=None, focus=True, park=True,
+                settle_s=0.04, hold_s=0.05):
     """用挂机当前鼠标出口点击一次；point 是屏幕坐标。"""
     if point is None:
         raise RuntimeError("无法把按钮映射到屏幕坐标")
@@ -810,9 +811,9 @@ def click_point(point, kind, frame_point=None, frame=None, focus=True, park=True
     if focus:
         _focus_game()
     route = _move_cursor(point)
-    time.sleep(0.04)
+    time.sleep(max(0.0, float(settle_s)))
     _mouse_button(True)
-    time.sleep(0.05)
+    time.sleep(max(0.02, float(hold_s)))
     _mouse_button(False)
 
     time.sleep(0.02)

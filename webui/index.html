@@ -1324,7 +1324,8 @@
   #navHudMask .nh-box {
     position:absolute; box-sizing:border-box; border:0;
     background:rgba(53,208,127,.12);
-    box-shadow:inset 0 0 0 2px #35d07f, 0 0 0 2px rgba(53,208,127,.18);
+    box-shadow:inset 0 0 0 1px #35d07f, 0 0 0 1px #35d07f,
+      0 0 0 3px rgba(53,208,127,.18);
     pointer-events:auto; cursor:zoom-in;
   }
   #navHudMask .nh-refresh {
@@ -3553,7 +3554,7 @@
           <span id="channelSwitchStat">待机</span>
         </div>
         <div class="lierow" id="onboardingRow">
-          <label class="channel-switch" title="按当前画面执行任务：任务 1 灯泡接取 → 对话接受 → 书本交付 → 对话确认">新手任务</label>
+          <label class="channel-switch" title="按当前地图执行任务：任务 1 灯泡接取与交付；任务 2 罗杰和苹果并学习蜗牛投掷术；任务 3 妮娜、珊与返回交付">新手任务</label>
           <button id="onboardingBtn" class="mini" type="button" title="一键执行当前任务；已完成的阶段会自动跳过，详细过程在下方日志">一键完成新手任务</button>
           <div id="onboardingSteps" class="reconnect-steps" aria-label="任务进度"></div>
           <span id="onboardingStat">待机</span>
@@ -6775,6 +6776,8 @@
       text = s.step || "新手任务已完成";
     } else if (s.error) {
       text = "失败: " + s.error;
+    } else if (s.step && s.step !== "待机") {
+      text = s.step;
     }
     if (onboardingStat) {
       onboardingStat.textContent = text;
@@ -6808,7 +6811,7 @@
       const s = await postJSON("/api/onboarding/run", {});
       paintOnboarding(s);
       if (!s.ok) toast("新手任务失败: " + (s.msg || s.error || "未知错误"), true);
-      else toast("新手任务已完成");
+      else toast(s.step || "新手任务已完成");
     } catch (e) {
       if (onboardingStat) onboardingStat.textContent = "失败: " + e.message;
       toast("新手任务失败: " + e.message, true);

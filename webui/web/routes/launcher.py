@@ -40,6 +40,28 @@ def _input_device_status():
     """只读探测当前是否接了会应答 CH9329 协议的串口设备。"""
     config, _status = botrun.game_bot.snapshot()
     configured_port = str(config.get("hid_port") or "").strip()
+    # 正常模式下 botrun 已经打开并占用了 CH9329 串口；Windows 不允许第二个
+    # 进程再打开同一个 COM 口。直接复用已连接的硬件会话做一次只读 INFO，
+    # 否则扫描会把“端口已被自己占用”误判成“没有插入硬件”。
+    active_hid = getattr(botrun.game_bot.sender, "hid", None)
+    if active_hid is not None:
+        active_port = str(getattr(active_hid, "port", "") or "").strip()
+        try:
+            active_hid.info()
+        except Exception:  # noqa: BLE001
+            active_hid = None
+        else:
+            if active_port:
+                bootstrap._log(
+                    f"输入设备探测 configured={configured_port or '-'} "
+                    f"available=True port={active_port} reason=active_sender"
+                )
+                return {
+                    "ok": True,
+                    "available": True,
+                    "port": active_port,
+                    "configured_port": configured_port,
+                }
     reason = "not_configured"
     if configured_port:
         if hidinput.probe(configured_port):

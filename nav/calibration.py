@@ -155,9 +155,19 @@ def summarize_jump_trials(trials):
                                        for t in trials) else "peak_height")
     peaks = [float(t[peak_key]) for t in trials]
     peak_height = float(np.median(peaks))
-    airtime = median("airtime")
-    gravity = 8.0 * peak_height / max(airtime * airtime, 1e-6)
-    takeoff_vy = 4.0 * peak_height / max(airtime, 1e-6)
+    flight = _fit_joint_flight(trials)
+    if flight is not None:
+        # 单次抛物线在顶点附近的点很少，逐次反推时定位量化会把重力拉出
+        # 1400~2400 的大跨度。把所有试跳放在同一组物理参数下联合拟合，
+        # 每次只保留自己的起跳响应延迟，峰值和滞空时间会稳定得多。
+        takeoff_vy = flight["takeoff_vy_up"]
+        gravity = flight["gravity"]
+        airtime = 2.0 * takeoff_vy / max(gravity, 1e-6)
+    else:
+        # 兼容旧调用：没有原始轨迹的摘要仍按峰值/滞空关系计算。
+        airtime = median("airtime")
+        gravity = 8.0 * peak_height / max(airtime * airtime, 1e-6)
+        takeoff_vy = 4.0 * peak_height / max(airtime, 1e-6)
     horizontal_speed = median("horizontal_speed")
     horizontal_dx = horizontal_speed * airtime
     result = {
@@ -171,6 +181,101 @@ def summarize_jump_trials(trials):
     }
     result["peak_spread"] = round(max(peaks) - min(peaks), 1)
     return result
+
+
+def _fit_joint_flight(trials, *, min_height=6.0):
+    """把多次起跳合并成一套 ``g / v0``，同时估计每次的起跳延迟。
+
+    逐次拟合时，顶点附近通常只有 1~2 帧，离地附近又会被角色动画量化为
+    15px 台阶，单独的滞空时间很容易偏 30~80ms。每次试跳共享同一套重力
+    和起跳速度后，样本数足够用并且每次仍保留独立延迟，不需要改记录格式。
+    """
+    traces = []
+    for trial in trials:
+        raw = trial.get("trajectory") if isinstance(trial, dict) else None
+        if not raw or len(raw) < 5:
+            continue
+        try:
+            ground_y = float(
+                trial.get("ground_y")
+                if trial.get("ground_y") is not None
+                else trial["from"][1]
+            )
+            points = sorted(
+                (float(p[0]), float(p[2])) for p in raw
+            )
+        except (KeyError, TypeError, ValueError, IndexError):
+            continue
+        # 只用明确离地的点。接地附近 0~6px 是脚底动画/平台量化误差，
+        # 把这些点塞进抛物线会把重力明显拉低，实际实测会从 1800 掉到
+        # 1200 并错误地宣称角色能滞空 0.68 秒。
+        segment = [(t, ground_y - y) for t, y in points
+                   if ground_y - y >= float(min_height)]
+        if len(segment) >= 4:
+            traces.append(np.asarray(segment, dtype=float))
+    if not traces:
+        return None
+
+    try:
+        from scipy.optimize import least_squares
+    except ImportError:                                       # pragma: no cover
+        return None
+
+    v_init = float(np.median([
+        float(t.get("takeoff_vy_up"))
+        for t in trials if t.get("takeoff_vy_up") is not None
+    ] or [520.0]))
+    g_init = float(np.median([
+        float(t.get("gravity"))
+        for t in trials if t.get("gravity") is not None
+    ] or [1800.0]))
+    t_init = np.asarray([trace[0, 0] - 0.08 for trace in traces],
+                        dtype=float)
+    lower = np.concatenate(([80.0, 300.0], t_init - 0.35))
+    upper = np.concatenate(([2000.0, 10000.0], t_init + 0.25))
+
+    def residual(params):
+        takeoff, gravity = float(params[0]), float(params[1])
+        rows = []
+        for index, trace in enumerate(traces):
+            elapsed = trace[:, 0] - float(params[index + 2])
+            predicted = takeoff * elapsed - 0.5 * gravity * elapsed * elapsed
+            rows.extend(predicted - trace[:, 1])
+        return np.asarray(rows, dtype=float)
+
+    # 联合优化对起跳延迟是非凸的，单个初值可能落到“大滞空 + 小重力”的
+    # 假解（实测会把重力压到 1230 且顶点比观测低 5px）。用几组物理初值
+    # 取残差最小者，并以观测峰值做一致性校验。
+    observed_peak = float(np.median([
+        float(t.get("observed_peak") or t.get("peak_height"))
+        for t in trials
+        if t.get("observed_peak") is not None
+        or t.get("peak_height") is not None
+    ] or [0.0]))
+    fits = []
+    for v_try in sorted({round(v_init, 1), 500.0, 540.0, 580.0}):
+        for g_try in sorted({round(g_init, 1), 1600.0, 1900.0, 2200.0}):
+            x0 = np.concatenate(([v_try, g_try], t_init))
+            fit = least_squares(
+                residual, x0, bounds=(lower, upper),
+                loss="soft_l1", f_scale=4.0, max_nfev=2000,
+            )
+            if not fit.success or fit.x[0] <= 0.0 or fit.x[1] <= 0.0:
+                continue
+            predicted_peak = fit.x[0] * fit.x[0] / (2.0 * fit.x[1])
+            if observed_peak and abs(predicted_peak - observed_peak) > max(
+                    12.0, observed_peak * 0.12):
+                continue
+            fits.append(fit)
+    if not fits:
+        return None
+    fit = min(fits, key=lambda item: item.cost)
+    return {
+        "takeoff_vy_up": float(fit.x[0]),
+        "gravity": float(fit.x[1]),
+        "rmse": float(np.sqrt(np.mean(np.square(residual(fit.x))))),
+        "trials_used": len(traces),
+    }
 
 
 def analyze_walk_samples(samples, hold_end, coast_end=None):

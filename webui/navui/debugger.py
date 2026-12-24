@@ -134,7 +134,9 @@ def _noise_vert_lim(lim, ddx, ddy, up_eff):
 CFG_FILE = apppaths.DATA_DIR / "navdbg.json"
 CFG_FLOATS = ("anchor_dy", "mini_anchor_dy",
               "jump_up", "jump_up_dx", "jump_dx",
-              "jump_air_speed", "jump_airtime", "jump_min_up",
+              "jump_air_speed", "jump_airtime", "jump_lead_trim",
+              "jump_gravity",
+              "jump_takeoff_vy", "walk_speed", "jump_min_up",
               "land_inset", "step_len", "walk_lead", "jump_lead",
               "climb_cost", "step_gap", "name_dx", "name_dy",
               "rope_jump_dx", "speed_brake", "drop_dx", "jump_safety",
@@ -167,6 +169,12 @@ def _clamp_cfg(cfg):
         0.0, float(cfg.get("jump_air_speed", 0.0) or 0.0)))
     cfg["jump_airtime"] = min(2.0, max(
         0.0, float(cfg.get("jump_airtime", 0.0) or 0.0)))
+    cfg["jump_gravity"] = min(10000.0, max(
+        0.0, float(cfg.get("jump_gravity", 0.0) or 0.0)))
+    cfg["jump_takeoff_vy"] = min(2000.0, max(
+        0.0, float(cfg.get("jump_takeoff_vy", 0.0) or 0.0)))
+    cfg["walk_speed"] = min(1000.0, max(
+        0.0, float(cfg.get("walk_speed", 0.0) or 0.0)))
     cfg["mini_edge"] = min(500.0, max(-500.0, float(cfg.get("mini_edge", 0.0))))
     for k in ("jump_min_up", "land_inset"):
         cfg[k] = min(200.0, max(0.0, float(cfg[k])))
@@ -192,6 +200,8 @@ def _clamp_cfg(cfg):
     # 基本没空中修正了。默认 JUMP_ARRIVE_X。
     cfg["jump_lead"] = min(80.0, max(0.0, float(cfg.get("jump_lead",
                                                         JUMP_ARRIVE_X))))
+    cfg["jump_lead_trim"] = min(80.0, max(
+        -20.0, float(cfg.get("jump_lead_trim", 0.0) or 0.0)))
     # 起跳前预对齐容差：jump 步按下 Alt 前先核对实际站位与规划起跳点的
     # 偏差，超过就先微调走过去、停住再跳（起跳点贴平台边缘，走过头=掉落）。
     # 0 = 旧行为（到 jump 步立即起跳）；太大（>40）会在 jump 步里走太久。
@@ -413,7 +423,8 @@ class NavDebugger:
         self.cfg = {"anchor_dy": 96.0, "mini_anchor_dy": 96.0,
                     "jump_up": 78.0, "jump_up_dx": 58.0,
                     "jump_dx": 105.0, "jump_air_speed": 0.0,
-                    "jump_airtime": 0.0,
+                    "jump_airtime": 0.0, "jump_gravity": 0.0,
+                    "jump_takeoff_vy": 0.0, "walk_speed": 0.0,
                     "jump_min_up": JUMP_MIN_UP if JUMP_MIN_UP > 0 else 30.0,
                     "land_inset": LAND_INSET if LAND_INSET > 0 else 20.0,
                     "step_len": SAMPLE, "walk_lead": 0.0,
@@ -1188,6 +1199,7 @@ class NavDebugger:
                     })
                     raise
                 fit.update({"kind": kind, "dir": int(direction),
+                            "ground_y": round(y0, 1),
                             "from": [round(x0, 1), round(y0, 1)],
                             "samples": len(samples),
                             "trajectory": [[round(t, 3), round(x, 1),
@@ -1259,6 +1271,7 @@ class NavDebugger:
                 brake_raw = coast_px / max(v_walk, 1.0)
                 brake = round(min(0.50, max(0.0, brake_raw)), 3)
                 results["speed"] = v_walk
+                results["walk_speed"] = v_walk
                 results["walk_coast"] = coast_px
                 results["speed_brake"] = brake
                 walk_metrics = {
@@ -1315,7 +1328,26 @@ class NavDebugger:
                     min(250.0, max(30.0, diagonal_metrics["horizontal_dx"])), 1)
                 results["jump_air_speed"] = diagonal_metrics["horizontal_speed"]
                 results["jump_airtime"] = diagonal_metrics["airtime"]
-                results["jump_gravity"] = diagonal_metrics["gravity"]
+                # 方向跳用于测水平速度和跳跃距离。重力与起跳初速优先
+                # 保留原地跳的拟合值，避免侧向位移/定位噪声污染同一份
+                # 物理参数；原地方向跳完全失败时才用方向跳兜底。
+                if "jump_gravity" not in results:
+                    results["jump_gravity"] = diagonal_metrics["gravity"]
+                    results["jump_takeoff_vy"] = diagonal_metrics["takeoff_vy_up"]
+
+            # 原地跳和方向跳受同一套重力和起跳初速控制。分别取中位数再混用
+            # 会把两个统计口径拼在一起（例如重力取原地跳、滞空取方向跳）。
+            # 合并全部轨迹联合拟合，再按方向跳的水平速度计算最大跳距。
+            combined_metrics = None
+            if vertical_trials and diagonal_trials:
+                combined_metrics = summarize_jump_trials(
+                    vertical_trials + diagonal_trials)
+                results["jump_gravity"] = combined_metrics["gravity"]
+                results["jump_takeoff_vy"] = combined_metrics["takeoff_vy_up"]
+                results["jump_airtime"] = combined_metrics["airtime"]
+                results["jump_dx"] = round(min(
+                    250.0, max(30.0, diagonal_metrics["horizontal_speed"]
+                                      * combined_metrics["airtime"])), 1)
 
             if len(anchor_residuals) >= 2:
                 resid = float(np.median(anchor_residuals))
@@ -1332,7 +1364,8 @@ class NavDebugger:
                 next_cfg = dict(self.cfg)
                 for key in ("speed_brake", "anchor_dy", "jump_up",
                             "jump_up_dx", "jump_dx", "jump_air_speed",
-                            "jump_airtime"):
+                            "jump_airtime", "jump_gravity",
+                            "jump_takeoff_vy", "walk_speed"):
                     if key in results:
                         next_cfg[key] = results[key]
                 try:
@@ -1369,6 +1402,7 @@ class NavDebugger:
                 "walk": walk_metrics,
                 "vertical": vertical_metrics,
                 "diagonal": diagonal_metrics,
+                "combined": combined_metrics,
             }
             self.calib["trials"] = vertical_trials + diagonal_trials
             self.calib["failed_trials"] = list(self._calib_failed_trials)
@@ -1904,7 +1938,22 @@ class NavDebugger:
             if not direction and len(nt) >= 1:
                 delta = float(nt[0]) - float(nf[0])
                 direction = 1 if delta > 0 else (-1 if delta < 0 else 0)
-            if direction and len(nt) >= 1:
+            prev_delta = (float(prev["to"][0]) - float(prev["from"][0])
+                          if len(prev.get("to") or ()) >= 1
+                          and len(prev.get("from") or ()) >= 1 else 0.0)
+            prev_direction = (int(prev.get("dir") or 0)
+                              or (1 if prev_delta > 0.5 else
+                                  -1 if prev_delta < -0.5 else 0))
+            # 跳/落结束时方向反转时，角色仍带着上一段横向惯性；同一帧
+            # 从左键切到右键会让 40ms 精调脉冲被惯性放大，直接冲出平台。
+            # 先松键站稳，再从实际落点开始下一段。
+            if direction and prev_direction and direction != prev_direction:
+                return False
+            # 动作落到与原路线不同的位置时，必须先重规划。只看“目标在
+            # 人物前方”会从落后 30px 的位置直接续跑，控制器虽朝正确方向
+            # 走，却会按旧的短 walk 步长和刹车点冲过平台边缘。
+            if (direction and len(nt) >= 1
+                    and abs(fx - float(nf[0])) <= WALK_CHAIN_DEV):
                 return ((float(nt[0]) - fx) * direction
                         > GOAL_ARRIVE_X)
             return False
@@ -1961,6 +2010,15 @@ class NavDebugger:
             return (abs(feet[0] - rx) <= win
                     and abs(feet[1] - nxt["from"][1]) <= WALK_CHAIN_Y_DEV)
         xlim = (WALK_REUSE_X if nxt["action"] == "walk" else REUSE_X_OTHER)
+        # 跳/落/爬结束后接平路，只有真正落在下一段起点附近才能沿用
+        # 旧计划。普通 walk→walk 链可宽一些，动作后的落点偏差过大会让
+        # Pilot 用旧步长和刹车锚点冲出平台。
+        steps = getattr(self, "steps", None) or []
+        index = int(getattr(self, "step_i", 0) or 0)
+        previous = steps[index - 1] if 0 < index <= len(steps) else None
+        if (nxt["action"] == "walk" and previous
+                and previous.get("action") in ("jump", "drop", "climb")):
+            xlim = WALK_CHAIN_DEV
         return (abs(feet[0] - nxt["from"][0]) <= xlim
                 and abs(feet[1] - nxt["from"][1]) <= WALK_CHAIN_Y_DEV)
 
@@ -4356,7 +4414,9 @@ async def config(request: Request):
         old = {k: dbg.cfg[k] for k in keys}
         floats = ("anchor_dy", "mini_anchor_dy",
                   "jump_up", "jump_up_dx", "jump_dx",
-                  "jump_air_speed", "jump_airtime", "jump_min_up",
+                  "jump_air_speed", "jump_airtime", "jump_lead_trim",
+                  "jump_gravity", "jump_takeoff_vy", "walk_speed",
+                  "jump_min_up",
                   "land_inset", "step_len", "walk_lead", "jump_lead",
                   "climb_cost", "step_gap", "name_dx", "name_dy",
                   "rope_jump_dx", "speed_brake", "drop_dx", "jump_safety",

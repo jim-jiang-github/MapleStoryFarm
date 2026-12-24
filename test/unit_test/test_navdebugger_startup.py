@@ -44,6 +44,25 @@ class NavDebuggerStartupTests(unittest.TestCase):
         dbg.setup_ready.assert_not_called()
         dbg._build_nav.assert_not_called()
 
+    def test_calibration_physics_are_persisted_and_clamped_per_profile(self):
+        base = dict(navdebug.dbg.cfg)
+        got = navdebug._merge_saved(base, {
+            "walk_speed": 245.0,
+            "jump_gravity": 1800.0,
+            "jump_takeoff_vy": 520.0,
+        })
+        self.assertEqual(got["walk_speed"], 245.0)
+        self.assertEqual(got["jump_gravity"], 1800.0)
+        self.assertEqual(got["jump_takeoff_vy"], 520.0)
+
+        clamped = navdebug._clamp_cfg(dict(
+            got, walk_speed=99999.0, jump_gravity=-1.0,
+            jump_takeoff_vy=99999.0,
+        ))
+        self.assertEqual(clamped["walk_speed"], 1000.0)
+        self.assertEqual(clamped["jump_gravity"], 0.0)
+        self.assertEqual(clamped["jump_takeoff_vy"], 2000.0)
+
     def test_preload_initializes_navigation_during_service_start(self):
         from navui import feature as navfeature
 
@@ -761,8 +780,32 @@ class NavDebuggerStartupTests(unittest.TestCase):
         self.assertFalse(roll(walk, jump, feet),
                          "普通 walk 不能带着速度直接接向上跳")
         self.assertFalse(roll(prev_jump, walk, feet, force_replan=True))
+        self.assertFalse(
+            roll(prev_jump, walk, (60.0, 365.0)),
+            "落地落后下一段起点太多必须重新规划，不能按旧短步续跑")
+        reverse_walk = {"action": "walk", "from": [100.0, 365.0],
+                        "to": [180.0, 365.0], "dir": 1}
+        left_jump = {"action": "jump", "from": [140.0, 365.0],
+                     "to": [100.0, 365.0], "dir": -1}
+        self.assertFalse(
+            roll(left_jump, reverse_walk, feet),
+            "跳跃落地后方向反转必须站稳，不能带着残余惯性直接续跑")
         self.assertFalse(roll(walk, walk_to_walk, (20.0, 365.0)),
                          "上一段提前结束时，离下一段起点很远必须先校对/重规划")
+
+    def test_plan_is_not_reused_after_jump_when_landing_misses_next_walk(self):
+        prev = {"action": "jump", "from": [741.6, 485.0],
+                "to": [694.2, 425.0]}
+        nxt = {"action": "walk", "from": [694.2, 425.0],
+               "to": [714.0, 425.0], "dir": 1}
+        fake = SimpleNamespace(
+            steps=[prev, nxt], step_i=1,
+            cfg={"rope_jump_dx": 100.0},
+        )
+        self.assertFalse(navdebug.NavDebugger._plan_reusable(
+            fake, (661.0, 425.0), nxt))
+        self.assertTrue(navdebug.NavDebugger._plan_reusable(
+            fake, (700.0, 425.0), nxt))
 
     def test_webui_polling_is_not_an_execution_safety_gate(self):
         import inspect

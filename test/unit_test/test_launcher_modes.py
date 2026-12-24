@@ -131,6 +131,45 @@ class LauncherModeTests(unittest.TestCase):
                 "configured_port": "",
             })
 
+    def test_input_device_reuses_active_hardware_sender(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from web.routes import launcher as launcher_route
+
+        class ActiveHid:
+            port = "COM5"
+
+            def __init__(self):
+                self.info_calls = 0
+
+            def info(self):
+                self.info_calls += 1
+                return "57 AB 01 00 00 00"
+
+        active_hid = ActiveHid()
+        sender = type("Sender", (), {"hid": active_hid})()
+        app = FastAPI()
+        app.include_router(launcher_route.router)
+        with TestClient(app) as client, patch.object(
+            launcher_route.botrun.game_bot, "snapshot",
+            return_value=({}, {}),
+        ), patch.object(
+            launcher_route.botrun.game_bot, "sender", sender,
+        ), patch.object(
+            launcher_route.hidinput, "find_port",
+        ) as find, patch.object(
+            launcher_route.hidinput, "probe",
+        ) as probe:
+            got = client.get("/api/launcher/input-device").json()
+
+        self.assertEqual(active_hid.info_calls, 1)
+        find.assert_not_called()
+        probe.assert_not_called()
+        self.assertEqual(got, {
+            "ok": True, "available": True, "port": "COM5",
+            "configured_port": "",
+        })
+
     def test_frame_snapshot_returns_current_jpeg(self):
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
