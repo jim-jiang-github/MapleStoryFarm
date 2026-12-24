@@ -1,5 +1,5 @@
 {
-  "enabled": true,
+  "enabled": false,
   "min_score": 0.42,
   "min_margin": 0.04,
   "vote_window": 5,

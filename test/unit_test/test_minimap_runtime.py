@@ -376,6 +376,23 @@ class BasicMinimapRouteTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(calls, [([6, 72, 225, 143], [1366, 768])])
 
+    def test_known_target_refresh_skips_full_map_identification(self):
+        from web.routes import minimap as route
+
+        self.client.post("/api/mm/detect_hud_box", json={})
+        cfg = route._load_cfg()
+        cfg["map_id"] = "000040001"
+        route._save_cfg(cfg)
+        with patch.object(route, "_identify_basic_map",
+                          side_effect=AssertionError("unexpected full match")):
+            response = route._detect_hud_sync(
+                {}, identify=False, expected_map_id="000040001",
+                skip_if_unchanged=True)
+        payload = json.loads(response.body.decode("utf-8"))
+        self.assertTrue(payload["ok"])
+        self.assertTrue(payload["unchanged"])
+        self.assertEqual(payload["box"], [6, 72, 225, 143])
+
     def test_manual_hud_box_and_clear_routes_work_without_navigation(self):
         response = self.client.post("/api/mm/hud_box", json={
             "box": [10, 20, 210, 150],

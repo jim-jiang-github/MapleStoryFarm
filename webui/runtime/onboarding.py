@@ -239,6 +239,27 @@ TASK_BY_MAP_ID = {
     20001: "task3",
     30000: "task4",
     40000: "task5",
+    40001: "task6",
+}
+# 任务与地图挂钩。玩家可能从流程中间开始，当前地图已经越过某任务所在
+# 地图时，前面的任务按已完成处理。
+TASK_STAGE_ORDER = ("task1", "task2", "task3", "task4", "task5", "task6")
+TASK_STAGE_RANK = {key: index for index, key in enumerate(TASK_STAGE_ORDER)}
+TASK_STAGE_MAPS = {
+    "task1": ("000000000", "000010000"),
+    "task2": ("000010000",),
+    "task3": ("000020000", "000020001"),
+    "task4": ("000030000",),
+    "task5": ("000040000",),
+    "task6": ("000040000", "000040001"),
+}
+TASK_FINAL_MAPS = {
+    "task1": "000010000",
+    "task2": "000010000",
+    "task3": "000020001",
+    "task4": "000030000",
+    "task5": "000040000",
+    "task6": "000040001",
 }
 
 
@@ -1079,6 +1100,39 @@ def _select_task(explicit=None):
     return TASK_BY_MAP_ID.get(map_id, "task1")
 
 
+def _map_stage_rank(map_id):
+    """返回地图对应的最早任务阶段，已越过所有任务时返回阶段总数。"""
+    norm = _normalise_map_id(map_id)
+    if not norm:
+        return -1
+    ranks = [TASK_STAGE_RANK[task]
+             for task, maps in TASK_STAGE_MAPS.items() if norm in maps]
+    if ranks:
+        return min(ranks)
+    try:
+        # 只把新手任务已知后续地图视为“已越过全部任务”。
+        # 导航默认地图 102000000 属于未知图，不能据此跳过任务。
+        if int(TASK_FINAL_MAPS["task6"]) < int(norm) <= 50000:
+            return len(TASK_STAGE_ORDER)
+    except ValueError:
+        pass
+    return -1
+
+
+def _mark_prior_tasks_done(selected):
+    """从流程中间开始时，把当前任务之前的任务都标成已完成。"""
+    rank = TASK_STAGE_RANK.get(selected, -1)
+    if rank <= 0:
+        return
+    detail = "当前地图已越过该任务，按已完成处理"
+    for key in TASK_STAGE_ORDER[:rank]:
+        for step_key in TASK_STEPS.get(key, ()):
+            _set_step(step_key, "skipped", detail)
+    if rank >= TASK_STAGE_RANK["task3"]:
+        for step_key, _label in SKILL_STEP_DEFS:
+            _set_step(step_key, "skipped", detail)
+
+
 def _click_dialog_until_gone(error_prefix="任务对话", *, allow_accept=False,
                              limit=TASK2_DIALOG_LIMIT, first_wait=3.0,
                              watch_task3_toast=False,
@@ -1431,6 +1485,82 @@ def _frame_matches_probe(frame, probe):
         return False
 
 
+def _minimap_task_icon(frame=None):
+    """在小地图内容区内找亮绿色任务图标，返回 (score, x, y, w, h)。"""
+    if frame is None:
+        frame = screen.grabber.snapshot()
+    if frame is None:
+        return None
+    try:
+        from web.routes import minimap as r_minimap
+
+        cfg = r_minimap._load_cfg()
+        box = r_minimap._as_box(cfg.get("hud_box_refined")
+                                or cfg.get("hud_box_manual"))
+        box = r_minimap._scale_box(box, frame, cfg.get("hud_box_frame"))
+        if box is None:
+            from vision import minimap as vminimap
+
+            box = r_minimap._as_box(vminimap.mm_info().get("hud"))
+        if box is None:
+            return None
+        x0, y0, x1, y1 = box
+        x0, y0 = max(0, x0 + 3), max(0, y0 + 3)
+        x1, y1 = min(frame.shape[1], x1 - 3), min(frame.shape[0], y1 - 3)
+        if x1 - x0 < 20 or y1 - y0 < 20:
+            return None
+        crop = frame[y0:y1, x0:x1]
+        b, g, r = cv2.split(crop.astype(np.int16))
+        mask = ((g > 170) & (g - r > 80) & (g - b > 80)).astype(np.uint8)
+        count, _labels, stats, _cents = cv2.connectedComponentsWithStats(
+            mask, 8)
+        cands = []
+        for i in range(1, count):
+            cw, ch, area = int(stats[i, 2]), int(stats[i, 3]), int(stats[i, 4])
+            if 6 <= area <= 120 and cw <= 16 and ch <= 20:
+                cands.append((area, x0 + int(stats[i, 0]),
+                              y0 + int(stats[i, 1]), cw, ch))
+        if not cands:
+            return None
+        area, cx, cy, cw, ch = max(cands, key=lambda item: item[0])
+        return min(1.0, area / 30.0), cx, cy, cw, ch
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _minimap_task_icon_missing(samples=4, gap=0.08):
+    """短时抽样确认小地图里没有任务图标；框未知时不做判断。"""
+    try:
+        from web.routes import minimap as r_minimap
+
+        cfg = r_minimap._load_cfg()
+        if r_minimap._as_box(cfg.get("hud_box_refined")
+                             or cfg.get("hud_box_manual")) is None:
+            return False
+    except Exception:  # noqa: BLE001
+        return False
+    for _ in range(max(1, samples)):
+        if _minimap_task_icon() is not None:
+            return False
+        time.sleep(gap)
+    return True
+
+
+def _current_task_done_from_minimap(selected, current_map):
+    """当前任务所在最终地图上连续没有任务图标且没有任务气泡时，视为已完成。"""
+    if _normalise_map_id(current_map) != TASK_FINAL_MAPS.get(selected):
+        return False
+    if not _minimap_task_icon_missing():
+        return False
+    frame = screen.grabber.snapshot()
+    if frame is None:
+        return False
+    cues = (match_accept_buttons, match_next_button, match_quest_confirm,
+            match_book_icon, match_step_icon, match_task2_marker,
+            match_task3_scroll, match_task5_icon, match_task6_icon)
+    return all(matcher(frame) is None for matcher in cues)
+
+
 def _map_title_signature(frame):
     """截取左上角地图标题文字区域，作为切图前后的图像签名。"""
     if frame is None:
@@ -1570,16 +1700,20 @@ def _advance_to_next_map(*, target_map=None, portal_name=None):
 
 
 def _refresh_minimap_after_map_switch(target):
-    """换新地图后重新识别左上角小地图，再重新绑定目标地图。"""
+    """在任务开始或切到出口后同步小地图框，目标地图已知时跳过全图库匹配。"""
     try:
         from web.routes import minimap as r_minimap
         from navui import debugger as navdbg
-        response = r_minimap._detect_hud_sync({})
+        response = r_minimap._detect_hud_sync(
+            {}, identify=False, expected_map_id=target,
+            skip_if_unchanged=True)
         payload = json.loads(response.body.decode("utf-8"))
         if not payload.get("ok"):
             _record("map_switch",
                     f"新地图小地图自动刷新未成功：{payload.get('msg', '')}",
                     "info")
+            return
+        if payload.get("unchanged"):
             return
         dbg = getattr(navdbg, "dbg", None)
         if dbg is not None:
@@ -1588,6 +1722,14 @@ def _refresh_minimap_after_map_switch(target):
                 f"新地图小地图已刷新 box={payload.get('box')}", "ok")
     except Exception as e:  # noqa: BLE001
         _record("map_switch", f"新地图小地图刷新失败：{e}", "info")
+
+
+def _refresh_minimap_at_task_start():
+    """每个任务开始时最多同步一次小地图框，不重复跑全图库匹配。"""
+    current = _normalise_map_id(_current_map_id())
+    if current and _map_stage_rank(current) >= 0:
+        _refresh_minimap_after_map_switch(current)
+        return
 
 
 def _run_task2():
@@ -2854,9 +2996,34 @@ def _task_snapshot(steps_by_key):
     return tasks
 
 
+def _finish_completed_task(selected, reason=None):
+    """当前任务已完成时，直接走当前任务出口。"""
+    detail = reason or "当前地图未检测到任务图标，按已完成处理并前往出口"
+    _record("task_done", detail, "ok")
+    for step_key in TASK_STEPS.get(selected, ()):
+        _set_step(step_key, "skipped", detail)
+    if selected == "task6":
+        _advance_to_next_map(target_map="000040000", portal_name="west00")
+        _set_step("t6_return", "running")
+        counts = _task6_turn_in()
+        _set_step("t6_return", "success",
+                  f"下一页 {counts['next']} 次，确定 {counts['confirm']} 次")
+        _set_step("t6_finish", "success", "任务 6 已完成")
+        step = "任务 6 已完成"
+    else:
+        target = _advance_to_next_map()
+        step = (f"{selected} 已完成，已自动前往下一地图 {target}"
+                if target else f"{selected} 已完成")
+    with _lock:
+        _state["done"] = True
+        _state["step"] = step
+        _state["error"] = ""
+
+
 def run_once(explicit_task=None):
     """一键执行当前地图对应的新手任务，也可显式指定 task1 / task2。"""
     selected = _select_task(explicit_task)
+    current_map = _normalise_map_id(_current_map_id())
     with _lock:
         if _state["running"]:
             return {"ok": False, "msg": "新手任务正在执行中", **status()}
@@ -2884,6 +3051,23 @@ def run_once(explicit_task=None):
             "trace": [],
         })
     try:
+        if (explicit_task is None
+                and _map_stage_rank(current_map) >= len(TASK_STAGE_ORDER)):
+            detail = "当前地图已越过所有新手任务，前置任务按已完成处理"
+            _mark_prior_tasks_done("task6")
+            for step_key in TASK_STEPS["task6"]:
+                _set_step(step_key, "skipped", detail)
+            _record("task_done", detail, "ok")
+            with _lock:
+                _state["done"] = True
+                _state["step"] = detail
+                _state["error"] = ""
+            return {"ok": True, **status()}
+        _refresh_minimap_at_task_start()
+        _mark_prior_tasks_done(selected)
+        if _current_task_done_from_minimap(selected, current_map):
+            _finish_completed_task(selected)
+            return {"ok": True, **status()}
         if selected == "task2":
             _run_task2()
             return {"ok": True, **status()}
@@ -2987,7 +3171,10 @@ def run_once(explicit_task=None):
                 lambda f: match_step_icon(f, exact_only=True), ICON_WAIT_S,
                 fallback_fn=match_step_icon)
             if match is None:
-                raise RuntimeError("未识别到任务提示气泡和鼠标图标")
+                _finish_completed_task(
+                    "task1",
+                    "本图未识别到任务提示气泡，按已完成处理并前往下一地图")
+                return {"ok": True, **status()}
             _set_step("icon", "success", f"识别分 {match[0]:.3f}")
             _click_icon(frame, match)
             time.sleep(STEP_DELAY_S)

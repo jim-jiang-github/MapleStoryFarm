@@ -299,19 +299,41 @@ class OnboardingTest(unittest.TestCase):
         self.assertFalse(onboarding.status()["running"])
         self.assertTrue(any("已跳过" in item["message"]
                             for item in result["trace"]))
-        states = {step["key"]: step["state"] for step in result["steps"]}
-        self.assertEqual({key: states[key] for key in onboarding.TASK_STEPS["task1"]}, {
-            "focus": "success",
-            "base": "skipped",
-            "icon": "success",
-            "next": "success",
-            "accept": "success",
-            "confirm": "success",
-            "book_icon": "skipped",
-            "book_next": "skipped",
-            "book_finish": "success",
-            "finish": "success",
-        })
+
+    def test_first_map_without_task_bubble_skips_to_next_map(self):
+        frame = np.zeros((768, 1366, 3), dtype=np.uint8)
+        with patch.object(onboarding, "_focus_game"), \
+             patch.object(onboarding, "_lie_running", return_value=False), \
+             patch.object(onboarding, "_wait_for_dialog",
+                          return_value=(None, None)), \
+             patch.object(onboarding, "_wait_for_dynamic_match",
+                          return_value=(None, None)), \
+             patch.object(onboarding, "match_accept_buttons",
+                          return_value=None), \
+             patch.object(onboarding, "match_next_button",
+                          return_value=None), \
+             patch.object(onboarding, "match_quest_confirm",
+                          return_value=None), \
+             patch.object(onboarding, "match_book_icon",
+                          return_value=None), \
+             patch.object(onboarding, "_advance_to_next_map",
+                          return_value="000010000") as advance, \
+             patch.object(onboarding.screen.grabber, "snapshot",
+                          return_value=frame), \
+             patch.object(onboarding.screen.grabber, "window_found", True), \
+             patch.multiple(onboarding.partyinvite,
+                            _uipi_would_block_click=lambda: False,
+                            input_route=lambda: "hid"), \
+             patch.object(onboarding.time, "sleep"):
+            result = onboarding.run_once()
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["done"])
+        self.assertIn("000010000", result["step"])
+        advance.assert_called_once_with()
+        states = {item["key"]: item["state"]
+                  for item in result["steps"]}
+        for key in onboarding.TASK_STEPS["task1"]:
+            self.assertEqual(states[key], "skipped", key)
 
     def test_accept_dialog_is_clicked_directly(self):
         accept, _ = _frame_with_template(onboarding.ACCEPT_BUTTONS_FILE,
@@ -897,6 +919,61 @@ class OnboardingTest(unittest.TestCase):
         with patch.object(navdbg, "dbg", FakeDbg()):
             self.assertEqual(onboarding._current_map_id(), "000040000")
             self.assertEqual(onboarding._select_task(), "task5")
+
+    def test_later_map_selects_matching_task_and_marks_prior_tasks_done(self):
+        with patch.object(onboarding, "_current_map_id",
+                          return_value="000040001"):
+            self.assertEqual(onboarding._select_task(), "task6")
+        onboarding._mark_prior_tasks_done("task6")
+        states = {item["key"]: item["state"]
+                  for item in onboarding.status()["steps"]}
+        for key in ("task1", "task2", "task3", "task4", "task5"):
+            for step_key in onboarding.TASK_STEPS[key]:
+                self.assertEqual(states[step_key], "skipped", step_key)
+        for step_key, _label in onboarding.SKILL_STEP_DEFS:
+            self.assertEqual(states[step_key], "skipped", step_key)
+        self.assertEqual(onboarding._map_stage_rank("000050000"),
+                         len(onboarding.TASK_STAGE_ORDER))
+        self.assertEqual(onboarding._map_stage_rank("102000000"), -1)
+
+    def test_minimap_task_icon_detection_and_completed_task_check(self):
+        from web.routes import minimap as r_minimap
+
+        cfg = {"hud_box_manual": [10, 20, 150, 120],
+               "hud_box_frame": [300, 200]}
+        frame = np.zeros((200, 300, 3), dtype=np.uint8)
+        frame[20:120, 10:150] = (40, 40, 40)
+        frame[60:67, 40:44] = (30, 220, 30)
+        with patch.object(r_minimap, "_load_cfg", return_value=cfg):
+            self.assertIsNotNone(onboarding._minimap_task_icon(frame))
+            frame[60:67, 40:44] = (40, 40, 40)
+            self.assertIsNone(onboarding._minimap_task_icon(frame))
+        with patch.object(onboarding, "_minimap_task_icon_missing",
+                          return_value=True), \
+             patch.object(onboarding, "match_accept_buttons",
+                          return_value=None), \
+             patch.object(onboarding, "match_next_button",
+                          return_value=None), \
+             patch.object(onboarding, "match_quest_confirm",
+                          return_value=None), \
+             patch.object(onboarding, "match_book_icon",
+                          return_value=None), \
+             patch.object(onboarding, "match_step_icon",
+                          return_value=None), \
+             patch.object(onboarding, "match_task2_marker",
+                          return_value=None), \
+             patch.object(onboarding, "match_task3_scroll",
+                          return_value=None), \
+             patch.object(onboarding, "match_task5_icon",
+                          return_value=None), \
+             patch.object(onboarding, "match_task6_icon",
+                          return_value=None), \
+             patch.object(onboarding.screen.grabber, "snapshot",
+                          return_value=frame):
+            self.assertTrue(onboarding._current_task_done_from_minimap(
+                "task6", "000040001"))
+            self.assertFalse(onboarding._current_task_done_from_minimap(
+                "task6", "000040000"))
 
     def test_focus_game_uses_hid_alt_tab_when_window_cannot_be_restored(self):
         from runtime import botrun

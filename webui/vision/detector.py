@@ -54,7 +54,7 @@ DISPLAY_MAX_MISS = 2
 DUP_TRACK_IOU = 0.55
 # 模型清单来自 resources/models/<kind>/**/model.json；这里只保留运行时缓存。
 MODES = {}
-DEFAULT_MODE = "cpu"
+DEFAULT_MODE = "cpu_fast"
 OV_MODEL_DIR = ""
 DETECT_IMGSZ = (736, 736)
 
@@ -73,7 +73,7 @@ def refresh_models(force=False):
         DETECT_IMGSZ = (736, 736)
         return MODES
     current = det_state.get("mode") if "det_state" in globals() else ""
-    default = model_catalog.default_id(entries, preferred=current or "cpu")
+    default = model_catalog.default_id(entries, preferred=current or "cpu_fast")
     if default not in modes:
         default = next(iter(modes))
     MODES = modes

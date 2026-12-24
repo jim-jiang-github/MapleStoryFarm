@@ -66,7 +66,7 @@ def _load_conf() -> dict:
             margin = DEFAULT_MIN_MARGIN
     return {
         "version": CONFIG_VERSION,
-        "enabled": bool(data.get("enabled", True)),
+        "enabled": bool(data.get("enabled", False)),
         "min_score": _clamp_score(data.get("min_score"), DEFAULT_MIN_SCORE),
         "min_margin": _clamp_score(margin, DEFAULT_MIN_MARGIN),
         "vote_window": _clamp_int(data.get("vote_window", 5), 1, 12),

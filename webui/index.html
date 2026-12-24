@@ -3327,7 +3327,7 @@
               </div>
               <div class="row conf nav-only">
                 <span class="k">寻路 / 地形标注</span>
-                <span class="v"><label class="switch" title="关掉寻路执行和地形线标注；小地图定位圈/视窗框、画面里的十字标注都保留。原地打怪不需要寻路时可以关"><input id="navSwitch" type="checkbox" checked><span class="knob"></span></label></span>
+                <span class="v"><label class="switch" title="关掉寻路执行和地形线标注；小地图定位圈/视窗框、画面里的十字标注都保留。原地打怪不需要寻路时可以关"><input id="navSwitch" type="checkbox"><span class="knob"></span></label></span>
               </div>
               <div class="row conf nav-only" hidden>
                 <span class="k">标注校准</span>
@@ -3767,7 +3767,7 @@
     return 1366;
   }
   let curStreamW = 0;
-  window.navEnabled = true;
+  window.navEnabled = false;
   window.navPathActive = false;
   window.unlockPreviewOn = false;
   window.mmZoomOn = false;
@@ -7544,10 +7544,8 @@
         closeMobileRangeEditor();
       if (mode === "area") {
         toast(mobilePreview.matches
-          ? "已切换到范围巡逻模式"
-          : (cfg.mm_zone && cfg.mm_zone.length
-            ? "已切到范围；可直接拖动小地图上的两条蓝线"
-            : "已切到范围；请点「圈范围」划定左右边界"));
+          ? "已切换到范围巡逻模式，默认覆盖整张小地图"
+          : "已切到范围，默认以小地图最左/最右为界；可拖动蓝线调整");
       } else if (mode === "fixed" && mobilePreview.matches) {
         toast("已切换到定点模式");
       }
@@ -9603,9 +9601,9 @@
     async function load() {
       try {
         const d = await (await fetch("/api/navdbg/state", { cache: "no-store" })).json();
-        apply(d?.cfg?.nav_enabled !== false);
+        apply(d?.cfg?.nav_enabled === true);
       } catch (e) {
-        apply(true);
+        apply(false);
       }
     }
     input.addEventListener("change", async () => {

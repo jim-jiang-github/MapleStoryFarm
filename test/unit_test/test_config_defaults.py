@@ -68,6 +68,40 @@ class ConfigDefaultsTest(unittest.TestCase):
                 )
         self.assertEqual(copied["skills"], [expected])
 
+    def test_area_mode_defaults_to_full_minimap_width(self):
+        full = [0.0, 0.0, 1.0, 1.0]
+        self.assertEqual(config.DEFAULT_MM_ZONE, full)
+        # 新账号或未设置范围时，范围挂机默认覆盖小地图最左到最右
+        self.assertEqual(config.clamp_cfg({"bot_mode": "area"})["mm_zone"], full)
+        self.assertEqual(
+            config.clamp_cfg({"bot_mode": "area", "mm_zone": []})["mm_zone"], full)
+        self.assertEqual(config.clamp_cfg({"patrol": True})["mm_zone"], full)
+        # 定点模式不补默认范围；显式非法范围仍清空
+        self.assertEqual(config.clamp_cfg({"bot_mode": "fixed"})["mm_zone"], [])
+        self.assertEqual(
+            config.clamp_cfg({"bot_mode": "area", "mm_zone": "x"})["mm_zone"], [])
+
+    def test_new_account_detection_defaults(self):
+        species = json.loads(
+            paths.default_config_file("speciesconf.json").read_text(encoding="utf-8")
+        )
+        self.assertFalse(species["enabled"])
+        detconf = json.loads(
+            paths.default_config_file("detconf.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            (detconf["show_conf"], detconf["show_hits"], detconf["max_fps"]),
+            (0.85, 3, 15),
+        )
+        from vision import detector
+        self.assertEqual(detector.DEFAULT_MODE, "cpu_fast")
+        from navui import debugger as navdebug
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(navdebug, "CFG_FILE", Path(tmp) / "navdbg.json"),
+        ):
+            self.assertFalse(navdebug.NavDebugger().cfg["nav_enabled"])
+
     def test_pick_interval_is_fixed_at_200ms(self):
         self.assertEqual(config.PICK_INTERVAL_MS, 200)
         self.assertEqual(config.DEFAULTS["pick_ms"], 200)

@@ -18,6 +18,8 @@ POT_SLOTS = 3
 BUFF_DFLT = {"key": "", "interval_ms": 60000, "hp_min_pct": 0.0, "mp_min_pct": 0.0}
 # 拾取按键间隔固定，不再允许角色配置覆盖。
 PICK_INTERVAL_MS = 200
+# 范围挂机没设活动范围时的默认边界：小地图最左到最右（归一化 HUD X）。
+DEFAULT_MM_ZONE = [0.0, 0.0, 1.0, 1.0]
 
 
 # ---------------- 配置 ----------------
@@ -88,7 +90,7 @@ DEFAULTS = {
     # 走位逻辑由 bot_mode 唯一控制：
     #   fixed = 原地不动，只对技能范围内的目标左右转向攻击
     #   area  = 范围：在 mm_zone 两条竖线之间追怪，无怪时左右往返
-    # 旧的 patrol / patrol=true 会迁移成 area，默认两条竖线覆盖整张小地图。
+    # 范围模式没设 mm_zone 时，默认两条竖线覆盖整张小地图，之后可在界面上拖动。
     "bot_mode": "area",
     # 下面两项只用于读取旧配置；运行时行为统一由 bot_mode 决定。
     "move": True,
@@ -104,6 +106,7 @@ DEFAULTS = {
     "hid_port": "",      # 硬件串口，留空自动扫描（CH9329 通常挂在 CH343 那个口上）
     # 小地图范围：mm_zone 保留四位格式以兼容旧配置，但只用 x1/x2 做左右
     # 边界，坐标就是导航识别出的小地图 HUD 内的归一化 X，y1/y2 固定为 0/1。
+    # 没设范围时，范围挂机默认用 DEFAULT_MM_ZONE（整张小地图宽）。
     # 黄点直接取导航定位结果，不再单独保存小地图框。
     "mm_zone": [],
 }
@@ -273,7 +276,7 @@ def _clamp_buffs(v, dflt):
 
 def _clamp_rect01(v, dflt):
     """归一化矩形 [x1,y1,x2,y2]：4 个 0~1、自动排好 x1<x2 / y1<y2，太窄不要。
-    坏值退回 dflt（mm_zone 传 [] = 关掉限位）。"""
+    坏值退回 dflt（mm_zone 传 [] = 未设置范围，范围模式会补成整张小地图）。"""
     if isinstance(v, list) and len(v) == 4:
         try:
             xs = sorted((float(v[0]), float(v[2])))
@@ -359,8 +362,7 @@ def clamp_cfg(raw):
                 continue
             lo, hi = CLAMP.get(k, (dv, dv))
             out[k] = round(min(hi, max(lo, v)), 2)
-    # 老配置迁移：旧巡逻和范围挂机现在统一成“范围”。旧巡逻没保存过
-    # 范围时，默认两条竖线覆盖整张小地图，之后可在界面上直接拖动。
+    # 老配置迁移：旧巡逻和范围挂机现在统一成“范围”。
     if missing_bot_mode:
         if raw.get("patrol"):
             out["bot_mode"] = "area"
@@ -370,9 +372,9 @@ def clamp_cfg(raw):
             out["bot_mode"] = "fixed"
     if out["bot_mode"] == "patrol":
         out["bot_mode"] = "area"
-    if out["bot_mode"] == "area" and not out["mm_zone"]:
-        if raw.get("patrol") or (not missing_bot_mode and raw.get("bot_mode") == "patrol"):
-            out["mm_zone"] = [0.0, 0.0, 1.0, 1.0]
+    if out["bot_mode"] == "area" and not out["mm_zone"] and not raw.get("mm_zone"):
+        # 没设范围时默认以小地图最左/最右为界；显式传了非法范围仍按空处理。
+        out["mm_zone"] = list(DEFAULT_MM_ZONE)
     out["patrol"] = False
     # 老配置没有这个键：原来挂机开着就必定喝药/拾取，升级后保持这个行为。
     if "auto_supplies" not in raw:

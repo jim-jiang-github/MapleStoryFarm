@@ -224,12 +224,21 @@ async def mm_dot():
     })
 
 
-def _detect_hud_sync(body):
+def _detect_hud_sync(body, *, identify=True, expected_map_id=None,
+                     skip_if_unchanged=False):
     cfg = _load_cfg()
-    has_point = body.get("point") is not None
     frame = _current_frame()
     if frame is None:
         return JSONResponse({"ok": False, "msg": "当前没有可用画面"}, status_code=400)
+    frame_size = _frame_size(frame)
+    previous_box = _scale_box(cfg.get("hud_box_manual"), frame,
+                              cfg.get("hud_box_frame"))
+    previous_size = _as_size(cfg.get("hud_box_frame"))
+    same_size = (previous_size is not None
+                 and abs(previous_size[0] - frame_size[0]) < 1
+                 and abs(previous_size[1] - frame_size[1]) < 1)
+    body = body or {}
+    has_point = body.get("point") is not None
     if has_point:
         point = _as_point(body.get("point"))
         if point is None:
@@ -255,9 +264,21 @@ def _detect_hud_sync(body):
         return JSONResponse(
             {"ok": False, "msg": "识别出的左上角小地图区域太小"},
             status_code=400)
-    frame_size = _frame_size(frame)
-    match = _identify_basic_map(frame, refined)
+    match = _identify_basic_map(frame, refined) if identify else None
     matched_map_id = str(match.get("map_id") or "") if match else ""
+    if not identify:
+        matched_map_id = str(expected_map_id or cfg.get("map_id") or "").strip()
+    if (skip_if_unchanged and previous_box == refined and same_size
+            and matched_map_id == str(cfg.get("map_id") or "").strip()):
+        return JSONResponse({
+            "ok": True, "box": refined, "source_box": seed,
+            "point": [int(round(v)) for v in current_point],
+            "frame": frame_size,
+            "map_id": matched_map_id,
+            "match": match,
+            "automatic": not has_point,
+            "unchanged": True,
+        })
     cfg.update({
         "map_id": matched_map_id,
         "hud_box_manual": refined,
@@ -284,6 +305,7 @@ def _detect_hud_sync(body):
         "map_id": matched_map_id,
         "match": match,
         "automatic": not has_point,
+        "unchanged": False,
     })
 
 

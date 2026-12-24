@@ -440,7 +440,7 @@ class NavDebugger:
                     "input_choice_v2": False,
                     "stab_limits_on": True,
                     "terrain_log_on": False,
-                    "nav_enabled": True,
+                    "nav_enabled": False,
                     "mini_jump": MINI_JUMP_MAX,
                     "mini_edge_on": True,
                     "mini_edge": 0.0,
@@ -2386,7 +2386,7 @@ class NavDebugger:
     # ---- 单步 -----------------------------------------------------------
     def step(self):
         with self.lock:
-            if not self.cfg.get("nav_enabled", True):
+            if not self.cfg.get("nav_enabled", False):
                 return False, "寻路已关闭"
             if self.mode == "running":
                 return False, "上一步还在执行，等它跑完"
@@ -4081,7 +4081,7 @@ def _nav_terrain_overlay_full(frame):
             if isinstance(box, (list, tuple)) and len(box) == 4:
                 clean = _hud_clean_region(frame, box)
             overlay = dbg.ov
-            if dbg.cfg.get("nav_enabled", True):
+            if dbg.cfg.get("nav_enabled", False):
                 if overlay.loc.M is None:
                     view_m = st.get("view_M")
                     if isinstance(view_m, (list, tuple)) and len(view_m) >= 2:
@@ -4145,7 +4145,7 @@ def nav_terrain_overlay(frame):
     dbg.mark_stream()
     cfg = dbg.cfg
     # 寻路开关关掉时，/stream?nav=1 不应该继续走完整标注管线。
-    if not cfg.get("nav_enabled", True):
+    if not cfg.get("nav_enabled", False):
         return frame
     box = cfg.get("hud_box_manual")
     with dbg.lock:
@@ -4179,7 +4179,7 @@ def nav_terrain_overlay(frame):
                          if isinstance(view_m, (list, tuple))
                          and len(view_m) >= 2 else None)
     key = (frame.shape, id(dbg.ov), id(getattr(dbg, "nav", None)),
-           bool(cfg.get("nav_enabled", True)),
+           bool(cfg.get("nav_enabled", False)),
            active, step_i, route_key, route_state, loc_m_key,
            (round(float(goal[0]), 1), round(float(goal[1]), 1))
            if goal else None,
@@ -4440,7 +4440,7 @@ async def config(request: Request):
         if "input" in d:
             # 从此以后 none 是用户显式选择，不再被旧版默认值迁移覆盖。
             dbg.cfg["input_choice_v2"] = True
-        if not dbg.cfg.get("nav_enabled", True):
+        if not dbg.cfg.get("nav_enabled", False):
             if dbg.mode in ("running", "settling"):
                 dbg._halt("寻路开关关闭")
             dbg.auto_run = False
