@@ -8,6 +8,7 @@ from fastapi import APIRouter
 
 from capture import screen
 from capture import window
+from inputs import keymap
 from runtime import botrun
 from runtime import uistate
 from vision import charfinder
@@ -29,6 +30,38 @@ def _auto_enable_detector_on_bot_start(prev_on, desired_on):
     """默认在开始挂机时顺带拉起 YOLO，避免重启后看不到怪。"""
     if desired_on and not prev_on:
         detector.ensure_enabled()
+
+
+def _send_mobile_key(key):
+    """手机快捷按钮：确认游戏在前台后，从统一输入出口短按一次。"""
+    if not botrun._game_foreground():
+        return False, "foreground", "游戏不在前台，已阻止发送"
+    sender = botrun.game_bot.sender
+    pulse = getattr(sender, "pulse", None)
+    if not callable(pulse):
+        return False, "", "当前输入出口不支持单次按键"
+    try:
+        ok, route = pulse(key, 80)
+    except Exception as e:  # noqa: BLE001
+        return False, "", f"{type(e).__name__}: {e}"
+    return bool(ok), route, getattr(sender, "err", "") or ""
+
+
+@router.post("/api/bot/mobile-key")
+async def bot_mobile_key():
+    """手机快捷按钮点击时发送配置里的快捷键。"""
+    cfg, _ = botrun.game_bot.snapshot()
+    key = str(cfg.get("mobile_key") or "").strip()
+    if not key or key not in keymap.CODE_VK:
+        return JSONResponse({"error": "请先在「手机快捷按钮」里设置快捷键"}, status_code=400)
+    ok, route, err = await asyncio.to_thread(_send_mobile_key, key)
+    info = botrun.game_bot.input_info()
+    if route == "foreground":
+        return JSONResponse({"error": err, "input": info}, status_code=409)
+    if not ok:
+        return JSONResponse({"error": err or "按键发送失败", "input": info},
+                            status_code=502)
+    return JSONResponse({"ok": True, "key": key, "route": route, "input": info})
 
 
 # ---------------- 挂机（自动打怪）接口 ----------------

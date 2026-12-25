@@ -44,6 +44,8 @@ DEFAULTS = {
     "pick_key": "KeyZ",         # 拾取键
     "party_key": "KeyP",        # 打开/关闭社区功能面板的组队键
     "party_leave_below": 2,      # 队伍有效人数连续 5 分钟小于等于此值时自动退出
+    "mobile_key": "",            # 手机快捷按钮发送的快捷键，空 = 未设置
+    "mobile_key_label": "快捷",  # 手机快捷按钮显示文字
     "reconnect_server": "蓝蜗牛", # 断线重连后默认选择的服务器
     "reconnect_channel": 1,      # 断线重连后默认选择的频道（1~20）
     "reconnect_account": 1,      # 断线重连登录时选择第几个已保存账号（1~5）
@@ -327,6 +329,14 @@ def clamp_cfg(raw):
         if k == "mm_zone":
             zone = _clamp_rect01(v, [])
             out[k] = [zone[0], 0.0, zone[2], 1.0] if zone else []
+            continue
+        if k == "mobile_key":
+            key = str(v or "").strip()
+            out[k] = key if key in keymap.CODE_VK else ""
+            continue
+        if k == "mobile_key_label":
+            label = str(v or "").strip()
+            out[k] = label[:12] if label else "快捷"
             continue
         if k in ("pot_thresholds", "mp_thresholds"):
             vals = []

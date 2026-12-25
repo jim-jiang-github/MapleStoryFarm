@@ -85,6 +85,18 @@ DET_SCALES = (0.65, 0.80, 1.00, 1.25, 1.50, 1.75, 2.00, 2.25, 2.50, 2.75, 3.00)
 SHAPE_START_CONF = 0.35           # white_shape 逐帧置信度会大幅波动；低阈值配合连续确认避免漏掉开始
 SHAPE_CONFIRM_HITS = 2            # 低阈值下要求连续两帧命中，避免单帧误检
 LIVE_DET_CONF = 0.005            # 实时多候选推理与验证视频保持一致
+LIVE_MULTI_SCALES = (640, 960)
+LIVE_STREAM_PARAMS = {
+    "alpha": 0.65,
+    "gain": 0.25,
+    "beta": 0.95,
+    "wp": 0.01,
+    "ws": 0.02,
+    "wv": 1.5,
+    "wbg": 2.0,
+    "coast": 2.5,
+    "cross": 0.0,
+}
 SHAPE_START_AREA_MIN = 2500.0
 SHAPE_START_AREA_MAX = 120000.0
 START_CLEAR_THRESH = 0.70       # 低于这个分才算开始对话框真的消失
@@ -2140,6 +2152,62 @@ def _predict_lie(core, frame, conf):
                          device=resolve_model_device())[0]
 
 
+def _merge_live_detections(groups, radius=10.0):
+    """Merge same-class live detections from multiple model scales."""
+    merged = []
+    for dets in groups:
+        for det in dets:
+            if len(det) < 6:
+                continue
+            cx, cy, width, height = (float(value) for value in det[:4])
+            conf, cls = float(det[4]), int(det[5])
+            angle = float(det[6]) if len(det) > 6 else 0.0
+            aniso = float(det[7]) if len(det) > 7 else 0.0
+            mask_index = int(det[8]) if len(det) > 8 else -1
+            found = None
+            for row in merged:
+                if row[5] == cls and math.hypot(cx - row[0], cy - row[1]) <= radius:
+                    found = row
+                    break
+            if found is None:
+                merged.append([cx, cy, width, height, conf, cls,
+                               angle, aniso, mask_index])
+                continue
+            x1 = min(found[0] - found[2] / 2.0, cx - width / 2.0)
+            y1 = min(found[1] - found[3] / 2.0, cy - height / 2.0)
+            x2 = max(found[0] + found[2] / 2.0, cx + width / 2.0)
+            y2 = max(found[1] + found[3] / 2.0, cy + height / 2.0)
+            if conf > found[4]:
+                found[6], found[7], found[8] = angle, aniso, mask_index
+            found[0], found[1] = (x1 + x2) / 2.0, (y1 + y2) / 2.0
+            found[2], found[3] = x2 - x1, y2 - y1
+            found[4] = min(1.0, max(found[4], conf)
+                           + 0.25 * min(found[4], conf))
+    merged.sort(key=lambda row: -row[4])
+    return [tuple(row) for row in merged]
+
+
+def _live_selector_detections(core, frame, conf, primary_dets):
+    """Return selector candidates; PyTorch weights use 640+960 live scales."""
+    model = _load_model()
+    cfg = LIE_MODES.get(_model_mode(), {})
+    configured = cfg.get("imgsz") or (core.MODEL_IMGSZ, core.MODEL_IMGSZ)
+    primary_scale = int(configured[0])
+    if cfg.get("runtime") != "pytorch" or primary_scale != 640:
+        return primary_dets
+    groups = [primary_dets]
+    try:
+        for imgsz in LIVE_MULTI_SCALES:
+            if imgsz == primary_scale:
+                continue
+            result = model.predict(frame, imgsz=imgsz, conf=conf, verbose=False,
+                                   device=resolve_model_device())[0]
+            groups.append(core.detections_from_result(result))
+    except Exception:  # noqa: BLE001 - live tracking falls back to the primary scale
+        return primary_dets
+    return _merge_live_detections(groups)
+
+
 def _benchmark_frame():
     """取一帧与真实测谎同尺寸的画面；没有抓屏时退回合成图，保证纯推理可比。"""
     frame = screen.grabber.snapshot()
@@ -2722,7 +2790,8 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
         # 推理循环的帧率由实际耗时估计，不拿预览抓屏帧率当推理帧率。
         fps = max(1.0, float(core.TRACK_FPS))
         trk = core.YoloTracker(fps=fps)
-        selector = StreamViterbiSelector(start=initial_target or VITERBI_START)
+        selector = StreamViterbiSelector(start=initial_target or VITERBI_START,
+                                         params=LIVE_STREAM_PARAMS)
         contour_lock = _MaskContourLock()
         _log("实时测谎目标选择：背景网格辅助的在线 beam 连续轨迹")
         _set_debug_session_info(track_fps=fps, preview_fps=preview_fps)
@@ -2835,7 +2904,10 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
                     end_hits = 0
             res = _predict_lie(core, frame, LIVE_DET_CONF)
             dets = core.detections_from_result(res)
-            background_dets = [det for det in dets if int(det[5]) == 2]
+            selector_frame_dets = _live_selector_detections(
+                core, frame, LIVE_DET_CONF, dets)
+            background_dets = [det for det in selector_frame_dets
+                               if int(det[5]) == 2]
             if (contour_lock.locked and contour_lock.frames >= 8
                     and live_pos is not None):
                 predicted = (live_pos[0] + live_vel[0],
@@ -2843,11 +2915,14 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
                 matched = contour_lock.match_candidate(
                     res, dets, predicted, frame)
                 tracker_dets = [matched] if matched is not None else []
+                selector_main = list(tracker_dets)
             else:
                 tracker_dets = [det for det in dets
                                 if int(det[5]) in (0, 1)]
+                selector_main = [det for det in selector_frame_dets
+                                 if int(det[5]) in (0, 1)]
             # 背景类别只参与轨迹评分，不进入 YoloTracker 的旋转/掩码记忆。
-            selector_dets = tracker_dets + background_dets
+            selector_dets = selector_main + background_dets
             selected = selector.update(selector_dets)
             trk.update(tracker_dets)
             if contour_lock.locked:

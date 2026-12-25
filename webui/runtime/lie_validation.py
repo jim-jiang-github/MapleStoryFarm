@@ -81,9 +81,6 @@ def videos_root():
 
 
 def default_root():
-    downloads = Path.home() / "Downloads" / "lie_debug"
-    if downloads.is_dir():
-        return str(downloads)
     return str(apppaths.DEBUG_ROOT)
 
 

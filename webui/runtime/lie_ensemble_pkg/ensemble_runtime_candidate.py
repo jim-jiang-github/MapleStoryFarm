@@ -65,6 +65,44 @@ def gate_polar(base_diag, polar_diag, distance_mean, within10):
     )
 
 
+def improves_polar_fit(base_diag, polar_diag):
+    """Pick the polar path when it explains the observations substantially better."""
+    return (
+        polar_diag["obs_conf_mean"] >= base_diag["obs_conf_mean"] + 0.02
+        and polar_diag["obs_distance_mean"] <= base_diag["obs_distance_mean"] * 0.80
+        and 4.20 <= polar_diag["speed_mean"] <= 4.60
+        and polar_diag["speed_std"] <= 1.80
+        and 16.0 <= polar_diag["turn_mean"] <= 20.0
+    )
+
+
+def stabilize_tail(session, path, tail=15, min_conf=0.20, max_distance=45.0):
+    """Anchor the last frames to high-confidence observations.
+
+    Global smoothing can keep coasting on a stale velocity after the target has
+    stopped. This only affects the final short tail and uses detector output,
+    never manual labels.
+    """
+    result = [(float(x), float(y)) for x, y in path]
+    frames = session.get("frames", [])
+    start = max(0, len(result) - int(tail))
+    for index in range(start, min(len(result), len(frames))):
+        px, py = result[index]
+        best = None
+        for box in frames[index].get("boxes", []):
+            cls, conf = int(box[0]), float(box[1])
+            if cls not in (0, 1) or conf < min_conf:
+                continue
+            x = (float(box[2]) + float(box[4])) / 2.0
+            y = (float(box[3]) + float(box[5])) / 2.0
+            distance = math.hypot(x - px, y - py)
+            if distance <= max_distance and (best is None or distance < best[0]):
+                best = (distance, x, y)
+        if best is not None:
+            result[index] = (best[1], best[2])
+    return result
+
+
 def rescue_from_grid(session, baseline, grid_path, candidates, base_diag):
     if base_diag["obs_conf_mean"] < 0.84:
         return baseline
@@ -91,12 +129,18 @@ def track_session(session, start=(375.0, 230.0)):
     baseline = GridFlowSolver(base, start).solve(session["frames"])
     base_diag = path_diagnostics(session, baseline)
     grid_path = MotionSolver(grid, start).solve(session["frames"])
+    if (base_diag["obs_conf_mean"] >= 0.84
+            and base_diag["speed_mean"] >= 4.5):
+        grid_diag = path_diagnostics(session, grid_path)
+        if grid_diag["obs_conf_mean"] >= base_diag["obs_conf_mean"] + 0.004:
+            return stabilize_tail(session, grid_path)
     candidates = candidate_lists(session, base)
     rescued = rescue_from_grid(session, baseline, grid_path, candidates, base_diag)
     if 0.65 <= base_diag["obs_conf_mean"] <= 0.78:
         polar_path = MotionSolver(polar, start).solve(session["frames"])
         polar_diag = path_diagnostics(session, polar_path)
         distance_mean, within10 = path_distance(baseline, polar_path)
-        if gate_polar(base_diag, polar_diag, distance_mean, within10):
-            return polar_path
-    return rescued
+        if (gate_polar(base_diag, polar_diag, distance_mean, within10)
+                or improves_polar_fit(base_diag, polar_diag)):
+            return stabilize_tail(session, polar_path)
+    return stabilize_tail(session, rescued)

@@ -25,6 +25,8 @@
   "pick_key": "KeyZ",
   "party_key": "KeyP",
   "party_leave_below": 2,
+  "mobile_key": "",
+  "mobile_key_label": "快捷",
   "reconnect_server": "蓝蜗牛",
   "reconnect_channel": 1,
   "reconnect_account": 1,

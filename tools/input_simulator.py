@@ -160,6 +160,9 @@ def _print_usage():
     print("拖入 .pt 就用它标注当前画面（模型原始输出）；也可传 --weights 路径。")
     print("按键: 空格 暂停/继续，左右 单帧，上下 速度，O 选择文件。")
     print("参数: --fps N 固定播放帧率；--size WxH 客户区尺寸；--native-size 按视频原始尺寸。")
+    print("      --status-file PATH 每帧写入当前帧号和人工真值，供真机验收读取。")
+    print("      --offline 不向 WebUI 注册输入测试窗口。")
+    print("      --start-paused --step-file PATH 由外部脚本逐帧驱动，用于真机验收。")
 
 
 def _parse_args(argv):
@@ -170,6 +173,10 @@ def _parse_args(argv):
     window_size = DEFAULT_CLIENT_SIZE
     native_size = False
     weights = None
+    status_file = None
+    offline = False
+    start_paused = False
+    step_file = None
     i = 0
     while i < len(argv):
         arg = argv[i]
@@ -211,6 +218,22 @@ def _parse_args(argv):
             weights = Path(argv[i + 1]).expanduser()
             i += 2
             continue
+        if arg == "--status-file" and i + 1 < len(argv):
+            status_file = Path(argv[i + 1]).expanduser()
+            i += 2
+            continue
+        if arg == "--offline":
+            offline = True
+            i += 1
+            continue
+        if arg == "--start-paused":
+            start_paused = True
+            i += 1
+            continue
+        if arg == "--step-file" and i + 1 < len(argv):
+            step_file = Path(argv[i + 1]).expanduser()
+            i += 2
+            continue
         if arg.startswith(("http://", "https://")):
             base_url = arg
         else:
@@ -221,7 +244,7 @@ def _parse_args(argv):
                 explicit.append(path)
         i += 1
     return (base_url.rstrip("/"), explicit, directories, fps, window_size,
-            native_size, weights)
+            native_size, weights, status_file, offline, start_paused, step_file)
 
 
 def _app_roots(extra_dirs=()):
@@ -308,7 +331,8 @@ def _font(size):
 class VideoSimulator:
     def __init__(self, root, base_url, videos, fps_override=0.0,
                  window_size=DEFAULT_CLIENT_SIZE, native_size=False,
-                 weights=None):
+                 weights=None, status_file=None, offline=False,
+                 start_paused=False, step_file=None):
         self.root = root
         self.base_url = base_url
         self.cap = None
@@ -347,6 +371,14 @@ class VideoSimulator:
         self.det_loading = False
         self.det_error = ""
         self.det_weights = None
+        self.status_file = Path(status_file).expanduser() if status_file else None
+        self.playback_cycles = 0
+        self.offline = bool(offline)
+        self.start_paused = bool(start_paused)
+        self.step_file = Path(step_file).expanduser() if step_file else None
+        self._last_step_token = None
+        self._paused_draw_at = 0.0
+        self.paused = self.start_paused
         self.buttons = deque(maxlen=12)
         self.active_buttons = set()
 
@@ -378,7 +410,8 @@ class VideoSimulator:
         if weights is not None:
             self._load_weights(weights)
         root.after(50, self._tick)
-        root.after(200, self._register)
+        if not self.offline:
+            root.after(200, self._register)
 
     # ---------- 窗口 / 视频 ----------
     def _save_pid(self):
@@ -420,6 +453,7 @@ class VideoSimulator:
         self.frame_paths = []
         self.frame_metas = []
         self.frame_index = 0
+        self.playback_cycles = 0
         self.current_frame = None
         self.current_meta = None
         self.paused = False
@@ -564,7 +598,8 @@ class VideoSimulator:
     def _load_frame_folder(self, directory):
         metas = []
         index_file = directory / "frames.jsonl"
-        if index_file.is_file():
+        manual_file = directory / "manual_annotations.json"
+        if index_file.is_file() and not manual_file.is_file():
             with index_file.open("r", encoding="utf-8", errors="replace") as handle:
                 for line in handle:
                     line = line.strip()
@@ -580,6 +615,38 @@ class VideoSimulator:
                     path = directory / str(name)
                     if path.is_file():
                         metas.append((path, meta))
+        if manual_file.is_file():
+            try:
+                manual = json.loads(manual_file.read_text(encoding="utf-8"))
+            except (OSError, ValueError, json.JSONDecodeError):
+                manual = None
+            if isinstance(manual, dict):
+                names = sorted(name for name in manual
+                               if isinstance(name, str)
+                               and (directory / name).is_file()
+                               and (directory / name).suffix.lower() in IMAGE_EXTS)
+                first = cv2.imread(str(directory / names[0])) if names else None
+                cropped = (first is not None
+                           and first.shape[1] == TRACK_FRAME_SIZE[0]
+                           and first.shape[0] == TRACK_FRAME_SIZE[1])
+                source_roi = [308, 116, 750, 500] if cropped else [0, 0, 1366, 768]
+                for name in names:
+                    point = manual.get(name) or {}
+                    try:
+                        x, y = float(point["x"]), float(point["y"])
+                    except (KeyError, TypeError, ValueError):
+                        continue
+                    client_x = x + source_roi[0] if cropped else x
+                    client_y = y + source_roi[1] if cropped else y
+                    meta = {
+                        "file": name,
+                        "manual_gt": {"x": x, "y": y},
+                        "manual_gt_client": [client_x, client_y],
+                        "source_size": [1366, 768],
+                        "source_roi": source_roi,
+                        "frame_kind": "manual_crop" if cropped else "manual_full",
+                    }
+                    metas.append((directory / name, meta))
         if not metas:
             images = sorted(
                 (p for p in directory.iterdir()
@@ -666,6 +733,8 @@ class VideoSimulator:
         self.play_pos = 0.0
         self._set_client_size(*self.frame_size)
         self._load_frame_at(0)
+        self.paused = self.start_paused
+        self._write_status()
         gap_note = "，跳过 " + str(skipped_gaps) + " 处时间空洞" if skipped_gaps else ""
         print("[sim] 播放取证文件夹: " + str(directory) + " ("
               + str(len(self.frame_paths)) + " 帧, " + format(self.fps, ".1f") + "fps"
@@ -677,18 +746,67 @@ class VideoSimulator:
         if not self.frame_paths:
             self.current_frame = None
             self.current_meta = None
+            self._write_status()
             return
-        self.frame_index = int(index) % len(self.frame_paths)
+        total = len(self.frame_paths)
+        new_index = int(index) % total
+        if total > 1 and self.frame_index == total - 1 and new_index == 0:
+            self.playback_cycles += 1
+        self.frame_index = new_index
         path = self.frame_paths[self.frame_index]
         meta = self.frame_metas[self.frame_index]
         image = cv2.imread(str(path), cv2.IMREAD_COLOR)
         if image is None:
             self.current_frame = None
             self.current_meta = meta
+            self._write_status()
             return
         self.current_frame = _compose_frame_canvas(
             image, meta, self.frame_size)
         self.current_meta = meta
+        self._write_status()
+
+    def _write_status(self):
+        if self.status_file is None:
+            return
+        meta = self.current_meta if isinstance(self.current_meta, dict) else {}
+        frame_file = ""
+        if self.frame_paths and self.frame_index < len(self.frame_paths):
+            frame_file = self.frame_paths[self.frame_index].name
+        payload = {
+            "schema": "maplestoryfarm.simulator-status/1",
+            "pid": os.getpid(),
+            "source_kind": self.source_kind,
+            "source_path": self.source_path,
+            "frame_index": int(self.frame_index),
+            "frame_file": frame_file,
+            "frame_total": len(self.frame_paths),
+            "cycle": int(self.playback_cycles),
+            "fps": float(self.fps),
+            "paused": bool(self.paused),
+            "frame_size": [int(self.frame_size[0]), int(self.frame_size[1])],
+            "manual_gt": meta.get("manual_gt"),
+            "manual_gt_client": meta.get("manual_gt_client"),
+            "source_size": meta.get("source_size"),
+            "source_roi": meta.get("source_roi"),
+            "frame_kind": meta.get("frame_kind"),
+            "wall": time.time(),
+            "mono": time.perf_counter(),
+        }
+        try:
+            self.status_file.parent.mkdir(parents=True, exist_ok=True)
+            temporary = self.status_file.with_name(
+                self.status_file.name + "." + str(os.getpid()) + ".tmp")
+            temporary.write_text(json.dumps(payload, ensure_ascii=False),
+                                 encoding="utf-8")
+            for _ in range(8):
+                try:
+                    os.replace(temporary, self.status_file)
+                    break
+                except OSError:
+                    time.sleep(0.002)
+        except OSError:
+            pass
 
     def _tick_timeline(self, now):
         if not self.frame_times:
@@ -729,8 +847,12 @@ class VideoSimulator:
             self.root.after(50, self._tick)
             return
         if self.paused:
-            self._draw(self.current_frame)
-            self.root.after(50, self._tick)
+            changed = self._apply_step_file()
+            now_paused = time.monotonic()
+            if changed or self._paused_draw_at == 0.0:
+                self._draw(self.current_frame)
+                self._paused_draw_at = now_paused
+            self.root.after(10, self._tick)
             return
         if self.source_kind == "frames":
             self._load_frame_at(self.frame_index + 1)
@@ -750,6 +872,20 @@ class VideoSimulator:
         self.root.after(1, self._tick)
 
     # ---------- 叠加层 ----------
+    def _apply_step_file(self):
+        if self.step_file is None or not self.step_file.is_file():
+            return False
+        try:
+            token = self.step_file.read_text(encoding="ascii", errors="replace").strip()
+            if not token or token == self._last_step_token:
+                return False
+            index = int(token)
+        except (OSError, ValueError):
+            return False
+        self._last_step_token = token
+        self._load_frame_at(index)
+        return True
+
     def _draw(self, frame):
         width, height = self.frame_size
         if frame is None:
@@ -1197,7 +1333,7 @@ class VideoSimulator:
 
 def main():
     (base_url, explicit, directories, fps, window_size, native_size,
-     weights) = _parse_args(sys.argv[1:])
+     weights, status_file, offline, start_paused, step_file) = _parse_args(sys.argv[1:])
     initial = []
     for path in list(explicit) + list(directories):
         if path.exists():
@@ -1208,7 +1344,8 @@ def main():
         print("[sim] 默认黑屏。把取证文件夹或视频拖进窗口即可。", flush=True)
     root = TkinterDnD.Tk() if TkinterDnD is not None else tk.Tk()
     VideoSimulator(root, base_url, initial, fps, window_size, native_size,
-                   weights=weights)
+                   weights=weights, status_file=status_file, offline=offline,
+                   start_paused=start_paused, step_file=step_file)
     root.mainloop()
 
 

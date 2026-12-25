@@ -207,6 +207,21 @@
   body.phone-preview #mobileNavHint { display: block; }
   body.phone-preview #mobileNavHint[hidden] { display: none !important; }
   body.no-hp #mobileNavHint { display: none !important; }
+  #mobileCustomKeyBtn {
+    display: none; position: absolute; left: 8px; bottom: 32px; z-index: 65;
+    min-width: 52px; max-width: 108px; height: 34px; padding: 0 12px;
+    border: 1px solid rgba(255,255,255,.38); border-radius: 10px;
+    background: rgba(15,23,42,.74); color: #f8fafc; font: 700 13px/1 inherit;
+    cursor: pointer; backdrop-filter: blur(3px); touch-action: manipulation;
+    align-items: center; justify-content: center; overflow: hidden;
+    text-overflow: ellipsis; white-space: nowrap;
+  }
+  #mobileCustomKeyBtn:active { transform: scale(.96); background: rgba(15,23,42,.92); }
+  #mobileCustomKeyBtn.unset { opacity: .85; font-weight: 600; }
+  #mobileCustomKeyBtn.busy { opacity: .55; pointer-events: none; }
+  body.phone-preview #tile #mobileCustomKeyBtn { display: inline-flex; }
+  @media (max-width: 720px) { #tile #mobileCustomKeyBtn { display: inline-flex; } }
+  body.mm-zoom-on #tile #mobileCustomKeyBtn { display: none !important; }
   #navLongPress {
     display: none; position: absolute; z-index: 80; width: 78px; height: 78px;
     place-items: center; pointer-events: none; transform: translate(-50%, -50%);
@@ -1231,6 +1246,13 @@
     padding: 2px 6px; border: 1px solid var(--border); border-radius: 6px;
     background: #fff; color: var(--text); font-size: 11px;
   }
+  .lierow .mobile-key-config { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+  .lierow .mobile-key-config input,
+  .lierow .mobile-key-config select {
+    padding: 2px 6px; border: 1px solid var(--border); border-radius: 6px;
+    background: #fff; color: var(--text); font-size: 11px;
+  }
+  .lierow .mobile-key-config input { width: 72px; }
   .lierow .unlock-password {
     display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
   }
@@ -3244,6 +3266,7 @@
           <span class="r"><span class="k">失败</span><span class="v bad" id="lieMobileFail">0</span></span>
         </div>
         <div id="mobileNavHint">长按画面 1.5 秒自动寻路</div>
+        <button id="mobileCustomKeyBtn" class="mobile-custom-key unset" type="button" aria-label="未设置快捷键，点击前往设置" title="未设置快捷键，点击前往设置">设置快捷</button>
         <div id="navLongPress" aria-hidden="true">
           <svg viewBox="0 0 78 78"><circle class="track" cx="39" cy="39" r="32"/><circle class="progress" id="navLongPressRing" cx="39" cy="39" r="32"/></svg>
           <b id="navLongPressText">3</b>
@@ -3495,6 +3518,18 @@
             <button id="calBtn" title="依次框出 HP / MP / EXP 条的位置（沿条拖一下就行，会自动补齐整条槽）">标定条</button>
             <button id="autoBtn" title="在画面底部自动找三条血/蓝/经验条；自动模式下换客户端、换分辨率会自己重新定位">自动定位</button>
           </span>
+        </div>
+        <div class="lierow" id="mobileKeyRow">
+          <label class="mobile-key-config" title="手机模式下显示的悬浮快捷按钮，点击后向游戏发送这个按键">手机快捷按钮
+            <input id="mobileKeyLabelInput" type="text" maxlength="12" value="快捷" placeholder="按钮文字" aria-label="手机快捷按钮文字" title="手机上显示的按钮文字，最多 12 个字符">
+          </label>
+          <label class="mobile-key-config" title="点击手机上的快捷按钮时发送的按键，选择「未设置」可关闭">
+            <select id="mobileKeySelect" aria-label="手机快捷按钮发送的快捷键" title="点击手机上的快捷按钮时发送的按键">
+              <option value="">未设置</option>
+            </select>
+          </label>
+          <button id="mobileKeySendBtn" class="mini" type="button" title="测试发送一次当前设置的快捷键">发送一次</button>
+          <span id="mobileKeyStat">未设置</span>
         </div>
         <div class="lierow" id="partyRow">
           <label class="check" title="自动识别组队邀请并点击加入；开启后手动按钮会置灰"><input id="partyAuto" type="checkbox" checked>自动加入组队</label>
@@ -7036,7 +7071,8 @@
       throw new Error("服务端没有这个接口，说明它还在跑旧代码 —— 重启一次服务再刷新页面");
     }
     if (!res.ok || !body) {
-      throw new Error(`服务端返回 ${res.status}` + (body && body.detail ? ` · ${body.detail}` : ""));
+      const msg = body && (body.error || body.detail);
+      throw new Error(`服务端返回 ${res.status}` + (msg ? ` · ${msg}` : ""));
     }
     return body;
   }
@@ -7446,6 +7482,126 @@
     Object.values(ACTION_SLOTS).forEach((s) => s.paint());
   }
 
+  // 手机快捷按钮：手机模式的悬浮按钮，点击从统一输入出口发送一次配置的快捷键。
+  const MOBILE_KEY_CODES = [
+    ...Array.from({ length: 26 }, (_, i) => "Key" + String.fromCharCode(65 + i)),
+    ...Array.from({ length: 10 }, (_, i) => "Digit" + i),
+    ...Array.from({ length: 12 }, (_, i) => "F" + (i + 1)),
+    "Space", "Enter", "ShiftLeft", "ShiftRight", "ControlLeft", "ControlRight",
+    "AltLeft", "AltRight", "Insert", "Delete", "Home", "End", "PageUp", "PageDown",
+    "Semicolon", "Quote", "Comma", "Period", "Slash", "Backslash",
+    "BracketLeft", "BracketRight", "Minus", "Equal",
+  ];
+  function mobileKeyLabel(code) {
+    return ({
+      Space: "空格", Enter: "回车",
+      ShiftLeft: "左 Shift", ShiftRight: "右 Shift",
+      ControlLeft: "左 Ctrl", ControlRight: "右 Ctrl",
+      AltLeft: "左 Alt", AltRight: "右 Alt",
+      Semicolon: ";", Quote: "'", Comma: ",", Period: ".", Slash: "/",
+      Backslash: "反斜杠", BracketLeft: "[", BracketRight: "]", Minus: "-", Equal: "=",
+    })[code] || potKeyLabel(code);
+  }
+  const mobileKeySelect = $("mobileKeySelect");
+  if (mobileKeySelect) {
+    MOBILE_KEY_CODES.forEach((code) => {
+      const opt = document.createElement("option");
+      opt.value = code;
+      opt.textContent = mobileKeyLabel(code);
+      mobileKeySelect.appendChild(opt);
+    });
+  }
+  let mobileKeySending = false;
+  function mobileKeyState(cfg) {
+    return {
+      key: String((cfg && cfg.mobile_key) || "").trim(),
+      label: String((cfg && cfg.mobile_key_label) || "").trim() || "快捷",
+    };
+  }
+  function paintMobileKey(cfg) {
+    const { key, label } = mobileKeyState(cfg);
+    const labelInput = $("mobileKeyLabelInput");
+    const btn = $("mobileCustomKeyBtn");
+    const stat = $("mobileKeyStat");
+    if (labelInput && document.activeElement !== labelInput) labelInput.value = label;
+    if (mobileKeySelect) mobileKeySelect.value = key;
+    if (btn) {
+      btn.textContent = key ? label : "设置快捷";
+      btn.classList.toggle("unset", !key);
+      btn.title = key ? `点击发送 ${mobileKeyLabel(key)}` : "未设置快捷键，点击前往设置";
+      btn.setAttribute("aria-label", btn.title);
+    }
+    if (stat) stat.textContent = key ? `发送 ${mobileKeyLabel(key)}` : "未设置";
+  }
+  let mobileKeySaving = null;
+  function saveMobileKey(patch) {
+    mobileKeySaving = (async () => {
+      try {
+        const cfg = await setBot(patch);
+        paintBotCfg(cfg);
+      } catch (e) {
+        botFail(e);
+        paintMobileKey(botCfgNow);
+      } finally {
+        mobileKeySaving = null;
+      }
+    })();
+    return mobileKeySaving;
+  }
+  if (mobileKeySelect) {
+    mobileKeySelect.addEventListener("change", () => {
+      saveMobileKey({ mobile_key: mobileKeySelect.value });
+    });
+  }
+  const mobileKeyLabelInput = $("mobileKeyLabelInput");
+  if (mobileKeyLabelInput) {
+    let mobileLabelTimer = null;
+    const commitLabel = () => {
+      clearTimeout(mobileLabelTimer);
+      const label = mobileKeyLabelInput.value.trim() || "快捷";
+      if (label !== (botCfgNow.mobile_key_label || "快捷")) {
+        saveMobileKey({ mobile_key_label: label });
+      }
+    };
+    mobileKeyLabelInput.addEventListener("change", commitLabel);
+    mobileKeyLabelInput.addEventListener("input", () => {
+      clearTimeout(mobileLabelTimer);
+      mobileLabelTimer = setTimeout(commitLabel, 500);
+    });
+    mobileKeyLabelInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); mobileKeyLabelInput.blur(); }
+    });
+  }
+  async function sendMobileKey() {
+    if (mobileKeySaving) await mobileKeySaving;
+    if (mobileKeySending) return;
+    const { key, label } = mobileKeyState(botCfgNow);
+    if (!key) {
+      toast("请先在「手机快捷按钮」里设置快捷键", true);
+      if (mobileKeySelect) {
+        mobileKeySelect.scrollIntoView({ behavior: "smooth", block: "center" });
+        mobileKeySelect.focus();
+      }
+      return;
+    }
+    mobileKeySending = true;
+    const btn = $("mobileCustomKeyBtn");
+    if (btn) btn.classList.add("busy");
+    try {
+      await botFetch("/api/bot/mobile-key", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
+      });
+      toast(`已发送 ${label}（${mobileKeyLabel(key)}）`);
+    } catch (e) {
+      toast("快捷按键发送失败：" + (e && e.message ? e.message : e), true);
+    } finally {
+      mobileKeySending = false;
+      if (btn) btn.classList.remove("busy");
+    }
+  }
+  if ($("mobileCustomKeyBtn")) $("mobileCustomKeyBtn").addEventListener("click", sendMobileKey);
+  if ($("mobileKeySendBtn")) $("mobileKeySendBtn").addEventListener("click", sendMobileKey);
+
   // 点到格子外面就取消录制，别让"录音机"一直开着（格子自己的 click 先建录制再冒泡到这里）
   document.addEventListener("click", (e) => {
     if (rec && !e.target.closest(".slot")) {
@@ -7592,6 +7748,7 @@
     paintBotMode(cfg);
     paintSupplyToggle(cfg);
     paintBotToggle(cfg);
+    paintMobileKey(cfg);
   }
 
   $("supplyToggle").addEventListener("change", async (e) => {
