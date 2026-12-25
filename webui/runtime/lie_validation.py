@@ -21,7 +21,15 @@ from PIL import Image, ImageDraw, ImageFont
 from infra import model_catalog, yolo_compat
 from infra import paths as apppaths
 from runtime.lie_mouse import DEFAULTS as MOUSE_DEFAULTS, simulate_mouse_path
-from runtime.lie_viterbi import track_session
+from runtime.lie_viterbi import track_session as _legacy_track_session
+
+
+def track_session(session, start=None, params=None):
+    if params is not None:
+        return _legacy_track_session(session, start=start, params=params)
+    marked = dict(session)
+    marked["use_ensemble_tracker"] = True
+    return _legacy_track_session(marked, start=start)
 
 TARGET = (750, 500)
 ROI = (308, 116, 1058, 616)
@@ -207,7 +215,7 @@ def _cache_path(root, weights):
     except OSError:
         digest = hashlib.sha256(str(weights).encode("utf-8")).hexdigest()
     key = hashlib.sha256(
-        (str(Path(root).resolve()) + "|" + digest).encode("utf-8")
+        (str(Path(root).resolve()) + "|" + digest + "|detect-ms640-960-v2").encode("utf-8")
     ).hexdigest()[:16]
     return validation_root() / f"detections_{key}.json"
 
@@ -234,6 +242,35 @@ def _extract_boxes(result):
             for row in rows]
 
 
+def _merge_scale_boxes(groups, radius=10.0):
+    merged = []
+    for boxes in groups:
+        for box in boxes:
+            cls, conf = int(box[0]), float(box[1])
+            cx = (float(box[2]) + float(box[4])) / 2.0
+            cy = (float(box[3]) + float(box[5])) / 2.0
+            found = None
+            for row in merged:
+                if row[0] != cls:
+                    continue
+                mx = (float(row[2]) + float(row[4])) / 2.0
+                my = (float(row[3]) + float(row[5])) / 2.0
+                if math.hypot(cx - mx, cy - my) <= radius:
+                    found = row
+                    break
+            if found is None:
+                merged.append([cls, conf, float(box[2]), float(box[3]),
+                               float(box[4]), float(box[5])])
+            else:
+                found[1] = min(1.0, max(found[1], conf) + 0.25 * min(found[1], conf))
+                found[2] = min(found[2], float(box[2]))
+                found[3] = min(found[3], float(box[3]))
+                found[4] = max(found[4], float(box[4]))
+                found[5] = max(found[5], float(box[5]))
+    merged.sort(key=lambda row: -row[1])
+    return merged
+
+
 def build_detections(root, folders, weights, progress=None):
     """Run YOLO on validation frames and cache all boxes for repeatable tests."""
     def report(stage, label, pct, current="", done=0, total=0):
@@ -252,7 +289,7 @@ def build_detections(root, folders, weights, progress=None):
         "root": str(root),
         "crop_roi_fullscreen": list(ROI),
         "target_size": list(TARGET),
-        "method": "YOLO imgsz=640 conf=0.005 cpu; boxes in 750x500 ROI",
+        "method": "YOLO imgsz=640+960 conf=0.005 cpu; same-class merge radius 10",
         "sessions": [],
     }
     by_name = {s["folder"]: s for s in payload["sessions"]}
@@ -282,7 +319,9 @@ def build_detections(root, folders, weights, progress=None):
                 image = im.convert("RGB")
             if cropped:
                 image = image.crop(ROI).resize(TARGET)
-            images.append(image)
+            # Ultralytics YOLO expects OpenCV-style BGR arrays. Convert explicitly
+            # so validation preprocessing follows the same convention as training.
+            images.append(np.asarray(image, dtype=np.uint8)[..., ::-1].copy())
             x, y = float(manual[name]["x"]), float(manual[name]["y"])
             if cropped:
                 x = (x - ROI[0]) * TARGET[0] / (ROI[2] - ROI[0])
@@ -295,10 +334,14 @@ def build_detections(root, folders, weights, progress=None):
             from ultralytics import YOLO  # noqa: PLC0415  延迟导入，避免拖慢服务启动
             model = YOLO(str(weights))
         if images:
-            results = model.predict(images, imgsz=640, conf=0.005, verbose=False,
-                                    device="cpu", batch=32)
-            for frame, result in zip(frames, results):
-                frame["boxes"] = _extract_boxes(result)
+            grouped = [[] for _ in images]
+            for imgsz in (640, 960):
+                results = model.predict(images, imgsz=imgsz, conf=0.005, verbose=False,
+                                        device="cpu", batch=32)
+                for index, result in enumerate(results):
+                    grouped[index].append(_extract_boxes(result))
+            for frame, groups in zip(frames, grouped):
+                frame["boxes"] = _merge_scale_boxes(groups)
         if cached:
             merged = {f["name"]: f for f in cached.get("frames", [])}
             merged.update({f["name"]: f for f in frames})

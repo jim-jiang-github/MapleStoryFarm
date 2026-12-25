@@ -3500,7 +3500,7 @@
           <label class="check" title="自动识别组队邀请并点击加入；开启后手动按钮会置灰"><input id="partyAuto" type="checkbox" checked>自动加入组队</label>
           <button id="partyJoinBtn" class="mini" title="识别当前画面中的组队邀请并点击一次加入按钮">加入组队</button>
           <button id="partyLeaveBtn" class="mini" title="查找社区功能面板并点击退出；找不到时按组队快捷键重试 3 次">退出组队</button>
-          <label class="party-leave-rule" title="队伍有效人数连续 5 分钟小于等于这个值时自动退出组队；挂机开启时生效">有效人数小于等于 <input id="partyLeaveBelow" type="number" min="1" max="6" step="1" value="3" aria-label="自动退出组队的有效人数阈值"> 满5分钟自动退队</label>
+          <label class="party-leave-rule" title="队伍有效人数连续 5 分钟小于等于这个值时自动退出组队；挂机开启时生效">有效人数小于等于 <input id="partyLeaveBelow" type="number" min="1" max="6" step="1" value="2" aria-label="自动退出组队的有效人数阈值"> 满5分钟自动退队</label>
           <span id="partyCount" class="party-count" title="当前队伍总人数与在线有效人数（按右下角队伍血条槽统计）">队伍 0 人 · 有效 0 人</span>
           <span id="partyLeaveTimer" class="party-leave-timer" aria-live="polite" title="有效人数连续 5 分钟低于或等于阈值后自动退出组队"><span id="partyLeaveTimerText">自动退队倒计时</span><span class="hp-track"><i id="partyLeaveTimerFill"></i></span></span>
           <span id="partyStat">待机</span>
@@ -6443,8 +6443,8 @@
     const value = Number(partyLeaveBelow.value);
     if (!Number.isInteger(value) || value < 1 || value > 6) {
       toast("自动退队阈值必须是 1~6 的整数", true);
-      const current = partyState ? Number(partyState.leave_below) : 3;
-      partyLeaveBelow.value = String(Number.isFinite(current) ? current : 3);
+      const current = partyState ? Number(partyState.leave_below) : 2;
+      partyLeaveBelow.value = String(Number.isFinite(current) ? current : 2);
       return;
     }
     partyLeaveBelow.disabled = true;
@@ -6453,8 +6453,8 @@
       paintParty(s);
       toast(`有效人数连续 5 分钟小于等于 ${value} 人时自动退出组队`);
     } catch (e) {
-      const current = partyState ? Number(partyState.leave_below) : 3;
-      partyLeaveBelow.value = String(Number.isFinite(current) ? current : 3);
+      const current = partyState ? Number(partyState.leave_below) : 2;
+      partyLeaveBelow.value = String(Number.isFinite(current) ? current : 2);
       toast("自动退队设置失败: " + e.message, true);
     } finally {
       partyLeaveBelow.disabled = false;

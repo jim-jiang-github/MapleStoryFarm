@@ -43,7 +43,7 @@ DEFAULTS = {
     "jump_key": "AltLeft",      # 跳跃键（跳放连招用）
     "pick_key": "KeyZ",         # 拾取键
     "party_key": "KeyP",        # 打开/关闭社区功能面板的组队键
-    "party_leave_below": 3,      # 队伍有效人数连续 5 分钟小于等于此值时自动退出
+    "party_leave_below": 2,      # 队伍有效人数连续 5 分钟小于等于此值时自动退出
     "reconnect_server": "蓝蜗牛", # 断线重连后默认选择的服务器
     "reconnect_channel": 1,      # 断线重连后默认选择的频道（1~20）
     "reconnect_account": 1,      # 断线重连登录时选择第几个已保存账号（1~5）

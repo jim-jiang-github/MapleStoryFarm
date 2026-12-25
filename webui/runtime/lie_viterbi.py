@@ -454,6 +454,11 @@ def boxes_to_dets(boxes):
 
 def track_session(session, start=None, params=None):
     """用与实时流程相同的增量跟踪器回放验证集，返回每帧跟踪目标。"""
+    if session.get("use_ensemble_tracker") and params is None:
+        from runtime.lie_ensemble_pkg import track_session as track_ensemble
+
+        origin = tuple(float(value) for value in (start or START))
+        return track_ensemble(session, origin)
     selector = StreamViterbiSelector(start=start, params=params)
     path = []
     for frame in session.get("frames", []):

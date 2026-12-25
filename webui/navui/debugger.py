@@ -4142,11 +4142,11 @@ _nav_overlay_cache = {}
 
 
 def nav_terrain_overlay(frame):
-    dbg.mark_stream()
     cfg = dbg.cfg
     # 寻路开关关掉时，/stream?nav=1 不应该继续走完整标注管线。
     if not cfg.get("nav_enabled", False):
         return frame
+    dbg.mark_stream()
     box = cfg.get("hud_box_manual")
     with dbg.lock:
         active = bool(dbg.auto_run or dbg.mode in ("running", "settling"))
@@ -4248,8 +4248,9 @@ async def page():
 @router.get("/api/navdbg/state")
 async def state(log_limit: int = 40):
     dbg.touch()
-    dbg.mark_page()
-    dbg.ensure()
+    if dbg.cfg.get("nav_enabled", False):
+        dbg.mark_page()
+        dbg.ensure()
     return JSONResponse(dbg.state(log_limit=log_limit))
 
 

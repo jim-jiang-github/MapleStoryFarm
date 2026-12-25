@@ -24,7 +24,7 @@
   "jump_key": "AltLeft",
   "pick_key": "KeyZ",
   "party_key": "KeyP",
-  "party_leave_below": 3,
+  "party_leave_below": 2,
   "reconnect_server": "蓝蜗牛",
   "reconnect_channel": 1,
   "reconnect_account": 1,

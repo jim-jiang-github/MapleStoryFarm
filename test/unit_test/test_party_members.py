@@ -126,7 +126,7 @@ class PartyMembersTest(unittest.TestCase):
         self.assertIn("s.party_member_total", html)
         self.assertIn("partyCount.textContent", html)
         self.assertIn('id="partyLeaveBelow"', html)
-        self.assertIn('value="3"', html)
+        self.assertIn('value="2"', html)
         self.assertIn('min="1"', html)
         self.assertIn("有效人数小于等于", html)
         self.assertIn("满5分钟自动退队", html)
@@ -135,12 +135,13 @@ class PartyMembersTest(unittest.TestCase):
         self.assertIn("s.auto_leave_counting", html)
         self.assertIn("leave_below", html)
 
-    def test_leave_below_defaults_to_three_and_clamps(self):
-        self.assertEqual(botconfig.DEFAULTS["party_leave_below"], 3)
+    def test_leave_below_defaults_to_two_and_clamps(self):
+        self.assertEqual(botconfig.DEFAULTS["party_leave_below"], 2)
         template = json.loads((ROOT / "webui" / "defaults" / "botconf.json")
                               .read_text(encoding="utf-8"))
-        self.assertEqual(template["party_leave_below"], 3)
-        self.assertEqual(botconfig.clamp_cfg({})["party_leave_below"], 3)
+        self.assertEqual(template["party_leave_below"], 2)
+        self.assertEqual(botconfig.clamp_cfg({})["party_leave_below"], 2)
+        self.assertEqual(partyinvite.DEFAULT_LEAVE_BELOW, 2)
         self.assertEqual(
             botconfig.clamp_cfg({"party_leave_below": 9})["party_leave_below"], 6)
         self.assertEqual(

@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """导航调试接口在服务尚未绑定抓屏器时必须安全返回。"""
 
+import asyncio
 import os
 import sys
 import tempfile
@@ -80,6 +81,35 @@ class NavDebuggerStartupTests(unittest.TestCase):
               patch.object(navfeature, "navdbg", fake)):
             self.assertFalse(navfeature.preload())
         fake.dbg.ensure.assert_called_once_with()
+
+    def test_disabled_terrain_overlay_does_not_mark_stream_consumer(self):
+        frame = np.zeros((8, 8, 3), dtype=np.uint8)
+        fake = SimpleNamespace(cfg={"nav_enabled": False}, mark_stream=Mock())
+        with patch.object(navdebug, "dbg", fake):
+            out = navdebug.nav_terrain_overlay(frame)
+        self.assertIs(out, frame)
+        fake.mark_stream.assert_not_called()
+
+    def test_navdbg_state_poll_skips_localization_when_nav_disabled(self):
+        fake = SimpleNamespace(
+            cfg={"nav_enabled": False}, touch=Mock(), mark_page=Mock(),
+            ensure=Mock(), state=Mock(return_value={"ok": True}))
+        with patch.object(navdebug, "dbg", fake):
+            response = asyncio.run(navdebug.state())
+        self.assertEqual(response.status_code, 200)
+        fake.touch.assert_called_once_with()
+        fake.mark_page.assert_not_called()
+        fake.ensure.assert_not_called()
+
+    def test_navdbg_state_poll_keeps_localization_when_nav_enabled(self):
+        fake = SimpleNamespace(
+            cfg={"nav_enabled": True}, touch=Mock(), mark_page=Mock(),
+            ensure=Mock(return_value=True), state=Mock(return_value={"ok": True}))
+        with patch.object(navdebug, "dbg", fake):
+            response = asyncio.run(navdebug.state())
+        self.assertEqual(response.status_code, 200)
+        fake.mark_page.assert_called_once_with()
+        fake.ensure.assert_called_once_with()
 
     def test_auto_correct_anchor_uses_ground_residual_when_still(self):
         import time
