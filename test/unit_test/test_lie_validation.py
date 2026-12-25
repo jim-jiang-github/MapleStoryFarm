@@ -136,6 +136,14 @@ class LieValidationTest(unittest.TestCase):
             selector.update([(x, 200, 10, 10, 0.9, 0, 0.0, 0.0, 0)])
         self.assertEqual(len(selector.frames), 6)
 
+    def test_background_grid_initializes_after_first_frame_without_background(self):
+        selector = StreamViterbiSelector(start=(375, 230))
+        selector.update([(375, 230, 10, 10, 0.8, 0)])
+        selector.update([(385, 230, 10, 10, 0.5, 0),
+                         (430, 230, 10, 10, 1.0, 0),
+                         (430, 230, 10, 10, 1.0, 2)])
+        self.assertLess(selector.target[0], 380.0)
+
     def test_stream_selector_ignores_far_detections_outside_selection_gate(self):
         selector = StreamViterbiSelector(start=(100, 200))
         near = (105, 200, 10, 10, 0.7, 0, 0.0, 0.0, 0)
