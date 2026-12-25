@@ -26,9 +26,9 @@ async def _focus_game_for_bot_start():
         return False, f"前置失败：{e}"
 
 
-def _auto_enable_detector_on_bot_start(prev_on, desired_on):
-    """默认在开始挂机时顺带拉起 YOLO，避免重启后看不到怪。"""
-    if desired_on and not prev_on:
+def _auto_enable_detector_on_bot_start(prev_on, desired_on, cfg=None):
+    """默认在开始挂机时顺带拉起 YOLO；掉落检测拾取开启时也必须拉起。"""
+    if (desired_on and not prev_on) or (cfg or {}).get("pick_detect"):
         detector.ensure_enabled()
 
 
@@ -109,10 +109,17 @@ async def bot_set(payload: dict = Body(...)):
     if on is not None:
         if on and not prev_cfg.get("on"):
             focus_ok, focus_msg = await _focus_game_for_bot_start()
-            _auto_enable_detector_on_bot_start(prev_cfg.get("on"), on)
+            _auto_enable_detector_on_bot_start(prev_cfg.get("on"), on, cfg)
         cfg["on"] = botrun.game_bot.set_on(on, source="api:set")
     if auto_supplies is not None:
         cfg["auto_supplies"] = botrun.game_bot.set_auto_supplies(auto_supplies)
+    if cfg.get("pick_detect"):
+        detector.ensure_enabled()
+        detector.set_detect_drop(True)
+    else:
+        detector.set_detect_drop(False)
+        with detector.det_lock:
+            detector.det_state["drops"] = []
     # 挂机关闭时配置了 Buff 也需要决策线程持续计时。
     botrun.game_bot.ensure_active()
     return JSONResponse({"cfg": cfg, "focus_ok": focus_ok, "focus_msg": focus_msg})
@@ -141,7 +148,7 @@ async def bot_toggle(payload: dict = Body(default=None)):
     focus_ok, focus_msg = True, ""
     if desired and not cfg["on"]:
         focus_ok, focus_msg = await _focus_game_for_bot_start()
-        _auto_enable_detector_on_bot_start(cfg["on"], desired)
+        _auto_enable_detector_on_bot_start(cfg["on"], desired, cfg)
     on = botrun.game_bot.set_on(desired, source="api:toggle")
     if not on:
         botrun.game_bot.release_all()      # 关掉时把按住的键全部松开，别让角色一直跑

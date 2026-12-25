@@ -96,6 +96,10 @@ test("stale mini_hud is ignored after the minimap box is deleted", () => {
 });
 
 test("nav-off hides navigation tools without hiding the basic minimap overlay", () => {
+  assert.match(html, /#navHudMask \{[^}]*display:block;/);
+  assert.match(html, /#navHudMask \.nh-box \{[^}]*display:none;/);
+  assert.match(html, /#navHudMask\.ng-on \.nh-box \{ display:block; \}/);
+  assert.match(html, /body\.mm-cal-on #navHudMask \.nh-refresh \{ display:none; \}/);
   assert.doesNotMatch(html, /body\.nav-off[^\n]*#navHudMask/);
   assert.match(html,
     /body\.nav-off #navToggle, body\.nav-off #dbgDock,/);

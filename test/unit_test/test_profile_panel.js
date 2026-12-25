@@ -492,6 +492,19 @@ test("single-monster slowdown belongs to each skill", () => {
   assert.match(html, /at\(\)\.single_slow = !at\(\)\.single_slow/);
 });
 
+test("each skill has an enable/disable toggle", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "index.html"), "utf8");
+  const brain = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "bot", "brain.py"), "utf8");
+  assert.match(html, /toggle\.className = "switch skdock-toggle"/);
+  assert.match(html, /class="skdock-enable" data-slot=/);
+  assert.match(html, /skillsNow\[slot\]\.enabled = input\.checked/);
+  assert.doesNotMatch(html, /class="switch skswitch"/);
+  assert.doesNotMatch(html, /class="skpick"/);
+  assert.doesNotMatch(html, /class="sktag"/);
+  assert.match(html, /enabled: s\.enabled !== false/);
+  assert.match(brain, /not sk\.get\("enabled", True\)/);
+});
+
 test("buff dock uses the shared close button and a shield-up icon", () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "index.html"), "utf8");
   assert.match(html, /#skillModal \.sm-close,\r?\n\s*#buffModal \.sm-close/);

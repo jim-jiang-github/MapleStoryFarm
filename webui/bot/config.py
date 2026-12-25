@@ -42,6 +42,9 @@ DEFAULTS = {
     # ↑ 每格蓝药的蓝量阈值（%）。按界面顺序逐格判断；蓝量≤阈值就按该格；0=关闭。
     "jump_key": "AltLeft",      # 跳跃键（跳放连招用）
     "pick_key": "KeyZ",         # 拾取键
+    # 掉落检测拾取：默认关闭，沿用原来的「全程按拾取键」。
+    # 开启后只在人物走到掉落物上/旁边时按拾取键，且要求 YOLO 检测已开启。
+    "pick_detect": False,
     "party_key": "KeyP",        # 打开/关闭社区功能面板的组队键
     "party_leave_below": 2,      # 队伍有效人数连续 5 分钟小于等于此值时自动退出
     "mobile_key": "",            # 手机快捷按钮发送的快捷键，空 = 未设置
@@ -78,7 +81,7 @@ DEFAULTS = {
         {"key": "ControlLeft", "type": "single", "dir": "front",
          "ground": [0, 100, 21, 21],
          "jump": False, "jump_delay_ms": -100,
-         "jrect": [0, 100, 200, 60], "cd_ms": 0,
+         "jrect": [0, 100, 200, 60], "cd_ms": 0, "enabled": True,
          "single_slow": False, "single_slow_ms": 600, "mp_min_pct": 0},
     ],
     # Buff 列表：数量不限。每个只有 4 个参数，不需要坐标/范围/朝向。
@@ -237,6 +240,7 @@ def _clamp_skills(v, dflt, legacy_slow=False, legacy_slow_ms=600):
                 "jump_delay_ms": jump_delay,
                 "jrect": norm_skill_rect(_clamp_rect4(s.get("jrect"), base["jrect"]), d),
                 "cd_ms": cd,
+                "enabled": bool(s.get("enabled", True)),
                 "single_slow": bool(s.get("single_slow")),
                 "single_slow_ms": slow_ms,
                 "mp_min_pct": mp_min,

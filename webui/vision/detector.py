@@ -38,6 +38,19 @@ SHOW_CONF_FILE = apppaths.data_file("detconf.json")
 # 推理帧率默认封顶（detconf.json 里没存过这个键时用；旧配置里的 0 会回落到这里）
 DET_FPS_DEFAULT = int(os.environ.get("PREVIEW_MAX_FPS") or 15)
 MOB_CLASS_NAMES = {"mob", "boss"}
+# 掉落物类别名：模型里可能写成 item/drop/loot 或带前缀/后缀（如 item_Potion、drop_item），
+# 统一按小写子串匹配。只有「是否检测掉落物品」打开时才把这些框交给拾取决策，
+# 它们永远不进攻击目标池。
+DROP_CLASS_TOKENS = ("item", "drop", "loot")
+
+
+def is_drop_name(name):
+    key = str(name or "").lower()
+    return any(token in key for token in DROP_CLASS_TOKENS)
+
+
+def is_mob_name(name):
+    return str(name or "").split("_", 1)[-1] in MOB_CLASS_NAMES
 # ---- 显示稳定（解决「冒出来一两帧又消失」）----
 # 置信度高不等于目标真实：误检偶尔也会连着两帧拿到 0.7。原来「连续 2 帧」就确认，
 # 于是这种误检会被画两帧再消失。现在显示端另加三道闸：
@@ -127,7 +140,10 @@ det_state = {
     "infer_ms": 0.0,
     "det_fps": 0.0,
     "counts": {},
-    "only_mob": True,    # 恒开：只识别 mob/boss，掉落和玩家等不画、不锁定、不参与挂机
+    "only_mob": True,    # 怪物锁定只认 mob/boss；掉落框单独走拾取路径，不进攻击池
+    "detect_drop": False,  # 由 bot 配置的 pick_detect 同步；关闭时不保留掉落类框
+    "drops": [],         # 掉落检测拾取用的稳定掉落框 [{"name","box","conf"}]
+    "drop_shown": {},    # 掉落跟踪的显示确认记录，和怪物池分开
     "lock": None,        # 锁定目标 {"tid","name","conf"} 或 None
     "lock_box": None,    # 上次锁定的框：目标短暂丢失时用它就近接回，而不是跳去别的怪
     "lock_ts": 0.0,      # 最后一次锁上的时间（超过 3 秒就不再用 lock_box 找）
@@ -252,6 +268,9 @@ def _load_det_conf() -> dict:
             "show_conf": _clamp_conf(raw.get("show_conf", SHOW_CONF_DEFAULT)),
             "show_hits": _clamp_hits(raw.get("show_hits", SHOW_HITS_DEFAULT)),
             "max_fps": _clamp_fps(raw.get("max_fps", DET_FPS_DEFAULT)),
+            "drops": [],
+            "drop_shown": {},
+            "detect_drop": False,
             "only_mob": True}
 
 
@@ -260,7 +279,7 @@ def _save_det_conf() -> None:
         jsonstore.write_json(SHOW_CONF_FILE, {
             "mode": det_state["mode"],
             "show_conf": det_state["show_conf"], "show_hits": det_state["show_hits"],
-            "max_fps": det_state["max_fps"], "only_mob": det_state["only_mob"]}, indent=None)
+            "max_fps": det_state["max_fps"]}, indent=None)
     except Exception:
         pass          # 落盘失败不影响当前会话，只是重启后回到旧值
 
@@ -280,10 +299,24 @@ def clamp_max_fps_to_capture(capture_fps) -> int:
     return cap
 
 
+def set_detect_drop(on: bool) -> None:
+    """同步「是否检测掉落物品」开关；关闭时立刻清掉给拾取用的掉落框。"""
+    on = bool(on)
+    with det_lock:
+        if det_state["detect_drop"] == on:
+            return
+        det_state["detect_drop"] = on
+        if not on:
+            det_state["drops"] = []
+            det_state["drop_shown"] = {}
+            drop_tracker.reset()
+
+
 det_state.update(_load_det_conf())
 # Tracker（见 vision/tracking.py）实例化延后到导入之后
 
 STABLE_COLOR = (96, 220, 64)   # BGR 亮绿: 连续帧确认后的稳定目标
+DROP_COLOR = (0, 165, 255)     # BGR 橙: 掉落物框，和怪物框区分开
 RAW_YOLO_COLOR = (150, 150, 150)  # BGR 灰: 当前帧 YOLO 原始检出
 TXT_BG = (40, 40, 40)
 LOCK_COLOR = STABLE_COLOR      # 锁定目标仍保持绿色，用 LOCK 标签和粗框区分
@@ -406,8 +439,10 @@ def draw_tracks(frame, tracks, locked_tid=None, hp_by_tid=None):
     img = frame.copy()
     for tr in tracks:
         x1, y1, x2, y2 = map(int, tr["box"])
-        locked = locked_tid is not None and tr["tid"] == locked_tid
-        color = STABLE_COLOR
+        is_drop = is_drop_name(tr["name"])
+        locked = (not is_drop and locked_tid is not None
+                  and tr["tid"] == locked_tid)
+        color = DROP_COLOR if is_drop else STABLE_COLOR
         th = 3 if locked else 2
         cv2.rectangle(img, (x1, y1), (x2, y2), color, th)
         info = (hp_by_tid or {}).get(tr["tid"])
@@ -512,6 +547,10 @@ def pick_lock(tracks, prev_tid, prev_box=None):
 
 
 tracker = Tracker()
+# 掉落物单独一套跟踪器：掉落的 ID 从 10000 起，避免和怪物 tid / 锁定框撞号。
+# 两套轨迹在去重和跟踪阶段就分开，掉落框不会把怪物轨迹改名或顶掉。
+drop_tracker = Tracker()
+drop_tracker.next_id = 10000
 # 怪物头顶血条：短时遮挡时辅助判断怪物是否还活着/已经死亡。
 mobhp_tracker = mobhp.MobHpTracker()
 
@@ -539,11 +578,15 @@ def reload_profile():
             next_infer=0.0,
             shown={},
             vis=[],
+            drops=[],
+            drop_shown={},
+            detect_drop=False,
             error="",
             stage="load" if enabled else "idle",
             det_t0=time.perf_counter() if enabled else 0.0,
         )
         mobhp_tracker.reset()
+        drop_tracker.reset()
         _profile_generation += 1
 
 
@@ -589,7 +632,7 @@ def attackable_track(tr):
     显示层可以保留 tracker 预测框和血条幽灵框，避免特效遮挡时画面闪烁；
     但这些框没有本帧检出，不能当成"识别到怪物"去攻击。
     """
-    return (tr.get("name") in MOB_CLASS_NAMES
+    return (is_mob_name(tr.get("name"))
             and int(tr.get("misses", 0)) == 0
             and not tr.get("hp_ghost"))
 
@@ -673,7 +716,7 @@ def preload_det():
 
 
 def detect_loop():
-    global tracker
+    global tracker, drop_tracker
     _det_stage("import")
     try:
         _ensure_model(det_state["mode"])
@@ -700,6 +743,8 @@ def detect_loop():
         if profile_generation != _profile_generation:
             profile_generation = _profile_generation
             tracker = Tracker()
+            drop_tracker = Tracker()
+            drop_tracker.next_id = 10000
             prev_small = None
             infer_buf = None
         if not det_state["enabled"]:
@@ -785,22 +830,32 @@ def detect_loop():
 
         h, w = frame.shape[:2]
         names = res.names
-        raw = []
+        detect_drop = det_state["detect_drop"]
+        raw_mobs = []
+        raw_drops = []
         for xyxy, conf, cls in zip(res.boxes.xyxy.tolist(), res.boxes.conf.tolist(),
                                    res.boxes.cls.tolist()):
-            name = names[int(cls)].split("_", 1)[-1]
-            if det_state["only_mob"] and name not in MOB_CLASS_NAMES:
-                continue
+            raw_name = str(names[int(cls)])
             box = xyxy
             if rects and masks.in_ui_mask(box, w, h, rects):          # 双保险
                 continue
-            raw.append((box, name, float(conf)))
-        # 模型的类 ID 别名会让同一只怪被检出多个框，先按类名去重
-        dets = dedupe_dets(raw)
-        raw_dets = list(dets)
+            if is_drop_name(raw_name):
+                if detect_drop:
+                    raw_drops.append((box, raw_name, float(conf)))
+                continue
+            name = raw_name.split("_", 1)[-1]
+            if det_state["only_mob"] and name not in MOB_CLASS_NAMES:
+                continue
+            raw_mobs.append((box, name, float(conf)))
+        # 怪物和掉落各自去重、各自跟踪，避免掉落框参与怪物轨迹投票或跨类别去重，
+        # 把 mob 框顶掉/改名（实测同一画面里 drop 检出数量远多于 mob）。
+        mob_dets = dedupe_dets(raw_mobs)
+        drop_dets = dedupe_dets(raw_drops)
+        raw_dets = list(mob_dets) + list(drop_dets)
 
-        tracks = tracker.update(dets, shift=est_camera_shift(frame, prev_small,
-                                                             SMALL_W, SMALL_H))
+        shift = est_camera_shift(frame, prev_small, SMALL_W, SMALL_H)
+        tracks = tracker.update(mob_dets, shift=shift)
+        drop_tracks = drop_tracker.update(drop_dets, shift=shift)
         species_status = monster_species.classify_tracks(frame, tracks)
         prev_small = cv2.cvtColor(cv2.resize(frame, (SMALL_W, SMALL_H),
                                              interpolation=cv2.INTER_AREA),
@@ -813,10 +868,13 @@ def detect_loop():
             show_conf = det_state["show_conf"]
             show_hits = det_state["show_hits"]
             shown = {k: dict(v) for k, v in det_state["shown"].items()}
+            drop_shown = {k: dict(v) for k, v in det_state["drop_shown"].items()}
         if stale:                      # 锁定已经断了 3 秒，别再拿旧位置去找
             prev_box = None
 
         vis = pick_visible(tracks, shown, now, show_conf, show_hits, prev)
+        drop_vis_all = pick_visible(drop_tracks, drop_shown, now,
+                                    show_conf, show_hits, None)
         # 稳定轨迹的显示快照：人物遮挡或血条状态不能把已通过防抖的 YOLO 框
         # 从标注里删掉，显示和挂机目标池在这里明确分层。
         display_vis = list(vis)
@@ -837,7 +895,7 @@ def detect_loop():
         # 血条只做辅助读数和临时补框。YOLO 已经确认的框永远保留，dead/unknown
         # 都不能反过来删除 YOLO 的标注或挂机候选。
         hp_by_tid, hp_ghosts = mobhp_tracker.observe(
-            frame, [tr for tr in display_vis if tr["name"] in MOB_CLASS_NAMES], now)
+            frame, [tr for tr in display_vis if is_mob_name(tr["name"])], now)
         # 攻击池只收本帧 YOLO 确认过的稳定框。预测续命框和血条幽灵框只留给
         # 显示层，挂机宁可等下一帧重新确认，也不能拿灰色/补出来的框去打。
         attack_vis = [tr for tr in vis if attackable_track(tr)]
@@ -863,6 +921,11 @@ def detect_loop():
             tr["hp_ghost"] = bool(info.get("hp_ghost") or tr.get("hp_ghost"))
 
         locked_tid = pick_lock(attack_vis, prev, prev_box)
+        # 掉落框走独立跟踪器，只在开启掉落检测时画出来并交给拾取决策，
+        # 绝不进 attack_vis / lock，避免角色被掉落物「吸引」去打。
+        drop_vis = [tr for tr in drop_vis_all
+                    if int(tr.get("misses", 0)) == 0]
+        display_all = display_vis + drop_vis_all
 
         counts = {}
         for tr in display_vis:
@@ -874,8 +937,8 @@ def detect_loop():
                              "conf": round(tr["conf"], 2)}
                 lock_box = list(tr["box"])
 
-        annotated = draw_yolo_detections(frame, raw_dets, display_vis)
-        annotated = draw_tracks(annotated, display_vis, locked_tid, hp_by_tid)
+        annotated = draw_yolo_detections(frame, raw_dets, display_all)
+        annotated = draw_tracks(annotated, display_all, locked_tid, hp_by_tid)
 
         if apppaths.PROFILE_SWITCHING or frame_generation != _profile_generation:
             continue
@@ -885,6 +948,7 @@ def detect_loop():
             det_state["infer_ms"] = (time.perf_counter() - tick) * 1000
             det_state["counts"] = counts
             det_state["shown"] = shown
+            det_state["drop_shown"] = drop_shown
             # 挂机脚本要看「这一帧画出来的怪在哪」。只留框/名字/分数，别把整个
             # 轨迹 dict 塞进来（里面有卡尔曼状态，每帧拷贝没必要）
             det_state["vis"] = [{"tid": tr["tid"], "name": tr["name"],
@@ -901,8 +965,13 @@ def detect_loop():
                                  "hp_source": tr.get("hp_source"),
                                  "hp_ghost": bool(tr.get("hp_ghost"))}
                                 for tr in attack_vis]
+            det_state["drops"] = [{"name": tr["name"],
+                                   "box": [round(float(v), 1) for v in tr["box"]],
+                                   "conf": round(float(tr["conf"]), 3)}
+                                  for tr in drop_vis]
             det_state["raw"] = [
-                {"name": name, "box": [round(float(v), 1) for v in box],
+                {"name": name, "drop": is_drop_name(name),
+                 "box": [round(float(v), 1) for v in box],
                  "conf": round(float(conf), 3)}
                 for box, name, conf in raw_dets[:32]
             ]

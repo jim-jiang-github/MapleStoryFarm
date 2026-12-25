@@ -405,7 +405,7 @@ check("旧配置（atk_key+距离/高度）自动换成第一个技能",
                      "jump_reach": 120})["skills"] ==
       [{"key": "KeyX", "type": "aoe", "dir": "center", "ground": [80.0, 80.0, 50.0, 50.0],
         "jump": True, "jump_delay_ms": -100, "jrect": [80.0, 80.0, 170.0, 50.0],
-        "cd_ms": 0, "single_slow": False, "single_slow_ms": 600,
+        "cd_ms": 0, "enabled": True, "single_slow": False, "single_slow_ms": 600,
         "mp_min_pct": 0}])
 check("旧配置 range_side=front 带进 dir",
       bot.clamp_cfg({"atk_key": "KeyX", "range_side": "front"})["skills"][0]["dir"] == "front")
@@ -416,11 +416,11 @@ check("旧值 left/right 迁移成 front（没有固定单边的技能）",
                                 {"key": "KeyB", "dir": "right"}]})["skills"]
       == [{"key": "KeyA", "type": "aoe", "dir": "front",
            "ground": [0.0, 100.0, 21.0, 21.0], "jump": False, "jump_delay_ms": -100,
-           "jrect": [0.0, 100.0, 200.0, 60.0], "cd_ms": 0,
+           "jrect": [0.0, 100.0, 200.0, 60.0], "cd_ms": 0, "enabled": True,
            "single_slow": False, "single_slow_ms": 600, "mp_min_pct": 0},
           {"key": "KeyB", "type": "aoe", "dir": "front",
            "ground": [0.0, 100.0, 21.0, 21.0], "jump": False, "jump_delay_ms": -100,
-           "jrect": [0.0, 100.0, 200.0, 60.0], "cd_ms": 0,
+           "jrect": [0.0, 100.0, 200.0, 60.0], "cd_ms": 0, "enabled": True,
            "single_slow": False, "single_slow_ms": 600, "mp_min_pct": 0}])
 
 
@@ -434,7 +434,8 @@ check("旧 both + 左右不等（左0 右140）→ 归类成 front（只打身�
       _dir_of([0, 140, 55, 31], "both") ==
       {"key": "KeyA", "type": "aoe", "dir": "front", "ground": [0.0, 140.0, 55.0, 31.0],
        "jump": False, "jump_delay_ms": -100, "jrect": [0.0, 100.0, 200.0, 60.0],
-       "cd_ms": 0, "single_slow": False, "single_slow_ms": 600, "mp_min_pct": 0})
+       "cd_ms": 0, "enabled": True, "single_slow": False, "single_slow_ms": 600,
+       "mp_min_pct": 0})
 check("center 存成规范形态：左右相等（取大的一边）",
       _dir_of([20, 200, 55, 31], "center")["ground"] == [200.0, 200.0, 55.0, 31.0])
 check("front 存成规范形态：左恒为 0",
@@ -1739,6 +1740,22 @@ check("范围外怪只要技能罩得住就是候选",
 check("范围外怪可以攻击", "KeyB" in down_keys(c), c)
 check("攻击范围外怪不会追出范围", b._held == 0 and b._patrol_dir == 1,
       (c, b._held, b._patrol_dir))
+
+print("\n[40c] 禁用技能：不出招，也不影响其它技能")
+near_monster = [{"name": "Stump", "box": [690, 300, 750, 360], "conf": 0.9}]
+b = make(mode="fixed")
+b.cfg["skills"] = [dict(TEST_SKILL, enabled=True)]
+b._was_fg = True
+b._face = 1
+settle(b)
+c = step(b, m=near_monster, now=9100.0)
+check("启用时正常出手", ATK in down_keys(c), c)
+b.cfg["skills"][0]["enabled"] = False
+c = step(b, m=near_monster, now=9200.0)
+check("禁用后不出手", ATK not in down_keys(c), c)
+check("禁用后不进候选", b._diag.get("cand_keys") == [], b._diag.get("cand_keys"))
+check("旧配置没有 enabled 视为启用",
+      bot.config.clamp_cfg({"skills": [{"key": ATK}]})["skills"][0]["enabled"] is True)
 
 print("\n通过 {} / {}".format(ok, ok + fail))
 sys.exit(1 if fail else 0)

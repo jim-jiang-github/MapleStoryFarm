@@ -59,7 +59,7 @@ from infra import bootstrap  # noqa: E402
 from infra import launcher, resources, simulator_launcher, tray as service_tray  # noqa: E402
 from infra.lifecycle import ApplicationServices  # noqa: E402
 from runtime import (autounlock, botrun, channelswitch, loginflow,  # noqa: E402,F401
-                     navbridge, partyinvite,
+                     friendrequest, navbridge, partyinvite,
                      reconnect, revive, uistate, upgrade)
 from runtime import lie  # noqa: E402,F401
 from vision import (charfinder, detector, explog, masks, minimap,  # noqa: E402,F401
@@ -72,6 +72,7 @@ from web.routes import char as r_char  # noqa: E402
 from web.routes import channelswitch as r_channelswitch  # noqa: E402
 from web.routes import debug as r_debug  # noqa: E402
 from web.routes import detect as r_detect  # noqa: E402
+from web.routes import friendrequest as r_friendrequest  # noqa: E402
 from web.routes import input_test as r_input_test
 from web.routes import launcher as r_launcher  # noqa: E402
 from web.routes import lie as r_lie  # noqa: E402
@@ -149,6 +150,7 @@ def build_services(debug_frames=False):
         ("detector", detector.start, detector.stop),
         ("lie", lie.start, lie.stop),
         ("party", partyinvite.start, partyinvite.stop),
+        ("friend-request", friendrequest.start, friendrequest.stop),
         ("upgrade", upgrade.start, upgrade.stop),
         ("login", loginflow.start, loginflow.stop),
         ("reconnect", reconnect.start, reconnect.stop),
@@ -172,7 +174,8 @@ def create_app(services, *, auto_start=True):
         app.include_router(router)
     for module in (
         r_pages, r_status, r_bars, r_detect, r_input_test, r_launcher, r_bot, r_minimap,
-        r_masks, r_char, r_stream, r_debug, r_lie, r_profiles, r_partyinvite, r_upgrade,
+        r_masks, r_char, r_stream, r_debug, r_lie, r_profiles, r_partyinvite,
+        r_friendrequest, r_upgrade,
         r_channelswitch, r_onboarding,
         r_resources, r_revive, r_autounlock,
     ):

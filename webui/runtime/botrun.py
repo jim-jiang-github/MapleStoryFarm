@@ -77,6 +77,10 @@ def _bot_state():
         mp = vals.get("mp") if valid.get("mp", True) else None
     with detector.det_lock:
         mons = list(detector.det_state["vis"])
+        detect_on = bool(detector.det_state["enabled"])
+        drops = list(detector.det_state.get("drops") or []) if detect_on else []
+    cfg = game_bot.snapshot()[0]
+    detector.set_detect_drop(cfg.get("pick_detect", False))
     # 画面尺寸：丢定位时 bot 靠它决定往画面哪边找回来，技能范围换算也要用
     # （client_size 在窗口丢/最小化时是 (0,0)，那种时候给 None 走停手逻辑）
     cw, chh = screen.grabber.client_size
@@ -93,7 +97,7 @@ def _bot_state():
     hud = hud if (hud and fresh) else None
     return {"fg": _game_foreground(), "hp": hp, "mp": mp, "char": cbox,
             "size": size, "monsters": mons, "dot": dot, "view": view,
-            "hud": hud}
+            "hud": hud, "detect_on": detect_on, "drops": drops}
 
 
 game_bot = botmod.Bot(_bot_state, defer_sender=True)

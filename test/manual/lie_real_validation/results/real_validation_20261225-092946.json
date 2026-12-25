@@ -1,0 +1,7114 @@
+{
+  "schema": "maplestoryfarm.lie-real-validation/2",
+  "method": "simulator screen capture + production YOLO 640+960 + WebUI scene-wide Viterbi + CH9329 + GetCursorPos",
+  "debug_root": "C:\\Users\\JimJiang\\AppData\\Roaming\\MapleStoryFarm\\debug",
+  "hid_port": "COM5",
+  "weights": "C:\\Users\\JimJiang\\AppData\\Local\\Temp\\maplie-real-6wt7s9_1\\data\\resources\\models\\lie_detector\\cpu\\best.pt",
+  "hit_radius_px": 40.0,
+  "sessions": [
+    {
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\MapleStoryFarm\\debug\\20261217-160617-866",
+      "name": "20261217-160617-866",
+      "frames_expected": 236,
+      "manual_missing_images": 0,
+      "frames_sampled": 236,
+      "hits": 233,
+      "hit40": 0.9872881355932204,
+      "tracker_hit40": 0.9915254237288136,
+      "pass": false,
+      "mean_error_px": 14.517029661016949,
+      "max_error_px": 42.535,
+      "capture_verified": 236,
+      "fps": 14.93,
+      "samples": [
+        {
+          "frame_index": 0,
+          "frame_file": "frame-000036.jpg",
+          "manual_gt": {
+            "x": 672.5,
+            "y": 359.4
+          },
+          "manual_gt_client": [
+            672.5,
+            359.4
+          ],
+          "expected_screen": [
+            957.5,
+            494.4
+          ],
+          "tracker_pos": [
+            373.82,
+            245.17
+          ],
+          "mouse_target": [
+            967,
+            496
+          ],
+          "actual_cursor": [
+            967,
+            496
+          ],
+          "error_px": 9.634,
+          "hit": true
+        },
+        {
+          "frame_index": 1,
+          "frame_file": "frame-000037.jpg",
+          "manual_gt": {
+            "x": 672.5,
+            "y": 359.4
+          },
+          "manual_gt_client": [
+            672.5,
+            359.4
+          ],
+          "expected_screen": [
+            957.5,
+            494.4
+          ],
+          "tracker_pos": [
+            373.81,
+            245.1
+          ],
+          "mouse_target": [
+            967,
+            496
+          ],
+          "actual_cursor": [
+            967,
+            496
+          ],
+          "error_px": 9.634,
+          "hit": true
+        },
+        {
+          "frame_index": 2,
+          "frame_file": "frame-000038.jpg",
+          "manual_gt": {
+            "x": 672.5,
+            "y": 359.4
+          },
+          "manual_gt_client": [
+            672.5,
+            359.4
+          ],
+          "expected_screen": [
+            957.5,
+            494.4
+          ],
+          "tracker_pos": [
+            373.65,
+            245.29
+          ],
+          "mouse_target": [
+            967,
+            496
+          ],
+          "actual_cursor": [
+            967,
+            496
+          ],
+          "error_px": 9.634,
+          "hit": true
+        },
+        {
+          "frame_index": 3,
+          "frame_file": "frame-000039.jpg",
+          "manual_gt": {
+            "x": 672.5,
+            "y": 359.4
+          },
+          "manual_gt_client": [
+            672.5,
+            359.4
+          ],
+          "expected_screen": [
+            957.5,
+            494.4
+          ],
+          "tracker_pos": [
+            373.65,
+            245.63
+          ],
+          "mouse_target": [
+            967,
+            497
+          ],
+          "actual_cursor": [
+            967,
+            496
+          ],
+          "error_px": 9.634,
+          "hit": true
+        },
+        {
+          "frame_index": 4,
+          "frame_file": "frame-000040.jpg",
+          "manual_gt": {
+            "x": 672.5,
+            "y": 359.4
+          },
+          "manual_gt_client": [
+            672.5,
+            359.4
+          ],
+          "expected_screen": [
+            957.5,
+            494.4
+          ],
+          "tracker_pos": [
+            373.99,
+            245.99
+          ],
+          "mouse_target": [
+            967,
+            497
+          ],
+          "actual_cursor": [
+            967,
+            496
+          ],
+          "error_px": 9.634,
+          "hit": true
+        },
+        {
+          "frame_index": 5,
+          "frame_file": "frame-000041.jpg",
+          "manual_gt": {
+            "x": 672.5,
+            "y": 359.4
+          },
+          "manual_gt_client": [
+            672.5,
+            359.4
+          ],
+          "expected_screen": [
+            957.5,
+            494.4
+          ],
+          "tracker_pos": [
+            374.4,
+            246.56
+          ],
+          "mouse_target": [
+            967,
+            498
+          ],
+          "actual_cursor": [
+            967,
+            497
+          ],
+          "error_px": 9.849,
+          "hit": true
+        },
+        {
+          "frame_index": 6,
+          "frame_file": "frame-000042.jpg",
+          "manual_gt": {
+            "x": 676.2,
+            "y": 359.4
+          },
+          "manual_gt_client": [
+            676.2,
+            359.4
+          ],
+          "expected_screen": [
+            961.2,
+            494.4
+          ],
+          "tracker_pos": [
+            375.15,
+            247.41
+          ],
+          "mouse_target": [
+            968,
+            498
+          ],
+          "actual_cursor": [
+            968,
+            498
+          ],
+          "error_px": 7.694,
+          "hit": true
+        },
+        {
+          "frame_index": 7,
+          "frame_file": "frame-000043.jpg",
+          "manual_gt": {
+            "x": 677.5,
+            "y": 359.4
+          },
+          "manual_gt_client": [
+            677.5,
+            359.4
+          ],
+          "expected_screen": [
+            962.5,
+            494.4
+          ],
+          "tracker_pos": [
+            376.07,
+            248.44
+          ],
+          "mouse_target": [
+            969,
+            499
+          ],
+          "actual_cursor": [
+            969,
+            499
+          ],
+          "error_px": 7.963,
+          "hit": true
+        },
+        {
+          "frame_index": 8,
+          "frame_file": "frame-000044.jpg",
+          "manual_gt": {
+            "x": 677.5,
+            "y": 359.4
+          },
+          "manual_gt_client": [
+            677.5,
+            359.4
+          ],
+          "expected_screen": [
+            962.5,
+            494.4
+          ],
+          "tracker_pos": [
+            376.51,
+            249.04
+          ],
+          "mouse_target": [
+            970,
+            500
+          ],
+          "actual_cursor": [
+            970,
+            501
+          ],
+          "error_px": 9.99,
+          "hit": true
+        },
+        {
+          "frame_index": 9,
+          "frame_file": "frame-000045.jpg",
+          "manual_gt": {
+            "x": 677.5,
+            "y": 359.4
+          },
+          "manual_gt_client": [
+            677.5,
+            359.4
+          ],
+          "expected_screen": [
+            962.5,
+            494.4
+          ],
+          "tracker_pos": [
+            376.91,
+            249.55
+          ],
+          "mouse_target": [
+            970,
+            501
+          ],
+          "actual_cursor": [
+            971,
+            501
+          ],
+          "error_px": 10.762,
+          "hit": true
+        },
+        {
+          "frame_index": 10,
+          "frame_file": "frame-000046.jpg",
+          "manual_gt": {
+            "x": 677.5,
+            "y": 359.4
+          },
+          "manual_gt_client": [
+            677.5,
+            359.4
+          ],
+          "expected_screen": [
+            962.5,
+            494.4
+          ],
+          "tracker_pos": [
+            377.42,
+            249.83
+          ],
+          "mouse_target": [
+            970,
+            501
+          ],
+          "actual_cursor": [
+            970,
+            500
+          ],
+          "error_px": 9.36,
+          "hit": true
+        },
+        {
+          "frame_index": 11,
+          "frame_file": "frame-000047.jpg",
+          "manual_gt": {
+            "x": 678.7,
+            "y": 359.4
+          },
+          "manual_gt_client": [
+            678.7,
+            359.4
+          ],
+          "expected_screen": [
+            963.7,
+            494.4
+          ],
+          "tracker_pos": [
+            378.35,
+            249.75
+          ],
+          "mouse_target": [
+            971,
+            501
+          ],
+          "actual_cursor": [
+            971,
+            501
+          ],
+          "error_px": 9.841,
+          "hit": true
+        },
+        {
+          "frame_index": 12,
+          "frame_file": "frame-000048.jpg",
+          "manual_gt": {
+            "x": 681.2,
+            "y": 359.4
+          },
+          "manual_gt_client": [
+            681.2,
+            359.4
+          ],
+          "expected_screen": [
+            966.2,
+            494.4
+          ],
+          "tracker_pos": [
+            379.47,
+            249.22
+          ],
+          "mouse_target": [
+            972,
+            500
+          ],
+          "actual_cursor": [
+            972,
+            500
+          ],
+          "error_px": 8.062,
+          "hit": true
+        },
+        {
+          "frame_index": 13,
+          "frame_file": "frame-000049.jpg",
+          "manual_gt": {
+            "x": 683.6,
+            "y": 359.4
+          },
+          "manual_gt_client": [
+            683.6,
+            359.4
+          ],
+          "expected_screen": [
+            968.6,
+            494.4
+          ],
+          "tracker_pos": [
+            380.7,
+            248.75
+          ],
+          "mouse_target": [
+            974,
+            500
+          ],
+          "actual_cursor": [
+            973,
+            500
+          ],
+          "error_px": 7.122,
+          "hit": true
+        },
+        {
+          "frame_index": 14,
+          "frame_file": "frame-000050.jpg",
+          "manual_gt": {
+            "x": 686.1,
+            "y": 359.4
+          },
+          "manual_gt_client": [
+            686.1,
+            359.4
+          ],
+          "expected_screen": [
+            971.1,
+            494.4
+          ],
+          "tracker_pos": [
+            381.6,
+            248.19
+          ],
+          "mouse_target": [
+            975,
+            499
+          ],
+          "actual_cursor": [
+            976,
+            499
+          ],
+          "error_px": 6.721,
+          "hit": true
+        },
+        {
+          "frame_index": 15,
+          "frame_file": "frame-000051.jpg",
+          "manual_gt": {
+            "x": 687.3,
+            "y": 359.4
+          },
+          "manual_gt_client": [
+            687.3,
+            359.4
+          ],
+          "expected_screen": [
+            972.3,
+            494.4
+          ],
+          "tracker_pos": [
+            381.86,
+            247.88
+          ],
+          "mouse_target": [
+            975,
+            499
+          ],
+          "actual_cursor": [
+            975,
+            498
+          ],
+          "error_px": 4.5,
+          "hit": true
+        },
+        {
+          "frame_index": 16,
+          "frame_file": "frame-000052.jpg",
+          "manual_gt": {
+            "x": 687.3,
+            "y": 359.4
+          },
+          "manual_gt_client": [
+            687.3,
+            359.4
+          ],
+          "expected_screen": [
+            972.3,
+            494.4
+          ],
+          "tracker_pos": [
+            381.72,
+            247.67
+          ],
+          "mouse_target": [
+            975,
+            499
+          ],
+          "actual_cursor": [
+            975,
+            498
+          ],
+          "error_px": 4.5,
+          "hit": true
+        },
+        {
+          "frame_index": 17,
+          "frame_file": "frame-000053.jpg",
+          "manual_gt": {
+            "x": 687.3,
+            "y": 359.4
+          },
+          "manual_gt_client": [
+            687.3,
+            359.4
+          ],
+          "expected_screen": [
+            972.3,
+            494.4
+          ],
+          "tracker_pos": [
+            381.32,
+            247.52
+          ],
+          "mouse_target": [
+            974,
+            499
+          ],
+          "actual_cursor": [
+            974,
+            498
+          ],
+          "error_px": 3.981,
+          "hit": true
+        },
+        {
+          "frame_index": 18,
+          "frame_file": "frame-000054.jpg",
+          "manual_gt": {
+            "x": 687.3,
+            "y": 359.4
+          },
+          "manual_gt_client": [
+            687.3,
+            359.4
+          ],
+          "expected_screen": [
+            972.3,
+            494.4
+          ],
+          "tracker_pos": [
+            380.94,
+            247.32
+          ],
+          "mouse_target": [
+            974,
+            498
+          ],
+          "actual_cursor": [
+            973,
+            498
+          ],
+          "error_px": 3.667,
+          "hit": true
+        },
+        {
+          "frame_index": 19,
+          "frame_file": "frame-000055.jpg",
+          "manual_gt": {
+            "x": 687.3,
+            "y": 359.4
+          },
+          "manual_gt_client": [
+            687.3,
+            359.4
+          ],
+          "expected_screen": [
+            972.3,
+            494.4
+          ],
+          "tracker_pos": [
+            380.65,
+            247.07
+          ],
+          "mouse_target": [
+            974,
+            498
+          ],
+          "actual_cursor": [
+            974,
+            498
+          ],
+          "error_px": 3.981,
+          "hit": true
+        },
+        {
+          "frame_index": 20,
+          "frame_file": "frame-000056.jpg",
+          "manual_gt": {
+            "x": 692.2,
+            "y": 359.4
+          },
+          "manual_gt_client": [
+            692.2,
+            359.4
+          ],
+          "expected_screen": [
+            977.2,
+            494.4
+          ],
+          "tracker_pos": [
+            380.17,
+            246.81
+          ],
+          "mouse_target": [
+            973,
+            498
+          ],
+          "actual_cursor": [
+            973,
+            499
+          ],
+          "error_px": 6.229,
+          "hit": true
+        },
+        {
+          "frame_index": 21,
+          "frame_file": "frame-000057.jpg",
+          "manual_gt": {
+            "x": 692.2,
+            "y": 359.4
+          },
+          "manual_gt_client": [
+            692.2,
+            359.4
+          ],
+          "expected_screen": [
+            977.2,
+            494.4
+          ],
+          "tracker_pos": [
+            379.49,
+            246.93
+          ],
+          "mouse_target": [
+            972,
+            498
+          ],
+          "actual_cursor": [
+            972,
+            497
+          ],
+          "error_px": 5.814,
+          "hit": true
+        },
+        {
+          "frame_index": 22,
+          "frame_file": "frame-000058.jpg",
+          "manual_gt": {
+            "x": 693.5,
+            "y": 359.4
+          },
+          "manual_gt_client": [
+            693.5,
+            359.4
+          ],
+          "expected_screen": [
+            978.5,
+            494.4
+          ],
+          "tracker_pos": [
+            379.19,
+            247.25
+          ],
+          "mouse_target": [
+            972,
+            498
+          ],
+          "actual_cursor": [
+            972,
+            498
+          ],
+          "error_px": 7.43,
+          "hit": true
+        },
+        {
+          "frame_index": 23,
+          "frame_file": "frame-000059.jpg",
+          "manual_gt": {
+            "x": 695.9,
+            "y": 365.5
+          },
+          "manual_gt_client": [
+            695.9,
+            365.5
+          ],
+          "expected_screen": [
+            980.9,
+            500.5
+          ],
+          "tracker_pos": [
+            378.9,
+            248.09
+          ],
+          "mouse_target": [
+            972,
+            499
+          ],
+          "actual_cursor": [
+            973,
+            499
+          ],
+          "error_px": 8.041,
+          "hit": true
+        },
+        {
+          "frame_index": 24,
+          "frame_file": "frame-000060.jpg",
+          "manual_gt": {
+            "x": 695.9,
+            "y": 365.5
+          },
+          "manual_gt_client": [
+            695.9,
+            365.5
+          ],
+          "expected_screen": [
+            980.9,
+            500.5
+          ],
+          "tracker_pos": [
+            378.75,
+            249.21
+          ],
+          "mouse_target": [
+            972,
+            500
+          ],
+          "actual_cursor": [
+            972,
+            501
+          ],
+          "error_px": 8.914,
+          "hit": true
+        },
+        {
+          "frame_index": 25,
+          "frame_file": "frame-000061.jpg",
+          "manual_gt": {
+            "x": 693.5,
+            "y": 365.5
+          },
+          "manual_gt_client": [
+            693.5,
+            365.5
+          ],
+          "expected_screen": [
+            978.5,
+            500.5
+          ],
+          "tracker_pos": [
+            378.82,
+            250.56
+          ],
+          "mouse_target": [
+            972,
+            502
+          ],
+          "actual_cursor": [
+            972,
+            501
+          ],
+          "error_px": 6.519,
+          "hit": true
+        },
+        {
+          "frame_index": 26,
+          "frame_file": "frame-000062.jpg",
+          "manual_gt": {
+            "x": 693.5,
+            "y": 365.5
+          },
+          "manual_gt_client": [
+            693.5,
+            365.5
+          ],
+          "expected_screen": [
+            978.5,
+            500.5
+          ],
+          "tracker_pos": [
+            379.08,
+            251.56
+          ],
+          "mouse_target": [
+            972,
+            503
+          ],
+          "actual_cursor": [
+            972,
+            503
+          ],
+          "error_px": 6.964,
+          "hit": true
+        },
+        {
+          "frame_index": 27,
+          "frame_file": "frame-000063.jpg",
+          "manual_gt": {
+            "x": 692.2,
+            "y": 365.5
+          },
+          "manual_gt_client": [
+            692.2,
+            365.5
+          ],
+          "expected_screen": [
+            977.2,
+            500.5
+          ],
+          "tracker_pos": [
+            378.98,
+            252.3
+          ],
+          "mouse_target": [
+            972,
+            503
+          ],
+          "actual_cursor": [
+            972,
+            504
+          ],
+          "error_px": 6.268,
+          "hit": true
+        },
+        {
+          "frame_index": 28,
+          "frame_file": "frame-000064.jpg",
+          "manual_gt": {
+            "x": 687.3,
+            "y": 366.8
+          },
+          "manual_gt_client": [
+            687.3,
+            366.8
+          ],
+          "expected_screen": [
+            972.3,
+            501.8
+          ],
+          "tracker_pos": [
+            378.97,
+            252.52
+          ],
+          "mouse_target": [
+            972,
+            504
+          ],
+          "actual_cursor": [
+            972,
+            504
+          ],
+          "error_px": 2.22,
+          "hit": true
+        },
+        {
+          "frame_index": 29,
+          "frame_file": "frame-000065.jpg",
+          "manual_gt": {
+            "x": 687.3,
+            "y": 366.8
+          },
+          "manual_gt_client": [
+            687.3,
+            366.8
+          ],
+          "expected_screen": [
+            972.3,
+            501.8
+          ],
+          "tracker_pos": [
+            379.08,
+            252.49
+          ],
+          "mouse_target": [
+            972,
+            503
+          ],
+          "actual_cursor": [
+            972,
+            502
+          ],
+          "error_px": 0.361,
+          "hit": true
+        },
+        {
+          "frame_index": 30,
+          "frame_file": "frame-000066.jpg",
+          "manual_gt": {
+            "x": 684.8,
+            "y": 369.2
+          },
+          "manual_gt_client": [
+            684.8,
+            369.2
+          ],
+          "expected_screen": [
+            969.8,
+            504.2
+          ],
+          "tracker_pos": [
+            379.13,
+            252.22
+          ],
+          "mouse_target": [
+            972,
+            503
+          ],
+          "actual_cursor": [
+            972,
+            503
+          ],
+          "error_px": 2.506,
+          "hit": true
+        },
+        {
+          "frame_index": 31,
+          "frame_file": "frame-000067.jpg",
+          "manual_gt": {
+            "x": 683.6,
+            "y": 370.5
+          },
+          "manual_gt_client": [
+            683.6,
+            370.5
+          ],
+          "expected_screen": [
+            968.6,
+            505.5
+          ],
+          "tracker_pos": [
+            379.42,
+            251.81
+          ],
+          "mouse_target": [
+            972,
+            503
+          ],
+          "actual_cursor": [
+            972,
+            503
+          ],
+          "error_px": 4.22,
+          "hit": true
+        },
+        {
+          "frame_index": 32,
+          "frame_file": "frame-000068.jpg",
+          "manual_gt": {
+            "x": 683.6,
+            "y": 370.5
+          },
+          "manual_gt_client": [
+            683.6,
+            370.5
+          ],
+          "expected_screen": [
+            968.6,
+            505.5
+          ],
+          "tracker_pos": [
+            379.56,
+            251.33
+          ],
+          "mouse_target": [
+            973,
+            502
+          ],
+          "actual_cursor": [
+            973,
+            502
+          ],
+          "error_px": 5.622,
+          "hit": true
+        },
+        {
+          "frame_index": 33,
+          "frame_file": "frame-000069.jpg",
+          "manual_gt": {
+            "x": 683.6,
+            "y": 370.5
+          },
+          "manual_gt_client": [
+            683.6,
+            370.5
+          ],
+          "expected_screen": [
+            968.6,
+            505.5
+          ],
+          "tracker_pos": [
+            379.51,
+            251.09
+          ],
+          "mouse_target": [
+            973,
+            502
+          ],
+          "actual_cursor": [
+            973,
+            501
+          ],
+          "error_px": 6.294,
+          "hit": true
+        },
+        {
+          "frame_index": 34,
+          "frame_file": "frame-000070.jpg",
+          "manual_gt": {
+            "x": 683.6,
+            "y": 370.5
+          },
+          "manual_gt_client": [
+            683.6,
+            370.5
+          ],
+          "expected_screen": [
+            968.6,
+            505.5
+          ],
+          "tracker_pos": [
+            378.91,
+            251.03
+          ],
+          "mouse_target": [
+            972,
+            502
+          ],
+          "actual_cursor": [
+            972,
+            501
+          ],
+          "error_px": 5.64,
+          "hit": true
+        },
+        {
+          "frame_index": 35,
+          "frame_file": "frame-000071.jpg",
+          "manual_gt": {
+            "x": 683.6,
+            "y": 370.5
+          },
+          "manual_gt_client": [
+            683.6,
+            370.5
+          ],
+          "expected_screen": [
+            968.6,
+            505.5
+          ],
+          "tracker_pos": [
+            378.32,
+            250.91
+          ],
+          "mouse_target": [
+            971,
+            502
+          ],
+          "actual_cursor": [
+            970,
+            502
+          ],
+          "error_px": 3.77,
+          "hit": true
+        },
+        {
+          "frame_index": 36,
+          "frame_file": "frame-000072.jpg",
+          "manual_gt": {
+            "x": 683.6,
+            "y": 370.5
+          },
+          "manual_gt_client": [
+            683.6,
+            370.5
+          ],
+          "expected_screen": [
+            968.6,
+            505.5
+          ],
+          "tracker_pos": [
+            378.37,
+            250.62
+          ],
+          "mouse_target": [
+            971,
+            502
+          ],
+          "actual_cursor": [
+            970,
+            502
+          ],
+          "error_px": 3.77,
+          "hit": true
+        },
+        {
+          "frame_index": 37,
+          "frame_file": "frame-000073.jpg",
+          "manual_gt": {
+            "x": 683.6,
+            "y": 370.5
+          },
+          "manual_gt_client": [
+            683.6,
+            370.5
+          ],
+          "expected_screen": [
+            968.6,
+            505.5
+          ],
+          "tracker_pos": [
+            379.3,
+            250.57
+          ],
+          "mouse_target": [
+            972,
+            502
+          ],
+          "actual_cursor": [
+            971,
+            502
+          ],
+          "error_px": 4.244,
+          "hit": true
+        },
+        {
+          "frame_index": 38,
+          "frame_file": "frame-000074.jpg",
+          "manual_gt": {
+            "x": 688.5,
+            "y": 370.5
+          },
+          "manual_gt_client": [
+            688.5,
+            370.5
+          ],
+          "expected_screen": [
+            973.5,
+            505.5
+          ],
+          "tracker_pos": [
+            381.49,
+            250.62
+          ],
+          "mouse_target": [
+            974,
+            502
+          ],
+          "actual_cursor": [
+            974,
+            502
+          ],
+          "error_px": 3.536,
+          "hit": true
+        },
+        {
+          "frame_index": 39,
+          "frame_file": "frame-000075.jpg",
+          "manual_gt": {
+            "x": 698.4,
+            "y": 369.2
+          },
+          "manual_gt_client": [
+            698.4,
+            369.2
+          ],
+          "expected_screen": [
+            983.4,
+            504.2
+          ],
+          "tracker_pos": [
+            384.12,
+            251.03
+          ],
+          "mouse_target": [
+            977,
+            502
+          ],
+          "actual_cursor": [
+            976,
+            502
+          ],
+          "error_px": 7.72,
+          "hit": true
+        },
+        {
+          "frame_index": 40,
+          "frame_file": "frame-000076.jpg",
+          "manual_gt": {
+            "x": 709.5,
+            "y": 370.5
+          },
+          "manual_gt_client": [
+            709.5,
+            370.5
+          ],
+          "expected_screen": [
+            994.5,
+            505.5
+          ],
+          "tracker_pos": [
+            387.54,
+            252.51
+          ],
+          "mouse_target": [
+            981,
+            504
+          ],
+          "actual_cursor": [
+            981,
+            504
+          ],
+          "error_px": 13.583,
+          "hit": true
+        },
+        {
+          "frame_index": 41,
+          "frame_file": "frame-000077.jpg",
+          "manual_gt": {
+            "x": 709.5,
+            "y": 371.7
+          },
+          "manual_gt_client": [
+            709.5,
+            371.7
+          ],
+          "expected_screen": [
+            994.5,
+            506.7
+          ],
+          "tracker_pos": [
+            391.55,
+            255.11
+          ],
+          "mouse_target": [
+            985,
+            506
+          ],
+          "actual_cursor": [
+            992,
+            505
+          ],
+          "error_px": 3.023,
+          "hit": true
+        },
+        {
+          "frame_index": 42,
+          "frame_file": "frame-000078.jpg",
+          "manual_gt": {
+            "x": 709.5,
+            "y": 379.1
+          },
+          "manual_gt_client": [
+            709.5,
+            379.1
+          ],
+          "expected_screen": [
+            994.5,
+            514.1
+          ],
+          "tracker_pos": [
+            395.86,
+            257.84
+          ],
+          "mouse_target": [
+            989,
+            509
+          ],
+          "actual_cursor": [
+            989,
+            509
+          ],
+          "error_px": 7.501,
+          "hit": true
+        },
+        {
+          "frame_index": 43,
+          "frame_file": "frame-000079.jpg",
+          "manual_gt": {
+            "x": 709.5,
+            "y": 390.2
+          },
+          "manual_gt_client": [
+            709.5,
+            390.2
+          ],
+          "expected_screen": [
+            994.5,
+            525.2
+          ],
+          "tracker_pos": [
+            400.53,
+            261.46
+          ],
+          "mouse_target": [
+            994,
+            512
+          ],
+          "actual_cursor": [
+            994,
+            512
+          ],
+          "error_px": 13.209,
+          "hit": true
+        },
+        {
+          "frame_index": 44,
+          "frame_file": "frame-000080.jpg",
+          "manual_gt": {
+            "x": 708.3,
+            "y": 395.1
+          },
+          "manual_gt_client": [
+            708.3,
+            395.1
+          ],
+          "expected_screen": [
+            993.3,
+            530.1
+          ],
+          "tracker_pos": [
+            404.95,
+            265.63
+          ],
+          "mouse_target": [
+            998,
+            517
+          ],
+          "actual_cursor": [
+            998,
+            517
+          ],
+          "error_px": 13.918,
+          "hit": true
+        },
+        {
+          "frame_index": 45,
+          "frame_file": "frame-000081.jpg",
+          "manual_gt": {
+            "x": 708.3,
+            "y": 404.9
+          },
+          "manual_gt_client": [
+            708.3,
+            404.9
+          ],
+          "expected_screen": [
+            993.3,
+            539.9
+          ],
+          "tracker_pos": [
+            409.64,
+            269.66
+          ],
+          "mouse_target": [
+            1003,
+            521
+          ],
+          "actual_cursor": [
+            1003,
+            521
+          ],
+          "error_px": 21.244,
+          "hit": true
+        },
+        {
+          "frame_index": 46,
+          "frame_file": "frame-000082.jpg",
+          "manual_gt": {
+            "x": 708.3,
+            "y": 404.9
+          },
+          "manual_gt_client": [
+            708.3,
+            404.9
+          ],
+          "expected_screen": [
+            993.3,
+            539.9
+          ],
+          "tracker_pos": [
+            413.59,
+            273.64
+          ],
+          "mouse_target": [
+            1007,
+            525
+          ],
+          "actual_cursor": [
+            1007,
+            526
+          ],
+          "error_px": 19.517,
+          "hit": true
+        },
+        {
+          "frame_index": 47,
+          "frame_file": "frame-000083.jpg",
+          "manual_gt": {
+            "x": 708.3,
+            "y": 404.9
+          },
+          "manual_gt_client": [
+            708.3,
+            404.9
+          ],
+          "expected_screen": [
+            993.3,
+            539.9
+          ],
+          "tracker_pos": [
+            417.09,
+            277.35
+          ],
+          "mouse_target": [
+            1010,
+            528
+          ],
+          "actual_cursor": [
+            1010,
+            528
+          ],
+          "error_px": 20.506,
+          "hit": true
+        },
+        {
+          "frame_index": 48,
+          "frame_file": "frame-000084.jpg",
+          "manual_gt": {
+            "x": 708.3,
+            "y": 404.9
+          },
+          "manual_gt_client": [
+            708.3,
+            404.9
+          ],
+          "expected_screen": [
+            993.3,
+            539.9
+          ],
+          "tracker_pos": [
+            419.67,
+            281.1
+          ],
+          "mouse_target": [
+            1013,
+            532
+          ],
+          "actual_cursor": [
+            1013,
+            532
+          ],
+          "error_px": 21.225,
+          "hit": true
+        },
+        {
+          "frame_index": 49,
+          "frame_file": "frame-000085.jpg",
+          "manual_gt": {
+            "x": 710.7,
+            "y": 408.6
+          },
+          "manual_gt_client": [
+            710.7,
+            408.6
+          ],
+          "expected_screen": [
+            995.7,
+            543.6
+          ],
+          "tracker_pos": [
+            421.55,
+            284.98
+          ],
+          "mouse_target": [
+            1015,
+            536
+          ],
+          "actual_cursor": [
+            1015,
+            536
+          ],
+          "error_px": 20.742,
+          "hit": true
+        },
+        {
+          "frame_index": 50,
+          "frame_file": "frame-000086.jpg",
+          "manual_gt": {
+            "x": 714.4,
+            "y": 408.6
+          },
+          "manual_gt_client": [
+            714.4,
+            408.6
+          ],
+          "expected_screen": [
+            999.4,
+            543.6
+          ],
+          "tracker_pos": [
+            423.39,
+            289.3
+          ],
+          "mouse_target": [
+            1016,
+            540
+          ],
+          "actual_cursor": [
+            1016,
+            540
+          ],
+          "error_px": 16.986,
+          "hit": true
+        },
+        {
+          "frame_index": 51,
+          "frame_file": "frame-000087.jpg",
+          "manual_gt": {
+            "x": 715.6,
+            "y": 409.8
+          },
+          "manual_gt_client": [
+            715.6,
+            409.8
+          ],
+          "expected_screen": [
+            1000.6,
+            544.8
+          ],
+          "tracker_pos": [
+            425.63,
+            294.01
+          ],
+          "mouse_target": [
+            1019,
+            545
+          ],
+          "actual_cursor": [
+            1020,
+            545
+          ],
+          "error_px": 19.401,
+          "hit": true
+        },
+        {
+          "frame_index": 52,
+          "frame_file": "frame-000088.jpg",
+          "manual_gt": {
+            "x": 720.6,
+            "y": 412.3
+          },
+          "manual_gt_client": [
+            720.6,
+            412.3
+          ],
+          "expected_screen": [
+            1005.6,
+            547.3
+          ],
+          "tracker_pos": [
+            427.89,
+            298.32
+          ],
+          "mouse_target": [
+            1021,
+            549
+          ],
+          "actual_cursor": [
+            1021,
+            549
+          ],
+          "error_px": 15.494,
+          "hit": true
+        },
+        {
+          "frame_index": 53,
+          "frame_file": "frame-000089.jpg",
+          "manual_gt": {
+            "x": 725.5,
+            "y": 413.5
+          },
+          "manual_gt_client": [
+            725.5,
+            413.5
+          ],
+          "expected_screen": [
+            1010.5,
+            548.5
+          ],
+          "tracker_pos": [
+            430.87,
+            302.84
+          ],
+          "mouse_target": [
+            1024,
+            554
+          ],
+          "actual_cursor": [
+            1024,
+            554
+          ],
+          "error_px": 14.577,
+          "hit": true
+        },
+        {
+          "frame_index": 54,
+          "frame_file": "frame-000090.jpg",
+          "manual_gt": {
+            "x": 731.7,
+            "y": 419.7
+          },
+          "manual_gt_client": [
+            731.7,
+            419.7
+          ],
+          "expected_screen": [
+            1016.7,
+            554.7
+          ],
+          "tracker_pos": [
+            433.76,
+            306.8
+          ],
+          "mouse_target": [
+            1027,
+            558
+          ],
+          "actual_cursor": [
+            1027,
+            559
+          ],
+          "error_px": 11.162,
+          "hit": true
+        },
+        {
+          "frame_index": 55,
+          "frame_file": "frame-000091.jpg",
+          "manual_gt": {
+            "x": 740.3,
+            "y": 419.7
+          },
+          "manual_gt_client": [
+            740.3,
+            419.7
+          ],
+          "expected_screen": [
+            1025.3,
+            554.7
+          ],
+          "tracker_pos": [
+            437.44,
+            310.22
+          ],
+          "mouse_target": [
+            1030,
+            561
+          ],
+          "actual_cursor": [
+            1030,
+            561
+          ],
+          "error_px": 7.86,
+          "hit": true
+        },
+        {
+          "frame_index": 56,
+          "frame_file": "frame-000092.jpg",
+          "manual_gt": {
+            "x": 747.7,
+            "y": 419.7
+          },
+          "manual_gt_client": [
+            747.7,
+            419.7
+          ],
+          "expected_screen": [
+            1032.7,
+            554.7
+          ],
+          "tracker_pos": [
+            441.19,
+            313.1
+          ],
+          "mouse_target": [
+            1034,
+            564
+          ],
+          "actual_cursor": [
+            1034,
+            564
+          ],
+          "error_px": 9.39,
+          "hit": true
+        },
+        {
+          "frame_index": 57,
+          "frame_file": "frame-000093.jpg",
+          "manual_gt": {
+            "x": 747.7,
+            "y": 419.7
+          },
+          "manual_gt_client": [
+            747.7,
+            419.7
+          ],
+          "expected_screen": [
+            1032.7,
+            554.7
+          ],
+          "tracker_pos": [
+            446.64,
+            315.51
+          ],
+          "mouse_target": [
+            1040,
+            567
+          ],
+          "actual_cursor": [
+            1040,
+            567
+          ],
+          "error_px": 14.303,
+          "hit": true
+        },
+        {
+          "frame_index": 58,
+          "frame_file": "frame-000094.jpg",
+          "manual_gt": {
+            "x": 753.8,
+            "y": 420.9
+          },
+          "manual_gt_client": [
+            753.8,
+            420.9
+          ],
+          "expected_screen": [
+            1038.8,
+            555.9
+          ],
+          "tracker_pos": [
+            451.57,
+            317.29
+          ],
+          "mouse_target": [
+            1045,
+            568
+          ],
+          "actual_cursor": [
+            1045,
+            569
+          ],
+          "error_px": 14.493,
+          "hit": true
+        },
+        {
+          "frame_index": 59,
+          "frame_file": "frame-000095.jpg",
+          "manual_gt": {
+            "x": 756.3,
+            "y": 422.2
+          },
+          "manual_gt_client": [
+            756.3,
+            422.2
+          ],
+          "expected_screen": [
+            1041.3,
+            557.2
+          ],
+          "tracker_pos": [
+            457.06,
+            318.43
+          ],
+          "mouse_target": [
+            1050,
+            569
+          ],
+          "actual_cursor": [
+            1050,
+            569
+          ],
+          "error_px": 14.66,
+          "hit": true
+        },
+        {
+          "frame_index": 60,
+          "frame_file": "frame-000096.jpg",
+          "manual_gt": {
+            "x": 763.7,
+            "y": 423.4
+          },
+          "manual_gt_client": [
+            763.7,
+            423.4
+          ],
+          "expected_screen": [
+            1048.7,
+            558.4
+          ],
+          "tracker_pos": [
+            462.81,
+            318.84
+          ],
+          "mouse_target": [
+            1056,
+            570
+          ],
+          "actual_cursor": [
+            1056,
+            571
+          ],
+          "error_px": 14.562,
+          "hit": true
+        },
+        {
+          "frame_index": 61,
+          "frame_file": "frame-000097.jpg",
+          "manual_gt": {
+            "x": 769.8,
+            "y": 424.6
+          },
+          "manual_gt_client": [
+            769.8,
+            424.6
+          ],
+          "expected_screen": [
+            1054.8,
+            559.6
+          ],
+          "tracker_pos": [
+            468.25,
+            319.07
+          ],
+          "mouse_target": [
+            1061,
+            570
+          ],
+          "actual_cursor": [
+            1061,
+            570
+          ],
+          "error_px": 12.108,
+          "hit": true
+        },
+        {
+          "frame_index": 62,
+          "frame_file": "frame-000098.jpg",
+          "manual_gt": {
+            "x": 778.5,
+            "y": 424.6
+          },
+          "manual_gt_client": [
+            778.5,
+            424.6
+          ],
+          "expected_screen": [
+            1063.5,
+            559.6
+          ],
+          "tracker_pos": [
+            473.71,
+            319.79
+          ],
+          "mouse_target": [
+            1067,
+            571
+          ],
+          "actual_cursor": [
+            1067,
+            571
+          ],
+          "error_px": 11.925,
+          "hit": true
+        },
+        {
+          "frame_index": 63,
+          "frame_file": "frame-000099.jpg",
+          "manual_gt": {
+            "x": 792.0,
+            "y": 425.8
+          },
+          "manual_gt_client": [
+            792.0,
+            425.8
+          ],
+          "expected_screen": [
+            1077.0,
+            560.8
+          ],
+          "tracker_pos": [
+            478.62,
+            321.11
+          ],
+          "mouse_target": [
+            1072,
+            572
+          ],
+          "actual_cursor": [
+            1072,
+            572
+          ],
+          "error_px": 12.265,
+          "hit": true
+        },
+        {
+          "frame_index": 64,
+          "frame_file": "frame-000100.jpg",
+          "manual_gt": {
+            "x": 795.7,
+            "y": 427.1
+          },
+          "manual_gt_client": [
+            795.7,
+            427.1
+          ],
+          "expected_screen": [
+            1080.7,
+            562.1
+          ],
+          "tracker_pos": [
+            482.86,
+            322.6
+          ],
+          "mouse_target": [
+            1076,
+            574
+          ],
+          "actual_cursor": [
+            1075,
+            574
+          ],
+          "error_px": 13.195,
+          "hit": true
+        },
+        {
+          "frame_index": 65,
+          "frame_file": "frame-000101.jpg",
+          "manual_gt": {
+            "x": 801.9,
+            "y": 436.9
+          },
+          "manual_gt_client": [
+            801.9,
+            436.9
+          ],
+          "expected_screen": [
+            1086.9,
+            571.9
+          ],
+          "tracker_pos": [
+            486.63,
+            324.2
+          ],
+          "mouse_target": [
+            1080,
+            575
+          ],
+          "actual_cursor": [
+            1080,
+            575
+          ],
+          "error_px": 7.564,
+          "hit": true
+        },
+        {
+          "frame_index": 66,
+          "frame_file": "frame-000102.jpg",
+          "manual_gt": {
+            "x": 803.1,
+            "y": 443.1
+          },
+          "manual_gt_client": [
+            803.1,
+            443.1
+          ],
+          "expected_screen": [
+            1088.1,
+            578.1
+          ],
+          "tracker_pos": [
+            489.94,
+            326.26
+          ],
+          "mouse_target": [
+            1083,
+            577
+          ],
+          "actual_cursor": [
+            1083,
+            577
+          ],
+          "error_px": 5.217,
+          "hit": true
+        },
+        {
+          "frame_index": 67,
+          "frame_file": "frame-000103.jpg",
+          "manual_gt": {
+            "x": 804.3,
+            "y": 448.0
+          },
+          "manual_gt_client": [
+            804.3,
+            448.0
+          ],
+          "expected_screen": [
+            1089.3,
+            583.0
+          ],
+          "tracker_pos": [
+            492.61,
+            328.52
+          ],
+          "mouse_target": [
+            1086,
+            580
+          ],
+          "actual_cursor": [
+            1087,
+            580
+          ],
+          "error_px": 3.78,
+          "hit": true
+        },
+        {
+          "frame_index": 68,
+          "frame_file": "frame-000104.jpg",
+          "manual_gt": {
+            "x": 806.8,
+            "y": 452.9
+          },
+          "manual_gt_client": [
+            806.8,
+            452.9
+          ],
+          "expected_screen": [
+            1091.8,
+            587.9
+          ],
+          "tracker_pos": [
+            495.75,
+            330.76
+          ],
+          "mouse_target": [
+            1089,
+            582
+          ],
+          "actual_cursor": [
+            1089,
+            582
+          ],
+          "error_px": 6.531,
+          "hit": true
+        },
+        {
+          "frame_index": 69,
+          "frame_file": "frame-000105.jpg",
+          "manual_gt": {
+            "x": 806.8,
+            "y": 454.2
+          },
+          "manual_gt_client": [
+            806.8,
+            454.2
+          ],
+          "expected_screen": [
+            1091.8,
+            589.2
+          ],
+          "tracker_pos": [
+            499.1,
+            333.41
+          ],
+          "mouse_target": [
+            1092,
+            584
+          ],
+          "actual_cursor": [
+            1093,
+            586
+          ],
+          "error_px": 3.418,
+          "hit": true
+        },
+        {
+          "frame_index": 70,
+          "frame_file": "frame-000106.jpg",
+          "manual_gt": {
+            "x": 810.5,
+            "y": 457.8
+          },
+          "manual_gt_client": [
+            810.5,
+            457.8
+          ],
+          "expected_screen": [
+            1095.5,
+            592.8
+          ],
+          "tracker_pos": [
+            503.01,
+            336.34
+          ],
+          "mouse_target": [
+            1096,
+            587
+          ],
+          "actual_cursor": [
+            1096,
+            587
+          ],
+          "error_px": 5.822,
+          "hit": true
+        },
+        {
+          "frame_index": 71,
+          "frame_file": "frame-000107.jpg",
+          "manual_gt": {
+            "x": 814.2,
+            "y": 462.8
+          },
+          "manual_gt_client": [
+            814.2,
+            462.8
+          ],
+          "expected_screen": [
+            1099.2,
+            597.8
+          ],
+          "tracker_pos": [
+            507.04,
+            339.53
+          ],
+          "mouse_target": [
+            1100,
+            591
+          ],
+          "actual_cursor": [
+            1100,
+            591
+          ],
+          "error_px": 6.847,
+          "hit": true
+        },
+        {
+          "frame_index": 72,
+          "frame_file": "frame-000108.jpg",
+          "manual_gt": {
+            "x": 814.2,
+            "y": 464.0
+          },
+          "manual_gt_client": [
+            814.2,
+            464.0
+          ],
+          "expected_screen": [
+            1099.2,
+            599.0
+          ],
+          "tracker_pos": [
+            511.84,
+            343.62
+          ],
+          "mouse_target": [
+            1105,
+            595
+          ],
+          "actual_cursor": [
+            1105,
+            595
+          ],
+          "error_px": 7.046,
+          "hit": true
+        },
+        {
+          "frame_index": 73,
+          "frame_file": "frame-000109.jpg",
+          "manual_gt": {
+            "x": 814.2,
+            "y": 466.5
+          },
+          "manual_gt_client": [
+            814.2,
+            466.5
+          ],
+          "expected_screen": [
+            1099.2,
+            601.5
+          ],
+          "tracker_pos": [
+            516.41,
+            347.37
+          ],
+          "mouse_target": [
+            1109,
+            598
+          ],
+          "actual_cursor": [
+            1109,
+            598
+          ],
+          "error_px": 10.406,
+          "hit": true
+        },
+        {
+          "frame_index": 74,
+          "frame_file": "frame-000110.jpg",
+          "manual_gt": {
+            "x": 829.0,
+            "y": 468.9
+          },
+          "manual_gt_client": [
+            829.0,
+            468.9
+          ],
+          "expected_screen": [
+            1114.0,
+            603.9
+          ],
+          "tracker_pos": [
+            520.89,
+            350.84
+          ],
+          "mouse_target": [
+            1114,
+            602
+          ],
+          "actual_cursor": [
+            1114,
+            603
+          ],
+          "error_px": 0.9,
+          "hit": true
+        },
+        {
+          "frame_index": 75,
+          "frame_file": "frame-000111.jpg",
+          "manual_gt": {
+            "x": 835.1,
+            "y": 473.8
+          },
+          "manual_gt_client": [
+            835.1,
+            473.8
+          ],
+          "expected_screen": [
+            1120.1,
+            608.8
+          ],
+          "tracker_pos": [
+            525.44,
+            354.54
+          ],
+          "mouse_target": [
+            1118,
+            606
+          ],
+          "actual_cursor": [
+            1118,
+            606
+          ],
+          "error_px": 3.5,
+          "hit": true
+        },
+        {
+          "frame_index": 76,
+          "frame_file": "frame-000112.jpg",
+          "manual_gt": {
+            "x": 835.1,
+            "y": 480.0
+          },
+          "manual_gt_client": [
+            835.1,
+            480.0
+          ],
+          "expected_screen": [
+            1120.1,
+            615.0
+          ],
+          "tracker_pos": [
+            529.57,
+            358.79
+          ],
+          "mouse_target": [
+            1123,
+            610
+          ],
+          "actual_cursor": [
+            1123,
+            610
+          ],
+          "error_px": 5.78,
+          "hit": true
+        },
+        {
+          "frame_index": 77,
+          "frame_file": "frame-000113.jpg",
+          "manual_gt": {
+            "x": 835.1,
+            "y": 481.2
+          },
+          "manual_gt_client": [
+            835.1,
+            481.2
+          ],
+          "expected_screen": [
+            1120.1,
+            616.2
+          ],
+          "tracker_pos": [
+            533.16,
+            363.07
+          ],
+          "mouse_target": [
+            1126,
+            614
+          ],
+          "actual_cursor": [
+            1126,
+            614
+          ],
+          "error_px": 6.297,
+          "hit": true
+        },
+        {
+          "frame_index": 78,
+          "frame_file": "frame-000114.jpg",
+          "manual_gt": {
+            "x": 842.5,
+            "y": 488.6
+          },
+          "manual_gt_client": [
+            842.5,
+            488.6
+          ],
+          "expected_screen": [
+            1127.5,
+            623.6
+          ],
+          "tracker_pos": [
+            536.62,
+            367.24
+          ],
+          "mouse_target": [
+            1130,
+            618
+          ],
+          "actual_cursor": [
+            1131,
+            618
+          ],
+          "error_px": 6.604,
+          "hit": true
+        },
+        {
+          "frame_index": 79,
+          "frame_file": "frame-000115.jpg",
+          "manual_gt": {
+            "x": 843.7,
+            "y": 491.1
+          },
+          "manual_gt_client": [
+            843.7,
+            491.1
+          ],
+          "expected_screen": [
+            1128.7,
+            626.1
+          ],
+          "tracker_pos": [
+            539.54,
+            371.5
+          ],
+          "mouse_target": [
+            1133,
+            623
+          ],
+          "actual_cursor": [
+            1133,
+            623
+          ],
+          "error_px": 5.301,
+          "hit": true
+        },
+        {
+          "frame_index": 80,
+          "frame_file": "frame-000116.jpg",
+          "manual_gt": {
+            "x": 846.2,
+            "y": 493.5
+          },
+          "manual_gt_client": [
+            846.2,
+            493.5
+          ],
+          "expected_screen": [
+            1131.2,
+            628.5
+          ],
+          "tracker_pos": [
+            542.48,
+            375.52
+          ],
+          "mouse_target": [
+            1135,
+            627
+          ],
+          "actual_cursor": [
+            1135,
+            628
+          ],
+          "error_px": 3.833,
+          "hit": true
+        },
+        {
+          "frame_index": 81,
+          "frame_file": "frame-000117.jpg",
+          "manual_gt": {
+            "x": 848.7,
+            "y": 496.0
+          },
+          "manual_gt_client": [
+            848.7,
+            496.0
+          ],
+          "expected_screen": [
+            1133.7,
+            631.0
+          ],
+          "tracker_pos": [
+            545.56,
+            380.09
+          ],
+          "mouse_target": [
+            1139,
+            631
+          ],
+          "actual_cursor": [
+            1139,
+            631
+          ],
+          "error_px": 5.3,
+          "hit": true
+        },
+        {
+          "frame_index": 82,
+          "frame_file": "frame-000118.jpg",
+          "manual_gt": {
+            "x": 851.1,
+            "y": 500.9
+          },
+          "manual_gt_client": [
+            851.1,
+            500.9
+          ],
+          "expected_screen": [
+            1136.1,
+            635.9
+          ],
+          "tracker_pos": [
+            548.94,
+            383.86
+          ],
+          "mouse_target": [
+            1142,
+            635
+          ],
+          "actual_cursor": [
+            1142,
+            635
+          ],
+          "error_px": 5.968,
+          "hit": true
+        },
+        {
+          "frame_index": 83,
+          "frame_file": "frame-000119.jpg",
+          "manual_gt": {
+            "x": 852.4,
+            "y": 500.9
+          },
+          "manual_gt_client": [
+            852.4,
+            500.9
+          ],
+          "expected_screen": [
+            1137.4,
+            635.9
+          ],
+          "tracker_pos": [
+            551.73,
+            386.6
+          ],
+          "mouse_target": [
+            1145,
+            638
+          ],
+          "actual_cursor": [
+            1145,
+            638
+          ],
+          "error_px": 7.885,
+          "hit": true
+        },
+        {
+          "frame_index": 84,
+          "frame_file": "frame-000120.jpg",
+          "manual_gt": {
+            "x": 857.3,
+            "y": 498.5
+          },
+          "manual_gt_client": [
+            857.3,
+            498.5
+          ],
+          "expected_screen": [
+            1142.3,
+            633.5
+          ],
+          "tracker_pos": [
+            554.48,
+            389.3
+          ],
+          "mouse_target": [
+            1147,
+            640
+          ],
+          "actual_cursor": [
+            1147,
+            640
+          ],
+          "error_px": 8.021,
+          "hit": true
+        },
+        {
+          "frame_index": 85,
+          "frame_file": "frame-000121.jpg",
+          "manual_gt": {
+            "x": 868.4,
+            "y": 492.3
+          },
+          "manual_gt_client": [
+            868.4,
+            492.3
+          ],
+          "expected_screen": [
+            1153.4,
+            627.3
+          ],
+          "tracker_pos": [
+            558.19,
+            390.84
+          ],
+          "mouse_target": [
+            1151,
+            642
+          ],
+          "actual_cursor": [
+            1151,
+            643
+          ],
+          "error_px": 15.882,
+          "hit": true
+        },
+        {
+          "frame_index": 86,
+          "frame_file": "frame-000122.jpg",
+          "manual_gt": {
+            "x": 873.3,
+            "y": 489.8
+          },
+          "manual_gt_client": [
+            873.3,
+            489.8
+          ],
+          "expected_screen": [
+            1158.3,
+            624.8
+          ],
+          "tracker_pos": [
+            561.98,
+            391.45
+          ],
+          "mouse_target": [
+            1155,
+            642
+          ],
+          "actual_cursor": [
+            1154,
+            642
+          ],
+          "error_px": 17.729,
+          "hit": true
+        },
+        {
+          "frame_index": 87,
+          "frame_file": "frame-000123.jpg",
+          "manual_gt": {
+            "x": 880.7,
+            "y": 487.4
+          },
+          "manual_gt_client": [
+            880.7,
+            487.4
+          ],
+          "expected_screen": [
+            1165.7,
+            622.4
+          ],
+          "tracker_pos": [
+            565.46,
+            392.35
+          ],
+          "mouse_target": [
+            1158,
+            643
+          ],
+          "actual_cursor": [
+            1131,
+            647
+          ],
+          "error_px": 42.535,
+          "hit": false
+        },
+        {
+          "frame_index": 88,
+          "frame_file": "frame-000124.jpg",
+          "manual_gt": {
+            "x": 891.8,
+            "y": 483.7
+          },
+          "manual_gt_client": [
+            891.8,
+            483.7
+          ],
+          "expected_screen": [
+            1176.8,
+            618.7
+          ],
+          "tracker_pos": [
+            569.36,
+            391.18
+          ],
+          "mouse_target": [
+            1162,
+            642
+          ],
+          "actual_cursor": [
+            1162,
+            642
+          ],
+          "error_px": 27.603,
+          "hit": true
+        },
+        {
+          "frame_index": 89,
+          "frame_file": "frame-000125.jpg",
+          "manual_gt": {
+            "x": 901.6,
+            "y": 481.2
+          },
+          "manual_gt_client": [
+            901.6,
+            481.2
+          ],
+          "expected_screen": [
+            1186.6,
+            616.2
+          ],
+          "tracker_pos": [
+            573.8,
+            391.13
+          ],
+          "mouse_target": [
+            1167,
+            642
+          ],
+          "actual_cursor": [
+            1167,
+            642
+          ],
+          "error_px": 32.401,
+          "hit": true
+        },
+        {
+          "frame_index": 90,
+          "frame_file": "frame-000126.jpg",
+          "manual_gt": {
+            "x": 906.6,
+            "y": 477.5
+          },
+          "manual_gt_client": [
+            906.6,
+            477.5
+          ],
+          "expected_screen": [
+            1191.6,
+            612.5
+          ],
+          "tracker_pos": [
+            579.23,
+            390.81
+          ],
+          "mouse_target": [
+            1172,
+            642
+          ],
+          "actual_cursor": [
+            1173,
+            642
+          ],
+          "error_px": 34.874,
+          "hit": true
+        },
+        {
+          "frame_index": 91,
+          "frame_file": "frame-000127.jpg",
+          "manual_gt": {
+            "x": 912.7,
+            "y": 472.6
+          },
+          "manual_gt_client": [
+            912.7,
+            472.6
+          ],
+          "expected_screen": [
+            1197.7,
+            607.6
+          ],
+          "tracker_pos": [
+            583.88,
+            389.38
+          ],
+          "mouse_target": [
+            1177,
+            640
+          ],
+          "actual_cursor": [
+            1177,
+            640
+          ],
+          "error_px": 38.448,
+          "hit": true
+        },
+        {
+          "frame_index": 92,
+          "frame_file": "frame-000128.jpg",
+          "manual_gt": {
+            "x": 912.7,
+            "y": 467.7
+          },
+          "manual_gt_client": [
+            912.7,
+            467.7
+          ],
+          "expected_screen": [
+            1197.7,
+            602.7
+          ],
+          "tracker_pos": [
+            588.15,
+            387.14
+          ],
+          "mouse_target": [
+            1181,
+            638
+          ],
+          "actual_cursor": [
+            1181,
+            638
+          ],
+          "error_px": 39.051,
+          "hit": true
+        },
+        {
+          "frame_index": 93,
+          "frame_file": "frame-000129.jpg",
+          "manual_gt": {
+            "x": 912.7,
+            "y": 466.5
+          },
+          "manual_gt_client": [
+            912.7,
+            466.5
+          ],
+          "expected_screen": [
+            1197.7,
+            601.5
+          ],
+          "tracker_pos": [
+            592.17,
+            384.89
+          ],
+          "mouse_target": [
+            1185,
+            636
+          ],
+          "actual_cursor": [
+            1185,
+            636
+          ],
+          "error_px": 36.763,
+          "hit": true
+        },
+        {
+          "frame_index": 94,
+          "frame_file": "frame-000130.jpg",
+          "manual_gt": {
+            "x": 912.7,
+            "y": 466.5
+          },
+          "manual_gt_client": [
+            912.7,
+            466.5
+          ],
+          "expected_screen": [
+            1197.7,
+            601.5
+          ],
+          "tracker_pos": [
+            596.14,
+            383.84
+          ],
+          "mouse_target": [
+            1189,
+            635
+          ],
+          "actual_cursor": [
+            1189,
+            635
+          ],
+          "error_px": 34.611,
+          "hit": true
+        },
+        {
+          "frame_index": 95,
+          "frame_file": "frame-000131.jpg",
+          "manual_gt": {
+            "x": 917.6,
+            "y": 467.7
+          },
+          "manual_gt_client": [
+            917.6,
+            467.7
+          ],
+          "expected_screen": [
+            1202.6,
+            602.7
+          ],
+          "tracker_pos": [
+            599.65,
+            383.34
+          ],
+          "mouse_target": [
+            1193,
+            634
+          ],
+          "actual_cursor": [
+            1193,
+            634
+          ],
+          "error_px": 32.739,
+          "hit": true
+        },
+        {
+          "frame_index": 96,
+          "frame_file": "frame-000132.jpg",
+          "manual_gt": {
+            "x": 922.6,
+            "y": 470.2
+          },
+          "manual_gt_client": [
+            922.6,
+            470.2
+          ],
+          "expected_screen": [
+            1207.6,
+            605.2
+          ],
+          "tracker_pos": [
+            603.0,
+            384.15
+          ],
+          "mouse_target": [
+            1196,
+            635
+          ],
+          "actual_cursor": [
+            1195,
+            635
+          ],
+          "error_px": 32.354,
+          "hit": true
+        },
+        {
+          "frame_index": 97,
+          "frame_file": "frame-000133.jpg",
+          "manual_gt": {
+            "x": 930.0,
+            "y": 475.1
+          },
+          "manual_gt_client": [
+            930.0,
+            475.1
+          ],
+          "expected_screen": [
+            1215.0,
+            610.1
+          ],
+          "tracker_pos": [
+            606.13,
+            384.88
+          ],
+          "mouse_target": [
+            1199,
+            636
+          ],
+          "actual_cursor": [
+            1199,
+            636
+          ],
+          "error_px": 30.444,
+          "hit": true
+        },
+        {
+          "frame_index": 98,
+          "frame_file": "frame-000134.jpg",
+          "manual_gt": {
+            "x": 930.0,
+            "y": 484.9
+          },
+          "manual_gt_client": [
+            930.0,
+            484.9
+          ],
+          "expected_screen": [
+            1215.0,
+            619.9
+          ],
+          "tracker_pos": [
+            609.96,
+            385.73
+          ],
+          "mouse_target": [
+            1203,
+            637
+          ],
+          "actual_cursor": [
+            1202,
+            637
+          ],
+          "error_px": 21.48,
+          "hit": true
+        },
+        {
+          "frame_index": 99,
+          "frame_file": "frame-000135.jpg",
+          "manual_gt": {
+            "x": 930.0,
+            "y": 499.7
+          },
+          "manual_gt_client": [
+            930.0,
+            499.7
+          ],
+          "expected_screen": [
+            1215.0,
+            634.7
+          ],
+          "tracker_pos": [
+            614.24,
+            386.52
+          ],
+          "mouse_target": [
+            1207,
+            638
+          ],
+          "actual_cursor": [
+            1208,
+            638
+          ],
+          "error_px": 7.739,
+          "hit": true
+        },
+        {
+          "frame_index": 100,
+          "frame_file": "frame-000136.jpg",
+          "manual_gt": {
+            "x": 930.0,
+            "y": 499.7
+          },
+          "manual_gt_client": [
+            930.0,
+            499.7
+          ],
+          "expected_screen": [
+            1215.0,
+            634.7
+          ],
+          "tracker_pos": [
+            618.39,
+            387.75
+          ],
+          "mouse_target": [
+            1211,
+            639
+          ],
+          "actual_cursor": [
+            1210,
+            639
+          ],
+          "error_px": 6.595,
+          "hit": true
+        },
+        {
+          "frame_index": 101,
+          "frame_file": "frame-000137.jpg",
+          "manual_gt": {
+            "x": 930.0,
+            "y": 500.9
+          },
+          "manual_gt_client": [
+            930.0,
+            500.9
+          ],
+          "expected_screen": [
+            1215.0,
+            635.9
+          ],
+          "tracker_pos": [
+            624.97,
+            389.78
+          ],
+          "mouse_target": [
+            1218,
+            641
+          ],
+          "actual_cursor": [
+            1217,
+            641
+          ],
+          "error_px": 5.478,
+          "hit": true
+        },
+        {
+          "frame_index": 102,
+          "frame_file": "frame-000138.jpg",
+          "manual_gt": {
+            "x": 943.5,
+            "y": 505.8
+          },
+          "manual_gt_client": [
+            943.5,
+            505.8
+          ],
+          "expected_screen": [
+            1228.5,
+            640.8
+          ],
+          "tracker_pos": [
+            631.7,
+            392.67
+          ],
+          "mouse_target": [
+            1225,
+            644
+          ],
+          "actual_cursor": [
+            1225,
+            643
+          ],
+          "error_px": 4.134,
+          "hit": true
+        },
+        {
+          "frame_index": 103,
+          "frame_file": "frame-000139.jpg",
+          "manual_gt": {
+            "x": 954.6,
+            "y": 508.3
+          },
+          "manual_gt_client": [
+            954.6,
+            508.3
+          ],
+          "expected_screen": [
+            1239.6,
+            643.3
+          ],
+          "tracker_pos": [
+            638.15,
+            395.58
+          ],
+          "mouse_target": [
+            1231,
+            647
+          ],
+          "actual_cursor": [
+            1231,
+            648
+          ],
+          "error_px": 9.801,
+          "hit": true
+        },
+        {
+          "frame_index": 104,
+          "frame_file": "frame-000140.jpg",
+          "manual_gt": {
+            "x": 966.9,
+            "y": 508.3
+          },
+          "manual_gt_client": [
+            966.9,
+            508.3
+          ],
+          "expected_screen": [
+            1251.9,
+            643.3
+          ],
+          "tracker_pos": [
+            644.57,
+            399.05
+          ],
+          "mouse_target": [
+            1238,
+            650
+          ],
+          "actual_cursor": [
+            1239,
+            650
+          ],
+          "error_px": 14.536,
+          "hit": true
+        },
+        {
+          "frame_index": 105,
+          "frame_file": "frame-000141.jpg",
+          "manual_gt": {
+            "x": 971.8,
+            "y": 508.3
+          },
+          "manual_gt_client": [
+            971.8,
+            508.3
+          ],
+          "expected_screen": [
+            1256.8,
+            643.3
+          ],
+          "tracker_pos": [
+            650.92,
+            403.66
+          ],
+          "mouse_target": [
+            1244,
+            655
+          ],
+          "actual_cursor": [
+            1244,
+            655
+          ],
+          "error_px": 17.342,
+          "hit": true
+        },
+        {
+          "frame_index": 106,
+          "frame_file": "frame-000142.jpg",
+          "manual_gt": {
+            "x": 969.4,
+            "y": 509.5
+          },
+          "manual_gt_client": [
+            969.4,
+            509.5
+          ],
+          "expected_screen": [
+            1254.4,
+            644.5
+          ],
+          "tracker_pos": [
+            657.34,
+            406.1
+          ],
+          "mouse_target": [
+            1250,
+            657
+          ],
+          "actual_cursor": [
+            1250,
+            657
+          ],
+          "error_px": 13.252,
+          "hit": true
+        },
+        {
+          "frame_index": 107,
+          "frame_file": "frame-000143.jpg",
+          "manual_gt": {
+            "x": 971.8,
+            "y": 514.5
+          },
+          "manual_gt_client": [
+            971.8,
+            514.5
+          ],
+          "expected_screen": [
+            1256.8,
+            649.5
+          ],
+          "tracker_pos": [
+            661.7,
+            412.06
+          ],
+          "mouse_target": [
+            1255,
+            663
+          ],
+          "actual_cursor": [
+            1255,
+            663
+          ],
+          "error_px": 13.619,
+          "hit": true
+        },
+        {
+          "frame_index": 108,
+          "frame_file": "frame-000144.jpg",
+          "manual_gt": {
+            "x": 980.5,
+            "y": 514.5
+          },
+          "manual_gt_client": [
+            980.5,
+            514.5
+          ],
+          "expected_screen": [
+            1265.5,
+            649.5
+          ],
+          "tracker_pos": [
+            667.29,
+            413.26
+          ],
+          "mouse_target": [
+            1260,
+            664
+          ],
+          "actual_cursor": [
+            1260,
+            664
+          ],
+          "error_px": 15.508,
+          "hit": true
+        },
+        {
+          "frame_index": 109,
+          "frame_file": "frame-000145.jpg",
+          "manual_gt": {
+            "x": 984.2,
+            "y": 513.2
+          },
+          "manual_gt_client": [
+            984.2,
+            513.2
+          ],
+          "expected_screen": [
+            1269.2,
+            648.2
+          ],
+          "tracker_pos": [
+            672.44,
+            414.74
+          ],
+          "mouse_target": [
+            1265,
+            666
+          ],
+          "actual_cursor": [
+            1265,
+            667
+          ],
+          "error_px": 19.263,
+          "hit": true
+        },
+        {
+          "frame_index": 110,
+          "frame_file": "frame-000146.jpg",
+          "manual_gt": {
+            "x": 994.0,
+            "y": 513.2
+          },
+          "manual_gt_client": [
+            994.0,
+            513.2
+          ],
+          "expected_screen": [
+            1279.0,
+            648.2
+          ],
+          "tracker_pos": [
+            676.97,
+            415.54
+          ],
+          "mouse_target": [
+            1270,
+            667
+          ],
+          "actual_cursor": [
+            1270,
+            667
+          ],
+          "error_px": 20.843,
+          "hit": true
+        },
+        {
+          "frame_index": 111,
+          "frame_file": "frame-000147.jpg",
+          "manual_gt": {
+            "x": 1003.9,
+            "y": 516.9
+          },
+          "manual_gt_client": [
+            1003.9,
+            516.9
+          ],
+          "expected_screen": [
+            1288.9,
+            651.9
+          ],
+          "tracker_pos": [
+            681.57,
+            416.48
+          ],
+          "mouse_target": [
+            1275,
+            667
+          ],
+          "actual_cursor": [
+            1275,
+            667
+          ],
+          "error_px": 20.524,
+          "hit": true
+        },
+        {
+          "frame_index": 112,
+          "frame_file": "frame-000148.jpg",
+          "manual_gt": {
+            "x": 1003.9,
+            "y": 520.6
+          },
+          "manual_gt_client": [
+            1003.9,
+            520.6
+          ],
+          "expected_screen": [
+            1288.9,
+            655.6
+          ],
+          "tracker_pos": [
+            685.59,
+            417.26
+          ],
+          "mouse_target": [
+            1279,
+            668
+          ],
+          "actual_cursor": [
+            1280,
+            668
+          ],
+          "error_px": 15.263,
+          "hit": true
+        },
+        {
+          "frame_index": 113,
+          "frame_file": "frame-000149.jpg",
+          "manual_gt": {
+            "x": 1000.2,
+            "y": 524.3
+          },
+          "manual_gt_client": [
+            1000.2,
+            524.3
+          ],
+          "expected_screen": [
+            1285.2,
+            659.3
+          ],
+          "tracker_pos": [
+            689.33,
+            418.56
+          ],
+          "mouse_target": [
+            1282,
+            670
+          ],
+          "actual_cursor": [
+            1282,
+            670
+          ],
+          "error_px": 11.168,
+          "hit": true
+        },
+        {
+          "frame_index": 114,
+          "frame_file": "frame-000150.jpg",
+          "manual_gt": {
+            "x": 1000.2,
+            "y": 525.5
+          },
+          "manual_gt_client": [
+            1000.2,
+            525.5
+          ],
+          "expected_screen": [
+            1285.2,
+            660.5
+          ],
+          "tracker_pos": [
+            692.86,
+            420.93
+          ],
+          "mouse_target": [
+            1286,
+            672
+          ],
+          "actual_cursor": [
+            1285,
+            672
+          ],
+          "error_px": 11.502,
+          "hit": true
+        },
+        {
+          "frame_index": 115,
+          "frame_file": "frame-000151.jpg",
+          "manual_gt": {
+            "x": 998.9,
+            "y": 534.2
+          },
+          "manual_gt_client": [
+            998.9,
+            534.2
+          ],
+          "expected_screen": [
+            1283.9,
+            669.2
+          ],
+          "tracker_pos": [
+            696.02,
+            423.56
+          ],
+          "mouse_target": [
+            1289,
+            675
+          ],
+          "actual_cursor": [
+            1289,
+            675
+          ],
+          "error_px": 7.723,
+          "hit": true
+        },
+        {
+          "frame_index": 116,
+          "frame_file": "frame-000152.jpg",
+          "manual_gt": {
+            "x": 998.9,
+            "y": 534.2
+          },
+          "manual_gt_client": [
+            998.9,
+            534.2
+          ],
+          "expected_screen": [
+            1283.9,
+            669.2
+          ],
+          "tracker_pos": [
+            698.96,
+            426.77
+          ],
+          "mouse_target": [
+            1292,
+            678
+          ],
+          "actual_cursor": [
+            1292,
+            678
+          ],
+          "error_px": 11.96,
+          "hit": true
+        },
+        {
+          "frame_index": 117,
+          "frame_file": "frame-000153.jpg",
+          "manual_gt": {
+            "x": 998.9,
+            "y": 539.1
+          },
+          "manual_gt_client": [
+            998.9,
+            539.1
+          ],
+          "expected_screen": [
+            1283.9,
+            674.1
+          ],
+          "tracker_pos": [
+            701.81,
+            430.97
+          ],
+          "mouse_target": [
+            1295,
+            682
+          ],
+          "actual_cursor": [
+            1296,
+            682
+          ],
+          "error_px": 14.451,
+          "hit": true
+        },
+        {
+          "frame_index": 118,
+          "frame_file": "frame-000154.jpg",
+          "manual_gt": {
+            "x": 1002.6,
+            "y": 547.7
+          },
+          "manual_gt_client": [
+            1002.6,
+            547.7
+          ],
+          "expected_screen": [
+            1287.6,
+            682.7
+          ],
+          "tracker_pos": [
+            704.13,
+            435.4
+          ],
+          "mouse_target": [
+            1297,
+            686
+          ],
+          "actual_cursor": [
+            1297,
+            685
+          ],
+          "error_px": 9.677,
+          "hit": true
+        },
+        {
+          "frame_index": 119,
+          "frame_file": "frame-000155.jpg",
+          "manual_gt": {
+            "x": 1011.3,
+            "y": 561.2
+          },
+          "manual_gt_client": [
+            1011.3,
+            561.2
+          ],
+          "expected_screen": [
+            1296.3,
+            696.2
+          ],
+          "tracker_pos": [
+            704.92,
+            439.5
+          ],
+          "mouse_target": [
+            1298,
+            690
+          ],
+          "actual_cursor": [
+            1298,
+            691
+          ],
+          "error_px": 5.471,
+          "hit": true
+        },
+        {
+          "frame_index": 120,
+          "frame_file": "frame-000156.jpg",
+          "manual_gt": {
+            "x": 1011.3,
+            "y": 561.2
+          },
+          "manual_gt_client": [
+            1011.3,
+            561.2
+          ],
+          "expected_screen": [
+            1296.3,
+            696.2
+          ],
+          "tracker_pos": [
+            704.99,
+            443.24
+          ],
+          "mouse_target": [
+            1298,
+            694
+          ],
+          "actual_cursor": [
+            1298,
+            693
+          ],
+          "error_px": 3.624,
+          "hit": true
+        },
+        {
+          "frame_index": 121,
+          "frame_file": "frame-000157.jpg",
+          "manual_gt": {
+            "x": 1015.0,
+            "y": 564.9
+          },
+          "manual_gt_client": [
+            1015.0,
+            564.9
+          ],
+          "expected_screen": [
+            1300.0,
+            699.9
+          ],
+          "tracker_pos": [
+            704.68,
+            446.59
+          ],
+          "mouse_target": [
+            1298,
+            698
+          ],
+          "actual_cursor": [
+            1298,
+            698
+          ],
+          "error_px": 2.759,
+          "hit": true
+        },
+        {
+          "frame_index": 122,
+          "frame_file": "frame-000158.jpg",
+          "manual_gt": {
+            "x": 1011.3,
+            "y": 571.1
+          },
+          "manual_gt_client": [
+            1011.3,
+            571.1
+          ],
+          "expected_screen": [
+            1296.3,
+            706.1
+          ],
+          "tracker_pos": [
+            704.26,
+            449.55
+          ],
+          "mouse_target": [
+            1297,
+            701
+          ],
+          "actual_cursor": [
+            1296,
+            703
+          ],
+          "error_px": 3.114,
+          "hit": true
+        },
+        {
+          "frame_index": 123,
+          "frame_file": "frame-000159.jpg",
+          "manual_gt": {
+            "x": 1006.3,
+            "y": 573.5
+          },
+          "manual_gt_client": [
+            1006.3,
+            573.5
+          ],
+          "expected_screen": [
+            1291.3,
+            708.5
+          ],
+          "tracker_pos": [
+            705.62,
+            452.11
+          ],
+          "mouse_target": [
+            1299,
+            703
+          ],
+          "actual_cursor": [
+            1299,
+            703
+          ],
+          "error_px": 9.463,
+          "hit": true
+        },
+        {
+          "frame_index": 124,
+          "frame_file": "frame-000160.jpg",
+          "manual_gt": {
+            "x": 995.2,
+            "y": 580.9
+          },
+          "manual_gt_client": [
+            995.2,
+            580.9
+          ],
+          "expected_screen": [
+            1280.2,
+            715.9
+          ],
+          "tracker_pos": [
+            703.78,
+            455.22
+          ],
+          "mouse_target": [
+            1297,
+            706
+          ],
+          "actual_cursor": [
+            1297,
+            707
+          ],
+          "error_px": 19.012,
+          "hit": true
+        },
+        {
+          "frame_index": 125,
+          "frame_file": "frame-000161.jpg",
+          "manual_gt": {
+            "x": 995.2,
+            "y": 584.6
+          },
+          "manual_gt_client": [
+            995.2,
+            584.6
+          ],
+          "expected_screen": [
+            1280.2,
+            719.6
+          ],
+          "tracker_pos": [
+            701.72,
+            457.75
+          ],
+          "mouse_target": [
+            1295,
+            709
+          ],
+          "actual_cursor": [
+            1295,
+            710
+          ],
+          "error_px": 17.641,
+          "hit": true
+        },
+        {
+          "frame_index": 126,
+          "frame_file": "frame-000162.jpg",
+          "manual_gt": {
+            "x": 990.3,
+            "y": 592.0
+          },
+          "manual_gt_client": [
+            990.3,
+            592.0
+          ],
+          "expected_screen": [
+            1275.3,
+            727.0
+          ],
+          "tracker_pos": [
+            699.39,
+            459.65
+          ],
+          "mouse_target": [
+            1292,
+            711
+          ],
+          "actual_cursor": [
+            1291,
+            711
+          ],
+          "error_px": 22.416,
+          "hit": true
+        },
+        {
+          "frame_index": 127,
+          "frame_file": "frame-000163.jpg",
+          "manual_gt": {
+            "x": 990.3,
+            "y": 592.0
+          },
+          "manual_gt_client": [
+            990.3,
+            592.0
+          ],
+          "expected_screen": [
+            1275.3,
+            727.0
+          ],
+          "tracker_pos": [
+            696.46,
+            460.39
+          ],
+          "mouse_target": [
+            1289,
+            711
+          ],
+          "actual_cursor": [
+            1299,
+            701
+          ],
+          "error_px": 35.181,
+          "hit": true
+        },
+        {
+          "frame_index": 128,
+          "frame_file": "frame-000164.jpg",
+          "manual_gt": {
+            "x": 986.6,
+            "y": 593.2
+          },
+          "manual_gt_client": [
+            986.6,
+            593.2
+          ],
+          "expected_screen": [
+            1271.6,
+            728.2
+          ],
+          "tracker_pos": [
+            693.6,
+            461.12
+          ],
+          "mouse_target": [
+            1287,
+            712
+          ],
+          "actual_cursor": [
+            1287,
+            712
+          ],
+          "error_px": 22.352,
+          "hit": true
+        },
+        {
+          "frame_index": 129,
+          "frame_file": "frame-000165.jpg",
+          "manual_gt": {
+            "x": 979.2,
+            "y": 592.0
+          },
+          "manual_gt_client": [
+            979.2,
+            592.0
+          ],
+          "expected_screen": [
+            1264.2,
+            727.0
+          ],
+          "tracker_pos": [
+            689.92,
+            461.11
+          ],
+          "mouse_target": [
+            1283,
+            712
+          ],
+          "actual_cursor": [
+            1284,
+            712
+          ],
+          "error_px": 24.84,
+          "hit": true
+        },
+        {
+          "frame_index": 130,
+          "frame_file": "frame-000166.jpg",
+          "manual_gt": {
+            "x": 968.1,
+            "y": 582.2
+          },
+          "manual_gt_client": [
+            968.1,
+            582.2
+          ],
+          "expected_screen": [
+            1253.1,
+            717.2
+          ],
+          "tracker_pos": [
+            685.95,
+            460.51
+          ],
+          "mouse_target": [
+            1279,
+            712
+          ],
+          "actual_cursor": [
+            1278,
+            712
+          ],
+          "error_px": 25.437,
+          "hit": true
+        },
+        {
+          "frame_index": 131,
+          "frame_file": "frame-000167.jpg",
+          "manual_gt": {
+            "x": 966.9,
+            "y": 573.5
+          },
+          "manual_gt_client": [
+            966.9,
+            573.5
+          ],
+          "expected_screen": [
+            1251.9,
+            708.5
+          ],
+          "tracker_pos": [
+            681.71,
+            459.38
+          ],
+          "mouse_target": [
+            1275,
+            710
+          ],
+          "actual_cursor": [
+            1274,
+            710
+          ],
+          "error_px": 22.151,
+          "hit": true
+        },
+        {
+          "frame_index": 132,
+          "frame_file": "frame-000168.jpg",
+          "manual_gt": {
+            "x": 966.9,
+            "y": 560.0
+          },
+          "manual_gt_client": [
+            966.9,
+            560.0
+          ],
+          "expected_screen": [
+            1251.9,
+            695.0
+          ],
+          "tracker_pos": [
+            677.86,
+            457.62
+          ],
+          "mouse_target": [
+            1271,
+            709
+          ],
+          "actual_cursor": [
+            1271,
+            708
+          ],
+          "error_px": 23.104,
+          "hit": true
+        },
+        {
+          "frame_index": 133,
+          "frame_file": "frame-000169.jpg",
+          "manual_gt": {
+            "x": 966.9,
+            "y": 546.5
+          },
+          "manual_gt_client": [
+            966.9,
+            546.5
+          ],
+          "expected_screen": [
+            1251.9,
+            681.5
+          ],
+          "tracker_pos": [
+            674.46,
+            454.59
+          ],
+          "mouse_target": [
+            1267,
+            706
+          ],
+          "actual_cursor": [
+            1267,
+            706
+          ],
+          "error_px": 28.78,
+          "hit": true
+        },
+        {
+          "frame_index": 134,
+          "frame_file": "frame-000170.jpg",
+          "manual_gt": {
+            "x": 966.9,
+            "y": 537.8
+          },
+          "manual_gt_client": [
+            966.9,
+            537.8
+          ],
+          "expected_screen": [
+            1251.9,
+            672.8
+          ],
+          "tracker_pos": [
+            670.87,
+            451.5
+          ],
+          "mouse_target": [
+            1264,
+            702
+          ],
+          "actual_cursor": [
+            1264,
+            702
+          ],
+          "error_px": 31.608,
+          "hit": true
+        },
+        {
+          "frame_index": 135,
+          "frame_file": "frame-000171.jpg",
+          "manual_gt": {
+            "x": 966.9,
+            "y": 534.2
+          },
+          "manual_gt_client": [
+            966.9,
+            534.2
+          ],
+          "expected_screen": [
+            1251.9,
+            669.2
+          ],
+          "tracker_pos": [
+            668.48,
+            447.93
+          ],
+          "mouse_target": [
+            1261,
+            699
+          ],
+          "actual_cursor": [
+            1261,
+            699
+          ],
+          "error_px": 31.158,
+          "hit": true
+        },
+        {
+          "frame_index": 136,
+          "frame_file": "frame-000172.jpg",
+          "manual_gt": {
+            "x": 966.9,
+            "y": 534.2
+          },
+          "manual_gt_client": [
+            966.9,
+            534.2
+          ],
+          "expected_screen": [
+            1251.9,
+            669.2
+          ],
+          "tracker_pos": [
+            668.43,
+            444.32
+          ],
+          "mouse_target": [
+            1261,
+            695
+          ],
+          "actual_cursor": [
+            1262,
+            695
+          ],
+          "error_px": 27.706,
+          "hit": true
+        },
+        {
+          "frame_index": 137,
+          "frame_file": "frame-000173.jpg",
+          "manual_gt": {
+            "x": 966.9,
+            "y": 534.2
+          },
+          "manual_gt_client": [
+            966.9,
+            534.2
+          ],
+          "expected_screen": [
+            1251.9,
+            669.2
+          ],
+          "tracker_pos": [
+            669.07,
+            438.94
+          ],
+          "mouse_target": [
+            1262,
+            690
+          ],
+          "actual_cursor": [
+            1263,
+            690
+          ],
+          "error_px": 23.576,
+          "hit": true
+        },
+        {
+          "frame_index": 138,
+          "frame_file": "frame-000174.jpg",
+          "manual_gt": {
+            "x": 966.9,
+            "y": 532.9
+          },
+          "manual_gt_client": [
+            966.9,
+            532.9
+          ],
+          "expected_screen": [
+            1251.9,
+            667.9
+          ],
+          "tracker_pos": [
+            670.28,
+            433.75
+          ],
+          "mouse_target": [
+            1263,
+            685
+          ],
+          "actual_cursor": [
+            1263,
+            685
+          ],
+          "error_px": 20.387,
+          "hit": true
+        },
+        {
+          "frame_index": 139,
+          "frame_file": "frame-000175.jpg",
+          "manual_gt": {
+            "x": 964.5,
+            "y": 531.7
+          },
+          "manual_gt_client": [
+            964.5,
+            531.7
+          ],
+          "expected_screen": [
+            1249.5,
+            666.7
+          ],
+          "tracker_pos": [
+            671.64,
+            427.62
+          ],
+          "mouse_target": [
+            1265,
+            679
+          ],
+          "actual_cursor": [
+            1265,
+            679
+          ],
+          "error_px": 19.787,
+          "hit": true
+        },
+        {
+          "frame_index": 140,
+          "frame_file": "frame-000176.jpg",
+          "manual_gt": {
+            "x": 963.2,
+            "y": 520.6
+          },
+          "manual_gt_client": [
+            963.2,
+            520.6
+          ],
+          "expected_screen": [
+            1248.2,
+            655.6
+          ],
+          "tracker_pos": [
+            673.14,
+            420.68
+          ],
+          "mouse_target": [
+            1266,
+            672
+          ],
+          "actual_cursor": [
+            1266,
+            672
+          ],
+          "error_px": 24.203,
+          "hit": true
+        },
+        {
+          "frame_index": 141,
+          "frame_file": "frame-000177.jpg",
+          "manual_gt": {
+            "x": 963.2,
+            "y": 513.2
+          },
+          "manual_gt_client": [
+            963.2,
+            513.2
+          ],
+          "expected_screen": [
+            1248.2,
+            648.2
+          ],
+          "tracker_pos": [
+            675.07,
+            414.9
+          ],
+          "mouse_target": [
+            1268,
+            666
+          ],
+          "actual_cursor": [
+            1268,
+            666
+          ],
+          "error_px": 26.625,
+          "hit": true
+        },
+        {
+          "frame_index": 142,
+          "frame_file": "frame-000178.jpg",
+          "manual_gt": {
+            "x": 971.8,
+            "y": 505.8
+          },
+          "manual_gt_client": [
+            971.8,
+            505.8
+          ],
+          "expected_screen": [
+            1256.8,
+            640.8
+          ],
+          "tracker_pos": [
+            677.54,
+            409.07
+          ],
+          "mouse_target": [
+            1271,
+            660
+          ],
+          "actual_cursor": [
+            1271,
+            660
+          ],
+          "error_px": 23.881,
+          "hit": true
+        },
+        {
+          "frame_index": 143,
+          "frame_file": "frame-000179.jpg",
+          "manual_gt": {
+            "x": 992.8,
+            "y": 502.2
+          },
+          "manual_gt_client": [
+            992.8,
+            502.2
+          ],
+          "expected_screen": [
+            1277.8,
+            637.2
+          ],
+          "tracker_pos": [
+            680.2,
+            409.4
+          ],
+          "mouse_target": [
+            1273,
+            660
+          ],
+          "actual_cursor": [
+            1273,
+            660
+          ],
+          "error_px": 23.3,
+          "hit": true
+        },
+        {
+          "frame_index": 144,
+          "frame_file": "frame-000180.jpg",
+          "manual_gt": {
+            "x": 1006.3,
+            "y": 499.7
+          },
+          "manual_gt_client": [
+            1006.3,
+            499.7
+          ],
+          "expected_screen": [
+            1291.3,
+            634.7
+          ],
+          "tracker_pos": [
+            682.49,
+            411.1
+          ],
+          "mouse_target": [
+            1275,
+            662
+          ],
+          "actual_cursor": [
+            1275,
+            662
+          ],
+          "error_px": 31.796,
+          "hit": true
+        },
+        {
+          "frame_index": 145,
+          "frame_file": "frame-000181.jpg",
+          "manual_gt": {
+            "x": 1011.3,
+            "y": 499.7
+          },
+          "manual_gt_client": [
+            1011.3,
+            499.7
+          ],
+          "expected_screen": [
+            1296.3,
+            634.7
+          ],
+          "tracker_pos": [
+            686.17,
+            405.16
+          ],
+          "mouse_target": [
+            1279,
+            656
+          ],
+          "actual_cursor": [
+            1279,
+            656
+          ],
+          "error_px": 27.44,
+          "hit": true
+        },
+        {
+          "frame_index": 146,
+          "frame_file": "frame-000182.jpg",
+          "manual_gt": {
+            "x": 1015.0,
+            "y": 503.4
+          },
+          "manual_gt_client": [
+            1015.0,
+            503.4
+          ],
+          "expected_screen": [
+            1300.0,
+            638.4
+          ],
+          "tracker_pos": [
+            688.66,
+            401.03
+          ],
+          "mouse_target": [
+            1282,
+            652
+          ],
+          "actual_cursor": [
+            1282,
+            653
+          ],
+          "error_px": 23.177,
+          "hit": true
+        },
+        {
+          "frame_index": 147,
+          "frame_file": "frame-000183.jpg",
+          "manual_gt": {
+            "x": 1015.0,
+            "y": 504.6
+          },
+          "manual_gt_client": [
+            1015.0,
+            504.6
+          ],
+          "expected_screen": [
+            1300.0,
+            639.6
+          ],
+          "tracker_pos": [
+            690.91,
+            397.6
+          ],
+          "mouse_target": [
+            1284,
+            649
+          ],
+          "actual_cursor": [
+            1286,
+            645
+          ],
+          "error_px": 15.005,
+          "hit": true
+        },
+        {
+          "frame_index": 148,
+          "frame_file": "frame-000184.jpg",
+          "manual_gt": {
+            "x": 1010.0,
+            "y": 504.6
+          },
+          "manual_gt_client": [
+            1010.0,
+            504.6
+          ],
+          "expected_screen": [
+            1295.0,
+            639.6
+          ],
+          "tracker_pos": [
+            692.54,
+            394.63
+          ],
+          "mouse_target": [
+            1286,
+            646
+          ],
+          "actual_cursor": [
+            1286,
+            646
+          ],
+          "error_px": 11.044,
+          "hit": true
+        },
+        {
+          "frame_index": 149,
+          "frame_file": "frame-000185.jpg",
+          "manual_gt": {
+            "x": 1003.9,
+            "y": 505.8
+          },
+          "manual_gt_client": [
+            1003.9,
+            505.8
+          ],
+          "expected_screen": [
+            1288.9,
+            640.8
+          ],
+          "tracker_pos": [
+            693.65,
+            392.43
+          ],
+          "mouse_target": [
+            1287,
+            643
+          ],
+          "actual_cursor": [
+            1286,
+            643
+          ],
+          "error_px": 3.64,
+          "hit": true
+        },
+        {
+          "frame_index": 150,
+          "frame_file": "frame-000186.jpg",
+          "manual_gt": {
+            "x": 1002.6,
+            "y": 503.4
+          },
+          "manual_gt_client": [
+            1002.6,
+            503.4
+          ],
+          "expected_screen": [
+            1287.6,
+            638.4
+          ],
+          "tracker_pos": [
+            693.68,
+            391.86
+          ],
+          "mouse_target": [
+            1287,
+            643
+          ],
+          "actual_cursor": [
+            1287,
+            644
+          ],
+          "error_px": 5.632,
+          "hit": true
+        },
+        {
+          "frame_index": 151,
+          "frame_file": "frame-000187.jpg",
+          "manual_gt": {
+            "x": 1002.6,
+            "y": 503.4
+          },
+          "manual_gt_client": [
+            1002.6,
+            503.4
+          ],
+          "expected_screen": [
+            1287.6,
+            638.4
+          ],
+          "tracker_pos": [
+            693.98,
+            390.58
+          ],
+          "mouse_target": [
+            1287,
+            642
+          ],
+          "actual_cursor": [
+            1287,
+            642
+          ],
+          "error_px": 3.65,
+          "hit": true
+        },
+        {
+          "frame_index": 152,
+          "frame_file": "frame-000188.jpg",
+          "manual_gt": {
+            "x": 994.0,
+            "y": 504.6
+          },
+          "manual_gt_client": [
+            994.0,
+            504.6
+          ],
+          "expected_screen": [
+            1279.0,
+            639.6
+          ],
+          "tracker_pos": [
+            693.66,
+            387.73
+          ],
+          "mouse_target": [
+            1287,
+            639
+          ],
+          "actual_cursor": [
+            1287,
+            640
+          ],
+          "error_px": 8.01,
+          "hit": true
+        },
+        {
+          "frame_index": 153,
+          "frame_file": "frame-000189.jpg",
+          "manual_gt": {
+            "x": 994.0,
+            "y": 505.8
+          },
+          "manual_gt_client": [
+            994.0,
+            505.8
+          ],
+          "expected_screen": [
+            1279.0,
+            640.8
+          ],
+          "tracker_pos": [
+            692.93,
+            384.84
+          ],
+          "mouse_target": [
+            1286,
+            636
+          ],
+          "actual_cursor": [
+            1287,
+            636
+          ],
+          "error_px": 9.33,
+          "hit": true
+        },
+        {
+          "frame_index": 154,
+          "frame_file": "frame-000190.jpg",
+          "manual_gt": {
+            "x": 990.3,
+            "y": 503.4
+          },
+          "manual_gt_client": [
+            990.3,
+            503.4
+          ],
+          "expected_screen": [
+            1275.3,
+            638.4
+          ],
+          "tracker_pos": [
+            693.36,
+            380.96
+          ],
+          "mouse_target": [
+            1286,
+            632
+          ],
+          "actual_cursor": [
+            1286,
+            633
+          ],
+          "error_px": 11.985,
+          "hit": true
+        },
+        {
+          "frame_index": 155,
+          "frame_file": "frame-000191.jpg",
+          "manual_gt": {
+            "x": 987.9,
+            "y": 499.7
+          },
+          "manual_gt_client": [
+            987.9,
+            499.7
+          ],
+          "expected_screen": [
+            1272.9,
+            634.7
+          ],
+          "tracker_pos": [
+            692.51,
+            375.51
+          ],
+          "mouse_target": [
+            1286,
+            627
+          ],
+          "actual_cursor": [
+            1285,
+            627
+          ],
+          "error_px": 14.342,
+          "hit": true
+        },
+        {
+          "frame_index": 156,
+          "frame_file": "frame-000192.jpg",
+          "manual_gt": {
+            "x": 985.4,
+            "y": 498.5
+          },
+          "manual_gt_client": [
+            985.4,
+            498.5
+          ],
+          "expected_screen": [
+            1270.4,
+            633.5
+          ],
+          "tracker_pos": [
+            692.37,
+            369.95
+          ],
+          "mouse_target": [
+            1285,
+            621
+          ],
+          "actual_cursor": [
+            1285,
+            621
+          ],
+          "error_px": 19.22,
+          "hit": true
+        },
+        {
+          "frame_index": 157,
+          "frame_file": "frame-000193.jpg",
+          "manual_gt": {
+            "x": 981.7,
+            "y": 498.5
+          },
+          "manual_gt_client": [
+            981.7,
+            498.5
+          ],
+          "expected_screen": [
+            1266.7,
+            633.5
+          ],
+          "tracker_pos": [
+            692.65,
+            363.21
+          ],
+          "mouse_target": [
+            1286,
+            614
+          ],
+          "actual_cursor": [
+            1286,
+            614
+          ],
+          "error_px": 27.436,
+          "hit": true
+        },
+        {
+          "frame_index": 158,
+          "frame_file": "frame-000194.jpg",
+          "manual_gt": {
+            "x": 975.5,
+            "y": 498.5
+          },
+          "manual_gt_client": [
+            975.5,
+            498.5
+          ],
+          "expected_screen": [
+            1260.5,
+            633.5
+          ],
+          "tracker_pos": [
+            692.42,
+            360.66
+          ],
+          "mouse_target": [
+            1285,
+            612
+          ],
+          "actual_cursor": [
+            1285,
+            612
+          ],
+          "error_px": 32.596,
+          "hit": true
+        },
+        {
+          "frame_index": 159,
+          "frame_file": "frame-000195.jpg",
+          "manual_gt": {
+            "x": 970.6,
+            "y": 498.5
+          },
+          "manual_gt_client": [
+            970.6,
+            498.5
+          ],
+          "expected_screen": [
+            1255.6,
+            633.5
+          ],
+          "tracker_pos": [
+            692.69,
+            358.94
+          ],
+          "mouse_target": [
+            1286,
+            610
+          ],
+          "actual_cursor": [
+            1285,
+            610
+          ],
+          "error_px": 37.638,
+          "hit": true
+        },
+        {
+          "frame_index": 160,
+          "frame_file": "frame-000196.jpg",
+          "manual_gt": {
+            "x": 960.8,
+            "y": 497.2
+          },
+          "manual_gt_client": [
+            960.8,
+            497.2
+          ],
+          "expected_screen": [
+            1245.8,
+            632.2
+          ],
+          "tracker_pos": [
+            685.72,
+            357.83
+          ],
+          "mouse_target": [
+            1279,
+            609
+          ],
+          "actual_cursor": [
+            1280,
+            609
+          ],
+          "error_px": 41.327,
+          "hit": false
+        },
+        {
+          "frame_index": 161,
+          "frame_file": "frame-000197.jpg",
+          "manual_gt": {
+            "x": 957.1,
+            "y": 497.2
+          },
+          "manual_gt_client": [
+            957.1,
+            497.2
+          ],
+          "expected_screen": [
+            1242.1,
+            632.2
+          ],
+          "tracker_pos": [
+            678.08,
+            357.07
+          ],
+          "mouse_target": [
+            1271,
+            608
+          ],
+          "actual_cursor": [
+            1271,
+            607
+          ],
+          "error_px": 38.344,
+          "hit": true
+        },
+        {
+          "frame_index": 162,
+          "frame_file": "frame-000198.jpg",
+          "manual_gt": {
+            "x": 948.4,
+            "y": 492.3
+          },
+          "manual_gt_client": [
+            948.4,
+            492.3
+          ],
+          "expected_screen": [
+            1233.4,
+            627.3
+          ],
+          "tracker_pos": [
+            669.88,
+            356.5
+          ],
+          "mouse_target": [
+            1263,
+            608
+          ],
+          "actual_cursor": [
+            1263,
+            608
+          ],
+          "error_px": 35.336,
+          "hit": true
+        },
+        {
+          "frame_index": 163,
+          "frame_file": "frame-000199.jpg",
+          "manual_gt": {
+            "x": 948.4,
+            "y": 492.3
+          },
+          "manual_gt_client": [
+            948.4,
+            492.3
+          ],
+          "expected_screen": [
+            1233.4,
+            627.3
+          ],
+          "tracker_pos": [
+            661.68,
+            356.5
+          ],
+          "mouse_target": [
+            1255,
+            608
+          ],
+          "actual_cursor": [
+            1256,
+            608
+          ],
+          "error_px": 29.72,
+          "hit": true
+        },
+        {
+          "frame_index": 164,
+          "frame_file": "frame-000200.jpg",
+          "manual_gt": {
+            "x": 939.8,
+            "y": 488.6
+          },
+          "manual_gt_client": [
+            939.8,
+            488.6
+          ],
+          "expected_screen": [
+            1224.8,
+            623.6
+          ],
+          "tracker_pos": [
+            653.64,
+            356.34
+          ],
+          "mouse_target": [
+            1247,
+            607
+          ],
+          "actual_cursor": [
+            1247,
+            607
+          ],
+          "error_px": 27.72,
+          "hit": true
+        },
+        {
+          "frame_index": 165,
+          "frame_file": "frame-000201.jpg",
+          "manual_gt": {
+            "x": 932.4,
+            "y": 484.9
+          },
+          "manual_gt_client": [
+            932.4,
+            484.9
+          ],
+          "expected_screen": [
+            1217.4,
+            619.9
+          ],
+          "tracker_pos": [
+            645.83,
+            356.56
+          ],
+          "mouse_target": [
+            1239,
+            608
+          ],
+          "actual_cursor": [
+            1239,
+            608
+          ],
+          "error_px": 24.661,
+          "hit": true
+        },
+        {
+          "frame_index": 166,
+          "frame_file": "frame-000202.jpg",
+          "manual_gt": {
+            "x": 931.2,
+            "y": 477.5
+          },
+          "manual_gt_client": [
+            931.2,
+            477.5
+          ],
+          "expected_screen": [
+            1216.2,
+            612.5
+          ],
+          "tracker_pos": [
+            638.44,
+            357.43
+          ],
+          "mouse_target": [
+            1231,
+            608
+          ],
+          "actual_cursor": [
+            1231,
+            608
+          ],
+          "error_px": 15.469,
+          "hit": true
+        },
+        {
+          "frame_index": 167,
+          "frame_file": "frame-000203.jpg",
+          "manual_gt": {
+            "x": 931.2,
+            "y": 477.5
+          },
+          "manual_gt_client": [
+            931.2,
+            477.5
+          ],
+          "expected_screen": [
+            1216.2,
+            612.5
+          ],
+          "tracker_pos": [
+            631.4,
+            357.82
+          ],
+          "mouse_target": [
+            1224,
+            609
+          ],
+          "actual_cursor": [
+            1224,
+            609
+          ],
+          "error_px": 8.549,
+          "hit": true
+        },
+        {
+          "frame_index": 168,
+          "frame_file": "frame-000204.jpg",
+          "manual_gt": {
+            "x": 931.2,
+            "y": 477.5
+          },
+          "manual_gt_client": [
+            931.2,
+            477.5
+          ],
+          "expected_screen": [
+            1216.2,
+            612.5
+          ],
+          "tracker_pos": [
+            624.97,
+            357.19
+          ],
+          "mouse_target": [
+            1218,
+            608
+          ],
+          "actual_cursor": [
+            1218,
+            608
+          ],
+          "error_px": 4.847,
+          "hit": true
+        },
+        {
+          "frame_index": 169,
+          "frame_file": "frame-000205.jpg",
+          "manual_gt": {
+            "x": 928.7,
+            "y": 473.8
+          },
+          "manual_gt_client": [
+            928.7,
+            473.8
+          ],
+          "expected_screen": [
+            1213.7,
+            608.8
+          ],
+          "tracker_pos": [
+            618.33,
+            354.78
+          ],
+          "mouse_target": [
+            1211,
+            606
+          ],
+          "actual_cursor": [
+            1211,
+            606
+          ],
+          "error_px": 3.89,
+          "hit": true
+        },
+        {
+          "frame_index": 170,
+          "frame_file": "frame-000206.jpg",
+          "manual_gt": {
+            "x": 925.0,
+            "y": 470.2
+          },
+          "manual_gt_client": [
+            925.0,
+            470.2
+          ],
+          "expected_screen": [
+            1210.0,
+            605.2
+          ],
+          "tracker_pos": [
+            612.21,
+            354.01
+          ],
+          "mouse_target": [
+            1205,
+            605
+          ],
+          "actual_cursor": [
+            1205,
+            605
+          ],
+          "error_px": 5.004,
+          "hit": true
+        },
+        {
+          "frame_index": 171,
+          "frame_file": "frame-000207.jpg",
+          "manual_gt": {
+            "x": 921.3,
+            "y": 467.7
+          },
+          "manual_gt_client": [
+            921.3,
+            467.7
+          ],
+          "expected_screen": [
+            1206.3,
+            602.7
+          ],
+          "tracker_pos": [
+            606.58,
+            353.3
+          ],
+          "mouse_target": [
+            1200,
+            604
+          ],
+          "actual_cursor": [
+            1200,
+            604
+          ],
+          "error_px": 6.433,
+          "hit": true
+        },
+        {
+          "frame_index": 172,
+          "frame_file": "frame-000208.jpg",
+          "manual_gt": {
+            "x": 916.4,
+            "y": 465.2
+          },
+          "manual_gt_client": [
+            916.4,
+            465.2
+          ],
+          "expected_screen": [
+            1201.4,
+            600.2
+          ],
+          "tracker_pos": [
+            603.29,
+            349.09
+          ],
+          "mouse_target": [
+            1196,
+            600
+          ],
+          "actual_cursor": [
+            1197,
+            600
+          ],
+          "error_px": 4.405,
+          "hit": true
+        },
+        {
+          "frame_index": 173,
+          "frame_file": "frame-000209.jpg",
+          "manual_gt": {
+            "x": 915.2,
+            "y": 464.0
+          },
+          "manual_gt_client": [
+            915.2,
+            464.0
+          ],
+          "expected_screen": [
+            1200.2,
+            599.0
+          ],
+          "tracker_pos": [
+            599.3,
+            343.81
+          ],
+          "mouse_target": [
+            1192,
+            595
+          ],
+          "actual_cursor": [
+            1192,
+            595
+          ],
+          "error_px": 9.124,
+          "hit": true
+        },
+        {
+          "frame_index": 174,
+          "frame_file": "frame-000210.jpg",
+          "manual_gt": {
+            "x": 915.2,
+            "y": 456.6
+          },
+          "manual_gt_client": [
+            915.2,
+            456.6
+          ],
+          "expected_screen": [
+            1200.2,
+            591.6
+          ],
+          "tracker_pos": [
+            596.88,
+            338.95
+          ],
+          "mouse_target": [
+            1190,
+            590
+          ],
+          "actual_cursor": [
+            1190,
+            590
+          ],
+          "error_px": 10.325,
+          "hit": true
+        },
+        {
+          "frame_index": 175,
+          "frame_file": "frame-000211.jpg",
+          "manual_gt": {
+            "x": 915.2,
+            "y": 449.2
+          },
+          "manual_gt_client": [
+            915.2,
+            449.2
+          ],
+          "expected_screen": [
+            1200.2,
+            584.2
+          ],
+          "tracker_pos": [
+            595.33,
+            333.7
+          ],
+          "mouse_target": [
+            1188,
+            585
+          ],
+          "actual_cursor": [
+            1188,
+            585
+          ],
+          "error_px": 12.226,
+          "hit": true
+        },
+        {
+          "frame_index": 176,
+          "frame_file": "frame-000212.jpg",
+          "manual_gt": {
+            "x": 915.2,
+            "y": 448.0
+          },
+          "manual_gt_client": [
+            915.2,
+            448.0
+          ],
+          "expected_screen": [
+            1200.2,
+            583.0
+          ],
+          "tracker_pos": [
+            594.06,
+            327.99
+          ],
+          "mouse_target": [
+            1187,
+            579
+          ],
+          "actual_cursor": [
+            1185,
+            577
+          ],
+          "error_px": 16.341,
+          "hit": true
+        },
+        {
+          "frame_index": 177,
+          "frame_file": "frame-000213.jpg",
+          "manual_gt": {
+            "x": 915.2,
+            "y": 441.8
+          },
+          "manual_gt_client": [
+            915.2,
+            441.8
+          ],
+          "expected_screen": [
+            1200.2,
+            576.8
+          ],
+          "tracker_pos": [
+            594.39,
+            322.31
+          ],
+          "mouse_target": [
+            1187,
+            573
+          ],
+          "actual_cursor": [
+            1187,
+            573
+          ],
+          "error_px": 13.736,
+          "hit": true
+        },
+        {
+          "frame_index": 178,
+          "frame_file": "frame-000214.jpg",
+          "manual_gt": {
+            "x": 915.2,
+            "y": 435.7
+          },
+          "manual_gt_client": [
+            915.2,
+            435.7
+          ],
+          "expected_screen": [
+            1200.2,
+            570.7
+          ],
+          "tracker_pos": [
+            595.33,
+            317.19
+          ],
+          "mouse_target": [
+            1188,
+            568
+          ],
+          "actual_cursor": [
+            1188,
+            567
+          ],
+          "error_px": 12.749,
+          "hit": true
+        },
+        {
+          "frame_index": 179,
+          "frame_file": "frame-000215.jpg",
+          "manual_gt": {
+            "x": 915.2,
+            "y": 423.4
+          },
+          "manual_gt_client": [
+            915.2,
+            423.4
+          ],
+          "expected_screen": [
+            1200.2,
+            558.4
+          ],
+          "tracker_pos": [
+            596.83,
+            311.46
+          ],
+          "mouse_target": [
+            1190,
+            562
+          ],
+          "actual_cursor": [
+            1190,
+            562
+          ],
+          "error_px": 10.817,
+          "hit": true
+        },
+        {
+          "frame_index": 180,
+          "frame_file": "frame-000216.jpg",
+          "manual_gt": {
+            "x": 915.2,
+            "y": 412.3
+          },
+          "manual_gt_client": [
+            915.2,
+            412.3
+          ],
+          "expected_screen": [
+            1200.2,
+            547.3
+          ],
+          "tracker_pos": [
+            599.22,
+            305.02
+          ],
+          "mouse_target": [
+            1192,
+            556
+          ],
+          "actual_cursor": [
+            1192,
+            556
+          ],
+          "error_px": 11.955,
+          "hit": true
+        },
+        {
+          "frame_index": 181,
+          "frame_file": "frame-000217.jpg",
+          "manual_gt": {
+            "x": 915.2,
+            "y": 409.8
+          },
+          "manual_gt_client": [
+            915.2,
+            409.8
+          ],
+          "expected_screen": [
+            1200.2,
+            544.8
+          ],
+          "tracker_pos": [
+            602.36,
+            299.21
+          ],
+          "mouse_target": [
+            1195,
+            550
+          ],
+          "actual_cursor": [
+            1195,
+            550
+          ],
+          "error_px": 7.354,
+          "hit": true
+        },
+        {
+          "frame_index": 182,
+          "frame_file": "frame-000218.jpg",
+          "manual_gt": {
+            "x": 915.2,
+            "y": 409.8
+          },
+          "manual_gt_client": [
+            915.2,
+            409.8
+          ],
+          "expected_screen": [
+            1200.2,
+            544.8
+          ],
+          "tracker_pos": [
+            605.71,
+            293.29
+          ],
+          "mouse_target": [
+            1199,
+            544
+          ],
+          "actual_cursor": [
+            1199,
+            545
+          ],
+          "error_px": 1.217,
+          "hit": true
+        },
+        {
+          "frame_index": 183,
+          "frame_file": "frame-000219.jpg",
+          "manual_gt": {
+            "x": 915.2,
+            "y": 409.8
+          },
+          "manual_gt_client": [
+            915.2,
+            409.8
+          ],
+          "expected_screen": [
+            1200.2,
+            544.8
+          ],
+          "tracker_pos": [
+            611.44,
+            288.42
+          ],
+          "mouse_target": [
+            1204,
+            539
+          ],
+          "actual_cursor": [
+            1204,
+            539
+          ],
+          "error_px": 6.934,
+          "hit": true
+        },
+        {
+          "frame_index": 184,
+          "frame_file": "frame-000220.jpg",
+          "manual_gt": {
+            "x": 916.4,
+            "y": 409.8
+          },
+          "manual_gt_client": [
+            916.4,
+            409.8
+          ],
+          "expected_screen": [
+            1201.4,
+            544.8
+          ],
+          "tracker_pos": [
+            617.38,
+            285.36
+          ],
+          "mouse_target": [
+            1210,
+            536
+          ],
+          "actual_cursor": [
+            1210,
+            536
+          ],
+          "error_px": 12.304,
+          "hit": true
+        },
+        {
+          "frame_index": 185,
+          "frame_file": "frame-000221.jpg",
+          "manual_gt": {
+            "x": 925.0,
+            "y": 406.2
+          },
+          "manual_gt_client": [
+            925.0,
+            406.2
+          ],
+          "expected_screen": [
+            1210.0,
+            541.2
+          ],
+          "tracker_pos": [
+            623.04,
+            280.9
+          ],
+          "mouse_target": [
+            1216,
+            532
+          ],
+          "actual_cursor": [
+            1217,
+            532
+          ],
+          "error_px": 11.56,
+          "hit": true
+        },
+        {
+          "frame_index": 186,
+          "frame_file": "frame-000222.jpg",
+          "manual_gt": {
+            "x": 930.0,
+            "y": 400.0
+          },
+          "manual_gt_client": [
+            930.0,
+            400.0
+          ],
+          "expected_screen": [
+            1215.0,
+            535.0
+          ],
+          "tracker_pos": [
+            628.65,
+            276.01
+          ],
+          "mouse_target": [
+            1222,
+            527
+          ],
+          "actual_cursor": [
+            1222,
+            526
+          ],
+          "error_px": 11.402,
+          "hit": true
+        },
+        {
+          "frame_index": 187,
+          "frame_file": "frame-000223.jpg",
+          "manual_gt": {
+            "x": 933.7,
+            "y": 391.4
+          },
+          "manual_gt_client": [
+            933.7,
+            391.4
+          ],
+          "expected_screen": [
+            1218.7,
+            526.4
+          ],
+          "tracker_pos": [
+            633.66,
+            271.14
+          ],
+          "mouse_target": [
+            1227,
+            522
+          ],
+          "actual_cursor": [
+            1227,
+            522
+          ],
+          "error_px": 9.394,
+          "hit": true
+        },
+        {
+          "frame_index": 188,
+          "frame_file": "frame-000224.jpg",
+          "manual_gt": {
+            "x": 938.6,
+            "y": 384.0
+          },
+          "manual_gt_client": [
+            938.6,
+            384.0
+          ],
+          "expected_screen": [
+            1223.6,
+            519.0
+          ],
+          "tracker_pos": [
+            638.86,
+            266.07
+          ],
+          "mouse_target": [
+            1232,
+            517
+          ],
+          "actual_cursor": [
+            1232,
+            517
+          ],
+          "error_px": 8.635,
+          "hit": true
+        },
+        {
+          "frame_index": 189,
+          "frame_file": "frame-000225.jpg",
+          "manual_gt": {
+            "x": 944.7,
+            "y": 376.6
+          },
+          "manual_gt_client": [
+            944.7,
+            376.6
+          ],
+          "expected_screen": [
+            1229.7,
+            511.6
+          ],
+          "tracker_pos": [
+            643.79,
+            261.92
+          ],
+          "mouse_target": [
+            1237,
+            513
+          ],
+          "actual_cursor": [
+            1236,
+            513
+          ],
+          "error_px": 6.454,
+          "hit": true
+        },
+        {
+          "frame_index": 190,
+          "frame_file": "frame-000226.jpg",
+          "manual_gt": {
+            "x": 952.1,
+            "y": 370.5
+          },
+          "manual_gt_client": [
+            952.1,
+            370.5
+          ],
+          "expected_screen": [
+            1237.1,
+            505.5
+          ],
+          "tracker_pos": [
+            649.45,
+            258.01
+          ],
+          "mouse_target": [
+            1242,
+            509
+          ],
+          "actual_cursor": [
+            1242,
+            509
+          ],
+          "error_px": 6.022,
+          "hit": true
+        },
+        {
+          "frame_index": 191,
+          "frame_file": "frame-000227.jpg",
+          "manual_gt": {
+            "x": 958.3,
+            "y": 361.8
+          },
+          "manual_gt_client": [
+            958.3,
+            361.8
+          ],
+          "expected_screen": [
+            1243.3,
+            496.8
+          ],
+          "tracker_pos": [
+            655.08,
+            254.49
+          ],
+          "mouse_target": [
+            1248,
+            505
+          ],
+          "actual_cursor": [
+            1248,
+            505
+          ],
+          "error_px": 9.451,
+          "hit": true
+        },
+        {
+          "frame_index": 192,
+          "frame_file": "frame-000228.jpg",
+          "manual_gt": {
+            "x": 959.5,
+            "y": 353.2
+          },
+          "manual_gt_client": [
+            959.5,
+            353.2
+          ],
+          "expected_screen": [
+            1244.5,
+            488.2
+          ],
+          "tracker_pos": [
+            660.53,
+            250.96
+          ],
+          "mouse_target": [
+            1254,
+            502
+          ],
+          "actual_cursor": [
+            1254,
+            502
+          ],
+          "error_px": 16.754,
+          "hit": true
+        },
+        {
+          "frame_index": 193,
+          "frame_file": "frame-000229.jpg",
+          "manual_gt": {
+            "x": 960.8,
+            "y": 349.5
+          },
+          "manual_gt_client": [
+            960.8,
+            349.5
+          ],
+          "expected_screen": [
+            1245.8,
+            484.5
+          ],
+          "tracker_pos": [
+            665.35,
+            248.3
+          ],
+          "mouse_target": [
+            1258,
+            499
+          ],
+          "actual_cursor": [
+            1258,
+            499
+          ],
+          "error_px": 18.95,
+          "hit": true
+        },
+        {
+          "frame_index": 194,
+          "frame_file": "frame-000230.jpg",
+          "manual_gt": {
+            "x": 966.9,
+            "y": 345.8
+          },
+          "manual_gt_client": [
+            966.9,
+            345.8
+          ],
+          "expected_screen": [
+            1251.9,
+            480.8
+          ],
+          "tracker_pos": [
+            670.25,
+            246.01
+          ],
+          "mouse_target": [
+            1263,
+            497
+          ],
+          "actual_cursor": [
+            1263,
+            496
+          ],
+          "error_px": 18.822,
+          "hit": true
+        },
+        {
+          "frame_index": 195,
+          "frame_file": "frame-000231.jpg",
+          "manual_gt": {
+            "x": 975.5,
+            "y": 345.8
+          },
+          "manual_gt_client": [
+            975.5,
+            345.8
+          ],
+          "expected_screen": [
+            1260.5,
+            480.8
+          ],
+          "tracker_pos": [
+            674.57,
+            244.21
+          ],
+          "mouse_target": [
+            1268,
+            495
+          ],
+          "actual_cursor": [
+            1268,
+            495
+          ],
+          "error_px": 16.059,
+          "hit": true
+        },
+        {
+          "frame_index": 196,
+          "frame_file": "frame-000232.jpg",
+          "manual_gt": {
+            "x": 984.2,
+            "y": 347.1
+          },
+          "manual_gt_client": [
+            984.2,
+            347.1
+          ],
+          "expected_screen": [
+            1269.2,
+            482.1
+          ],
+          "tracker_pos": [
+            679.1,
+            242.96
+          ],
+          "mouse_target": [
+            1272,
+            494
+          ],
+          "actual_cursor": [
+            1273,
+            494
+          ],
+          "error_px": 12.492,
+          "hit": true
+        },
+        {
+          "frame_index": 197,
+          "frame_file": "frame-000233.jpg",
+          "manual_gt": {
+            "x": 991.6,
+            "y": 349.5
+          },
+          "manual_gt_client": [
+            991.6,
+            349.5
+          ],
+          "expected_screen": [
+            1276.6,
+            484.5
+          ],
+          "tracker_pos": [
+            683.78,
+            242.44
+          ],
+          "mouse_target": [
+            1277,
+            493
+          ],
+          "actual_cursor": [
+            1278,
+            493
+          ],
+          "error_px": 8.615,
+          "hit": true
+        },
+        {
+          "frame_index": 198,
+          "frame_file": "frame-000234.jpg",
+          "manual_gt": {
+            "x": 997.7,
+            "y": 352.0
+          },
+          "manual_gt_client": [
+            997.7,
+            352.0
+          ],
+          "expected_screen": [
+            1282.7,
+            487.0
+          ],
+          "tracker_pos": [
+            688.06,
+            242.65
+          ],
+          "mouse_target": [
+            1281,
+            494
+          ],
+          "actual_cursor": [
+            1285,
+            494
+          ],
+          "error_px": 7.368,
+          "hit": true
+        },
+        {
+          "frame_index": 199,
+          "frame_file": "frame-000235.jpg",
+          "manual_gt": {
+            "x": 1003.9,
+            "y": 353.2
+          },
+          "manual_gt_client": [
+            1003.9,
+            353.2
+          ],
+          "expected_screen": [
+            1288.9,
+            488.2
+          ],
+          "tracker_pos": [
+            692.0,
+            243.3
+          ],
+          "mouse_target": [
+            1285,
+            494
+          ],
+          "actual_cursor": [
+            1285,
+            494
+          ],
+          "error_px": 6.989,
+          "hit": true
+        },
+        {
+          "frame_index": 200,
+          "frame_file": "frame-000236.jpg",
+          "manual_gt": {
+            "x": 1006.3,
+            "y": 353.2
+          },
+          "manual_gt_client": [
+            1006.3,
+            353.2
+          ],
+          "expected_screen": [
+            1291.3,
+            488.2
+          ],
+          "tracker_pos": [
+            695.78,
+            244.32
+          ],
+          "mouse_target": [
+            1289,
+            495
+          ],
+          "actual_cursor": [
+            1304,
+            502
+          ],
+          "error_px": 18.754,
+          "hit": true
+        },
+        {
+          "frame_index": 201,
+          "frame_file": "frame-000237.jpg",
+          "manual_gt": {
+            "x": 1011.3,
+            "y": 355.7
+          },
+          "manual_gt_client": [
+            1011.3,
+            355.7
+          ],
+          "expected_screen": [
+            1296.3,
+            490.7
+          ],
+          "tracker_pos": [
+            699.7,
+            245.2
+          ],
+          "mouse_target": [
+            1293,
+            496
+          ],
+          "actual_cursor": [
+            1293,
+            496
+          ],
+          "error_px": 6.243,
+          "hit": true
+        },
+        {
+          "frame_index": 202,
+          "frame_file": "frame-000238.jpg",
+          "manual_gt": {
+            "x": 1017.4,
+            "y": 356.9
+          },
+          "manual_gt_client": [
+            1017.4,
+            356.9
+          ],
+          "expected_screen": [
+            1302.4,
+            491.9
+          ],
+          "tracker_pos": [
+            703.37,
+            246.01
+          ],
+          "mouse_target": [
+            1296,
+            497
+          ],
+          "actual_cursor": [
+            1296,
+            496
+          ],
+          "error_px": 7.601,
+          "hit": true
+        },
+        {
+          "frame_index": 203,
+          "frame_file": "frame-000239.jpg",
+          "manual_gt": {
+            "x": 1024.8,
+            "y": 360.6
+          },
+          "manual_gt_client": [
+            1024.8,
+            360.6
+          ],
+          "expected_screen": [
+            1309.8,
+            495.6
+          ],
+          "tracker_pos": [
+            705.74,
+            247.03
+          ],
+          "mouse_target": [
+            1299,
+            498
+          ],
+          "actual_cursor": [
+            1300,
+            498
+          ],
+          "error_px": 10.09,
+          "hit": true
+        },
+        {
+          "frame_index": 204,
+          "frame_file": "frame-000240.jpg",
+          "manual_gt": {
+            "x": 1026.0,
+            "y": 361.8
+          },
+          "manual_gt_client": [
+            1026.0,
+            361.8
+          ],
+          "expected_screen": [
+            1311.0,
+            496.8
+          ],
+          "tracker_pos": [
+            707.27,
+            248.26
+          ],
+          "mouse_target": [
+            1300,
+            499
+          ],
+          "actual_cursor": [
+            1300,
+            498
+          ],
+          "error_px": 11.065,
+          "hit": true
+        },
+        {
+          "frame_index": 205,
+          "frame_file": "frame-000241.jpg",
+          "manual_gt": {
+            "x": 1026.0,
+            "y": 361.8
+          },
+          "manual_gt_client": [
+            1026.0,
+            361.8
+          ],
+          "expected_screen": [
+            1311.0,
+            496.8
+          ],
+          "tracker_pos": [
+            708.34,
+            249.91
+          ],
+          "mouse_target": [
+            1301,
+            501
+          ],
+          "actual_cursor": [
+            1301,
+            502
+          ],
+          "error_px": 11.271,
+          "hit": true
+        },
+        {
+          "frame_index": 206,
+          "frame_file": "frame-000242.jpg",
+          "manual_gt": {
+            "x": 1013.7,
+            "y": 364.3
+          },
+          "manual_gt_client": [
+            1013.7,
+            364.3
+          ],
+          "expected_screen": [
+            1298.7,
+            499.3
+          ],
+          "tracker_pos": [
+            708.33,
+            251.9
+          ],
+          "mouse_target": [
+            1301,
+            503
+          ],
+          "actual_cursor": [
+            1302,
+            503
+          ],
+          "error_px": 4.958,
+          "hit": true
+        },
+        {
+          "frame_index": 207,
+          "frame_file": "frame-000243.jpg",
+          "manual_gt": {
+            "x": 1007.6,
+            "y": 365.5
+          },
+          "manual_gt_client": [
+            1007.6,
+            365.5
+          ],
+          "expected_screen": [
+            1292.6,
+            500.5
+          ],
+          "tracker_pos": [
+            707.48,
+            253.97
+          ],
+          "mouse_target": [
+            1300,
+            505
+          ],
+          "actual_cursor": [
+            1300,
+            504
+          ],
+          "error_px": 8.186,
+          "hit": true
+        },
+        {
+          "frame_index": 208,
+          "frame_file": "frame-000244.jpg",
+          "manual_gt": {
+            "x": 1006.3,
+            "y": 372.9
+          },
+          "manual_gt_client": [
+            1006.3,
+            372.9
+          ],
+          "expected_screen": [
+            1291.3,
+            507.9
+          ],
+          "tracker_pos": [
+            705.98,
+            256.23
+          ],
+          "mouse_target": [
+            1299,
+            507
+          ],
+          "actual_cursor": [
+            1299,
+            507
+          ],
+          "error_px": 7.752,
+          "hit": true
+        },
+        {
+          "frame_index": 209,
+          "frame_file": "frame-000245.jpg",
+          "manual_gt": {
+            "x": 1005.1,
+            "y": 374.2
+          },
+          "manual_gt_client": [
+            1005.1,
+            374.2
+          ],
+          "expected_screen": [
+            1290.1,
+            509.2
+          ],
+          "tracker_pos": [
+            703.72,
+            259.01
+          ],
+          "mouse_target": [
+            1297,
+            510
+          ],
+          "actual_cursor": [
+            1297,
+            510
+          ],
+          "error_px": 6.946,
+          "hit": true
+        },
+        {
+          "frame_index": 210,
+          "frame_file": "frame-000246.jpg",
+          "manual_gt": {
+            "x": 1001.4,
+            "y": 374.2
+          },
+          "manual_gt_client": [
+            1001.4,
+            374.2
+          ],
+          "expected_screen": [
+            1286.4,
+            509.2
+          ],
+          "tracker_pos": [
+            700.75,
+            261.93
+          ],
+          "mouse_target": [
+            1294,
+            513
+          ],
+          "actual_cursor": [
+            1294,
+            514
+          ],
+          "error_px": 8.989,
+          "hit": true
+        },
+        {
+          "frame_index": 211,
+          "frame_file": "frame-000247.jpg",
+          "manual_gt": {
+            "x": 997.7,
+            "y": 377.8
+          },
+          "manual_gt_client": [
+            997.7,
+            377.8
+          ],
+          "expected_screen": [
+            1282.7,
+            512.8
+          ],
+          "tracker_pos": [
+            697.36,
+            265.32
+          ],
+          "mouse_target": [
+            1290,
+            516
+          ],
+          "actual_cursor": [
+            1290,
+            517
+          ],
+          "error_px": 8.422,
+          "hit": true
+        },
+        {
+          "frame_index": 212,
+          "frame_file": "frame-000248.jpg",
+          "manual_gt": {
+            "x": 996.5,
+            "y": 382.8
+          },
+          "manual_gt_client": [
+            996.5,
+            382.8
+          ],
+          "expected_screen": [
+            1281.5,
+            517.8
+          ],
+          "tracker_pos": [
+            694.02,
+            268.67
+          ],
+          "mouse_target": [
+            1287,
+            520
+          ],
+          "actual_cursor": [
+            1287,
+            520
+          ],
+          "error_px": 5.924,
+          "hit": true
+        },
+        {
+          "frame_index": 213,
+          "frame_file": "frame-000249.jpg",
+          "manual_gt": {
+            "x": 991.6,
+            "y": 386.5
+          },
+          "manual_gt_client": [
+            991.6,
+            386.5
+          ],
+          "expected_screen": [
+            1276.6,
+            521.5
+          ],
+          "tracker_pos": [
+            690.54,
+            272.05
+          ],
+          "mouse_target": [
+            1284,
+            523
+          ],
+          "actual_cursor": [
+            1284,
+            523
+          ],
+          "error_px": 7.55,
+          "hit": true
+        },
+        {
+          "frame_index": 214,
+          "frame_file": "frame-000250.jpg",
+          "manual_gt": {
+            "x": 980.5,
+            "y": 390.2
+          },
+          "manual_gt_client": [
+            980.5,
+            390.2
+          ],
+          "expected_screen": [
+            1265.5,
+            525.2
+          ],
+          "tracker_pos": [
+            686.39,
+            274.54
+          ],
+          "mouse_target": [
+            1279,
+            526
+          ],
+          "actual_cursor": [
+            1279,
+            526
+          ],
+          "error_px": 13.524,
+          "hit": true
+        },
+        {
+          "frame_index": 215,
+          "frame_file": "frame-000251.jpg",
+          "manual_gt": {
+            "x": 969.4,
+            "y": 387.7
+          },
+          "manual_gt_client": [
+            969.4,
+            387.7
+          ],
+          "expected_screen": [
+            1254.4,
+            522.7
+          ],
+          "tracker_pos": [
+            681.53,
+            276.54
+          ],
+          "mouse_target": [
+            1275,
+            528
+          ],
+          "actual_cursor": [
+            1275,
+            528
+          ],
+          "error_px": 21.271,
+          "hit": true
+        },
+        {
+          "frame_index": 216,
+          "frame_file": "frame-000252.jpg",
+          "manual_gt": {
+            "x": 962.0,
+            "y": 385.2
+          },
+          "manual_gt_client": [
+            962.0,
+            385.2
+          ],
+          "expected_screen": [
+            1247.0,
+            520.2
+          ],
+          "tracker_pos": [
+            676.54,
+            277.82
+          ],
+          "mouse_target": [
+            1270,
+            529
+          ],
+          "actual_cursor": [
+            1270,
+            529
+          ],
+          "error_px": 24.626,
+          "hit": true
+        },
+        {
+          "frame_index": 217,
+          "frame_file": "frame-000253.jpg",
+          "manual_gt": {
+            "x": 957.1,
+            "y": 384.0
+          },
+          "manual_gt_client": [
+            957.1,
+            384.0
+          ],
+          "expected_screen": [
+            1242.1,
+            519.0
+          ],
+          "tracker_pos": [
+            673.22,
+            279.91
+          ],
+          "mouse_target": [
+            1266,
+            531
+          ],
+          "actual_cursor": [
+            1266,
+            531
+          ],
+          "error_px": 26.743,
+          "hit": true
+        },
+        {
+          "frame_index": 218,
+          "frame_file": "frame-000254.jpg",
+          "manual_gt": {
+            "x": 949.7,
+            "y": 386.5
+          },
+          "manual_gt_client": [
+            949.7,
+            386.5
+          ],
+          "expected_screen": [
+            1234.7,
+            521.5
+          ],
+          "tracker_pos": [
+            670.16,
+            281.83
+          ],
+          "mouse_target": [
+            1263,
+            533
+          ],
+          "actual_cursor": [
+            1263,
+            533
+          ],
+          "error_px": 30.547,
+          "hit": true
+        },
+        {
+          "frame_index": 219,
+          "frame_file": "frame-000255.jpg",
+          "manual_gt": {
+            "x": 948.4,
+            "y": 388.9
+          },
+          "manual_gt_client": [
+            948.4,
+            388.9
+          ],
+          "expected_screen": [
+            1233.4,
+            523.9
+          ],
+          "tracker_pos": [
+            667.35,
+            283.59
+          ],
+          "mouse_target": [
+            1260,
+            535
+          ],
+          "actual_cursor": [
+            1259,
+            535
+          ],
+          "error_px": 27.903,
+          "hit": true
+        },
+        {
+          "frame_index": 220,
+          "frame_file": "frame-000256.jpg",
+          "manual_gt": {
+            "x": 948.4,
+            "y": 396.3
+          },
+          "manual_gt_client": [
+            948.4,
+            396.3
+          ],
+          "expected_screen": [
+            1233.4,
+            531.3
+          ],
+          "tracker_pos": [
+            664.76,
+            285.22
+          ],
+          "mouse_target": [
+            1258,
+            536
+          ],
+          "actual_cursor": [
+            1259,
+            536
+          ],
+          "error_px": 26.028,
+          "hit": true
+        },
+        {
+          "frame_index": 221,
+          "frame_file": "frame-000257.jpg",
+          "manual_gt": {
+            "x": 948.4,
+            "y": 398.8
+          },
+          "manual_gt_client": [
+            948.4,
+            398.8
+          ],
+          "expected_screen": [
+            1233.4,
+            533.8
+          ],
+          "tracker_pos": [
+            662.38,
+            286.71
+          ],
+          "mouse_target": [
+            1255,
+            538
+          ],
+          "actual_cursor": [
+            1255,
+            538
+          ],
+          "error_px": 22.005,
+          "hit": true
+        },
+        {
+          "frame_index": 222,
+          "frame_file": "frame-000258.jpg",
+          "manual_gt": {
+            "x": 948.4,
+            "y": 398.8
+          },
+          "manual_gt_client": [
+            948.4,
+            398.8
+          ],
+          "expected_screen": [
+            1233.4,
+            533.8
+          ],
+          "tracker_pos": [
+            660.19,
+            288.08
+          ],
+          "mouse_target": [
+            1253,
+            539
+          ],
+          "actual_cursor": [
+            1253,
+            539
+          ],
+          "error_px": 20.278,
+          "hit": true
+        },
+        {
+          "frame_index": 223,
+          "frame_file": "frame-000259.jpg",
+          "manual_gt": {
+            "x": 948.4,
+            "y": 398.8
+          },
+          "manual_gt_client": [
+            948.4,
+            398.8
+          ],
+          "expected_screen": [
+            1233.4,
+            533.8
+          ],
+          "tracker_pos": [
+            658.17,
+            289.35
+          ],
+          "mouse_target": [
+            1251,
+            540
+          ],
+          "actual_cursor": [
+            1251,
+            540
+          ],
+          "error_px": 18.66,
+          "hit": true
+        },
+        {
+          "frame_index": 224,
+          "frame_file": "frame-000260.jpg",
+          "manual_gt": {
+            "x": 942.3,
+            "y": 398.8
+          },
+          "manual_gt_client": [
+            942.3,
+            398.8
+          ],
+          "expected_screen": [
+            1227.3,
+            533.8
+          ],
+          "tracker_pos": [
+            656.32,
+            290.51
+          ],
+          "mouse_target": [
+            1249,
+            542
+          ],
+          "actual_cursor": [
+            1248,
+            542
+          ],
+          "error_px": 22.265,
+          "hit": true
+        },
+        {
+          "frame_index": 225,
+          "frame_file": "frame-000261.jpg",
+          "manual_gt": {
+            "x": 942.3,
+            "y": 398.8
+          },
+          "manual_gt_client": [
+            942.3,
+            398.8
+          ],
+          "expected_screen": [
+            1227.3,
+            533.8
+          ],
+          "tracker_pos": [
+            654.61,
+            291.58
+          ],
+          "mouse_target": [
+            1248,
+            543
+          ],
+          "actual_cursor": [
+            1249,
+            543
+          ],
+          "error_px": 23.57,
+          "hit": true
+        },
+        {
+          "frame_index": 226,
+          "frame_file": "frame-000262.jpg",
+          "manual_gt": {
+            "x": 938.6,
+            "y": 398.8
+          },
+          "manual_gt_client": [
+            938.6,
+            398.8
+          ],
+          "expected_screen": [
+            1223.6,
+            533.8
+          ],
+          "tracker_pos": [
+            655.2,
+            292.12
+          ],
+          "mouse_target": [
+            1248,
+            543
+          ],
+          "actual_cursor": [
+            1249,
+            543
+          ],
+          "error_px": 27.015,
+          "hit": true
+        },
+        {
+          "frame_index": 227,
+          "frame_file": "frame-000263.jpg",
+          "manual_gt": {
+            "x": 931.2,
+            "y": 397.5
+          },
+          "manual_gt_client": [
+            931.2,
+            397.5
+          ],
+          "expected_screen": [
+            1216.2,
+            532.5
+          ],
+          "tracker_pos": [
+            653.05,
+            291.18
+          ],
+          "mouse_target": [
+            1246,
+            542
+          ],
+          "actual_cursor": [
+            1246,
+            543
+          ],
+          "error_px": 31.596,
+          "hit": true
+        },
+        {
+          "frame_index": 228,
+          "frame_file": "frame-000264.jpg",
+          "manual_gt": {
+            "x": 922.6,
+            "y": 393.8
+          },
+          "manual_gt_client": [
+            922.6,
+            393.8
+          ],
+          "expected_screen": [
+            1207.6,
+            528.8
+          ],
+          "tracker_pos": [
+            651.97,
+            291.99
+          ],
+          "mouse_target": [
+            1245,
+            543
+          ],
+          "actual_cursor": [
+            1246,
+            543
+          ],
+          "error_px": 40.941,
+          "hit": false
+        },
+        {
+          "frame_index": 229,
+          "frame_file": "frame-000265.jpg",
+          "manual_gt": {
+            "x": 922.6,
+            "y": 392.6
+          },
+          "manual_gt_client": [
+            922.6,
+            392.6
+          ],
+          "expected_screen": [
+            1207.6,
+            527.6
+          ],
+          "tracker_pos": [
+            650.81,
+            293.83
+          ],
+          "mouse_target": [
+            1244,
+            545
+          ],
+          "actual_cursor": [
+            1238,
+            545
+          ],
+          "error_px": 35.027,
+          "hit": true
+        },
+        {
+          "frame_index": 230,
+          "frame_file": "frame-000266.jpg",
+          "manual_gt": {
+            "x": 941.0,
+            "y": 392.6
+          },
+          "manual_gt_client": [
+            941.0,
+            392.6
+          ],
+          "expected_screen": [
+            1226.0,
+            527.6
+          ],
+          "tracker_pos": [
+            648.17,
+            290.61
+          ],
+          "mouse_target": [
+            1241,
+            542
+          ],
+          "actual_cursor": [
+            1241,
+            542
+          ],
+          "error_px": 20.793,
+          "hit": true
+        },
+        {
+          "frame_index": 231,
+          "frame_file": "frame-000267.jpg",
+          "manual_gt": {
+            "x": 947.2,
+            "y": 386.5
+          },
+          "manual_gt_client": [
+            947.2,
+            386.5
+          ],
+          "expected_screen": [
+            1232.2,
+            521.5
+          ],
+          "tracker_pos": [
+            645.59,
+            289.7
+          ],
+          "mouse_target": [
+            1239,
+            541
+          ],
+          "actual_cursor": [
+            1239,
+            541
+          ],
+          "error_px": 20.652,
+          "hit": true
+        },
+        {
+          "frame_index": 232,
+          "frame_file": "frame-000268.jpg",
+          "manual_gt": {
+            "x": 950.9,
+            "y": 384.0
+          },
+          "manual_gt_client": [
+            950.9,
+            384.0
+          ],
+          "expected_screen": [
+            1235.9,
+            519.0
+          ],
+          "tracker_pos": [
+            643.38,
+            289.24
+          ],
+          "mouse_target": [
+            1236,
+            540
+          ],
+          "actual_cursor": [
+            1236,
+            540
+          ],
+          "error_px": 21.0,
+          "hit": true
+        },
+        {
+          "frame_index": 233,
+          "frame_file": "frame-000269.jpg",
+          "manual_gt": {
+            "x": 950.9,
+            "y": 384.0
+          },
+          "manual_gt_client": [
+            950.9,
+            384.0
+          ],
+          "expected_screen": [
+            1235.9,
+            519.0
+          ],
+          "tracker_pos": [
+            641.16,
+            288.73
+          ],
+          "mouse_target": [
+            1234,
+            540
+          ],
+          "actual_cursor": [
+            1235,
+            540
+          ],
+          "error_px": 21.019,
+          "hit": true
+        },
+        {
+          "frame_index": 234,
+          "frame_file": "frame-000270.jpg",
+          "manual_gt": {
+            "x": 946.0,
+            "y": 382.8
+          },
+          "manual_gt_client": [
+            946.0,
+            382.8
+          ],
+          "expected_screen": [
+            1231.0,
+            517.8
+          ],
+          "tracker_pos": [
+            638.7,
+            288.96
+          ],
+          "mouse_target": [
+            1232,
+            540
+          ],
+          "actual_cursor": [
+            1232,
+            540
+          ],
+          "error_px": 22.223,
+          "hit": true
+        },
+        {
+          "frame_index": 235,
+          "frame_file": "frame-000271.jpg",
+          "manual_gt": {
+            "x": 936.1,
+            "y": 381.5
+          },
+          "manual_gt_client": [
+            936.1,
+            381.5
+          ],
+          "expected_screen": [
+            1221.1,
+            516.5
+          ],
+          "tracker_pos": [
+            636.83,
+            287.4
+          ],
+          "mouse_target": [
+            1230,
+            538
+          ],
+          "actual_cursor": [
+            1229,
+            538
+          ],
+          "error_px": 22.905,
+          "hit": true
+        }
+      ]
+    }
+  ],
+  "passed": 0,
+  "overall": {
+    "frames": 236,
+    "hits": 233,
+    "hit40": 0.9872881355932204
+  },
+  "created_at": 1798162249.6424434
+}

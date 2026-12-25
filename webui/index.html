@@ -678,14 +678,13 @@
   /* 选中的那张：画面上的技能框只画它（其余先不画，调范围时不被糊住）。
      左边一条绿竖条 + 头部编号变绿，一眼看出画面上那条框是谁的。 */
   .skcard.on { border-color: #16a34a; box-shadow: inset 3px 0 0 #16a34a; }
-  .skcard.on .sktag { color: #16a34a; font-weight: 700; }
   /* 折叠：头部留着（键位/类型/方向照旧能改），范围那几行收起来，换一行摘要 */
   .skcard.fold { gap: 3px; }
   .skcard.fold .skbody { display: none; }
   .skcard.fold .sksum { display: block; }
   /* 折叠 / 选中这两个小按钮做成真正的按钮：有边框有点击面，别再是一颗
      一眨眼就找不到的小符号（之前 13px 的裸符号用户根本看不见） */
-  .skfold, .skpick {
+  .skfold {
     flex: 0 0 auto; width: 21px; height: 21px; padding: 0;
     border: 1px solid var(--border); border-radius: 6px; background: #fff;
     color: var(--muted); cursor: pointer; font-size: 12px; line-height: 1;
@@ -727,12 +726,6 @@
   .skhead select {
     font: inherit; font-size: 11.5px; color: var(--text); background: var(--surface);
     border: 1px solid var(--border); border-radius: 6px; padding: 1px 4px; cursor: pointer;
-  }
-  .sktag { font-size: 10px; color: var(--hint); font-variant-numeric: tabular-nums; }
-  /* 选中这单个技能：画面上的技能框只画这一张（调范围时不被别的框糊住） */
-  .skpick:hover { background: #f0fdf4; border-color: #86efac; color: #16a34a; }
-  .skcard.on .skpick {
-    color: #16a34a; border-color: #16a34a; background: #f0fdf4; font-weight: 700;
   }
   .skdel { margin-left: auto; border: 0; background: none; color: var(--hint);
            cursor: pointer; font-size: 12px; padding: 2px 4px; font-family: inherit; }
@@ -1338,18 +1331,22 @@
 
   .navlocked { opacity:.45 !important; filter:saturate(.35); cursor:not-allowed !important; }
   /* 已保存的小地图框选遮罩：常驻显示区域和当前匹配地图 */
-  #navHudMask { position:absolute; inset:0; z-index:30; pointer-events:none; display:none; }
+  /* 遮罩常驻只为让「刷新小地图」图标第一次加载就可见；绿框等识别结果出来才显示 */
+  #navHudMask { position:absolute; inset:0; z-index:30; pointer-events:none; display:block; }
   #navHudMask.ng-on { display:block; }
   /* 没有完整寻路资源时只收起寻路入口；基础小地图遮罩继续可用。 */
   body.nav-off #navToggle, body.nav-off #dbgDock,
   body.nav-off #navPanel, body.nav-off .nav-only { display:none !important; }
   #navHudMask .nh-box {
+    display:none;
     position:absolute; box-sizing:border-box; border:0;
     background:rgba(53,208,127,.12);
     box-shadow:inset 0 0 0 1px #35d07f, 0 0 0 1px #35d07f,
       0 0 0 3px rgba(53,208,127,.18);
     pointer-events:auto; cursor:zoom-in;
   }
+  #navHudMask.ng-on .nh-box { display:block; }
+  body.mm-cal-on #navHudMask .nh-refresh { display:none; }
   #navHudMask .nh-refresh {
     position:absolute; left:3px; top:4px; z-index:2;
     width:28px; height:28px; padding:0; border:1px solid rgba(255,255,255,.32);
@@ -1594,10 +1591,11 @@
     width:190px; height:8px;
   }
   #skillQuickList { display:flex; flex-direction:column; gap:5px; }
+  #skillQuickList .skdock-item { position:relative; }
   #skillDock .skdock-btn {
     width:100%; min-height:42px; display:grid;
     grid-template-columns:20px minmax(0,1fr); align-items:center;
-    gap:1px 7px; padding:5px 8px; border:1px solid #e7e5e4;
+    gap:1px 7px; padding:5px 40px 5px 8px; border:1px solid #e7e5e4;
     border-radius:9px; background:#fff; color:#1c1917;
     text-align:left; cursor:grab; box-shadow:0 1px 4px rgba(0,0,0,.08);
     user-select:none; touch-action:none; -webkit-user-drag:none;
@@ -1605,6 +1603,10 @@
   #skillDock .skdock-btn:hover { background:#f0fdf4; border-color:#86efac; transform:none; }
   #skillDock .skdock-btn.dragging { position:relative; z-index:2; opacity:.65; transform:none; }
   #skillDock .skdock-btn.dragover { outline:2px solid #38bdf8; outline-offset:-2px; }
+  #skillDock .skdock-item.disabled .skdock-btn { opacity:.55; }
+  #skillDock .skdock-toggle {
+    position:absolute; right:9px; top:50%; transform:translateY(-50%);
+  }
   #skillDock .skdock-index {
     grid-row:1 / 3; width:20px; height:20px; border-radius:6px;
     background:#f5f5f4; color:#78716c; font-size:10px; font-weight:700;
@@ -1635,7 +1637,7 @@
   }
   #keyPopover {
     position:absolute; right:0; bottom:calc(100% + 8px);
-    width:190px; padding:8px;
+    width:214px; padding:8px;
     border:1px solid rgba(231,229,228,.95); border-radius:12px;
     background:rgba(255,255,255,.94); box-shadow:0 10px 30px rgba(0,0,0,.18);
     backdrop-filter:blur(8px); opacity:0; visibility:hidden;
@@ -1656,6 +1658,7 @@
     flex:none; width:100%; height:26px; padding:0 6px;
     font-size:11px; line-height:24px; border-color:#e7e5e4; border-radius:7px;
   }
+  #keyPopover .shortcut-row .switch { justify-self:end; }
   #keyPopover .shortcut-note {
     margin-top:4px; padding-top:6px; border-top:1px solid #f1f0ef;
     color:#78716c; font-size:10px; text-align:center;
@@ -1773,7 +1776,6 @@
   #skillModal .skdel { background:transparent; border:0; color:var(--muted); }
   #skillModal .skdel:hover { background:transparent; color:#dc2626; }
   #skillModal .slot.rec { background:#fff1f2; color:#b91c1c; border-color:#fca5a5; }
-  #skillModal .skcard.on .skpick { background:#f0fdf4; color:#16a34a; border-color:#16a34a; }
   #skillModal .skslowbtn { flex:0 0 34px; height:20px; padding:0; font-size:10.5px; }
   #skillModal .skslowbtn.on, #skillModal .skslowbtn.on:hover {
     background:#f0fdf4; color:#16a34a; border-color:#16a34a; font-weight:700;
@@ -1785,7 +1787,7 @@
   #skillModal select { background:#fff; color:var(--text); border-color:var(--border); }
   #skillModal .skjbox { background:#fff; border-color:var(--border); }
   #skillModal .skhint, #skillModal .skjnote, #skillModal .skrow,
-  #skillModal .skjump, #skillModal .skcd, #skillModal .skdelay, #skillModal .sktag,
+  #skillModal .skjump, #skillModal .skcd, #skillModal .skdelay,
   #skillModal .sksum, #skillModal .gsum, #skillModal .skhnd { color:var(--muted); }
   #skillModal .skhnd { cursor:default; }
 
@@ -3443,6 +3445,10 @@
               <button id="pickKey" class="slot" data-hint="Z" title="自动拾取时按的键。点格子后按一个键即可设置" data-cfg="pick_key" data-def="KeyZ"></button>
             </div>
             <div class="shortcut-row">
+              <span class="shortcut-label">是否检测掉落物品</span>
+              <label class="switch" title="默认关闭，全程按拾取键。开启后只在 YOLO 识别到掉落物、人物走到上面或旁边时才按拾取键，并自动开启 YOLO 识别"><input id="pickDetectSwitch" type="checkbox" aria-label="是否检测掉落物品"><span class="knob"></span></label>
+            </div>
+            <div class="shortcut-row">
               <span class="shortcut-label">跳跃按键</span>
               <button id="jumpKey" class="slot" data-hint="Alt" title="跳放技能的起跳键。点格子后按一个键即可设置" data-cfg="jump_key" data-def="AltLeft"></button>
             </div>
@@ -3539,6 +3545,11 @@
           <span id="partyCount" class="party-count" title="当前队伍总人数与在线有效人数（按右下角队伍血条槽统计）">队伍 0 人 · 有效 0 人</span>
           <span id="partyLeaveTimer" class="party-leave-timer" aria-live="polite" title="有效人数连续 5 分钟低于或等于阈值后自动退出组队"><span id="partyLeaveTimerText">自动退队倒计时</span><span class="hp-track"><i id="partyLeaveTimerFill"></i></span></span>
           <span id="partyStat">待机</span>
+        </div>
+        <div class="lierow" id="friendRow">
+          <label class="check" title="自动识别好友申请并点击同意；开启后手动按钮会置灰"><input id="friendAuto" type="checkbox" checked>自动同意好友申请</label>
+          <button id="friendAcceptBtn" class="mini" title="识别当前画面中的好友申请并点击一次同意按钮">好友申请同意</button>
+          <span id="friendStat">待机</span>
         </div>
         <div class="lierow" id="reconnectRow">
           <label class="check" title="血条连续 10 秒未识别才进入异常检测；流程为服务器错误 → 账号登录 → 选择服务器 → 选择频道 → 开始游戏，血条重新识别到即确认进入游戏"><input id="reconnectAuto" type="checkbox" checked>断线重连</label>
@@ -6466,12 +6477,17 @@
   }
   async function pollParty() {
     try {
-      const s = await (await fetch("/api/party-invite/status", { cache: "no-store" })).json();
+      const [s, fs] = await Promise.all([
+        fetch("/api/party-invite/status", { cache: "no-store" }).then((r) => r.json()),
+        fetch("/api/friend-request/status", { cache: "no-store" }).then((r) => r.json()),
+      ]);
       paintParty(s);
+      paintFriend(fs);
     } catch (e) {
       partyCount.textContent = "队伍 — 人 · 有效 — 人";
       partyCount.classList.remove("is-full");
       partyStat.textContent = "服务断开";
+      friendStat.textContent = "服务断开";
     }
   }
   async function savePartyLeaveBelow() {
@@ -6550,6 +6566,61 @@
     } finally {
       partyLeaveBusy = false;
       updatePartyControls();
+    }
+  });
+
+  /* ================= 好友申请同意 ================= */
+  const friendAuto = $("friendAuto"), friendAcceptBtn = $("friendAcceptBtn"), friendStat = $("friendStat");
+  let friendState = null;
+  let friendBusy = false;
+  function updateFriendControls() {
+    friendAcceptBtn.disabled = friendBusy || !!(friendState && friendState.enabled);
+    friendAcceptBtn.title = friendState && friendState.enabled
+      ? "自动同意好友申请已开启，手动按钮不可用"
+      : "识别当前画面中的好友申请并点击一次同意按钮";
+  }
+  function paintFriend(s) {
+    if (!s) return;
+    friendState = s;
+    friendAuto.checked = !!s.enabled;
+    let text = s.enabled ? "自动识别中" : "待机";
+    if (s.error) text = "错误: " + s.error;
+    else if (!s.enabled && Number(s.last_score || 0) > 0) {
+      text = "上次 " + Number(s.last_score).toFixed(3);
+    }
+    friendStat.textContent = text;
+    friendStat.title = s.last_box ? "上次位置 " + JSON.stringify(s.last_box) : "";
+    updateFriendControls();
+  }
+  friendAuto.addEventListener("change", async () => {
+    friendAuto.disabled = true;
+    try {
+      const s = await postJSON("/api/friend-request/set", { enabled: friendAuto.checked });
+      paintFriend(s);
+      toast(friendAuto.checked ? "自动同意好友申请已开启" : "自动同意好友申请已关闭");
+    } catch (e) {
+      friendAuto.checked = !!(friendState && friendState.enabled);
+      toast("自动同意好友申请设置失败: " + e, true);
+    } finally {
+      friendAuto.disabled = false;
+    }
+  });
+  friendAcceptBtn.addEventListener("click", async () => {
+    if (friendAcceptBtn.disabled) return;
+    friendBusy = true;
+    updateFriendControls();
+    friendStat.textContent = "识别中";
+    try {
+      const r = await postJSON("/api/friend-request/accept", {});
+      if (r.ok) toast("已点击同意好友申请");
+      else toast(r.msg || "未识别到好友申请", true);
+      await pollParty();
+    } catch (e) {
+      friendStat.textContent = "同意失败";
+      toast("同意好友申请失败: " + e, true);
+    } finally {
+      friendBusy = false;
+      updateFriendControls();
     }
   });
   pollParty();
@@ -7748,8 +7819,32 @@
     paintBotMode(cfg);
     paintSupplyToggle(cfg);
     paintBotToggle(cfg);
+    paintPickDetect(cfg);
     paintMobileKey(cfg);
   }
+
+  function paintPickDetect(cfg) {
+    const toggle = $("pickDetectSwitch");
+    if (toggle) toggle.checked = !!cfg.pick_detect;
+  }
+
+  $("pickDetectSwitch").addEventListener("change", async (e) => {
+    const toggle = e.currentTarget;
+    const desired = toggle.checked;
+    toggle.disabled = true;
+    try {
+      botCfgNow = await setBot({ pick_detect: desired });
+      paintPickDetect(botCfgNow);
+      toast(desired ? "已开启掉落物品检测：靠近掉落物时才按拾取键"
+                    : "已关闭掉落物品检测：恢复全程按拾取键");
+    } catch (err) {
+      toggle.checked = !desired;
+      paintPickDetect(botCfgNow);
+      botFail(err);
+    } finally {
+      toggle.disabled = false;
+    }
+  });
 
   $("supplyToggle").addEventListener("change", async (e) => {
     const toggle = e.currentTarget;
@@ -7810,7 +7905,8 @@
   const skillList = $("skillList");
   const SK_DFLT = { key: "", type: "aoe", dir: "center", ground: [150, 150, 50, 40],
                     jump: false, jump_delay_ms: -100, jrect: [210, 210, 120, 40],
-                    cd_ms: 0, single_slow: false, single_slow_ms: 600, mp_min_pct: 0 };
+                    cd_ms: 0, enabled: true,
+                    single_slow: false, single_slow_ms: 600, mp_min_pct: 0 };
   const clampSlowMs = (v) => {
     const n = Number(v);
     return Number.isFinite(n) ? Math.max(200, Math.min(2000, Math.round(n))) : 600;
@@ -7848,12 +7944,6 @@
     [...skillList.querySelectorAll(".skcard")].forEach((c) => {
       const on = +c.dataset.i === skFocus;
       c.classList.toggle("on", on);
-      const b = c.querySelector(".skpick");
-      if (b) {
-        b.textContent = on ? "◉" : "◎";
-        b.title = on ? "已选中：画面只画这一张的范围（再点一下取消，恢复全画）"
-                     : "只看这个技能的范围：点一下，画面上的框就只画这一张";
-      }
     });
   }
   function setFocus(v) {
@@ -7865,14 +7955,9 @@
       body: JSON.stringify({ skill_focus: skFocus }),
     }).catch(() => {});
   }
-  // 刷新页面 / 重启服务后把上次选中的那张恢复回来（存在 data/ui.json）
-  fetch("/api/ui", { cache: "no-store" })
-    .then((r) => (r.ok ? r.json() : null))
-    .then((d) => {
-      const f = d ? Number(d.skill_focus) : -1;
-      if (Number.isInteger(f) && f >= 0) { skFocus = f; paintFocus(); }
-    })
-    .catch(() => {});
+  // 不再支持「只看某一张技能的范围」；清掉旧版本可能残留的 skill_focus，
+  // 让预览始终显示所有已启用技能的范围框。
+  setFocus(-1);
 
   // 把 [左,右,上,下] 收成这个方向的规范形态（和后端 bot.norm_skill_rect 一致）
   const normSkillRect = (r, dir) => {
@@ -7896,6 +7981,7 @@
       if (x.key !== y.key || x.type !== y.type || (x.dir || "center") !== (y.dir || "center")
           || !!x.jump !== !!y.jump || clampJumpDelay(x.jump_delay_ms) !== clampJumpDelay(y.jump_delay_ms)
           || Number(x.cd_ms || 0) !== Number(y.cd_ms || 0)
+          || (x.enabled !== false) !== (y.enabled !== false)
           || !!x.single_slow !== !!y.single_slow
           || clampSlowMs(x.single_slow_ms) !== clampSlowMs(y.single_slow_ms)
           || Number(x.mp_min_pct || 0) !== Number(y.mp_min_pct || 0)) return false;
@@ -7924,6 +8010,7 @@
         jump: !!s.jump, jump_delay_ms: clampJumpDelay(s.jump_delay_ms),
         jrect: sc(normSkillRect(s.jrect || SK_DFLT.jrect, dir)),
         cd_ms: Number(s.cd_ms) || 0,
+        enabled: s.enabled !== false,
         single_slow: !!s.single_slow,
         single_slow_ms: clampSlowMs(s.single_slow_ms),
         mp_min_pct: Math.max(0, Math.min(100, Number(s.mp_min_pct) || 0)),
@@ -7978,7 +8065,6 @@
           <button class="slot skkey" type="button" data-hint="按键" title="这个技能的快捷键，跟游戏里的技能键位对应。点格子 → 按一个键即设置；Del 清空、Esc 取消"></button>
           <select class="sktype" title="技能类型标记；实际触发顺序严格按卡片排列，拖动 ⠿ 调整"><option value="aoe">群攻</option><option value="single">单体</option></select>
           <select class="skdir" title="以人物为中心：框左右对称，人物两侧都打，出手前不用转身；正前方：框从人物身体中心往前伸，只打面前那半边，出手前会先转身对正。两种都跟着人物朝向翻（画面上那条框 = 这一下真正能够着的区域）。"><option value="center">以人物为中心</option><option value="front">正前方</option></select>
-          <button class="skpick" type="button" title="只看这个技能的范围">◎</button><span class="sktag" title="技能使用顺序">顺序 ${i + 1}</span>
           <button class="skdel" type="button" title="删除这个技能">✕</button>
         </div>
         <div class="sksum"></div>
@@ -8024,16 +8110,6 @@
         paintFold();
         if (!folded.has(i)) paintBars();      // 展开时把数字/摘要再对齐一次
         paintSum();
-      });
-      card.querySelector(".skpick").addEventListener("click", (e) => {
-        e.stopPropagation();
-        setFocus(skFocus === i ? -1 : i);
-      });
-      // 点卡片的空白处 = 选中它（画面上的框只画这一张）；再点一次取消
-      card.addEventListener("click", (e) => {
-        // 拖滑块、点下拉、录键、按删除 —— 都是控件自己的事，不当成选中
-        if (e.target.closest("input, select, button, label, .skhnd")) return;
-        setFocus(skFocus === i ? -1 : i);
       });
       // 快捷键格子：接进统一的键位录制（makeSlot）
       const keyEl = card.querySelector(".skkey");
@@ -8310,6 +8386,8 @@
     skillsNow.forEach((skill, slotIndex) => {
       const key = skill && skill.key ? potKeyLabel(skill.key) : "";
       const name = `技能 ${slotIndex + 1}`;
+      const item = document.createElement("div");
+      item.className = "skdock-item" + (skill && skill.enabled === false ? " disabled" : "");
       const button = document.createElement("button");
       button.type = "button";
       button.className = "skdock-btn";
@@ -8319,8 +8397,18 @@
       button.innerHTML = `<span class="skdock-index">${slotIndex + 1}</span>`
         + `<span class="skdock-name">${name}</span>`
         + `<small>${key ? `快捷键：${key}` : "未配置"}</small>`;
-      button.title = `点击配置${name}（${key ? `快捷键：${key}` : "未配置"}；当前顺序 ${slotIndex + 1}）；按住拖动手柄调整技能使用顺序`;
-      skillQuickList.appendChild(button);
+      button.title = `点击配置${name}（${key ? `快捷键：${key}` : "未配置"}；当前顺序 ${slotIndex + 1}）`
+        + (skill && skill.enabled === false ? "；已禁用" : "")
+        + "；按住拖动手柄调整技能使用顺序";
+      const toggle = document.createElement("label");
+      toggle.className = "switch skdock-toggle";
+      toggle.title = "启用 / 禁用这个技能；禁用后不参与挂机出招";
+      toggle.innerHTML = `<input type="checkbox" class="skdock-enable" data-slot="${slotIndex}" aria-label="启用${name}"`
+        + (skill && skill.enabled === false ? "" : " checked")
+        + `><span class="knob"></span>`;
+      item.appendChild(button);
+      item.appendChild(toggle);
+      skillQuickList.appendChild(item);
     });
     if (skillDockCount) {
       skillDockCount.textContent = skillsNow.length > 99 ? "99+" : String(skillsNow.length);
@@ -8368,7 +8456,7 @@
     if (titleEl) titleEl.textContent = `${displayName} 配置`;
     if (hintEl) hintEl.textContent = `只显示${displayName}的配置；按住拖动右下角技能按钮可调整技能使用顺序。`;
     renderSkills();
-    setFocus(slotIndex);
+    setFocus(-1);                       // 打开配置时清空旧的「只看一张」，恢复显示全部技能范围
     skillPanel.open = true;
     skillModal.classList.add("open");
     positionSkillPopup();
@@ -8499,6 +8587,7 @@
 
   if (skillQuickList) {
     skillQuickList.addEventListener("pointerdown", (event) => {
+      if (event.target.closest && event.target.closest(".skdock-toggle")) return;
       if (event.button !== 0 || skillDrag) return;
       const button = event.target.closest && event.target.closest(".skdock-btn");
       if (!button) return;
@@ -8511,11 +8600,21 @@
       addSkillDragListeners();
     });
     skillQuickList.addEventListener("click", (event) => {
+      if (event.target.closest && event.target.closest(".skdock-toggle")) return;
       const button = event.target.closest && event.target.closest(".skdock-btn");
       if (!button) return;
       if (suppressSkillClick) { event.preventDefault(); event.stopPropagation(); return; }
       closeBuffConfig();
       openSkillConfig(Number(button.dataset.slot), button.dataset.name);
+    });
+    skillQuickList.addEventListener("change", (event) => {
+      const input = event.target.closest && event.target.closest(".skdock-enable");
+      if (!input) return;
+      const slot = Number(input.dataset.slot);
+      if (!skillsNow[slot]) return;
+      skillsNow[slot].enabled = input.checked;
+      paintSkillDock();
+      commitSkills();
     });
   }
   const keyDock = $("keyDock");
@@ -9376,6 +9475,7 @@
     if (mmCal) stopMmCal(false);
     mmCal = mode;
     window.mmCalOn = true;
+    document.body.classList.add("mm-cal-on");
     if (!showGame) refresh();
     mmRectNorm = mode === "navbox" ? null
       : ((mmCfgNow && mmCfgNow.zone && mmCfgNow.zone.length === 4) ? mmFrameOfZone(mmCfgNow.zone) : null);
@@ -9397,6 +9497,7 @@
     const mode = mmCal;
     mmCal = null;
     window.mmCalOn = false;
+    document.body.classList.remove("mm-cal-on");
     if (mode === "zone") hideRangeGuide();
     if (!showGame) refresh();
     mmDragFrom = null;
@@ -9938,6 +10039,8 @@
       hudMask.classList.remove("ng-on");
       hudDot.style.display = "none";
       hudView.style.display = "none";
+      const tag = hudMask.querySelector(".nh-tag");
+      if (tag) tag.style.display = "none";
       viewA = null;
       viewB = null;
       if (viewRaf) { cancelAnimationFrame(viewRaf); viewRaf = null; }

@@ -58,7 +58,8 @@ def draw_skill_ranges(img, box):
     换边——挂机关着、手动走路时也一样。朝向还没读到（0）就按朝右画。
     """
     cfg, st = botrun.game_bot.snapshot()
-    skills = [s for s in (cfg.get("skills") or []) if s.get("key")]
+    skills = [s for s in (cfg.get("skills") or [])
+              if s.get("key") and s.get("enabled", True)]
     if not skills:
         return img
     # 面板上点选的那个技能：画面上只画它这一个（地面实线 + 跳放虚线），调范围
@@ -71,7 +72,8 @@ def draw_skill_ranges(img, box):
         bar_valid = statusbars.bar_state.get("valid", {})
         mp = bar_vals.get("mp") if bar_valid.get("mp", True) else None
     usable = [i for i, sk in enumerate(raw)
-              if sk.get("key") and botrun.game_bot._skill_mp_ok(sk, mp)]
+              if sk.get("key") and sk.get("enabled", True)
+              and botrun.game_bot._skill_mp_ok(sk, mp)]
     with uistate.ui_lock:
         focus = int(uistate.ui_state.get("skill_focus", -1))
     focus = focus if 0 <= focus < len(raw) else -1

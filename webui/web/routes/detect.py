@@ -56,9 +56,23 @@ async def detect_mask(on: int = 1):
 
 @router.get("/api/detect/onlymob")
 async def detect_only_mob(on: int = -1):
-    """旧接口的兼容层：只识别怪物已固定开启，on 参数被忽略。"""
+    """旧接口的兼容层：怪物锁定固定只认 mob/boss，on 参数被忽略。"""
     detector.det_state["only_mob"] = True
     return JSONResponse({"only_mob": True})
+
+
+@router.get("/api/detect/drop")
+async def detect_drop(on: int = -1):
+    """掉落物检测开关：on=1 开启（保留掉落类框供拾取决策），on=0 关闭，不传只读取状态。"""
+    from runtime import botrun
+
+    if on >= 0:
+        botrun.game_bot.update_cfg({"pick_detect": bool(on)})
+        if on:
+            detector.ensure_enabled()
+        detector.set_detect_drop(bool(on))
+    cfg, _ = botrun.game_bot.snapshot()
+    return JSONResponse({"pick_detect": bool(cfg.get("pick_detect", False))})
 
 
 @router.get("/api/detect/fps")
@@ -157,7 +171,10 @@ async def detect_toggle():
             detector.det_state["lock_box"] = None
             detector.det_state["lock_ts"] = 0.0
             detector.det_state["shown"] = {}
+            detector.det_state["drops"] = []
+            detector.det_state["drop_shown"] = {}
         detector.tracker.reset()
+        detector.drop_tracker.reset()
     return JSONResponse({"enabled": detector.det_state["enabled"], "loading": detector.det_state["loading"],
                          **{k: v for k, v in detector.det_progress().items() if k != "waiting"}})
 

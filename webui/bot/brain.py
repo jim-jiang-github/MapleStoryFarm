@@ -26,6 +26,7 @@ class Bot:
 
     TICK = 0.02          # 主循环节拍
     TAP_MS = 55          # 「点一下」的按住时长：够游戏识别成一次按键，又不至于走出一步
+    PICK_DETECT_RADIUS = 45.0  # 掉落检测拾取：脚底到掉落框的距离（按名字牌高度缩放）
     LOST_FLIP_SEC = 2.0  # 丢定位后往一边走这么久还没认回来 → 掉头往另一边找
     MP_READ_HOLD_SEC = 0.6  # 蓝条闪动读不到时，短暂沿用最近一次有效 MP
     CHASE_STALL_SEC = 1.2          # 追怪时目标距离多久没缩短就算卡住
@@ -147,6 +148,50 @@ class Bot:
                          "hp_state": m.get("hp_state") if isinstance(m, dict) else None,
                          "hp_ghost": m.get("hp_ghost") if isinstance(m, dict) else None})
         return rows
+
+    @staticmethod
+    def _drop_near_char(char, drops, radius):
+        """人物脚底（名字牌中心）到掉落框的最短距离是否足够近。
+
+        掉落物画在人物脚下附近，按名字牌高度把半径等比缩放，换分辨率/缩放时
+        判定范围跟着人物一起变，不会在放大后缩水或缩小后变得过宽。
+        """
+        if not char or len(char) != 4 or not drops:
+            return False
+        try:
+            cx = (float(char[0]) + float(char[2])) / 2.0
+            cy = (float(char[1]) + float(char[3])) / 2.0
+            k = max(8.0, float(char[3]) - float(char[1])) / 16.0
+            limit = float(radius) * k
+        except (TypeError, ValueError):
+            return False
+        for d in drops:
+            box = d.get("box") if isinstance(d, dict) else None
+            if not box or len(box) != 4:
+                continue
+            try:
+                x1, y1, x2, y2 = (float(v) for v in box)
+            except (TypeError, ValueError):
+                continue
+            dx = max(x1 - cx, 0.0, cx - x2)
+            dy = max(y1 - cy, 0.0, cy - y2)
+            if dx * dx + dy * dy <= limit * limit:
+                return True
+        return False
+
+    def _pick_needed(self, cfg, st):
+        """这一轮该不该按拾取键。
+
+        默认关闭掉落检测时保持原行为：自动补给开着就每 200ms 按一次。
+        开启后只在 YOLO 看到掉落物且人物已经走到上面/旁边时按，
+        其它地方不按；人物丢失或检测没开时也不按。
+        """
+        if not cfg.get("pick_detect", False):
+            return True
+        if not st.get("detect_on") or not st.get("drops"):
+            return False
+        return self._drop_near_char(st.get("char"), st.get("drops"),
+                                    self.PICK_DETECT_RADIUS)
 
     def _set_diag(self, **kw):
         with self._lock:
@@ -937,8 +982,9 @@ class Bot:
             if mp is not None:
                 self._mpot_step(cfg, mp, now)
 
-            # 2) 拾取：无脑一直按，跟其它动作不冲突（不同键）
-            if cfg["pick"] and (now - self._t_pick) * 1000.0 >= config.PICK_INTERVAL_MS:
+            # 2) 拾取：默认无脑一直按；开启掉落检测后只在靠近掉落物时按。
+            if (cfg["pick"] and self._pick_needed(cfg, st)
+                    and (now - self._t_pick) * 1000.0 >= config.PICK_INTERVAL_MS):
                 self._tap(cfg["pick_key"], 25)
                 self._t_pick = now
                 self._count("pick")
@@ -1165,8 +1211,8 @@ class Bot:
             return g, j, gm, jm
 
         for sk in cfg.get("skills") or []:
-            if not sk.get("key"):
-                continue                     # 还没录按键的技能不参与
+            if not sk.get("key") or not sk.get("enabled", True):
+                continue                     # 没录按键或已禁用的技能不参与
             st_face = self._face
             g, j, gm, jm = _skill_hits(sk, st_face)
             hit_face = st_face
@@ -1220,7 +1266,7 @@ class Bot:
             # 技能框里；只点一下方向键转身，不离开站位。
             best_fixed = None
             for sk in cfg.get("skills") or []:
-                if not sk.get("key"):
+                if not sk.get("key") or not sk.get("enabled", True):
                     continue
                 if not self._skill_mp_ok(sk, skill_mp):
                     continue                 # 定点转身也不考虑蓝量不够的技能
