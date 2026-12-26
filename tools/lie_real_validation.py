@@ -1,14 +1,16 @@
 from __future__ import annotations
 
-"""Frame-accurate end-to-end lie detector validation on real hardware.
+"""Timeline-paced, live end-to-end lie detector validation on real hardware.
 
 For every manually annotated session:
-  1. Play each annotated frame in the desktop simulator, one frame at a time.
-  2. Capture the real simulator window and run the installed production YOLO
-     weights at 640 and 960 with the same multi-scale merge as WebUI validation.
-  3. Solve the target trajectory with the WebUI scene-wide Viterbi solver.
-  4. Drive CH9329 hardware mouse to the solved position and read the OS cursor
-     with Win32 GetCursorPos.
+  1. Load the saved ``frames.jsonl`` timeline and derive the real playback
+     schedule and effective FPS from it.
+  2. Let the desktop simulator play annotated frames at that schedule.
+  3. Capture the real simulator window and run the production YOLO weights at
+     640 and 960 with the same multi-scale merge as live WebUI detection.
+  4. Feed detections to the production causal stream selector, drive CH9329
+     hardware mouse to every solved position, and read the real cursor with
+     Win32 GetCursorPos.
   5. Compare the real cursor against manual annotations and report hit rate.
 """
 
@@ -22,6 +24,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -75,15 +78,43 @@ def _resolve_session(value, root):
         f"找不到带 manual_annotations.json 的验证会话：{value}")
 
 
-def _session_info(folder):
+def _session_data(folder):
+    """Return annotated frames, metadata, per-frame timeline, and effective FPS."""
+    tools_dir = str(REPO_ROOT / "tools")
+    if tools_dir not in sys.path:
+        sys.path.insert(0, tools_dir)
+    from input_simulator import build_frame_timeline, load_frame_folder_entries
+
+    folder = Path(folder)
     manual = _read_json(folder / "manual_annotations.json")
     if not isinstance(manual, dict) or not manual:
         raise ValueError(f"人工标注为空或格式错误：{folder}")
-    session = _read_json(folder / "session.json") or {}
-    fps = float(session.get("record_fps") or 0.0)
-    if not 8.0 <= fps <= 60.0:
-        fps = 15.0
-    return manual, session, fps
+    metas, session = load_frame_folder_entries(folder)
+    if not metas:
+        raise RuntimeError(f"人工标注没有对应的图片：{folder}")
+    first_meta = metas[0][1]
+    fallback_fps = float(
+        first_meta.get("fps")
+        or session.get("record_fps")
+        or session.get("avg_record_fps")
+        or 15.0
+    )
+    fallback_fps = min(240.0, max(1.0, fallback_fps))
+    times, duration, timeline_fps, skipped_gaps = build_frame_timeline(
+        metas, fallback_fps)
+    fps = timeline_fps if timeline_fps > 0.0 else fallback_fps
+    return {
+        "manual": manual,
+        "session": session,
+        "metas": metas,
+        "times": times,
+        "duration": duration,
+        "fps": fps,
+        "timeline_fps": timeline_fps,
+        "record_fps": float(session.get("record_fps")
+                             or session.get("avg_record_fps") or 0.0),
+        "skipped_gaps": skipped_gaps,
+    }
 
 
 def _client_origin(hwnd):
@@ -99,19 +130,19 @@ def _signature(frame):
     return hashlib.blake2b(small.tobytes(), digest_size=8).hexdigest()
 
 
-def _source_roi_image(path):
+def _source_roi_image(path, roi=TRACK_ROI):
     image = cv2.imread(str(path), cv2.IMREAD_COLOR)
     if image is None:
         return None
-    if image.shape[1] == TRACK_ROI[2] and image.shape[0] == TRACK_ROI[3]:
+    x, y, w, h = (int(value) for value in roi)
+    if image.shape[1] == w and image.shape[0] == h:
         return image
-    x, y, w, h = TRACK_ROI
     return image[y:y + h, x:x + w]
 
 
-def _write_step(step_file, index):
+def _write_step(step_file, token):
     temporary = step_file.with_suffix(step_file.suffix + f".{os.getpid()}.tmp")
-    temporary.write_text(str(int(index)), encoding="ascii")
+    temporary.write_text(str(token), encoding="ascii")
     for attempt in range(8):
         try:
             os.replace(temporary, step_file)
@@ -122,27 +153,9 @@ def _write_step(step_file, index):
             time.sleep(0.002)
 
 
-def _wait_frame(status_file, step_file, index, name, timeout=10.0, process=None):
-    _write_step(step_file, index)
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        status = _read_json(status_file, retries=1)
-        if (status and status.get("frame_index") is not None
-                and int(status["frame_index"]) == index
-                and status.get("frame_file") == name
-                and status.get("paused") is True):
-            return status
-        time.sleep(0.003)
-    last = _read_json(status_file, retries=1)
-    step = step_file.read_text(encoding="ascii", errors="replace").strip() if step_file.is_file() else "?"
-    raise TimeoutError(
-        f"等待模拟器显示第 {index} 帧 {name} 超时 step={step} "
-        f"exit={None if process is None else process.poll()} status={last}")
-
-
-def _capture_confirmed(sct, origin, expected_sig, retries=30):
+def _capture_confirmed(sct, origin, roi, expected_sig, retries=30):
     frame = None
-    x, y, w, h = TRACK_ROI
+    x, y, w, h = (int(value) for value in roi)
     region = {"left": origin[0] + x, "top": origin[1] + y,
               "width": w, "height": h}
     for _ in range(retries):
@@ -169,28 +182,27 @@ def _screen_size():
     return max(1, user32.GetSystemMetrics(0)), max(1, user32.GetSystemMetrics(1))
 
 
-def _move_and_settle(hardware, cursor_pos, target, timeout=0.60, tol=1.0):
-    screen_w, screen_h = _screen_size()
-    tx, ty = int(round(target[0])), int(round(target[1]))
-    deadline = time.monotonic() + timeout
-    latest = None
-    last_absolute = 0.0
-    while True:
-        latest = cursor_pos()
-        now = time.monotonic()
-        if latest is not None:
-            distance = math.hypot(int(latest[0]) - tx, int(latest[1]) - ty)
-            if distance <= tol:
-                return latest
-            if now - last_absolute >= 0.02:
-                hardware.mouse_move_abs(tx, ty, screen_w, screen_h)
-                last_absolute = now
-        else:
-            hardware.mouse_move_abs(tx, ty, screen_w, screen_h)
-            last_absolute = now
-        if now >= deadline:
-            return latest
-        time.sleep(0.004)
+def _prioritize_simulator(pid):
+    """Keep the renderer on its frame clock while CPU inference runs."""
+    try:
+        from ctypes import wintypes
+
+        kernel32 = ctypes.windll.kernel32
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL,
+                                         wintypes.DWORD]
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.SetPriorityClass.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        kernel32.SetPriorityClass.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        handle = kernel32.OpenProcess(0x0200, False, int(pid))
+        if not handle:
+            return False
+        try:
+            return bool(kernel32.SetPriorityClass(handle, 0x00000080))
+        finally:
+            kernel32.CloseHandle(handle)
+    except Exception:
+        return False
 
 
 def evaluate(
@@ -203,7 +215,7 @@ def evaluate(
     ready_timeout=35.0,
     simulator_exe="",
 ):
-    """Run all annotated sessions through live capture, Viterbi, and CH9329."""
+    """Run annotated sessions through timeline-paced live capture and CH9329."""
     root = Path(debug_root).expanduser().resolve()
     selected = ([_resolve_session(value, root) for value in folders]
                 if folders else _attached_sessions(root))
@@ -234,12 +246,20 @@ def evaluate(
     from inputs import hid
     from inputs.screen_geometry import cursor_pos
     from runtime import botrun, lie
-    from runtime.lie_ensemble_pkg import track_session as solve_trajectory
+    from runtime.lie_viterbi import (
+        START as VITERBI_START,
+        StreamViterbiSelector,
+        boxes_to_dets,
+    )
 
     port = str(hid_port or hid.find_port(timeout=0.25) or "")
     if not port:
         raise RuntimeError("没有找到应答的 CH9329（检查小板与 CH343 串口）")
     model = lie._load_model()
+    warm = np.zeros((TRACK_ROI[3], TRACK_ROI[2], 3), dtype=np.uint8)
+    for warm_size in (640, 960):
+        model.predict(warm, imgsz=warm_size, conf=0.005,
+                      verbose=False, device="cpu")
     weights = Path(lie.WEIGHTS)
     sct = mss.MSS()
 
@@ -261,33 +281,43 @@ def evaluate(
             time.sleep(0.05)
         if hardware.hid is None:
             raise RuntimeError("CH9329 打开失败：" + str(hardware.err or "未知错误"))
+        if hardware.active_route() != "hid":
+            raise RuntimeError("鼠标出口未使用 CH9329 硬件：" + hardware.describe())
 
         for folder in selected:
-            manual, session_meta, fps = _session_info(folder)
-            names = sorted(
-                name for name in manual
-                if isinstance(name, str) and (folder / name).is_file()
-                and (folder / name).suffix.lower() in IMAGE_EXTS
-            )
-            if not names:
-                raise RuntimeError(f"人工标注没有对应的图片：{folder}")
+            info = _session_data(folder)
+            manual = info["manual"]
+            session_meta = info["session"]
+            metas = info["metas"]
+            names = [path.name for path, _meta in metas]
             available = len(names)
-            first_image = cv2.imread(str(folder / names[0]), cv2.IMREAD_COLOR)
+            timeline_times = info["times"]
+            fps = info["fps"]
+
+            first_image = cv2.imread(str(metas[0][0]), cv2.IMREAD_COLOR)
             if first_image is None:
-                raise RuntimeError(f"无法读取验证图片：{folder / names[0]}")
-            cropped_source = (
-                first_image.shape[1] == TRACK_ROI[2]
-                and first_image.shape[0] == TRACK_ROI[3]
-            )
+                raise RuntimeError(f"无法读取验证图片：{metas[0][0]}")
+            raw_roi = metas[0][1].get("source_roi") or session_meta.get("source_roi")
+            if isinstance(raw_roi, (list, tuple)) and len(raw_roi) == 4:
+                roi = tuple(int(round(float(value))) for value in raw_roi)
+            else:
+                roi = TRACK_ROI
+            if roi[2] <= 0 or roi[3] <= 0:
+                raise RuntimeError(f"无效的测谎 ROI：{roi}")
+            cropped_source = metas[0][1].get("frame_kind") == "manual_crop"
+
             expected_sigs = []
-            for name in names:
-                roi = _source_roi_image(folder / name)
-                if roi is None:
-                    raise RuntimeError(f"无法读取验证图片：{folder / name}")
-                expected_sigs.append(_signature(roi))
+            for path, _meta in metas:
+                source_roi_image = _source_roi_image(path, roi)
+                if source_roi_image is None or source_roi_image.size == 0:
+                    raise RuntimeError(f"无法读取验证图片：{path}")
+                expected_sigs.append(_signature(source_roi_image))
+
             status_file = isolated / "status.json"
             step_file = isolated / "step.txt"
+            ack_file = isolated / "ack.txt"
             status_file.unlink(missing_ok=True)
+            ack_file.unlink(missing_ok=True)
             step_file.unlink(missing_ok=True)
             log_path = output_dir / f"simulator-{folder.name}.log"
             simulator_log = log_path.open("w", encoding="utf-8")
@@ -298,7 +328,8 @@ def evaluate(
                 "--start-paused",
                 "--step-file", str(step_file),
                 "--status-file", str(status_file),
-                "--fps", format(fps, ".4f"),
+                "--ack-file", str(ack_file),
+                "--preload",
                 str(folder),
             ]
             simulator = subprocess.Popen(
@@ -309,6 +340,7 @@ def evaluate(
                 stderr=subprocess.STDOUT,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
+            _prioritize_simulator(simulator.pid)
             deadline = time.monotonic() + ready_timeout
             hwnd = None
             status = None
@@ -337,69 +369,259 @@ def evaluate(
             except Exception:
                 pass
 
-            # Pass 1: capture the real simulator window and run production YOLO.
-            session_frames = []
-            capture_ok = 0
-            for index, name in enumerate(names):
-                _wait_frame(status_file, step_file, index, name,
-                            process=simulator)
-                frame, ok = _capture_confirmed(sct, origin, expected_sigs[index])
-                capture_ok += int(ok)
-                boxes = _detect_boxes(model, frame)
-                point = manual[name]
-                raw_gt = (float(point["x"]), float(point["y"]))
-                if cropped_source:
-                    roti = raw_gt
-                    gt_client = (raw_gt[0] + TRACK_ROI[0],
-                                 raw_gt[1] + TRACK_ROI[1])
-                else:
-                    gt_client = raw_gt
-                    roti = (raw_gt[0] - TRACK_ROI[0],
-                            raw_gt[1] - TRACK_ROI[1])
-                session_frames.append({
-                    "name": name, "boxes": boxes, "gt": list(roti),
-                    "gt_client": list(gt_client),
-                })
-            if capture_ok != available:
-                raise RuntimeError(
-                    f"{folder.name} 抓屏内容与素材不一致：{capture_ok}/{available}")
-
-            # Same scene-wide Viterbi solver used by the WebUI validation.
-            trajectory = solve_trajectory({"frames": session_frames})
-            tracker_errors = [math.dist(p, f["gt"])
-                              for p, f in zip(trajectory, session_frames)]
-            tracker_hit = sum(e <= hit_radius for e in tracker_errors) / available
-
-            # Pass 2: drive CH9329 to every solved point and read the real cursor.
+            selector = StreamViterbiSelector(
+                start=VITERBI_START, params=lie.LIVE_STREAM_PARAMS)
             samples = []
-            for index, (name, solved) in enumerate(zip(names, trajectory)):
-                _wait_frame(status_file, step_file, index, name,
-                            process=simulator)
-                target = (origin[0] + TRACK_ROI[0] + float(solved[0]),
-                          origin[1] + TRACK_ROI[1] + float(solved[1]))
-                actual = _move_and_settle(hardware, cursor_pos, target)
+            missed_frames = []
+            capture_ok = 0
+            previous_cursor = cursor_pos()
+            cursor_moved = 0.0
+            target_lock = threading.Lock()
+            current_roi_target = [None]
+            current_target_index = [-1]
+            current_selected = [False]
+            mover_ref = [None]
+            worker_errors = []
+            frame_condition = threading.Condition()
+            latest_frame = [None]
+            stop_inference = [False]
+            first_inferred = threading.Event()
+
+            def inference_loop():
+                while True:
+                    with frame_condition:
+                        while latest_frame[0] is None and not stop_inference[0]:
+                            frame_condition.wait(0.05)
+                        if latest_frame[0] is None and stop_inference[0]:
+                            return
+                        frame_index, frame = latest_frame[0]
+                        # Match the live loop: consume the newest captured
+                        # frame and drop stale ones instead of building a lagging queue.
+                        latest_frame[0] = None
+                    try:
+                        boxes = _detect_boxes(model, frame)
+                        selected = selector.update(boxes_to_dets(boxes))
+                        solved = (float(selector.target[0]),
+                                  float(selector.target[1]))
+                        with target_lock:
+                            current_roi_target[0] = solved
+                            current_target_index[0] = frame_index
+                            current_selected[0] = selected is not None
+                            mover = mover_ref[0]
+                        if mover is not None:
+                            mover.set_target(solved[0], solved[1])
+                        first_inferred.set()
+                    except Exception as exc:  # noqa: BLE001
+                        worker_errors.append(exc)
+
+            inference_thread = threading.Thread(
+                target=inference_loop, daemon=True, name="lie-validate-infer")
+            inference_thread.start()
+
+            def finalize_sample(pending, now):
+                nonlocal previous_cursor, cursor_moved
+                actual = cursor_pos()
                 if actual is None:
                     raise RuntimeError("Win32 GetCursorPos 读取失败")
-                gt_client = session_frames[index]["gt_client"]
-                expected = (origin[0] + gt_client[0], origin[1] + gt_client[1])
-                error = math.hypot(actual[0] - expected[0],
-                                   actual[1] - expected[1])
+                if previous_cursor is not None:
+                    cursor_moved += math.hypot(
+                        actual[0] - previous_cursor[0],
+                        actual[1] - previous_cursor[1])
+                previous_cursor = actual
+                index = pending["index"]
+                name = pending["name"]
+                meta = pending["meta"]
+                gt_client = (float(meta["manual_gt_client"][0]),
+                             float(meta["manual_gt_client"][1]))
+                expected = (origin[0] + gt_client[0],
+                            origin[1] + gt_client[1])
+                cursor_error = math.hypot(actual[0] - expected[0],
+                                          actual[1] - expected[1])
+                expected_offset = float(timeline_times[index])
+                actual_offset = pending["captured_at"] - first_captured_at
+                with target_lock:
+                    applied_roi = current_roi_target[0]
+                    applied_index = current_target_index[0]
+                    applied_selected = current_selected[0]
+                mover_status = (mover_ref[0].control_status()
+                                if mover_ref[0] is not None else {})
+                mouse_target = mover_status.get("target")
+                gt_roi = (gt_client[0] - roi[0], gt_client[1] - roi[1])
+                tracker_error = (
+                    math.hypot(applied_roi[0] - gt_roi[0],
+                               applied_roi[1] - gt_roi[1])
+                    if applied_roi is not None else float("inf")
+                )
                 samples.append({
                     "frame_index": index,
                     "frame_file": name,
-                    "manual_gt": manual[name],
-                    "manual_gt_client": gt_client,
+                    "scheduled_ms": round(expected_offset * 1000.0, 2),
+                    "captured_ms": round(actual_offset * 1000.0, 2),
+                    "schedule_lag_ms": round(
+                        (actual_offset - expected_offset) * 1000.0, 2),
+                    "evaluated_after_capture_ms": round(
+                        (now - pending["captured_at"]) * 1000.0, 2),
+                    "manual_gt": manual.get(name),
+                    "manual_gt_client": [gt_client[0], gt_client[1]],
                     "expected_screen": [expected[0], expected[1]],
-                    "tracker_pos": [round(float(solved[0]), 2),
-                                    round(float(solved[1]), 2)],
-                    "mouse_target": [int(round(target[0])), int(round(target[1]))],
+                    "tracker_pos": (
+                        [round(applied_roi[0], 2), round(applied_roi[1], 2)]
+                        if applied_roi is not None else None),
+                    "tracker_from_frame": int(applied_index),
+                    "tracker_error_px": round(tracker_error, 3),
+                    "selected_detection": bool(applied_selected),
+                    "mouse_target": (
+                        [int(round(mouse_target[0])),
+                         int(round(mouse_target[1]))]
+                        if mouse_target is not None else None),
                     "actual_cursor": [int(actual[0]), int(actual[1])],
-                    "error_px": round(error, 3),
-                    "hit": error <= hit_radius,
+                    "error_px": round(cursor_error, 3),
+                    "hit": cursor_error <= hit_radius,
                 })
 
+            # Playback is owned by the simulator. Capture each drawn frame in
+            # the main thread while detection and real mouse output run in
+            # parallel, so processing never slows the frames.jsonl clock.
+            # Seed frame 0 while the simulator is still paused, mirroring the
+            # live start-up where the first selected target snaps the cursor.
+            seed_deadline = time.monotonic() + 3.0
+            while time.monotonic() < seed_deadline:
+                seed_status = _read_json(status_file, retries=1)
+                seed_drawn = (seed_status or {}).get("drawn_frame_index")
+                if seed_drawn is not None and int(seed_drawn) == 0:
+                    break
+                time.sleep(0.005)
+            else:
+                raise RuntimeError(f"{folder.name} 等待首帧绘制超时")
+            seed_frame, seed_ok = _capture_confirmed(
+                sct, origin, roi, expected_sigs[0], retries=20)
+            if not seed_ok:
+                raise RuntimeError(
+                    f"{folder.name} 首帧抓屏与素材不一致：{names[0]}")
+            _write_step(ack_file, "0,0")
+            with frame_condition:
+                latest_frame[0] = (0, seed_frame)
+                frame_condition.notify()
+            if not first_inferred.wait(timeout=2.0):
+                if worker_errors:
+                    raise RuntimeError(
+                        f"YOLO 推理失败：{type(worker_errors[0]).__name__}: "
+                        f"{worker_errors[0]}")
+                raise RuntimeError(f"{folder.name} 首帧推理超时")
+            seed_roi = current_roi_target[0]
+            if seed_roi is None:
+                raise RuntimeError(f"{folder.name} 首帧没有可用跟踪位置")
+            mover = lie._SmoothMouse(
+                origin[0] + roi[0], origin[1] + roi[1],
+                roi[2] / float(lie.TRACK_W), roi[3] / float(lie.TRACK_H),
+                initial_target=seed_roi,
+            )
+            mover_ref[0] = mover
+            time.sleep(0.04)
+            pending_at = time.monotonic()
+            first_captured_at = pending_at
+            last_captured_at = pending_at
+            capture_ok = 1
+            highest_captured = 0
+            last_key = (0, 0)
+            pending = {
+                "index": 0,
+                "name": names[0],
+                "meta": metas[0][1],
+                "captured_at": pending_at,
+            }
+            _write_step(step_file, "play")
+            deadline = time.monotonic() + max(5.0, float(info["duration"]) + 15.0)
+            try:
+                while time.monotonic() < deadline:
+                    if simulator.poll() is not None:
+                        raise RuntimeError(
+                            f"模拟器运行中退出 code={simulator.returncode}，日志：{log_path}")
+                    if worker_errors:
+                        raise RuntimeError(
+                            f"YOLO 推理失败：{type(worker_errors[0]).__name__}: "
+                            f"{worker_errors[0]}")
+                    status = _read_json(status_file, retries=1)
+                    if not status:
+                        time.sleep(0.001)
+                        continue
+                    drawn = status.get("drawn_frame_index")
+                    if drawn is None or int(drawn) < 0:
+                        time.sleep(0.001)
+                        continue
+                    cycle = int(status.get("drawn_cycle") or 0)
+                    index = int(drawn)
+                    key = (cycle, index)
+                    if key == last_key:
+                        time.sleep(0.001)
+                        continue
+                    last_key = key
+                    now = time.monotonic()
+                    if pending is not None:
+                        finalize_sample(pending, now)
+                        pending = None
+                    if highest_captured == available - 1:
+                        break
+                    if cycle != 0:
+                        break
+                    if index < highest_captured:
+                        continue
+                    if index > highest_captured + 1:
+                        missed_frames.extend(
+                            range(highest_captured + 1, index))
+                    frame, ok = _capture_confirmed(
+                        sct, origin, roi, expected_sigs[index], retries=5)
+                    captured_at = time.monotonic()
+                    _write_step(ack_file, f"{cycle},{index}")
+                    if first_captured_at is None:
+                        first_captured_at = captured_at
+                    last_captured_at = captured_at
+                    highest_captured = index
+                    if not ok:
+                        missed_frames.append(index)
+                        continue
+                    capture_ok += 1
+                    with frame_condition:
+                        latest_frame[0] = (index, frame)
+                        frame_condition.notify()
+                    pending = {
+                        "index": index,
+                        "name": names[index],
+                        "meta": metas[index][1],
+                        "captured_at": captured_at,
+                    }
+                if pending is not None:
+                    finalize_sample(pending, time.monotonic())
+                    pending = None
+                if highest_captured + 1 < available:
+                    missed_frames.extend(range(highest_captured + 1, available))
+            finally:
+                with frame_condition:
+                    stop_inference[0] = True
+                    frame_condition.notify_all()
+                inference_thread.join(timeout=3.0)
+                if mover_ref[0] is not None:
+                    mover_ref[0].stop()
+
+            if worker_errors:
+                raise RuntimeError(
+                    f"YOLO 推理失败：{type(worker_errors[0]).__name__}: "
+                    f"{worker_errors[0]}")
+            mover_status = (mover_ref[0].control_status()
+                            if mover_ref[0] is not None else {})
+            if mover_status.get("last_error"):
+                raise RuntimeError(
+                    "CH9329 鼠标控制失败：" + str(mover_status["last_error"]))
+
             frames = len(samples)
+            mouse_moves = int(mover_status.get("set_calls") or 0)
+            schedule_lags = [row["schedule_lag_ms"] for row in samples]
+            captured_fps = 0.0
+            if frames >= 2 and last_captured_at > first_captured_at:
+                captured_fps = (frames - 1) / (last_captured_at - first_captured_at)
             hits = sum(bool(row["hit"]) for row in samples)
+            tracker_hits = sum(row["tracker_error_px"] <= hit_radius
+                               for row in samples)
             errors = [row["error_px"] for row in samples]
             row = {
                 "folder": str(folder),
@@ -407,23 +629,39 @@ def evaluate(
                 "frames_expected": available,
                 "manual_missing_images": max(0, len(manual) - available),
                 "frames_sampled": frames,
+                "frames_missed": len(missed_frames),
+                "missed_frame_indexes": sorted(set(missed_frames)),
                 "hits": hits,
                 "hit40": hits / max(1, frames),
-                "tracker_hit40": tracker_hit,
-                "pass": frames == available and hits / max(1, frames) >= 0.99,
+                "tracker_hit40": tracker_hits / max(1, frames),
+                "pass": (frames == available and not missed_frames
+                         and hits / max(1, frames) >= 0.99),
                 "mean_error_px": sum(errors) / max(1, frames),
                 "max_error_px": max(errors, default=0.0),
                 "capture_verified": capture_ok,
                 "source_cropped": cropped_source,
+                "source_roi": list(roi),
                 "fps": fps,
+                "captured_fps": round(captured_fps, 3),
+                "timeline_fps": info["timeline_fps"],
+                "record_fps": info["record_fps"],
+                "skipped_timeline_gaps": info["skipped_gaps"],
+                "playback_duration_s": round(info["duration"], 4),
+                "mean_schedule_lag_ms": round(
+                    sum(schedule_lags) / max(1, len(schedule_lags)), 2),
+                "max_schedule_lag_ms": round(max(schedule_lags, default=0.0), 2),
+                "mouse_move_calls": mouse_moves,
+                "cursor_moved_px": round(cursor_moved, 2),
                 "samples": samples,
             }
             all_rows.append(row)
             print(
                 f"{folder.name}: {hits}/{frames} {row['hit40'] * 100:.2f}% "
-                f"tracker={tracker_hit * 100:.2f}% "
+                f"tracker={row['tracker_hit40'] * 100:.2f}% "
                 f"mean={row['mean_error_px']:.1f}px max={row['max_error_px']:.1f}px "
-                f"{'PASS' if row['pass'] else 'FAIL'}",
+                f"fps={fps:.2f} cap={captured_fps:.2f} "
+                f"missed={len(missed_frames)} lag={row['mean_schedule_lag_ms']:.1f}ms "
+                f"moves={mouse_moves} {'PASS' if row['pass'] else 'FAIL'}",
                 flush=True,
             )
 
@@ -440,15 +678,20 @@ def evaluate(
             if simulator_log is not None:
                 simulator_log.close()
                 simulator_log = None
-            time.sleep(0.2)
+            time.sleep(0.15)
 
         frame_count = sum(row["frames_sampled"] for row in all_rows)
         hit_count = sum(row["hits"] for row in all_rows)
         report = {
-            "schema": "maplestoryfarm.lie-real-validation/2",
-            "method": "simulator screen capture + production YOLO 640+960 + WebUI scene-wide Viterbi + CH9329 + GetCursorPos",
+            "schema": "maplestoryfarm.lie-real-validation/3",
+            "method": (
+                "frames.jsonl timeline + simulator screen capture + production "
+                "YOLO 640+960 + live StreamViterbiSelector + CH9329 real mouse "
+                "+ GetCursorPos"
+            ),
             "debug_root": str(root),
             "hid_port": port,
+            "input_route": hardware.active_route(),
             "weights": str(weights),
             "hit_radius_px": hit_radius,
             "sessions": all_rows,
@@ -497,7 +740,7 @@ def evaluate(
 
 def main():
     parser = argparse.ArgumentParser(
-        description="模拟器 + 生产检测模型 + 全局 Viterbi + CH9329 + 真实光标命中率验收")
+        description="时间表驱动模拟器 + 生产检测 + 在线轨迹 + CH9329 真实鼠标验证")
     parser.add_argument("sessions", nargs="*",
                         help="会话目录、名称或 pass/名称；省略则读取 debug 下全部人工标注会话")
     parser.add_argument("--debug-root", default=str(DEFAULT_DEBUG_ROOT))
@@ -521,4 +764,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

@@ -79,6 +79,179 @@ def _frame_roi(value, canvas_size):
     return x, y, width, height
 
 
+def load_frame_folder_entries(directory):
+    """Read frame images and their saved metadata in playback order.
+
+    ``frames.jsonl`` is the authoritative frame timeline.  When manual
+    annotations exist, only annotated images are played, but their original
+    timestamps and source metadata are preserved instead of being replaced by
+    a synthetic constant-FPS grid.
+    """
+    directory = Path(directory)
+    session = {}
+    session_file = directory / "session.json"
+    if session_file.is_file():
+        try:
+            value = json.loads(session_file.read_text(encoding="utf-8"))
+            if isinstance(value, dict):
+                session = value
+        except (OSError, ValueError, json.JSONDecodeError):
+            pass
+
+    indexed = []
+    index_file = directory / "frames.jsonl"
+    if index_file.is_file():
+        with index_file.open("r", encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    meta = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                name = meta.get("file")
+                if not name:
+                    continue
+                path = directory / str(name)
+                if path.is_file() and path.suffix.lower() in IMAGE_EXTS:
+                    indexed.append((path, meta))
+
+    manual = None
+    manual_file = directory / "manual_annotations.json"
+    if manual_file.is_file():
+        try:
+            value = json.loads(manual_file.read_text(encoding="utf-8"))
+            if isinstance(value, dict):
+                manual = value
+        except (OSError, ValueError, json.JSONDecodeError):
+            pass
+
+    if manual is not None:
+        wanted = {
+            name for name in manual
+            if isinstance(name, str)
+            and (directory / name).is_file()
+            and (directory / name).suffix.lower() in IMAGE_EXTS
+        }
+        rows = []
+        seen = set()
+        for path, meta in indexed:
+            if path.name in wanted and path.name not in seen:
+                rows.append((path, dict(meta)))
+                seen.add(path.name)
+        for name in sorted(wanted - seen):
+            rows.append((directory / name, {"file": name}))
+
+        if rows:
+            first_image = cv2.imread(str(rows[0][0]), cv2.IMREAD_COLOR)
+            cropped = (
+                first_image is not None
+                and first_image.shape[1] == TRACK_FRAME_SIZE[0]
+                and first_image.shape[0] == TRACK_FRAME_SIZE[1]
+            )
+            session_size = (
+                _frame_dimensions(session.get("source_size"))
+                or _frame_dimensions(session.get("record_size"))
+                or (TRACK_FRAME_SIZE if cropped else DEFAULT_CLIENT_SIZE)
+            )
+            declared_roi = session.get("source_roi")
+            metas = []
+            for path, source_meta in rows:
+                meta = dict(source_meta)
+                name = path.name
+                meta["file"] = name
+                meta_size = (_frame_dimensions(meta.get("source_size"))
+                             or session_size)
+                meta_roi = (_frame_roi(meta.get("source_roi"), meta_size)
+                            or _frame_roi(declared_roi, meta_size)
+                            or ((308, 116, 750, 500) if cropped
+                                else (0, 0, meta_size[0], meta_size[1])))
+                point = manual.get(name) or {}
+                try:
+                    x, y = float(point["x"]), float(point["y"])
+                except (KeyError, TypeError, ValueError):
+                    continue
+                client_x = x + meta_roi[0] if cropped else x
+                client_y = y + meta_roi[1] if cropped else y
+                meta.update({
+                    "manual_gt": {"x": x, "y": y},
+                    "manual_gt_client": [client_x, client_y],
+                    "source_size": [int(meta_size[0]), int(meta_size[1])],
+                    "source_roi": [int(value) for value in meta_roi],
+                    "frame_kind": "manual_crop" if cropped else "manual_full",
+                })
+                metas.append((path, meta))
+            if metas:
+                return metas, session
+        return [], session
+
+    if indexed:
+        return indexed, session
+
+    images = sorted(
+        (p for p in directory.iterdir()
+         if p.is_file() and p.suffix.lower() in IMAGE_EXTS),
+        key=lambda p: p.name.casefold(),
+    )
+    return [(p, {}) for p in images], session
+
+
+def build_frame_timeline(metas, fallback_fps):
+    """Derive frame start times and effective FPS from saved frame metadata."""
+    fallback = min(240.0, max(1.0, float(fallback_fps or 25.0)))
+    times = []
+    for index, (_, meta) in enumerate(metas):
+        value = meta.get("t")
+        if value is None:
+            value = meta.get("wall_ts")
+        try:
+            times.append(float(value))
+            continue
+        except (TypeError, ValueError):
+            pass
+        if times and meta.get("dt_ms"):
+            try:
+                times.append(times[-1] + float(meta["dt_ms"]) / 1000.0)
+                continue
+            except (TypeError, ValueError):
+                pass
+        if times:
+            times.append(times[-1] + 1.0 / fallback)
+        else:
+            times.append(0.0)
+
+    skipped_gaps = 0
+    if times:
+        base = times[0]
+        times = [max(0.0, value - base) for value in times]
+        normal_gaps = [times[i] - times[i - 1]
+                       for i in range(1, len(times))
+                       if 0 < times[i] - times[i - 1] <= 1.0]
+        typical_gap = (statistics.median(normal_gaps) if normal_gaps
+                       else 1.0 / fallback)
+        max_gap = max(0.25, typical_gap * 3.0)
+        for index in range(1, len(times)):
+            gap = times[index] - times[index - 1]
+            if gap <= 0:
+                gap = 0.001
+            elif gap > max_gap:
+                gap = typical_gap
+                skipped_gaps += 1
+            times[index] = times[index - 1] + gap
+        last_gap = max(0.001, 1.0 / fallback)
+        if len(times) >= 2:
+            last_gap = max(0.001, times[-1] - times[-2])
+        duration = times[-1] + last_gap
+    else:
+        duration = len(metas) / fallback
+
+    timeline_fps = 0.0
+    if len(times) >= 2 and times[-1] > times[0]:
+        timeline_fps = (len(times) - 1) / (times[-1] - times[0])
+    return times, duration, timeline_fps, skipped_gaps
+
+
 def _compose_frame_canvas(image, meta, default_size=DEFAULT_CLIENT_SIZE):
     """Place one evidence frame without changing frames that already show the game."""
     if image is None:
@@ -128,6 +301,18 @@ def _compose_frame_canvas(image, meta, default_size=DEFAULT_CLIENT_SIZE):
     return canvas
 
 
+def preload_frame_canvases(metas, frame_size):
+    """Decode and compose every recorded frame once before playback starts."""
+    canvases = []
+    for path, meta in metas:
+        image = cv2.imread(str(path), cv2.IMREAD_COLOR)
+        canvases.append(
+            _compose_frame_canvas(image, meta, frame_size)
+            if image is not None else None
+        )
+    return canvases
+
+
 DET_COLORS = (
     (60, 220, 60, 255), (60, 140, 255, 255), (255, 180, 40, 255),
     (220, 80, 220, 255), (40, 220, 220, 255), (255, 100, 100, 255),
@@ -161,6 +346,8 @@ def _print_usage():
     print("按键: 空格 暂停/继续，左右 单帧，上下 速度，O 选择文件。")
     print("参数: --fps N 固定播放帧率；--size WxH 客户区尺寸；--native-size 按视频原始尺寸。")
     print("      --status-file PATH 每帧写入当前帧号和人工真值，供真机验收读取。")
+    print("      --ack-file PATH 外部抓帧确认后才播放下一帧，避免验收漏帧。")
+    print("      --preload 播放前把全部帧解码并组合到内存，避免播放时读盘卡顿。")
     print("      --offline 不向 WebUI 注册输入测试窗口。")
     print("      --start-paused --step-file PATH 由外部脚本逐帧驱动，用于真机验收。")
 
@@ -174,6 +361,8 @@ def _parse_args(argv):
     native_size = False
     weights = None
     status_file = None
+    ack_file = None
+    preload = False
     offline = False
     start_paused = False
     step_file = None
@@ -222,8 +411,16 @@ def _parse_args(argv):
             status_file = Path(argv[i + 1]).expanduser()
             i += 2
             continue
+        if arg == "--ack-file" and i + 1 < len(argv):
+            ack_file = Path(argv[i + 1]).expanduser()
+            i += 2
+            continue
         if arg == "--offline":
             offline = True
+            i += 1
+            continue
+        if arg == "--preload":
+            preload = True
             i += 1
             continue
         if arg == "--start-paused":
@@ -244,7 +441,8 @@ def _parse_args(argv):
                 explicit.append(path)
         i += 1
     return (base_url.rstrip("/"), explicit, directories, fps, window_size,
-            native_size, weights, status_file, offline, start_paused, step_file)
+            native_size, weights, status_file, ack_file, preload, offline,
+            start_paused, step_file)
 
 
 def _app_roots(extra_dirs=()):
@@ -331,8 +529,8 @@ def _font(size):
 class VideoSimulator:
     def __init__(self, root, base_url, videos, fps_override=0.0,
                  window_size=DEFAULT_CLIENT_SIZE, native_size=False,
-                 weights=None, status_file=None, offline=False,
-                 start_paused=False, step_file=None):
+                 weights=None, status_file=None, ack_file=None, offline=False,
+                 start_paused=False, step_file=None, preload=False):
         self.root = root
         self.base_url = base_url
         self.cap = None
@@ -355,6 +553,8 @@ class VideoSimulator:
         self.speed = 1.0
         self.frame_times = []
         self.frame_duration = 0.0
+        self.drawn_frame_index = -1
+        self.drawn_cycle = 0
         self.play_start = time.perf_counter()
         self.play_pos = 0.0
         self.timeline_mode = False
@@ -372,6 +572,9 @@ class VideoSimulator:
         self.det_error = ""
         self.det_weights = None
         self.status_file = Path(status_file).expanduser() if status_file else None
+        self.ack_file = Path(ack_file).expanduser() if ack_file else None
+        self.preload = bool(preload)
+        self.preloaded_frames = []
         self.playback_cycles = 0
         self.offline = bool(offline)
         self.start_paused = bool(start_paused)
@@ -463,8 +666,11 @@ class VideoSimulator:
         self.det_polys = []
         self.frame_times = []
         self.frame_duration = 0.0
+        self.drawn_frame_index = -1
+        self.drawn_cycle = 0
         self.play_pos = 0.0
         self.timeline_mode = False
+        self.preloaded_frames = []
 
     def _on_drop(self, event):
         try:
@@ -596,127 +802,22 @@ class VideoSimulator:
         return True
 
     def _load_frame_folder(self, directory):
-        metas = []
-        index_file = directory / "frames.jsonl"
-        manual_file = directory / "manual_annotations.json"
-        if index_file.is_file() and not manual_file.is_file():
-            with index_file.open("r", encoding="utf-8", errors="replace") as handle:
-                for line in handle:
-                    line = line.strip()
-                    if not line:
-                        continue
-                    try:
-                        meta = json.loads(line)
-                    except json.JSONDecodeError:
-                        continue
-                    name = meta.get("file")
-                    if not name:
-                        continue
-                    path = directory / str(name)
-                    if path.is_file():
-                        metas.append((path, meta))
-        if manual_file.is_file():
-            try:
-                manual = json.loads(manual_file.read_text(encoding="utf-8"))
-            except (OSError, ValueError, json.JSONDecodeError):
-                manual = None
-            if isinstance(manual, dict):
-                names = sorted(name for name in manual
-                               if isinstance(name, str)
-                               and (directory / name).is_file()
-                               and (directory / name).suffix.lower() in IMAGE_EXTS)
-                first = cv2.imread(str(directory / names[0])) if names else None
-                cropped = (first is not None
-                           and first.shape[1] == TRACK_FRAME_SIZE[0]
-                           and first.shape[0] == TRACK_FRAME_SIZE[1])
-                source_roi = [308, 116, 750, 500] if cropped else [0, 0, 1366, 768]
-                for name in names:
-                    point = manual.get(name) or {}
-                    try:
-                        x, y = float(point["x"]), float(point["y"])
-                    except (KeyError, TypeError, ValueError):
-                        continue
-                    client_x = x + source_roi[0] if cropped else x
-                    client_y = y + source_roi[1] if cropped else y
-                    meta = {
-                        "file": name,
-                        "manual_gt": {"x": x, "y": y},
-                        "manual_gt_client": [client_x, client_y],
-                        "source_size": [1366, 768],
-                        "source_roi": source_roi,
-                        "frame_kind": "manual_crop" if cropped else "manual_full",
-                    }
-                    metas.append((directory / name, meta))
-        if not metas:
-            images = sorted(
-                (p for p in directory.iterdir()
-                 if p.is_file() and p.suffix.lower() in IMAGE_EXTS),
-                key=lambda p: p.name.casefold(),
-            )
-            metas = [(p, {}) for p in images]
+        metas, session = load_frame_folder_entries(directory)
         if not metas:
             return False
 
-        session_fps = 0.0
-        session_file = directory / "session.json"
-        if session_file.is_file():
-            try:
-                session = json.loads(session_file.read_text("utf-8"))
-                session_fps = float(session.get("record_fps") or 0.0)
-            except (OSError, ValueError, json.JSONDecodeError):
-                pass
-
         first_meta = metas[0][1]
-        fallback_fps = float(first_meta.get("fps") or session_fps or 25.0)
+        fallback_fps = float(
+            first_meta.get("fps")
+            or session.get("record_fps")
+            or session.get("avg_record_fps")
+            or 25.0
+        )
         fps = self.fps_override or fallback_fps
         fps = min(240.0, max(1.0, fps))
-
-        # 优先用每帧真实时间 t；旧数据没有 t 时用 dt_ms 或 fps 重建时间轴。
-        times = []
-        for index, (_, meta) in enumerate(metas):
-            value = meta.get("t")
-            if value is None:
-                value = meta.get("wall_ts")
-            try:
-                times.append(float(value))
-                continue
-            except (TypeError, ValueError):
-                pass
-            if times and meta.get("dt_ms"):
-                times.append(times[-1] + float(meta["dt_ms"]) / 1000.0)
-            else:
-                times.append(index / max(1.0, fallback_fps))
-        if times:
-            base = times[0]
-            times = [max(0.0, value - base) for value in times]
-            # 手动删掉中间截图后，保留下来的首尾帧之间会留下几十秒空洞。
-            # 回放时按正常帧间隔跳过，否则画面会长时间停住，看着像播完不重播。
-            normal_gaps = []
-            for index in range(1, len(times)):
-                gap = times[index] - times[index - 1]
-                if 0 < gap <= 1.0:
-                    normal_gaps.append(gap)
-            typical_gap = (statistics.median(normal_gaps) if normal_gaps
-                           else 1.0 / max(1.0, fallback_fps))
-            max_gap = max(0.25, typical_gap * 3.0)
-            skipped_gaps = 0
-            for index in range(1, len(times)):
-                gap = times[index] - times[index - 1]
-                if gap <= 0:
-                    gap = 0.001
-                elif gap > max_gap:
-                    gap = typical_gap
-                    skipped_gaps += 1
-                times[index] = times[index - 1] + gap
-            last_gap = max(0.001, 1.0 / max(1.0, fallback_fps))
-            if len(times) >= 2:
-                last_gap = max(0.001, times[-1] - times[-2])
-            timeline_duration = times[-1] + last_gap
-        else:
-            timeline_duration = len(metas) / max(1.0, fallback_fps)
-        timeline_fps = 0.0
-        if len(times) >= 2 and times[-1] > times[0]:
-            timeline_fps = (len(times) - 1) / (times[-1] - times[0])
+        times, timeline_duration, timeline_fps, skipped_gaps = (
+            build_frame_timeline(metas, fallback_fps)
+        )
 
         self._clear_media()
         self.frame_times = times
@@ -732,6 +833,9 @@ class VideoSimulator:
         self.play_start = time.perf_counter()
         self.play_pos = 0.0
         self._set_client_size(*self.frame_size)
+        if self.preload:
+            self.preloaded_frames = preload_frame_canvases(
+                metas, self.frame_size)
         self._load_frame_at(0)
         self.paused = self.start_paused
         self._write_status()
@@ -753,8 +857,15 @@ class VideoSimulator:
         if total > 1 and self.frame_index == total - 1 and new_index == 0:
             self.playback_cycles += 1
         self.frame_index = new_index
+        self.drawn_frame_index = -1
         path = self.frame_paths[self.frame_index]
         meta = self.frame_metas[self.frame_index]
+        if (self.preloaded_frames
+                and self.frame_index < len(self.preloaded_frames)):
+            self.current_frame = self.preloaded_frames[self.frame_index]
+            self.current_meta = meta
+            self._write_status()
+            return
         image = cv2.imread(str(path), cv2.IMREAD_COLOR)
         if image is None:
             self.current_frame = None
@@ -782,6 +893,8 @@ class VideoSimulator:
             "frame_file": frame_file,
             "frame_total": len(self.frame_paths),
             "cycle": int(self.playback_cycles),
+            "drawn_frame_index": int(self.drawn_frame_index),
+            "drawn_cycle": int(self.drawn_cycle),
             "fps": float(self.fps),
             "paused": bool(self.paused),
             "frame_size": [int(self.frame_size[0]), int(self.frame_size[1])],
@@ -813,18 +926,47 @@ class VideoSimulator:
             return
         pos = (now - self.play_start) * max(0.1, self.speed)
         if pos >= self.frame_duration:
+            if (self.ack_file is not None
+                    and not self._frame_acknowledged(
+                        self.frame_index, self.playback_cycles)):
+                return
             self.play_start = now
             self.play_pos = 0.0
             target = 0
+            rebase = False
         else:
             self.play_pos = pos
             target = self.frame_index
             while (target + 1 < len(self.frame_times)
                    and self.frame_times[target + 1] <= pos):
                 target += 1
+            rebase = False
+            if self.ack_file is not None and target > self.frame_index:
+                if not self._frame_acknowledged(
+                        self.frame_index, self.playback_cycles):
+                    return
+                if target > self.frame_index + 1:
+                    target = self.frame_index + 1
+                    rebase = True
         if target != self.frame_index:
             self._load_frame_at(target)
-        self._draw(self.current_frame)
+            self._draw(self.current_frame)
+            if rebase:
+                self.play_pos = self.frame_times[target]
+                self.play_start = now - self.play_pos / max(
+                    0.1, self.speed)
+
+    def _frame_acknowledged(self, index, cycle):
+        if self.ack_file is None:
+            return True
+        try:
+            raw = self.ack_file.read_text(
+                encoding="ascii", errors="replace").strip()
+            ack_cycle, ack_index = raw.split(",", 1)
+            return (int(ack_cycle) == int(cycle)
+                    and int(ack_index) == int(index))
+        except (OSError, ValueError):
+            return False
 
     def _tick(self):
         now = time.perf_counter()
@@ -879,8 +1021,28 @@ class VideoSimulator:
             token = self.step_file.read_text(encoding="ascii", errors="replace").strip()
             if not token or token == self._last_step_token:
                 return False
-            index = int(token)
         except (OSError, ValueError):
+            return False
+        if token in ("play", "pause"):
+            self._last_step_token = token
+            if token == "play":
+                self.paused = False
+                self.play_start = (time.perf_counter()
+                                   - self.play_pos / max(0.1, self.speed))
+                self.next_tick = time.perf_counter()
+                return True
+            if not self.paused:
+                if self.timeline_mode and self.frame_times:
+                    self.play_pos = min(
+                        self.frame_duration,
+                        (time.perf_counter() - self.play_start) * self.speed,
+                    )
+                self.paused = True
+                self.next_tick = time.perf_counter()
+            return False
+        try:
+            index = int(token)
+        except ValueError:
             return False
         self._last_step_token = token
         self._load_frame_at(index)
@@ -910,6 +1072,13 @@ class VideoSimulator:
         image = Image.alpha_composite(image, overlay).convert("RGB")
         self.photo = ImageTk.PhotoImage(image)
         self.view.configure(image=self.photo)
+        if self.source_kind == "frames" and frame is not None:
+            self.drawn_frame_index = int(self.frame_index)
+            self.drawn_cycle = int(self.playback_cycles)
+        else:
+            self.drawn_frame_index = -1
+            self.drawn_cycle = int(self.playback_cycles)
+        self._write_status()
 
     def _draw_hint(self, draw, width, height):
         font = _font(max(18, width // 42))
@@ -1333,7 +1502,8 @@ class VideoSimulator:
 
 def main():
     (base_url, explicit, directories, fps, window_size, native_size,
-     weights, status_file, offline, start_paused, step_file) = _parse_args(sys.argv[1:])
+     weights, status_file, ack_file, preload, offline,
+     start_paused, step_file) = _parse_args(sys.argv[1:])
     initial = []
     for path in list(explicit) + list(directories):
         if path.exists():
@@ -1344,8 +1514,10 @@ def main():
         print("[sim] 默认黑屏。把取证文件夹或视频拖进窗口即可。", flush=True)
     root = TkinterDnD.Tk() if TkinterDnD is not None else tk.Tk()
     VideoSimulator(root, base_url, initial, fps, window_size, native_size,
-                   weights=weights, status_file=status_file, offline=offline,
-                   start_paused=start_paused, step_file=step_file)
+                   weights=weights, status_file=status_file, ack_file=ack_file,
+                   offline=offline,
+                   start_paused=start_paused, step_file=step_file,
+                   preload=preload)
     root.mainloop()
 
 

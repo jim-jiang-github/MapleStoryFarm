@@ -14,8 +14,8 @@ from collections import deque
 
 DEFAULTS = {
     "sample_hz": 150.0,
-    "reaction_delay": (0.10, 0.16),
-    "predict_s": 0.045,
+    "reaction_delay": (0.08, 0.12),
+    "predict_s": 0.11,
     "base_omega": 8.8,
     "distance_omega": 0.052,
     "max_omega": 15.0,

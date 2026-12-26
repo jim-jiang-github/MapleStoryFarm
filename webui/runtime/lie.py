@@ -1242,8 +1242,11 @@ def _mouse_status_text(status):
             + " err=" + str(status.get("last_error") or "-"))
 
 
+HID_MOUSE_HZ = 30.0
+
+
 class _SmoothMouse:
-    """150 Hz cursor controller. Esc and the WebUI release button pause it once."""
+    """Human-like cursor controller. Esc and the WebUI release button pause it once."""
 
     def __init__(self, ox, oy, sx, sy, hz=150.0, tau=0.07,
                  initial_target=None):
@@ -1252,15 +1255,15 @@ class _SmoothMouse:
         self._mapping_lock = threading.Lock()
         self._status_lock = threading.Lock()
         self._send_lock = threading.Lock()
-        self.dt = 1.0 / hz
+        self._base_hz = max(1.0, float(hz))
         self.sender = _input_sender()
         if self.sender is None or not hasattr(self.sender, "mouse_move_abs"):
             raise RuntimeError("全局键鼠出口尚未初始化")
         self.route = self.sender.active_route()
         self.hid = _hardware_mouse()
         self._screen_w, self._screen_h = _primary_screen_size()
-        self._hw_interval = 1.0 / 50.0 if self.route == "hid" else 0.0
-        self._next_hw_send = 0.0
+        self._physics_hz = self._rate_for_route(self.route)
+        self.dt = 1.0 / self._physics_hz
         self._user32 = ctypes.WinDLL("user32", use_last_error=True)
         self._user32.GetCursorPos.argtypes = [ctypes.POINTER(ctypes.wintypes.POINT)]
         self._user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
@@ -1296,7 +1299,7 @@ class _SmoothMouse:
 
         self._target = TargetInterpolator(self.tx, self.ty)
         self._mouse = HumanMouseController(
-            self.x, self.y, TRACK_W, TRACK_H, hz=hz,
+            self.x, self.y, TRACK_W, TRACK_H, hz=self._physics_hz,
             initial_target=(self.tx, self.ty),
         )
         self.last_set = (pt.x, pt.y)
@@ -1339,6 +1342,30 @@ class _SmoothMouse:
              + " roi_scale=" + str((round(sx, 4), round(sy, 4)))
              + initial_log)
 
+    def _rate_for_route(self, route):
+        if route == "hid":
+            return min(self._base_hz, HID_MOUSE_HZ)
+        return self._base_hz
+
+    def _switch_route(self, route):
+        if route == self.route:
+            return
+        old_hz = self._physics_hz
+        self.route = route
+        self.hid = _hardware_mouse()
+        self._physics_hz = self._rate_for_route(route)
+        self.dt = 1.0 / self._physics_hz
+        if abs(self._physics_hz - old_hz) < 1e-6:
+            return
+        old = self._mouse
+        self._mouse = HumanMouseController(
+            self.x, self.y, TRACK_W, TRACK_H, hz=self._physics_hz,
+            initial_target=(self.tx, self.ty),
+        )
+        self._mouse.vx, self._mouse.vy = old.vx, old.vy
+        self._mouse._noise_x, self._mouse._noise_y = (
+            old._noise_x, old._noise_y)
+
     def _read_cursor(self):
         pt = ctypes.wintypes.POINT()
         if not self._user32.GetCursorPos(ctypes.byref(pt)):
@@ -1369,10 +1396,7 @@ class _SmoothMouse:
         snap_y = int(round(oy + self.ty * sy))
         active_route = self.sender.active_route()
         if active_route != self.route:
-            self.route = active_route
-            self.hid = _hardware_mouse()
-            self._hw_interval = 1.0 / 50.0 if active_route == "hid" else 0.0
-            self._next_hw_send = 0.0
+            self._switch_route(active_route)
             self._set_status(route=active_route)
         try:
             with self._send_lock:
@@ -1415,6 +1439,7 @@ class _SmoothMouse:
 
     def _loop(self):
         while not self._stop.is_set():
+            loop_started = time.perf_counter()
             pt = self._read_cursor()
             actual = (pt.x, pt.y) if pt is not None else self.last_set
 
@@ -1427,7 +1452,8 @@ class _SmoothMouse:
 
             if not self.enabled:
                 self._set_status(state="paused", enabled=False, actual=actual)
-                self._stop.wait(self.dt)
+                elapsed = time.perf_counter() - loop_started
+                self._stop.wait(max(0.0, self.dt - elapsed))
                 continue
 
             target_x, target_y = self._target.value()
@@ -1438,23 +1464,12 @@ class _SmoothMouse:
                 break
             active_route = self.sender.active_route()
             if active_route != self.route:
-                self.route = active_route
-                self.hid = _hardware_mouse()
-                self._hw_interval = 1.0 / 50.0 if active_route == "hid" else 0.0
-                self._next_hw_send = 0.0
+                self._switch_route(active_route)
                 self._set_status(route=active_route)
                 _log("测谎鼠标出口已切换 " + _mouse_output_log(active_route))
             target = (int(round(ox + self.x * sx)),
                       int(round(oy + self.y * sy)))
             message = ""
-            if self.route == "hid":
-                # CH9329 串口只有 9600 波特率，内部按 150Hz 平滑，
-                # 实际硬件帧限制到 50Hz，避免写串口把跟随线程堵住。
-                now = time.monotonic()
-                if now < self._next_hw_send:
-                    self._stop.wait(min(self.dt, self._next_hw_send - now))
-                    continue
-                self._next_hw_send = now + self._hw_interval
             self._set_calls += 1
             try:
                 with self._send_lock:
@@ -1491,7 +1506,8 @@ class _SmoothMouse:
                     _log("鼠标移动指令失败：actual=" + str(actual)
                          + " target=" + str(target) + " err=" + message
                          + " " + _mouse_output_log(self.route))
-            self._stop.wait(self.dt)
+            elapsed = time.perf_counter() - loop_started
+            self._stop.wait(max(0.0, self.dt - elapsed))
 
     def stop(self):
         self._stop.set()
