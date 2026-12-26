@@ -912,12 +912,28 @@ class VideoSimulator:
                 self.status_file.name + "." + str(os.getpid()) + ".tmp")
             temporary.write_text(json.dumps(payload, ensure_ascii=False),
                                  encoding="utf-8")
-            for _ in range(8):
+            replaced = False
+            for _ in range(40):
                 try:
                     os.replace(temporary, self.status_file)
+                    replaced = True
                     break
                 except OSError:
-                    time.sleep(0.002)
+                    time.sleep(0.001)
+            if not replaced:
+                # A validator polling this file can briefly keep the replace
+                # target busy on Windows. The status payload is tiny and the
+                # reader tolerates partial JSON, so fall back to an in-place
+                # write instead of leaving the frame and reader out of sync.
+                try:
+                    self.status_file.write_text(
+                        json.dumps(payload, ensure_ascii=False),
+                        encoding="utf-8")
+                finally:
+                    try:
+                        temporary.unlink(missing_ok=True)
+                    except OSError:
+                        pass
         except OSError:
             pass
 

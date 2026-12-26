@@ -27,6 +27,24 @@ DEFAULTS = {
     "settle_radius": 1.6,
 }
 
+# Hardware output over CH9329 runs at 60 Hz. Human-like reaction delay and
+# target interpolation add more than 0.2 s of lag on that route, which misses
+# a rapidly rotating target. A small 40 ms velocity lead compensates the
+# remaining output/capture lag without reintroducing the human delay.
+HID_PRESETS = {
+    "reaction_delay": (0.0, 0.0),
+    "predict_s": 0.04,
+    "base_omega": 25.0,
+    "distance_omega": 0.0,
+    "max_omega": 40.0,
+    "damping": 1.0,
+    "max_accel": 50000.0,
+    "max_speed": 5000.0,
+    "noise_tau": 0.24,
+    "noise_sigma": 0.0,
+    "settle_radius": 0.0,
+}
+
 
 class TargetInterpolator:
     """Spread low-rate detection updates into continuous target positions."""
@@ -79,8 +97,10 @@ class HumanMouseController:
 
     def __init__(self, start_x, start_y, width, height, seed=None,
                  hz=DEFAULTS["sample_hz"], settings=None,
-                 initial_target=None):
+                 initial_target=None, preset=None):
         cfg = dict(DEFAULTS)
+        if preset == "hid":
+            cfg.update(HID_PRESETS)
         if settings:
             cfg.update(settings)
         self.dt = 1.0 / float(hz)

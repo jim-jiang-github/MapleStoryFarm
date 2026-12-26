@@ -26,6 +26,9 @@ from runtime.lie_viterbi import track_session as _legacy_track_session
 
 def track_session(session, start=None, params=None):
     # 验证与真实挂机必须使用同一套纯因果流式跟踪器和生产参数。
+    if params is None:
+        from runtime.lie import LIVE_STREAM_PARAMS
+        params = LIVE_STREAM_PARAMS
     return _legacy_track_session(session, start=start, params=params)
 
 TARGET = (750, 500)
@@ -209,7 +212,7 @@ def _cache_path(root, weights):
     except OSError:
         digest = hashlib.sha256(str(weights).encode("utf-8")).hexdigest()
     key = hashlib.sha256(
-        (str(Path(root).resolve()) + "|" + digest + "|detect-ms640-960-v2").encode("utf-8")
+        (str(Path(root).resolve()) + "|" + digest + "|detect-live-640-v3").encode("utf-8")
     ).hexdigest()[:16]
     return validation_root() / f"detections_{key}.json"
 
@@ -283,7 +286,7 @@ def build_detections(root, folders, weights, progress=None):
         "root": str(root),
         "crop_roi_fullscreen": list(ROI),
         "target_size": list(TARGET),
-        "method": "YOLO imgsz=640+960 conf=0.005 cpu; same-class merge radius 10",
+        "method": "YOLO live scales (640) conf=0.005 cpu; same-class merge radius 10",
         "sessions": [],
     }
     by_name = {s["folder"]: s for s in payload["sessions"]}
@@ -328,8 +331,16 @@ def build_detections(root, folders, weights, progress=None):
             from ultralytics import YOLO  # noqa: PLC0415  延迟导入，避免拖慢服务启动
             model = YOLO(str(weights))
         if images:
+            from runtime import lie
+
+            cfg = lie.LIE_MODES.get(lie._model_mode(), {})
+            configured = cfg.get("imgsz") or 640
+            primary = int(configured[0]) if isinstance(configured, (list, tuple)) else int(configured)
+            scales = [primary]
+            scales.extend(int(value) for value in lie.LIVE_MULTI_SCALES
+                          if int(value) != primary)
             grouped = [[] for _ in images]
-            for imgsz in (640, 960):
+            for imgsz in scales:
                 results = model.predict(images, imgsz=imgsz, conf=0.005, verbose=False,
                                         device="cpu", batch=32)
                 for index, result in enumerate(results):

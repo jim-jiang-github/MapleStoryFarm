@@ -272,7 +272,59 @@ test("phone preview places picture and FPS controls together on the right", () =
 test("compact desktop widths keep the settings beside the status panel", () => {
   assert.match(html, /\.low \{ display: flex; gap: 14px; align-items: flex-start; \}/);
   assert.doesNotMatch(html, /@media \(max-width: 860px\)/);
-  assert.match(html, /@media \(max-width: 720px\) \{\s*\.low \{ flex-direction: column; align-items: stretch; \}\s*\.panel \{ flex: 1 1 auto; width: 100%; \}/);
+  assert.match(html, /@media \(max-width: 720px\) \{\s*\.low \{ flex-direction: column; align-items: stretch; \}\s*\.panel \{ flex: 1 1 auto; width: 100%; \}\s*\/\*[^*]*\*\/\s*\.bars \{ flex: 0 0 auto; width: 100%; \}/);
+});
+
+test("mobile potion chips support iPhone-style delete and keep reset visible", () => {
+  assert.match(html, /@keyframes pot-chip-jiggle/);
+  assert.match(html, /body\.pot-delete-mode \.pot-chip \{\s*animation: pot-chip-jiggle \.22s linear infinite;/);
+  assert.match(html, /body\.pot-delete-mode \.pot-chip \.chip-top \{ position: static; \}/);
+  assert.match(html, /body\.pot-delete-mode \.pot-chip \.chip-remove \{[\s\S]*?top: -9px;[\s\S]*?right: auto;[\s\S]*?left: -9px;/);
+  assert.doesNotMatch(html, /\.pot-add, \.potclear, \.chip-remove \{ display: none; \}/);
+  assert.doesNotMatch(html, /body\.phone-preview \.pot-add, body\.phone-preview \.potclear/);
+  assert.match(html, /const POT_LONG_PRESS_MS = 520;/);
+  assert.match(html, /window\.setTimeout\(\(\) => \{[\s\S]*?setPotDeleteMode\(true\);[\s\S]*?POT_LONG_PRESS_MS\);/);
+  assert.match(html, /if \(mobile && !potDeleteMode\) return;/);
+  assert.match(html, /!potDeleteMode \|\| i === 0 \|\| g\.slots\.length <= 1/);
+  assert.match(html, /if \(index <= 0 \|\| g\.slots\.length <= 1\) return;/);
+  assert.match(html, /id="hpPotAdd"[\s\S]*?class="potclear"[\s\S]*?↺/);
+  assert.match(html, /id="hpPotEditAdd" class="pot-edit-add"/);
+  assert.match(html, /id="mpPotEditAdd" class="pot-edit-add"/);
+  assert.match(html, /body\.pot-delete-mode \.pot-edit-add \{ display: flex; \}/);
+  assert.match(html, /body\.pot-delete-mode \.pot-chips\.leave-add-space \{ right: 52px; \}/);
+  assert.match(html, /g\.editAdd\.addEventListener\("click",[\s\S]*?addPotChip\(g, \(slot\) => \{[\s\S]*?openPotKeyPicker\(g, slot\);/);
+  assert.match(html, /if \(potDeleteMode && slot\.group\) openPotKeyPicker\(slot\.group, slot\);/);
+  assert.match(html, /id="potKeyPicker"/);
+  assert.match(html, /const POT_KEY_PICKER_QUICK =/);
+  assert.match(html, /function openPotKeyPicker\(g, slot\)/);
+  assert.match(html, /slot\.set\(code\);\s*slot\.paint\(\);\s*slot\.commit\(\);/);
+  assert.match(html, /<span class="bv"><\/span>/);
+  assert.match(html, /txt\.textContent = "";/);
+  assert.match(html, /id="onboardingRow" hidden/);
+  assert.match(html, /id="reviveRow" hidden/);
+  assert.match(html, /!\$\("onboardingRow"\)\.hidden/);
+  assert.match(html, /!\$\("reviveRow"\)\.hidden/);
+});
+
+test("mobile status panel collapses to three lines and restores on outside tap or blur", () => {
+  assert.match(html, /body\.mobile-bars-collapsed \.bars \{ gap: 6px; cursor: pointer; \}/);
+  assert.match(html, /body\.mobile-bars-collapsed \.bar\.pot-bar \{\s*display: grid; grid-template-columns: 28px minmax\(44px, 1fr\) 44px;/);
+  assert.match(html, /body\.mobile-bars-collapsed \.bar\.pot-bar \.pot-head \{ display: contents; \}/);
+  assert.match(html, /body\.mobile-bars-collapsed \.bar\.pot-bar\.no-value,[\s\S]*?grid-template-columns: 28px minmax\(0, 1fr\);/);
+  assert.match(html, /\.bar\.no-value \.bv \{ display: none; \}/);
+  assert.match(html, /\.bar\.pot-bar\.no-value \.pot-head \{\s*grid-template-columns: 22px minmax\(0, 1fr\) auto;/);
+  assert.match(html, /class="bar pot-bar no-value" data-k="hp"/);
+  assert.match(html, /class="bar no-value" data-k="exp"/);
+  assert.match(html, /txt\.textContent = "";\s*el\.classList\.add\("no-value"\);/);
+  assert.match(html, /body\.mobile-bars-collapsed \.bar\.pot-bar \.pot-chips,[\s\S]*?body\.mobile-bars-collapsed \.bar\.pot-bar \.pot-edit-add \{\s*display: none !important;/);
+  assert.match(html, /body\.mobile-bars-collapsed \.pot-hint,[\s\S]*?body\.mobile-bars-collapsed \.trend \{\s*display: none !important;/);
+  assert.match(html, /function setMobileBarsExpanded\(expanded, options = \{\}\)/);
+  assert.match(html, /document\.body\.classList\.toggle\("mobile-bars-collapsed", !open\)/);
+  assert.match(html, /barsBox\.addEventListener\("click", \(event\) => \{[\s\S]*?setMobileBarsExpanded\(true, \{ focus: true \}\);[\s\S]*?if \(!interactive\) setMobileBarsExpanded\(false\);/);
+  assert.match(html, /barsBox\.addEventListener\("focusout", \(event\) => \{[\s\S]*?setMobileBarsExpanded\(false\);/);
+  assert.match(html, /document\.addEventListener\("pointerdown", \(event\) => \{[\s\S]*?if \(barsBox\.contains\(event\.target\)\)[\s\S]*?setMobileBarsExpanded\(false\);/);
+  assert.match(html, /window\.addEventListener\("blur", \(\) => \{[\s\S]*?setMobileBarsExpanded\(false\);/);
+  assert.match(html, /narrowPreview\.addEventListener\("change", syncMobileBarsCollapse\);/);
 });
 
 test("phone preview removes tool buttons and zooms the minimap on tap", () => {

@@ -170,7 +170,7 @@
   @media (max-width: 720px) {
     #tile #detDock, #tile #profileDock, #tile #skillDock, #tile #buffDock, #tile #keyDock, #tile #lieDock,
     #tile #navHudMask, #tile #mmLayer, #tile .hudstats,
-    #tileWrap #maskLayer, #rangeGuide, .pot-add, .potclear, .chip-remove { display: none; }
+    #tileWrap #maskLayer, #rangeGuide, .pot-add, .chip-remove { display: none; }
     #fpsBadge { z-index: 60; pointer-events: auto; cursor: pointer; border-radius: 6px; }
     #fpsBadge.collapsed .fps-stats { display: none; }
     #fpsBadge.collapsed .fps-icon { display: block; font-size: 14px; }
@@ -182,7 +182,7 @@
   body.phone-preview #tile #navHudMask,
   body.phone-preview #tile #mmLayer, body.phone-preview #tile .hudstats,
   body.phone-preview #tileWrap #maskLayer, body.phone-preview #rangeGuide,
-  body.phone-preview .pot-add, body.phone-preview .potclear, body.phone-preview .chip-remove { display: none; }
+  body.phone-preview .pot-add, body.phone-preview .chip-remove { display: none; }
   body.phone-preview #fpsBadge { z-index: 60; pointer-events: auto; cursor: pointer; border-radius: 6px; }
   body.phone-preview #fpsBadge.collapsed .fps-stats { display: none; }
   body.phone-preview #fpsBadge.collapsed .fps-icon { display: block; font-size: 14px; }
@@ -207,21 +207,6 @@
   body.phone-preview #mobileNavHint { display: block; }
   body.phone-preview #mobileNavHint[hidden] { display: none !important; }
   body.no-hp #mobileNavHint { display: none !important; }
-  #mobileCustomKeyBtn {
-    display: none; position: absolute; left: 8px; bottom: 32px; z-index: 65;
-    min-width: 52px; max-width: 108px; height: 34px; padding: 0 12px;
-    border: 1px solid rgba(255,255,255,.38); border-radius: 10px;
-    background: rgba(15,23,42,.74); color: #f8fafc; font: 700 13px/1 inherit;
-    cursor: pointer; backdrop-filter: blur(3px); touch-action: manipulation;
-    align-items: center; justify-content: center; overflow: hidden;
-    text-overflow: ellipsis; white-space: nowrap;
-  }
-  #mobileCustomKeyBtn:active { transform: scale(.96); background: rgba(15,23,42,.92); }
-  #mobileCustomKeyBtn.unset { opacity: .85; font-weight: 600; }
-  #mobileCustomKeyBtn.busy { opacity: .55; pointer-events: none; }
-  body.phone-preview #tile #mobileCustomKeyBtn { display: inline-flex; }
-  @media (max-width: 720px) { #tile #mobileCustomKeyBtn { display: inline-flex; } }
-  body.mm-zoom-on #tile #mobileCustomKeyBtn { display: none !important; }
   #navLongPress {
     display: none; position: absolute; z-index: 80; width: 78px; height: 78px;
     place-items: center; pointer-events: none; transform: translate(-50%, -50%);
@@ -634,6 +619,28 @@
   .pot-chip .chip-remove[hidden] { display: none; }
   .pot-chip .chip-remove:hover { background: #dc2626; color: #fff; }
   .bar[data-k="mp"] .pot-chip .chip-remove:hover { background: #2563eb; }
+  /* 手机端长按药点进入编辑态：模仿主屏幕删除模式，整组图标持续轻抖并显示减号。 */
+  @keyframes pot-chip-jiggle {
+    0% { transform: translateX(-50%) rotate(-1.25deg); }
+    50% { transform: translateX(-50%) rotate(1.25deg); }
+    100% { transform: translateX(-50%) rotate(-1.25deg); }
+  }
+  body.pot-delete-mode .pot-chip {
+    animation: pot-chip-jiggle .22s linear infinite;
+    transform-origin: 50% 50%;
+  }
+  body.pot-delete-mode .pot-chip:nth-child(2n) { animation-delay: -.11s; }
+  body.pot-delete-mode .pot-chip .chip-top { position: static; }
+  body.pot-delete-mode .pot-chip .chip-remove {
+    display: flex; top: -9px; right: auto; left: -9px;
+    width: 21px; height: 21px; border: 2px solid #fff;
+    background: #dc2626; color: #fff; font-size: 18px; line-height: 17px;
+    box-shadow: 0 1px 4px rgba(28,25,23,.3);
+  }
+  body.pot-delete-mode .bar[data-k="mp"] .pot-chip .chip-remove { background: #2563eb; }
+  @media (prefers-reduced-motion: reduce) {
+    body.pot-delete-mode .pot-chip { animation: none; }
+  }
   .pot-chip.off { opacity: .48; }
   .pot-chip.pressed, .pot-chip.dragging {
     z-index: 5; background: #fff7f7;
@@ -644,6 +651,60 @@
     background: #eff6ff; box-shadow: 0 0 0 3px rgba(37,99,235,.18), 0 3px 12px rgba(28,25,23,.16);
   }
   .pot-chip.rec { border-style: dashed; background: #fff; box-shadow: none; }
+  .pot-edit-add {
+    display: none; position: absolute; right: 0; bottom: 14px; z-index: 4;
+    width: 44px; height: 46px; padding: 2px 0;
+    flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+    border: 1px dashed #dc2626; border-radius: 9px; background: #fff; color: #dc2626;
+    font-family: inherit; cursor: pointer; touch-action: manipulation;
+  }
+  .bar[data-k="mp"] .pot-edit-add { border-color: #2563eb; color: #2563eb; }
+  .pot-edit-add .pot-edit-add-plus { font-size: 18px; font-weight: 700; line-height: 18px; }
+  .pot-edit-add small { font-size: 9px; font-weight: 700; line-height: 11px; }
+  body.pot-delete-mode .pot-edit-add { display: flex; }
+  body.pot-delete-mode .pot-chips.leave-add-space { right: 52px; }
+  /* 手机端折叠态只保留 HP / MP / EXP 三条状态线，点击后展开完整面板。 */
+  body.mobile-bars-collapsed .bars { gap: 6px; cursor: pointer; }
+  body.mobile-bars-collapsed .bar.pot-bar {
+    display: grid; grid-template-columns: 28px minmax(44px, 1fr) 44px;
+    align-items: center; gap: 8px; margin: 0;
+  }
+  body.mobile-bars-collapsed .bar.pot-bar.no-value,
+  body.mobile-bars-collapsed .bar[data-k="exp"].no-value {
+    grid-template-columns: 28px minmax(0, 1fr);
+  }
+  body.mobile-bars-collapsed .bar.pot-bar .pot-head { display: contents; }
+  body.mobile-bars-collapsed .bar.pot-bar .pot-head .bk {
+    grid-column: 1; grid-row: 1; width: auto;
+  }
+  body.mobile-bars-collapsed .bar.pot-bar .pot-head .bv {
+    grid-column: 3; grid-row: 1; width: auto;
+  }
+  body.mobile-bars-collapsed .bar.pot-bar .pot-head .pot-add,
+  body.mobile-bars-collapsed .bar.pot-bar .pot-head .potclear {
+    display: none !important;
+  }
+  body.mobile-bars-collapsed .bar.pot-bar .pot-stage {
+    grid-column: 2; grid-row: 1; height: 18px; align-items: center;
+  }
+  body.mobile-bars-collapsed .bar.pot-bar .pot-chips,
+  body.mobile-bars-collapsed .bar.pot-bar .pot-edit-add {
+    display: none !important;
+  }
+  body.mobile-bars-collapsed .pot-hint,
+  body.mobile-bars-collapsed .trend {
+    display: none !important;
+  }
+  /* 没有读数时不再给右侧数值留空列，三条进度条直接铺满整行。 */
+  .bar.no-value .bv { display: none; }
+  .bar.pot-bar.no-value .pot-head {
+    grid-template-columns: 22px minmax(0, 1fr) auto;
+  }
+  .bar.pot-bar.no-value .pot-head .pot-add { grid-column: 2; justify-self: end; }
+  .bar.pot-bar.no-value .pot-head .potclear { grid-column: 3; justify-self: end; }
+  body.mobile-bars-collapsed #bars:focus-visible {
+    outline: 2px solid #2563eb; outline-offset: 4px; border-radius: 6px;
+  }
   .pot-hint { color: var(--hint); font-size: 10px; line-height: 1.35; }
   .slot {
     flex: 1 1 0; min-width: 0; height: 17px;
@@ -969,6 +1030,27 @@
   .cbox-btns button { flex: none; padding: 7px 15px; }
   .cbox-btns .danger { background: var(--bad); border-color: var(--bad); color: #fff; }
   .cbox-btns .danger:hover { background: #b91c1c; border-color: #b91c1c; }
+  .pot-key-picker .cbox-card { width: min(320px, 100%); padding: 16px; }
+  .pot-key-picker-quick {
+    display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 6px; margin-top: 12px;
+  }
+  .pot-key-picker-quick button {
+    min-height: 34px; padding: 0; border: 1px solid var(--border); border-radius: 7px;
+    background: #fff; color: var(--text); font: 700 12px/1 inherit; cursor: pointer;
+  }
+  .pot-key-picker-quick button.on {
+    border-color: #2563eb; background: #eff6ff; color: #2563eb;
+  }
+  .pot-key-picker-field {
+    display: flex; flex-direction: column; gap: 5px;
+    margin-top: 12px; font-size: 12px; color: var(--muted);
+  }
+  .pot-key-picker-field select {
+    width: 100%; height: 36px; padding: 0 8px;
+    border: 1px solid var(--border); border-radius: 7px;
+    background: #fff; color: var(--text); font: inherit; font-size: 13px;
+  }
   .toast {
     position: fixed; left: 50%; bottom: 36px; z-index: 80;
     transform: translateX(-50%) translateY(10px);
@@ -1327,6 +1409,8 @@
   @media (max-width: 720px) {
     .low { flex-direction: column; align-items: stretch; }
     .panel { flex: 1 1 auto; width: 100%; }
+    /* 上下排列后血/蓝/经验条独占整张卡片，避免仍被旧的 252px 宽度限制。 */
+    .bars { flex: 0 0 auto; width: 100%; }
   }
   @media (max-width: 560px) {
     body { padding: 16px 10px; }
@@ -1645,7 +1729,7 @@
   }
   #keyPopover {
     position:absolute; right:0; bottom:calc(100% + 8px);
-    width:214px; padding:8px;
+    width:232px; padding:7px; display:flex; flex-direction:column; gap:6px;
     border:1px solid rgba(231,229,228,.95); border-radius:12px;
     background:rgba(255,255,255,.94); box-shadow:0 10px 30px rgba(0,0,0,.18);
     backdrop-filter:blur(8px); opacity:0; visibility:hidden;
@@ -1656,20 +1740,25 @@
   #keyDock:focus-within #keyPopover {
     opacity:1; visibility:visible; transform:translateY(0); pointer-events:auto;
   }
-  #keyPopover .shortcut-row {
-    display:grid; grid-template-columns:1fr 68px; align-items:center; gap:10px;
-    padding:5px 2px;
+  #keyPopover .shortcut-group {
+    padding:6px 7px 7px; border-radius:9px; background:#f7f6f5;
   }
-  #keyPopover .shortcut-row + .shortcut-row { border-top:1px solid #f1f0ef; }
-  #keyPopover .shortcut-label { font-size:12px; font-weight:700; color:#57534e; }
+  #keyPopover .shortcut-group-head {
+    display:grid; grid-template-columns:1fr 68px; align-items:center; gap:10px;
+  }
+  #keyPopover .shortcut-group-title { font-size:12px; font-weight:800; color:#44403c; }
   #keyPopover .slot {
     flex:none; width:100%; height:26px; padding:0 6px;
     font-size:11px; line-height:24px; border-color:#e7e5e4; border-radius:7px;
   }
-  #keyPopover .shortcut-row .switch { justify-self:end; }
-  #keyPopover .shortcut-note {
-    margin-top:4px; padding-top:6px; border-top:1px solid #f1f0ef;
-    color:#78716c; font-size:10px; text-align:center;
+  #keyPopover .shortcut-toggle-row {
+    display:grid; grid-template-columns:1fr auto; align-items:center; gap:10px;
+    margin-top:5px; padding-top:5px;
+  }
+  #keyPopover .shortcut-label { font-size:11.5px; font-weight:700; color:#57534e; }
+  #keyPopover .shortcut-toggle-row .switch { justify-self:end; }
+  #keyPopover .shortcut-help {
+    margin-top:5px; color:#78716c; font-size:9.5px; line-height:1.45;
   }
   /* Buff 入口：技能按钮左边的小按钮，悬停后同样向上展开竖向列表 */
   #buffDock {
@@ -3295,7 +3384,6 @@
           <span class="r"><span class="k">失败</span><span class="v bad" id="lieMobileFail">0</span></span>
         </div>
         <div id="mobileNavHint">长按画面 1.5 秒自动寻路</div>
-        <button id="mobileCustomKeyBtn" class="mobile-custom-key unset" type="button" aria-label="未设置快捷键，点击前往设置" title="未设置快捷键，点击前往设置">设置快捷</button>
         <div id="navLongPress" aria-hidden="true">
           <svg viewBox="0 0 78 78"><circle class="track" cx="39" cy="39" r="32"/><circle class="progress" id="navLongPressRing" cx="39" cy="39" r="32"/></svg>
           <b id="navLongPressText">3</b>
@@ -3467,23 +3555,29 @@
         <div id="keyDock" aria-label="快捷键配置">
           <button id="keyDockTrigger" class="dock-icon-btn" type="button" aria-label="快捷键：悬停展开快捷键配置" aria-expanded="false" title="快捷键：悬停展开快捷键配置"><span class="dock-icon-medal mi-key"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#ico-key"></use></svg></span></button>
           <div id="keyPopover">
-            <div class="shortcut-row">
-              <span class="shortcut-label">拾取按键</span>
-              <button id="pickKey" class="slot" data-hint="Z" title="自动拾取时按的键。点格子后按一个键即可设置" data-cfg="pick_key" data-def="KeyZ"></button>
-            </div>
-            <div class="shortcut-row">
-              <span class="shortcut-label">是否检测掉落物品</span>
-              <label class="switch" title="默认关闭，全程按拾取键。开启后只在 YOLO 识别到掉落物、人物走到上面或旁边时才按拾取键，并自动开启 YOLO 识别"><input id="pickDetectSwitch" type="checkbox" aria-label="是否检测掉落物品"><span class="knob"></span></label>
-            </div>
-            <div class="shortcut-row">
-              <span class="shortcut-label">跳跃按键</span>
-              <button id="jumpKey" class="slot" data-hint="Alt" title="跳放技能的起跳键。点格子后按一个键即可设置" data-cfg="jump_key" data-def="AltLeft"></button>
-            </div>
-            <div class="shortcut-row">
-              <span class="shortcut-label">组队按键</span>
-              <button id="partyKey" class="slot" data-hint="P" title="打开或关闭社区功能面板的按键。点格子后按一个键即可设置" data-cfg="party_key" data-def="KeyP"></button>
-            </div>
-            <div class="shortcut-note">拾取间隔固定 200ms</div>
+            <section class="shortcut-group" aria-label="拾取设置">
+              <div class="shortcut-group-head">
+                <span class="shortcut-group-title">拾取</span>
+                <button id="pickKey" class="slot" data-hint="Z" aria-label="拾取快捷键" title="自动拾取时按的键。点格子后按一个键即可设置" data-cfg="pick_key" data-def="KeyZ"></button>
+              </div>
+              <div class="shortcut-toggle-row">
+                <span class="shortcut-label">有掉落宝物才拾取</span>
+                <label class="switch" title="关闭时仍会全程按拾取键。开启后，只有 YOLO 识别到掉落的宝物，并且人物走到宝物上方或旁边时，才会按拾取键执行拾取；开启时会自动启用 YOLO 识别"><input id="pickDetectSwitch" type="checkbox" aria-label="有掉落宝物才拾取"><span class="knob"></span></label>
+              </div>
+              <div class="shortcut-help">关闭：全程按拾取键<br>开启：YOLO 识别到掉落宝物，且人物走到其上方或旁边时才拾取<br>拾取间隔固定 200ms</div>
+            </section>
+            <section class="shortcut-group" aria-label="跳跃设置">
+              <div class="shortcut-group-head">
+                <span class="shortcut-group-title">跳跃</span>
+                <button id="jumpKey" class="slot" data-hint="Alt" aria-label="跳跃快捷键" title="跳放技能的起跳键。点格子后按一个键即可设置" data-cfg="jump_key" data-def="AltLeft"></button>
+              </div>
+            </section>
+            <section class="shortcut-group" aria-label="组队设置">
+              <div class="shortcut-group-head">
+                <span class="shortcut-group-title">组队</span>
+                <button id="partyKey" class="slot" data-hint="P" aria-label="组队快捷键" title="打开或关闭社区功能面板的按键。点格子后按一个键即可设置" data-cfg="party_key" data-def="KeyP"></button>
+              </div>
+            </section>
           </div>
         </div>
         <div id="buffDock" aria-label="Buff 配置">
@@ -3515,20 +3609,34 @@
         <!-- 宽屏：血条在左、指标在右并排；手机屏（≤560px）自动变回上下排列 -->
         <div class="gauge">
           <div class="bars" id="bars">
-            <div class="bar pot-bar" data-k="hp">
-              <div class="pot-head"><span class="bk">HP</span><span class="bv">—</span><button id="hpPotAdd" class="pot-add" type="button" title="添加一个血药喝药点，最多 3 个">＋ 添加</button><button type="button" class="potclear" title="清零血药和蓝药次数" aria-label="清零喝药次数">↺</button></div>
-              <div class="pot-stage"><div id="potChain" class="pot-chips" title="血药喝药点：血量≤阈值时按这一格设置的键。点击药点录键；按住左右拖动改阈值；拖到最左=关闭。Del 清空，Esc 取消"></div><div class="btrack"><i></i></div></div>
+            <div class="bar pot-bar no-value" data-k="hp">
+              <div class="pot-head"><span class="bk">HP</span><span class="bv"></span><button id="hpPotAdd" class="pot-add" type="button" title="添加一个血药喝药点，最多 3 个">＋ 添加</button><button type="button" class="potclear" title="清零血药和蓝药次数" aria-label="清零喝药次数">↺</button></div>
+              <div class="pot-stage"><div id="potChain" class="pot-chips" title="血药喝药点：血量≤阈值时按这一格设置的键。点击药点录键；按住左右拖动改阈值；拖到最左=关闭。Del 清空，Esc 取消"></div><button id="hpPotEditAdd" class="pot-edit-add" type="button" title="添加一个血药喝药点，然后选择快捷键" aria-label="添加血药喝药点并选择快捷键"><span class="pot-edit-add-plus">＋</span><small>添加</small></button><div class="btrack"><i></i></div></div>
             </div>
-            <div class="bar pot-bar" data-k="mp">
-              <div class="pot-head"><span class="bk">MP</span><span class="bv">—</span><button id="mpPotAdd" class="pot-add" type="button" title="添加一个魔药喝药点，最多 3 个">＋ 添加</button><button type="button" class="potclear" title="清零血药和蓝药次数" aria-label="清零喝药次数">↺</button></div>
-              <div class="pot-stage"><div id="mpChain" class="pot-chips" title="魔药喝药点：蓝量≤阈值时按这一格设置的键。点击药点录键；按住左右拖动改阈值；拖到最左=关闭。Del 清空，Esc 取消"></div><div class="btrack"><i></i></div></div>
+            <div class="bar pot-bar no-value" data-k="mp">
+              <div class="pot-head"><span class="bk">MP</span><span class="bv"></span><button id="mpPotAdd" class="pot-add" type="button" title="添加一个魔药喝药点，最多 3 个">＋ 添加</button><button type="button" class="potclear" title="清零血药和蓝药次数" aria-label="清零喝药次数">↺</button></div>
+              <div class="pot-stage"><div id="mpChain" class="pot-chips" title="魔药喝药点：蓝量≤阈值时按这一格设置的键。点击药点录键；按住左右拖动改阈值；拖到最左=关闭。Del 清空，Esc 取消"></div><button id="mpPotEditAdd" class="pot-edit-add" type="button" title="添加一个魔药喝药点，然后选择快捷键" aria-label="添加魔药喝药点并选择快捷键"><span class="pot-edit-add-plus">＋</span><small>添加</small></button><div class="btrack"><i></i></div></div>
             </div>
-            <div class="pot-hint">点击药点录键 · 按住左右拖动改阈值 · 选中第 2/3 格后右上角 × 删除 · ＋ 添加最多 3 格 · ↺ 清零次数</div>
-            <div class="bar" data-k="exp"><span class="bk">EXP</span><span class="bv">—</span><span class="btrack"><i></i></span></div>
+            <div class="pot-hint">点击药点录键 · 按住左右拖动改阈值 · 桌面端选中第 2/3 格后右上角减号删除 · 手机端长按药点进入编辑模式，可删除或从右侧添加并选择快捷键 · 最多 3 格 · ↺ 清零次数</div>
+            <div class="bar no-value" data-k="exp"><span class="bk">EXP</span><span class="bv"></span><span class="btrack"><i></i></span></div>
             <div class="trend">
               <div class="cap"><span id="expCap">EXP 变化</span><select id="expWin" title="走势图的时间窗口，选过会记住（保存在本机浏览器）。数据记在服务端（保留 24 小时），页面刷新、服务重启都不会丢，不开页面也在记"><option value="3600000">1时</option><option value="28800000" selected>8时</option><option value="86400000">24时</option></select><span class="sub" id="expRange">—</span></div>
               <canvas id="expChart"></canvas>
               <div class="expfoot" id="expFoot"><b id="expNow">—</b><span id="expEta">—</span></div>
+            </div>
+            <div id="potKeyPicker" class="cbox pot-key-picker" hidden>
+              <div class="cbox-card" role="dialog" aria-modal="true" aria-labelledby="potKeyPickerTitle">
+                <div id="potKeyPickerTitle" class="cbox-t">选择喝药快捷键</div>
+                <div id="potKeyPickerDesc" class="cbox-d"></div>
+                <div id="potKeyPickerQuick" class="pot-key-picker-quick" aria-label="常用快捷键"></div>
+                <label class="pot-key-picker-field">全部快捷键
+                  <select id="potKeyPickerSelect" aria-label="选择喝药快捷键"><option value="">选择按键…</option></select>
+                </label>
+                <div class="cbox-btns">
+                  <button id="potKeyPickerCancel" type="button">取消</button>
+                  <button id="potKeyPickerOk" class="danger" type="button">确定</button>
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -3553,10 +3661,7 @@
           </span>
         </div>
         <div class="lierow" id="mobileKeyRow">
-          <label class="mobile-key-config" title="手机模式下显示的悬浮快捷按钮，点击后向游戏发送这个按键">手机快捷按钮
-            <input id="mobileKeyLabelInput" type="text" maxlength="12" value="快捷" placeholder="按钮文字" aria-label="手机快捷按钮文字" title="手机上显示的按钮文字，最多 12 个字符">
-          </label>
-          <label class="mobile-key-config" title="点击手机上的快捷按钮时发送的按键，选择「未设置」可关闭">
+          <label class="mobile-key-config" title="选择要测试发送的快捷键，选择「未设置」可关闭">测试快捷键
             <select id="mobileKeySelect" aria-label="手机快捷按钮发送的快捷键" title="点击手机上的快捷按钮时发送的按键">
               <option value="">未设置</option>
             </select>
@@ -3565,21 +3670,21 @@
           <span id="mobileKeyStat">未设置</span>
         </div>
         <div class="lierow" id="partyRow">
-          <label class="check" title="自动识别组队邀请并点击加入；开启后手动按钮会置灰"><input id="partyAuto" type="checkbox" checked>自动加入组队</label>
+          <label class="check" title="挂机开启时自动识别组队邀请并点击加入；开启后手动按钮会置灰"><input id="partyAuto" type="checkbox" checked>自动加入组队</label>
           <button id="partyJoinBtn" class="mini" title="识别当前画面中的组队邀请并点击一次加入按钮">加入组队</button>
           <button id="partyLeaveBtn" class="mini" title="查找社区功能面板并点击退出；找不到时按组队快捷键重试 3 次">退出组队</button>
-          <label class="party-leave-rule" title="队伍有效人数连续 5 分钟小于等于这个值时自动退出组队；挂机开启时生效">有效人数小于等于 <input id="partyLeaveBelow" type="number" min="1" max="6" step="1" value="2" aria-label="自动退出组队的有效人数阈值"> 满5分钟自动退队</label>
+          <label class="party-leave-rule" title="队伍有效人数连续达到设定分钟数且小于等于这个值时自动退出组队；挂机开启时生效">有效人数小于等于 <input id="partyLeaveBelow" type="number" min="1" max="6" step="1" value="2" aria-label="自动退出组队的有效人数阈值"> 满 <input id="partyLeaveMinutes" type="number" min="1" max="30" step="1" value="3" aria-label="自动退出组队的持续分钟数"> 分钟自动退队</label>
           <span id="partyCount" class="party-count" title="当前队伍总人数与在线有效人数（按右下角队伍血条槽统计）">队伍 0 人 · 有效 0 人</span>
-          <span id="partyLeaveTimer" class="party-leave-timer" aria-live="polite" title="有效人数连续 5 分钟低于或等于阈值后自动退出组队"><span id="partyLeaveTimerText">自动退队倒计时</span><span class="hp-track"><i id="partyLeaveTimerFill"></i></span></span>
+          <span id="partyLeaveTimer" class="party-leave-timer" aria-live="polite" title="有效人数连续达到设定分钟数且低于或等于阈值后自动退出组队"><span id="partyLeaveTimerText">自动退队倒计时</span><span class="hp-track"><i id="partyLeaveTimerFill"></i></span></span>
           <span id="partyStat">待机</span>
         </div>
         <div class="lierow" id="friendRow">
-          <label class="check" title="自动识别好友申请并点击同意；开启后手动按钮会置灰"><input id="friendAuto" type="checkbox" checked>自动同意好友申请</label>
+          <label class="check" title="挂机开启时自动识别好友申请并点击同意；开启后手动按钮会置灰"><input id="friendAuto" type="checkbox" checked>自动同意好友申请</label>
           <button id="friendAcceptBtn" class="mini" title="识别当前画面中的好友申请并点击一次同意按钮">好友申请同意</button>
           <span id="friendStat">待机</span>
         </div>
         <div class="lierow" id="reconnectRow">
-          <label class="check" title="血条连续 10 秒未识别才进入异常检测；流程为服务器错误 → 账号登录 → 选择服务器 → 选择频道 → 开始游戏，血条重新识别到即确认进入游戏"><input id="reconnectAuto" type="checkbox" checked>断线重连</label>
+          <label class="check" title="血条连续 10 秒未识别才进入异常检测；流程为服务器错误 → 账号登录 → 选择服务器 → 选择频道 → 开始游戏，血条重新识别到即确认进入游戏"><input id="reconnectAuto" type="checkbox">断线重连</label>
           <label class="reconnect-server" title="断线重连后自动选择的服务器，设置会保存">重连服务器
             <select id="reconnectServer" aria-label="断线重连默认服务器">
               <option value="蓝蜗牛">蓝蜗牛</option>
@@ -3626,14 +3731,14 @@
           <button id="channelSwitchBtn" class="mini" type="button" title="识别游戏右下角菜单并切换到所选频道">切换频道</button>
           <span id="channelSwitchStat">待机</span>
         </div>
-        <div class="lierow" id="onboardingRow">
+        <div class="lierow" id="onboardingRow" hidden>
           <label class="channel-switch" title="按当前地图执行任务：任务 1 灯泡接取与交付；任务 2 罗杰和苹果并学习蜗牛投掷术；任务 3 妮娜、珊与返回交付">新手任务</label>
           <button id="onboardingBtn" class="mini" type="button" title="一键执行当前任务；已完成的阶段会自动跳过，详细过程在下方日志">一键完成新手任务</button>
           <div id="onboardingSteps" class="reconnect-steps" aria-label="任务进度"></div>
           <span id="onboardingStat">待机</span>
         </div>
         <pre id="onboardingTrace" class="unlock-trace" hidden aria-live="polite"></pre>
-        <div class="lierow" id="reviveRow">
+        <div class="lierow" id="reviveRow" hidden>
           <label class="revive-mode" title="出现死亡弹窗时自动处理：回城复活点击「取消」，原地复活点击「确定」；设置会保存">死亡复活
             <select id="reviveMode" aria-label="死亡时复活方式">
               <option value="town" selected>回城复活（取消）</option>
@@ -5163,12 +5268,14 @@
       const txt = el.querySelector(".bv");
       if (v === null || v === undefined) {
         fillEl.style.width = "0%";
-        txt.textContent = "—";
+        txt.textContent = "";
+        el.classList.add("no-value");
         el.classList.add("off");
         el.classList.remove("low");
         return;
       }
       el.classList.remove("off");
+      el.classList.remove("no-value");
       const p = Math.min(100, Math.max(0, v));
       fillEl.style.width = p.toFixed(1) + "%";
       txt.textContent = p.toFixed(1) + "%";
@@ -6469,7 +6576,7 @@
   setInterval(pollLie, 1000);
 
   /* ================= 组队邀请 ================= */
-  const partyAuto = $("partyAuto"), partyJoinBtn = $("partyJoinBtn"), partyLeaveBtn = $("partyLeaveBtn"), partyLeaveBelow = $("partyLeaveBelow"), partyCount = $("partyCount"), partyStat = $("partyStat"),
+  const partyAuto = $("partyAuto"), partyJoinBtn = $("partyJoinBtn"), partyLeaveBtn = $("partyLeaveBtn"), partyLeaveBelow = $("partyLeaveBelow"), partyLeaveMinutes = $("partyLeaveMinutes"), partyCount = $("partyCount"), partyStat = $("partyStat"),
     partyLeaveTimer = $("partyLeaveTimer"), partyLeaveTimerText = $("partyLeaveTimerText"), partyLeaveTimerFill = $("partyLeaveTimerFill");
   let partyState = null;
   let partyBusy = false;
@@ -6477,7 +6584,9 @@
   function updatePartyControls() {
     partyJoinBtn.disabled = partyBusy || !!(partyState && partyState.enabled);
     partyJoinBtn.title = partyState && partyState.enabled
-      ? "自动加入组队已开启，手动按钮不可用"
+      ? (partyState.detecting
+        ? "挂机中，自动加入组队已开启，手动按钮不可用"
+        : "自动加入组队已开启，挂机时生效，手动按钮不可用")
       : "识别当前画面中的组队邀请并点击一次加入按钮";
     partyLeaveBtn.disabled = partyLeaveBusy;
     partyLeaveBtn.title = partyLeaveBusy
@@ -6495,6 +6604,10 @@
     if (Number.isFinite(leaveBelow) && document.activeElement !== partyLeaveBelow) {
       partyLeaveBelow.value = String(leaveBelow);
     }
+    const leaveMinutes = Number(s.leave_minutes);
+    if (Number.isFinite(leaveMinutes) && document.activeElement !== partyLeaveMinutes) {
+      partyLeaveMinutes.value = String(leaveMinutes);
+    }
     partyCount.textContent = hasMembers
       ? `队伍 ${total} 人 · 有效 ${members} 人`
       : "队伍 — 人 · 有效 — 人";
@@ -6503,7 +6616,7 @@
     const counting = s.auto_leave_counting === true;
     const elapsed = Math.max(0, Number(s.auto_leave_elapsed_s || 0));
     const remaining = Math.max(0, Number(s.auto_leave_remaining_s || 0));
-    const wait = Math.max(0.1, Number(s.auto_leave_wait_s || 300));
+    const wait = Math.max(0.1, Number(s.auto_leave_wait_s || 180));
     const fmtTime = (sec) => {
       const n = Math.max(0, Math.round(sec));
       return String(Math.floor(n / 60)).padStart(2, "0") + ":"
@@ -6518,12 +6631,12 @@
           Math.min(100, elapsed / wait * 100).toFixed(1) + "%";
       }
     }
-    let text = s.enabled ? "自动识别中" : "待机";
+    let text = s.detecting ? "自动识别中" : "待机";
     if (s.error) {
       text = "错误: " + s.error;
     } else if (counting) {
       text = "等待自动退队";
-    } else if (!s.enabled && Number(s.last_score || 0) > 0) {
+    } else if (!s.detecting && Number(s.last_score || 0) > 0) {
       text = "上次 " + Number(s.last_score).toFixed(3);
     }
     partyStat.textContent = text;
@@ -6557,7 +6670,8 @@
     try {
       const s = await postJSON("/api/party-invite/set", { leave_below: value });
       paintParty(s);
-      toast(`有效人数连续 5 分钟小于等于 ${value} 人时自动退出组队`);
+      const minutes = Number(s.leave_minutes) || 3;
+      toast(`有效人数连续 ${minutes} 分钟小于等于 ${value} 人时自动退出组队`);
     } catch (e) {
       const current = partyState ? Number(partyState.leave_below) : 2;
       partyLeaveBelow.value = String(Number.isFinite(current) ? current : 2);
@@ -6571,6 +6685,35 @@
     if (e.key === "Enter") {
       e.preventDefault();
       partyLeaveBelow.blur();
+    }
+  });
+  async function savePartyLeaveMinutes() {
+    const value = Number(partyLeaveMinutes.value);
+    if (!Number.isInteger(value) || value < 1 || value > 30) {
+      toast("自动退队时长必须是 1~30 分钟的整数", true);
+      const current = partyState ? Number(partyState.leave_minutes) : 3;
+      partyLeaveMinutes.value = String(Number.isFinite(current) ? current : 3);
+      return;
+    }
+    partyLeaveMinutes.disabled = true;
+    try {
+      const s = await postJSON("/api/party-invite/set", { leave_minutes: value });
+      paintParty(s);
+      const below = Number(s.leave_below) || 2;
+      toast(`有效人数连续 ${value} 分钟小于等于 ${below} 人时自动退出组队`);
+    } catch (e) {
+      const current = partyState ? Number(partyState.leave_minutes) : 3;
+      partyLeaveMinutes.value = String(Number.isFinite(current) ? current : 3);
+      toast("自动退队时长设置失败: " + e.message, true);
+    } finally {
+      partyLeaveMinutes.disabled = false;
+    }
+  }
+  partyLeaveMinutes.addEventListener("change", savePartyLeaveMinutes);
+  partyLeaveMinutes.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      partyLeaveMinutes.blur();
     }
   });
   partyAuto.addEventListener("change", async () => {
@@ -6631,16 +6774,18 @@
   function updateFriendControls() {
     friendAcceptBtn.disabled = friendBusy || !!(friendState && friendState.enabled);
     friendAcceptBtn.title = friendState && friendState.enabled
-      ? "自动同意好友申请已开启，手动按钮不可用"
+      ? (friendState.detecting
+        ? "挂机中，自动同意好友申请已开启，手动按钮不可用"
+        : "自动同意好友申请已开启，挂机时生效，手动按钮不可用")
       : "识别当前画面中的好友申请并点击一次同意按钮";
   }
   function paintFriend(s) {
     if (!s) return;
     friendState = s;
     friendAuto.checked = !!s.enabled;
-    let text = s.enabled ? "自动识别中" : "待机";
+    let text = s.detecting ? "自动识别中" : "待机";
     if (s.error) text = "错误: " + s.error;
-    else if (!s.enabled && Number(s.last_score || 0) > 0) {
+    else if (!s.detecting && Number(s.last_score || 0) > 0) {
       text = "上次 " + Number(s.last_score).toFixed(3);
     }
     friendStat.textContent = text;
@@ -6892,6 +7037,7 @@
   setInterval(pollChannelSwitch, 1000);
 
   /* ================= 新手任务 ================= */
+  if ($("onboardingRow") && !$("onboardingRow").hidden) {
   const onboardingBtn = $("onboardingBtn"), onboardingStat = $("onboardingStat"),
     onboardingSteps = $("onboardingSteps"), onboardingTrace = $("onboardingTrace");
   let onboardingState = null;
@@ -6983,8 +7129,10 @@
   });
   pollOnboarding();
   setInterval(pollOnboarding, 1000);
+  }
 
   /* ================= 死亡自动复活 ================= */
+  if ($("reviveRow") && !$("reviveRow").hidden) {
   const reviveMode = $("reviveMode"), reviveStat = $("reviveStat");
   let reviveState = null;
   function paintRevive(s) {
@@ -7029,6 +7177,7 @@
   });
   pollRevive();
   setInterval(pollRevive, 1000);
+  }
 
   /* ================= 锁屏手动解锁 ================= */
   const autoUnlockPassword = $("autoUnlockPassword"),
@@ -7235,6 +7384,23 @@
   const ALL_SLOTS = [];
   let rec = null;         // 正在录的槽
 
+  function cancelSlotRecording() {
+    if (!rec) return;
+    const old = rec;
+    rec = null;
+    old.el.classList.remove("rec");
+    old.paint();
+    syncPotRemoveButtons();
+  }
+
+  function beginSlotRecording(slot) {
+    if (rec && rec !== slot) cancelSlotRecording();
+    rec = slot;
+    slot.el.classList.add("rec");
+    slot.paint();
+    syncPotRemoveButtons();
+  }
+
   function makeSlot(el, get, set, commit) {
     const keyEl = el.querySelector(".chip-key");
     const slot = {
@@ -7256,16 +7422,12 @@
         delete el.dataset.dragged;
         return;
       }
-      // 手机端只允许拖动药点位置，不进入录键状态。
-      if (mobilePreview.matches && el.classList.contains("pot-chip")) return;
-      if (rec && rec !== slot) {
-        rec.el.classList.remove("rec");
-        rec.paint();
+      // 手机端点药点通过键位选择器设置，不直接录键盘事件。
+      if (mobilePreview.matches && el.classList.contains("pot-chip")) {
+        if (potDeleteMode && slot.group) openPotKeyPicker(slot.group, slot);
+        return;
       }
-      rec = slot;
-      el.classList.add("rec");
-      slot.paint();
-      syncPotRemoveButtons();
+      beginSlotRecording(slot);
     });
     ALL_SLOTS.push(slot);
     return slot;
@@ -7273,14 +7435,22 @@
 
   // 喝药点：每条血/蓝最多 3 格。一个药点 = 一个阈值 + 一个键 + 一个次数。
   const POT_SLOT_COUNT = 3;
+  const POT_LONG_PRESS_MS = 520;
+  let potDeleteMode = false;
+  let potKeyPickerSlot = null;
+  const barsBox = $("bars");
+  let mobileBarsExpanded = false;
+  let barsFocusGraceUntil = 0;
   const POT_GROUPS = [
-    { kind: "hp", root: $("potChain"), add: $("hpPotAdd"), barSel: '.bar[data-k="hp"]',
+    { kind: "hp", root: $("potChain"), add: $("hpPotAdd"), editAdd: $("hpPotEditAdd"),
+      barSel: '.bar[data-k="hp"]',
       chainKey: "pot_chain", thresholdsKey: "pot_thresholds", countKey: "pot_counts",
       label: "血药", amount: "血量", defaults: [40, 70, 10] },
-    { kind: "mp", root: $("mpChain"), add: $("mpPotAdd"), barSel: '.bar[data-k="mp"]',
+    { kind: "mp", root: $("mpChain"), add: $("mpPotAdd"), editAdd: $("mpPotEditAdd"),
+      barSel: '.bar[data-k="mp"]',
       chainKey: "mp_chain", thresholdsKey: "mp_thresholds", countKey: "mpot_counts",
       label: "魔药", amount: "蓝量", defaults: [30, 60, 10] },
-  ].filter((g) => g.root && g.add);
+  ].filter((g) => g.root && g.add && g.editAdd);
   POT_GROUPS.forEach((g) => {
     g.keys = ["", "", ""];
     g.thresholds = [...g.defaults];
@@ -7288,15 +7458,124 @@
     g.normalizing = false;
   });
 
-  // 删除按钮跟着录键选中态走：只有当前选中的第 2/3 格才出现。
+  function setPotDeleteMode(on) {
+    const next = Boolean(on) && mobilePreview.matches;
+    if (potDeleteMode === next) return;
+    potDeleteMode = next;
+    document.body.classList.toggle("pot-delete-mode", potDeleteMode);
+    if (potDeleteMode && rec) {
+      rec.el.classList.remove("rec");
+      rec.paint();
+      rec = null;
+    }
+    syncPotRemoveButtons();
+  }
+
+  function setMobileBarsExpanded(expanded, options = {}) {
+    if (!barsBox || !mobilePreview.matches) return;
+    const open = Boolean(expanded);
+    if (!open) {
+      setPotDeleteMode(false);
+      cancelSlotRecording();
+      closePotKeyPicker();
+    }
+    mobileBarsExpanded = open;
+    document.body.classList.toggle("mobile-bars-collapsed", !open);
+    document.body.classList.toggle("mobile-bars-expanded", open);
+    barsBox.tabIndex = 0;
+    barsBox.setAttribute("aria-expanded", String(open));
+    if (open) {
+      barsBox.setAttribute("role", "region");
+      barsBox.setAttribute("aria-label", "HP、MP 和 EXP 状态详情");
+    } else {
+      barsBox.setAttribute("role", "button");
+      barsBox.setAttribute("aria-label", "展开 HP、MP 和 EXP 状态详情");
+    }
+    if (open && options.focus) barsBox.focus({ preventScroll: true });
+  }
+
+  function syncMobileBarsCollapse() {
+    if (!barsBox) return;
+    if (!mobilePreview.matches) {
+      document.body.classList.remove("mobile-bars-collapsed", "mobile-bars-expanded");
+      mobileBarsExpanded = false;
+      barsBox.removeAttribute("aria-expanded");
+      barsBox.removeAttribute("aria-label");
+      barsBox.removeAttribute("role");
+      barsBox.removeAttribute("tabindex");
+      return;
+    }
+    setMobileBarsExpanded(mobileBarsExpanded, { focus: false });
+  }
+
+  // 桌面端沿用“选中第 2/3 格后显示 ×”；手机端长按进入编辑态后，每格显示减号。
   function syncPotRemoveButtons() {
+    const mobile = mobilePreview.matches;
     POT_GROUPS.forEach((g) => {
       g.slots.forEach((slot, i) => {
         const del = slot.el.querySelector(".chip-remove");
-        if (del) del.hidden = mobilePreview.matches || i === 0 || rec !== slot;
+        if (!del) return;
+        del.hidden = mobile
+          ? (!potDeleteMode || i === 0 || g.slots.length <= 1)
+          : (i === 0 || rec !== slot);
       });
+      const showAdd = mobile && potDeleteMode
+        && g.slots.length < POT_SLOT_COUNT;
+      g.editAdd.hidden = !showAdd;
+      g.root.classList.toggle("leave-add-space", showAdd);
     });
   }
+  document.addEventListener("pointerdown", (event) => {
+    if (!potDeleteMode) return;
+    if (event.target.closest
+        && event.target.closest(".pot-chip, .pot-edit-add, .pot-key-picker")) return;
+    setPotDeleteMode(false);
+  }, true);
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && potDeleteMode) setPotDeleteMode(false);
+  });
+  narrowPreview.addEventListener("change", () => {
+    if (!mobilePreview.matches) setPotDeleteMode(false);
+    else syncPotRemoveButtons();
+  });
+  if (barsBox) {
+    barsBox.addEventListener("click", (event) => {
+      if (!mobilePreview.matches) return;
+      if (!mobileBarsExpanded) {
+        event.preventDefault();
+        setMobileBarsExpanded(true, { focus: true });
+        return;
+      }
+      const interactive = event.target.closest
+        && event.target.closest("button, input, select, textarea, label, a, "
+          + ".btrack .thr, .btrack .mark, .pot-key-picker");
+      if (!interactive) setMobileBarsExpanded(false);
+    });
+    barsBox.addEventListener("focusout", (event) => {
+      if (!mobilePreview.matches || !mobileBarsExpanded) return;
+      if (event.relatedTarget && barsBox.contains(event.relatedTarget)) return;
+      window.setTimeout(() => {
+        if (!mobileBarsExpanded || performance.now() < barsFocusGraceUntil) return;
+        const active = document.activeElement;
+        if (active && barsBox.contains(active)) return;
+        setMobileBarsExpanded(false);
+      }, 0);
+    });
+  }
+  document.addEventListener("pointerdown", (event) => {
+    if (!mobilePreview.matches || !mobileBarsExpanded || !barsBox) return;
+    if (barsBox.contains(event.target)) {
+      barsFocusGraceUntil = performance.now() + 600;
+      return;
+    }
+    setMobileBarsExpanded(false);
+  }, true);
+  window.addEventListener("blur", () => {
+    barsFocusGraceUntil = 0;
+    if (mobileBarsExpanded) setMobileBarsExpanded(false);
+  });
+  narrowPreview.addEventListener("change", syncMobileBarsCollapse);
+  syncMobileBarsCollapse();
   const potPct = (v) => Number(v).toFixed(1) + "%";
   const clampPotPct = (v, fallback = 0) => {
     const n = Number(v);
@@ -7347,19 +7626,41 @@
 
   function bindPotDrag(g, slot) {
     const el = slot.el;
+    el.addEventListener("contextmenu", (e) => {
+      if (mobilePreview.matches) e.preventDefault();
+    });
     el.addEventListener("pointerdown", (e) => {
       if (e.pointerType === "mouse" && e.button !== 0) return;
+      if (mobilePreview.matches && potDeleteMode) return;
       const track = el.closest(".pot-stage").querySelector(".btrack");
       const startX = e.clientX;
       const index = Number(el.dataset.i);
       const startVal = clampPotPct(g.thresholds[index], g.defaults[index]);
       let moved = false;
+      let longPressed = false;
+      let pressTimer = 0;
+      const cancelPress = () => {
+        if (!pressTimer) return;
+        window.clearTimeout(pressTimer);
+        pressTimer = 0;
+      };
       el.setPointerCapture(e.pointerId);
       el.classList.add("pressed");
+      if (mobilePreview.matches) {
+        pressTimer = window.setTimeout(() => {
+          pressTimer = 0;
+          if (moved) return;
+          longPressed = true;
+          el.classList.remove("pressed");
+          setPotDeleteMode(true);
+        }, POT_LONG_PRESS_MS);
+      }
       const move = (ev) => {
+        if (longPressed) return;
         const rect = track.getBoundingClientRect();
         const delta = Math.abs(ev.clientX - startX);
         if (!moved && delta <= 3) return;
+        cancelPress();
         moved = true;
         el.classList.add("dragging");
         const raw = rect.width
@@ -7380,12 +7681,18 @@
         paintPotChipThreshold(g, slot, val);
       };
       const finish = (ev) => {
+        cancelPress();
         try { el.releasePointerCapture(ev.pointerId); } catch (_) {}
         el.removeEventListener("pointermove", move);
         el.removeEventListener("pointerup", finish);
         el.removeEventListener("pointercancel", finish);
         el.classList.remove("pressed");
         el.classList.remove("dragging");
+        if (longPressed) {
+          el.dataset.dragged = "1";
+          setTimeout(() => { delete el.dataset.dragged; }, 0);
+          return;
+        }
         if (!moved) return;
         el.dataset.dragged = "1";
         setTimeout(() => { delete el.dataset.dragged; }, 0);
@@ -7424,9 +7731,10 @@
           .catch(botFail);
       },
     );
+    slot.group = g;
     const del = document.createElement("span");
     del.className = "chip-remove";
-    del.textContent = "×";
+    del.textContent = "−";
     del.title = "删除这个喝药点";
     del.setAttribute("aria-label", "删除这个喝药点");
     del.hidden = true;
@@ -7457,7 +7765,8 @@
   }
 
   function removePotChip(g, slot) {
-    if (mobilePreview.matches) return;
+    const mobile = mobilePreview.matches;
+    if (mobile && !potDeleteMode) return;
     const index = g.slots.indexOf(slot);
     if (index <= 0 || g.slots.length <= 1) return;
     if (rec === slot) {
@@ -7480,6 +7789,9 @@
     vals.push(0);
     g.thresholds = vals;
     syncPotChipControls(g);
+    if (mobile && POT_GROUPS.every((item) => item.slots.length <= 1)) {
+      setPotDeleteMode(false);
+    }
     setBot({ [g.chainKey]: keys, [g.thresholdsKey]: vals })
       .then((cfg) => {
         paintChains(cfg);
@@ -7566,25 +7878,44 @@
     });
   }
 
+  function addPotChip(g, onReady) {
+    const next = g.slots.length;
+    if (next >= POT_SLOT_COUNT) return;
+    ensurePotSlots(g, next + 1);
+    const vals = Array.from({ length: POT_SLOT_COUNT }, (_, i) =>
+      clampPotPct(g.thresholds[i], g.defaults[i]));
+    const used = g.slots.slice(0, next).map((s) => Number(s.el.dataset.val) || 0);
+    const gap = potMinGap(g);
+    if (vals[next] === 0 || used.some((v) => Math.abs(v - vals[next]) < gap)) {
+      const free = g.defaults.find((v) => used.every((x) => Math.abs(x - v) >= gap));
+      vals[next] = free === undefined
+        ? Math.max(5, Math.min(95, Math.min(...used) - gap))
+        : free;
+    }
+    setBot({ [g.thresholdsKey]: vals })
+      .then((cfg) => {
+        paintChains(cfg);
+        const slot = g.slots[next];
+        if (onReady && slot) onReady(slot);
+      })
+      .catch(botFail);
+  }
+
   POT_GROUPS.forEach((g) => {
     g.add.addEventListener("click", () => {
       if (mobilePreview.matches) return;
-      const next = g.slots.length;
-      if (next >= POT_SLOT_COUNT) return;
-      ensurePotSlots(g, next + 1);
-      const vals = Array.from({ length: POT_SLOT_COUNT }, (_, i) =>
-        clampPotPct(g.thresholds[i], g.defaults[i]));
-      const used = g.slots.slice(0, next).map((s) => Number(s.el.dataset.val) || 0);
-      const gap = potMinGap(g);
-      if (vals[next] === 0 || used.some((v) => Math.abs(v - vals[next]) < gap)) {
-        const free = g.defaults.find((v) => used.every((x) => Math.abs(x - v) >= gap));
-        vals[next] = free === undefined
-          ? Math.max(5, Math.min(95, Math.min(...used) - gap))
-          : free;
-      }
-      setBot({ [g.thresholdsKey]: vals })
-        .then((cfg) => paintChains(cfg))
-        .catch(botFail);
+      addPotChip(g);
+    });
+    g.editAdd.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!mobilePreview.matches || !potDeleteMode) return;
+      cancelSlotRecording();
+      addPotChip(g, (slot) => {
+        if (!mobilePreview.matches || !potDeleteMode || !slot.el.isConnected) return;
+        openPotKeyPicker(g, slot);
+        toast(`已新增${g.label}喝药点，请选择快捷键`);
+      });
     });
     syncPotChain(g, {});
     paintPotThresholds(g, {});
@@ -7629,14 +7960,94 @@
     })[code] || potKeyLabel(code);
   }
   const mobileKeySelect = $("mobileKeySelect");
-  if (mobileKeySelect) {
+  function populateKeySelect(select, emptyLabel) {
+    if (!select) return;
+    select.textContent = "";
+    if (emptyLabel) {
+      const empty = document.createElement("option");
+      empty.value = "";
+      empty.textContent = emptyLabel;
+      select.appendChild(empty);
+    }
     MOBILE_KEY_CODES.forEach((code) => {
       const opt = document.createElement("option");
       opt.value = code;
       opt.textContent = mobileKeyLabel(code);
-      mobileKeySelect.appendChild(opt);
+      select.appendChild(opt);
     });
   }
+  populateKeySelect(mobileKeySelect, "未设置");
+
+  // 手机端没有物理键盘事件，用常用键快捷按钮 + 全键位下拉框选择喝药点按键。
+  const POT_KEY_PICKER_QUICK = [
+    "Digit1", "Digit2", "Digit3", "Digit4", "Digit5",
+    "Digit6", "Digit7", "Digit8", "Digit9", "Digit0",
+    "KeyZ", "KeyX", "KeyC", "KeyV", "KeyQ",
+    "KeyW", "KeyE", "KeyR", "F1", "F2",
+  ];
+  const potKeyPicker = $("potKeyPicker");
+  const potKeyPickerSelect = $("potKeyPickerSelect");
+  const potKeyPickerQuick = $("potKeyPickerQuick");
+  populateKeySelect(potKeyPickerSelect, "选择按键…");
+  POT_KEY_PICKER_QUICK.forEach((code) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.dataset.code = code;
+    btn.textContent = mobileKeyLabel(code);
+    potKeyPickerQuick.appendChild(btn);
+  });
+  function syncPotKeyPickerQuick() {
+    const chosen = potKeyPickerSelect ? potKeyPickerSelect.value : "";
+    potKeyPickerQuick.querySelectorAll("button").forEach((btn) => {
+      btn.classList.toggle("on", btn.dataset.code === chosen);
+    });
+  }
+  function openPotKeyPicker(g, slot) {
+    if (!potKeyPicker || !potKeyPickerSelect || !slot) return;
+    potKeyPickerSlot = slot;
+    const index = Number(slot.el.dataset.i) || 0;
+    $("potKeyPickerTitle").textContent = `选择${g.label}快捷键`;
+    $("potKeyPickerDesc").textContent =
+      `为第 ${index + 1} 个${g.label}喝药点选择按键`;
+    potKeyPickerSelect.value = slot.get() || "";
+    syncPotKeyPickerQuick();
+    potKeyPicker.hidden = false;
+    potKeyPicker.classList.add("open");
+  }
+  function closePotKeyPicker() {
+    potKeyPickerSlot = null;
+    if (!potKeyPicker) return;
+    potKeyPicker.hidden = true;
+    potKeyPicker.classList.remove("open");
+  }
+  potKeyPickerQuick.addEventListener("click", (event) => {
+    const btn = event.target.closest("button[data-code]");
+    if (!btn) return;
+    potKeyPickerSelect.value = btn.dataset.code;
+    syncPotKeyPickerQuick();
+  });
+  potKeyPickerSelect.addEventListener("change", syncPotKeyPickerQuick);
+  $("potKeyPickerCancel").addEventListener("click", closePotKeyPicker);
+  potKeyPicker.addEventListener("click", (event) => {
+    if (event.target === potKeyPicker) closePotKeyPicker();
+  });
+  $("potKeyPickerOk").addEventListener("click", () => {
+    const code = potKeyPickerSelect.value;
+    if (!code) { toast("请先选择一个按键", true); return; }
+    const slot = potKeyPickerSlot;
+    closePotKeyPicker();
+    if (!slot || !slot.el.isConnected) return;
+    slot.set(code);
+    slot.paint();
+    slot.commit();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && potKeyPickerSlot) {
+      event.preventDefault();
+      event.stopPropagation();
+      closePotKeyPicker();
+    }
+  }, true);
   let mobileKeySending = false;
   function mobileKeyState(cfg) {
     return {
@@ -7645,18 +8056,9 @@
     };
   }
   function paintMobileKey(cfg) {
-    const { key, label } = mobileKeyState(cfg);
-    const labelInput = $("mobileKeyLabelInput");
-    const btn = $("mobileCustomKeyBtn");
+    const { key } = mobileKeyState(cfg);
     const stat = $("mobileKeyStat");
-    if (labelInput && document.activeElement !== labelInput) labelInput.value = label;
     if (mobileKeySelect) mobileKeySelect.value = key;
-    if (btn) {
-      btn.textContent = key ? label : "设置快捷";
-      btn.classList.toggle("unset", !key);
-      btn.title = key ? `点击发送 ${mobileKeyLabel(key)}` : "未设置快捷键，点击前往设置";
-      btn.setAttribute("aria-label", btn.title);
-    }
     if (stat) stat.textContent = key ? `发送 ${mobileKeyLabel(key)}` : "未设置";
   }
   let mobileKeySaving = null;
@@ -7679,31 +8081,12 @@
       saveMobileKey({ mobile_key: mobileKeySelect.value });
     });
   }
-  const mobileKeyLabelInput = $("mobileKeyLabelInput");
-  if (mobileKeyLabelInput) {
-    let mobileLabelTimer = null;
-    const commitLabel = () => {
-      clearTimeout(mobileLabelTimer);
-      const label = mobileKeyLabelInput.value.trim() || "快捷";
-      if (label !== (botCfgNow.mobile_key_label || "快捷")) {
-        saveMobileKey({ mobile_key_label: label });
-      }
-    };
-    mobileKeyLabelInput.addEventListener("change", commitLabel);
-    mobileKeyLabelInput.addEventListener("input", () => {
-      clearTimeout(mobileLabelTimer);
-      mobileLabelTimer = setTimeout(commitLabel, 500);
-    });
-    mobileKeyLabelInput.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") { e.preventDefault(); mobileKeyLabelInput.blur(); }
-    });
-  }
   async function sendMobileKey() {
     if (mobileKeySaving) await mobileKeySaving;
     if (mobileKeySending) return;
-    const { key, label } = mobileKeyState(botCfgNow);
+    const { key } = mobileKeyState(botCfgNow);
     if (!key) {
-      toast("请先在「手机快捷按钮」里设置快捷键", true);
+      toast("请先选择要发送的快捷键", true);
       if (mobileKeySelect) {
         mobileKeySelect.scrollIntoView({ behavior: "smooth", block: "center" });
         mobileKeySelect.focus();
@@ -7711,21 +8094,20 @@
       return;
     }
     mobileKeySending = true;
-    const btn = $("mobileCustomKeyBtn");
-    if (btn) btn.classList.add("busy");
+    const sendBtn = $("mobileKeySendBtn");
+    if (sendBtn) sendBtn.disabled = true;
     try {
       await botFetch("/api/bot/mobile-key", {
         method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
       });
-      toast(`已发送 ${label}（${mobileKeyLabel(key)}）`);
+      toast(`已发送 ${mobileKeyLabel(key)}`);
     } catch (e) {
       toast("快捷按键发送失败：" + (e && e.message ? e.message : e), true);
     } finally {
       mobileKeySending = false;
-      if (btn) btn.classList.remove("busy");
+      if (sendBtn) sendBtn.disabled = false;
     }
   }
-  if ($("mobileCustomKeyBtn")) $("mobileCustomKeyBtn").addEventListener("click", sendMobileKey);
   if ($("mobileKeySendBtn")) $("mobileKeySendBtn").addEventListener("click", sendMobileKey);
 
   // 点到格子外面就取消录制，别让"录音机"一直开着（格子自己的 click 先建录制再冒泡到这里）
@@ -7890,8 +8272,9 @@
     try {
       botCfgNow = await setBot({ pick_detect: desired });
       paintPickDetect(botCfgNow);
-      toast(desired ? "已开启掉落物品检测：靠近掉落物时才按拾取键"
-                    : "已关闭掉落物品检测：恢复全程按拾取键");
+      toast(desired
+        ? "已开启“有掉落宝物才拾取”：人物到掉落宝物旁才执行拾取"
+        : "已关闭“有掉落宝物才拾取”：恢复全程按拾取键");
     } catch (err) {
       toggle.checked = !desired;
       paintPickDetect(botCfgNow);

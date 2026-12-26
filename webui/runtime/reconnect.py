@@ -158,7 +158,7 @@ def _load_saved_account():
 
 _lock = threading.RLock()
 _state = {
-    "enabled": True,
+    "enabled": False,
     "server": _load_saved_server(),
     "server_clicks": 0,
     "last_server_click": None,

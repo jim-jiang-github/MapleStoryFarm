@@ -44,6 +44,8 @@ def _fake_worker(*runs):
 
 class DeathReviveTest(unittest.TestCase):
     def setUp(self):
+        self._enabled_patch = patch.object(revive, "ENABLED", True)
+        self._enabled_patch.start()
         with revive._lock:
             self._state = copy.deepcopy(revive._state)
         with revive._lock:
@@ -59,6 +61,7 @@ class DeathReviveTest(unittest.TestCase):
             })
 
     def tearDown(self):
+        self._enabled_patch.stop()
         with revive._lock:
             revive._state.clear()
             revive._state.update(self._state)
@@ -274,6 +277,23 @@ class DeathReviveTest(unittest.TestCase):
         self.assertIn("/api/revive/set", paths)
         names = {name for name, _start, _stop in server.services.resources}
         self.assertIn("revive", names)
+
+
+class DeathReviveDisabledTest(unittest.TestCase):
+    def test_disabled_by_default_and_start_does_not_spawn_worker(self):
+        self.assertFalse(revive.ENABLED)
+        with patch.object(revive._worker, "start") as start:
+            revive.start()
+        start.assert_not_called()
+        app = FastAPI()
+        app.include_router(revive_route.router)
+        with patch.object(revive.partyinvite, "input_route",
+                          return_value="hid"), TestClient(app) as client:
+            self.assertFalse(client.get("/api/revive/status").json()["enabled"])
+            result = client.post("/api/revive/set", json={"mode": "here"})
+        self.assertEqual(result.status_code, 200)
+        self.assertFalse(result.json()["ok"])
+        self.assertIn("屏蔽", result.json()["msg"])
 
 
 if __name__ == "__main__":

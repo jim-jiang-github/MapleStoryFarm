@@ -16,6 +16,9 @@ async def revive_status():
 
 @router.post("/api/revive/set")
 async def revive_set(payload: dict = Body(...)):
+    if not revive.ENABLED:
+        return JSONResponse({"ok": False, "msg": "死亡复活功能已暂时屏蔽",
+                             **revive.status()})
     mode = (payload or {}).get("mode")
     if mode is None:
         return JSONResponse(

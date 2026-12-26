@@ -22,6 +22,8 @@ from runtime import partyinvite
 
 
 ROOT = apppaths.RES_DIR.parent
+# 死亡复活暂时屏蔽：保留内部实现便于恢复，不启动识别线程。
+ENABLED = False
 TEMPLATE_FILE = ROOT / "assets" / "revive_dialog_template.png"
 SCALES = (0.90, 0.95, 1.00, 1.05, 1.10)
 MATCH_DIFF_THRESH = 0.05
@@ -162,6 +164,7 @@ def match_death_dialog(frame):
 def status():
     with _lock:
         data = dict(_state)
+    data["enabled"] = ENABLED
     data["mode_label"] = MODE_LABELS[data["mode"]]
     data["mode_action"] = MODE_ACTIONS[data["mode"]]
     data["input"] = partyinvite.input_route()
@@ -229,6 +232,8 @@ def _lie_running():
 
 
 def _loop():
+    if not ENABLED:
+        return
     next_check = 0.0
     profile = apppaths.ACTIVE_PROFILE
     while not _worker.stopping.is_set():
@@ -287,7 +292,7 @@ def _loop():
 
 
 def start():
-    if os.environ.get("MAPLE_HEADLESS") == "1":
+    if os.environ.get("MAPLE_HEADLESS") == "1" or not ENABLED:
         return
     saved = _load_saved_mode()
     with _lock:

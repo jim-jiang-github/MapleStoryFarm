@@ -92,7 +92,8 @@ class LieValidationTest(unittest.TestCase):
             {"boxes": [[0, 0.9, 95, 195, 105, 205], [0, 0.8, 295, 195, 305, 205]]},
             {"boxes": [[0, 0.7, 105, 195, 115, 205]]},
         ]}
-        selector = StreamViterbiSelector()
+        from runtime.lie import LIVE_STREAM_PARAMS
+        selector = StreamViterbiSelector(params=LIVE_STREAM_PARAMS)
         expected = []
         for frame in session["frames"]:
             selected = selector.update(boxes_to_dets(frame["boxes"]))
@@ -186,8 +187,11 @@ class LieValidationTest(unittest.TestCase):
                 [2, 1.0, 425, 225, 435, 235],
             ]},
         ]}
-        with_grid = track_session(session, start=(375, 230))
-        without_grid = track_session(session, start=(375, 230), params={"wbg": 0.0})
+        base = {"w_jump": 0.0, "wv": 0.0, "ws": 0.0, "wp": 0.0}
+        with_grid = track_session(
+            session, start=(375, 230), params=base)
+        without_grid = track_session(
+            session, start=(375, 230), params={**base, "wbg": 0.0})
         self.assertGreater(with_grid[-1][0], 375.0)
         self.assertLess(with_grid[-1][0], 380.0)
         self.assertGreater(without_grid[-1][0], with_grid[-1][0] + 3.0)

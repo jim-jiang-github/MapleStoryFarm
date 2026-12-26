@@ -46,6 +46,8 @@ def _fake_complete_book():
 
 class OnboardingTest(unittest.TestCase):
     def setUp(self):
+        self._enabled_patch = patch.object(onboarding, "ENABLED", True)
+        self._enabled_patch.start()
         with onboarding._lock:
             self._state = copy.deepcopy(onboarding._state)
         with onboarding._lock:
@@ -65,6 +67,7 @@ class OnboardingTest(unittest.TestCase):
             })
 
     def tearDown(self):
+        self._enabled_patch.stop()
         with onboarding._lock:
             onboarding._state.clear()
             onboarding._state.update(self._state)
@@ -1305,6 +1308,20 @@ class OnboardingTest(unittest.TestCase):
                       '/api/onboarding/status', '蜗牛投掷术'):
             self.assertIn(token, html)
         self.assertIn('r_onboarding', server)
+
+
+class OnboardingDisabledTest(unittest.TestCase):
+    def test_disabled_by_default_and_run_is_blocked(self):
+        self.assertFalse(onboarding.ENABLED)
+        app = FastAPI()
+        app.include_router(route.router)
+        with patch.object(onboarding.partyinvite, "input_route",
+                          return_value="hid"), TestClient(app) as client:
+            self.assertFalse(client.get("/api/onboarding/status").json()["enabled"])
+            result = client.post("/api/onboarding/run", json={})
+        self.assertEqual(result.status_code, 200)
+        self.assertFalse(result.json()["ok"])
+        self.assertIn("屏蔽", result.json()["msg"])
 
 
 if __name__ == "__main__":

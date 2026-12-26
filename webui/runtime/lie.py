@@ -85,29 +85,74 @@ DET_SCALES = (0.65, 0.80, 1.00, 1.25, 1.50, 1.75, 2.00, 2.25, 2.50, 2.75, 3.00)
 SHAPE_START_CONF = 0.35           # white_shape 逐帧置信度会大幅波动；低阈值配合连续确认避免漏掉开始
 SHAPE_CONFIRM_HITS = 2            # 低阈值下要求连续两帧命中，避免单帧误检
 LIVE_DET_CONF = 0.005            # 实时多候选推理与验证视频保持一致
-LIVE_MULTI_SCALES = (640, 960)
+# 640 alone keeps inference under the 15-21 fps frame interval. The 960
+# pass adds ~40 ms per frame and caused real-hardware cursor lag; its
+# standalone detection recall is also worse on hard sessions.
+LIVE_MULTI_SCALES = ()
 LIVE_STREAM_PARAMS = {
     "beam": 128,
     "alpha": 0.65,
-    "gain": 0.25,
-    "beta": 0.95,
+    "gain": 0.20,
+    "beta": 0.85,
     "gate": 70.0,
     "maxjump": 60.0,
     "limit": 24,
-    "dedup": 6.0,
-    "min_conf": 0.03,
+    "dedup": 10.0,
+    "min_conf": 0.005,
     "wc": 2.0,
     "wp": 0.005,
     "ws": 0.02,
-    "wv": 0.3,
+    "wv": 0.2,
     "wbg": 8.0,
-    "bg_sigma": 20.0,
+    "bg_sigma": 10.0,
     "bg_thr": 0.5,
-    "cluster_radius": 22.0,
-    "regap": 0.98,
+    "cluster_radius": 16.0,
+    "regap": 0.92,
     "quant": 8.0,
-    "coast": 3.5,
-    "cross": 1.5,
+    "coast": 1.6,
+    "cross": 0.7,
+    "w_jump": 0.0075,
+    "jump_free": 3.0,
+    "commit_gate": 100.0,
+    "commit_gate_max": 101.0,
+    # Confirmed alternate trajectories recover the target after a coasting
+    # segment without allowing one-frame false detections to steal the track.
+    "tentative_min_hits": 3,
+    "tentative_max_misses": 3,
+    "tentative_max_age": 14,
+    "tentative_gate": 45.0,
+    "tentative_sep": 40.0,
+    "tentative_conf": 0.005,
+    "tentative_min_conf_sum": 0.0,
+    "tentative_min_bg": 85.0,
+    "tentative_max_mean_resid": 30.0,
+    "tentative_bonus": 5.0,
+    "tentative_pool": 24,
+    "tentative_main_radius": 24.0,
+    "tentative_clear_conf": 0.5,
+    "tentative_weak_support_conf": 0.15,
+    "tentative_unsupported_frames": 5,
+    "tentative_unsupported_max": 12,
+    "tentative_strong_unsupported_frames": 3,
+    "tentative_strong_conf_sum": 3.0,
+    "tentative_strong_mean_conf": 0.52,
+    "tentative_strong_min_bg": 60.0,
+    "tentative_early_conf_sum": 3.5,
+    "tentative_early_mean_conf": 0.6,
+    "tentative_early_min_bg": 60.0,
+    "tentative_early_margin": 0.1,
+    "tentative_urgent_conf_sum": 2.5,
+    "tentative_urgent_mean_conf": 0.6,
+    "tentative_urgent_min_bg": 80.0,
+    "tentative_fast_hits": 2,
+    "tentative_fast_conf_sum": 1.0,
+    "tentative_fast_mean_conf": 0.55,
+    "tentative_fast_min_bg": 30.0,
+    "tentative_fast_top_age": 2,
+    "tentative_fast_support_conf": 0.6,
+    "tentative_fast_support_bg": 20.0,
+    "tentative_fast_bg_gap": 15.0,
+    "tentative_reset_commit": True,
 }
 SHAPE_START_AREA_MIN = 2500.0
 SHAPE_START_AREA_MAX = 120000.0
@@ -1242,7 +1287,7 @@ def _mouse_status_text(status):
             + " err=" + str(status.get("last_error") or "-"))
 
 
-HID_MOUSE_HZ = 30.0
+HID_MOUSE_HZ = 60.0
 
 
 class _SmoothMouse:
@@ -1301,6 +1346,7 @@ class _SmoothMouse:
         self._mouse = HumanMouseController(
             self.x, self.y, TRACK_W, TRACK_H, hz=self._physics_hz,
             initial_target=(self.tx, self.ty),
+            preset=("hid" if self.route == "hid" else None),
         )
         self.last_set = (pt.x, pt.y)
         self.enabled = not released
@@ -1361,6 +1407,7 @@ class _SmoothMouse:
         self._mouse = HumanMouseController(
             self.x, self.y, TRACK_W, TRACK_H, hz=self._physics_hz,
             initial_target=(self.tx, self.ty),
+            preset=("hid" if self.route == "hid" else None),
         )
         self._mouse.vx, self._mouse.vy = old.vx, old.vy
         self._mouse._noise_x, self._mouse._noise_y = (
@@ -1382,7 +1429,8 @@ class _SmoothMouse:
 
     def set_target(self, x, y):
         self.tx, self.ty = float(x), float(y)
-        self._target.update(self.tx, self.ty)
+        if self.route != "hid":
+            self._target.update(self.tx, self.ty)
 
     def snap_to(self, x, y):
         """Immediately move to the first acquired target on the selected input route."""
@@ -1457,6 +1505,9 @@ class _SmoothMouse:
                 continue
 
             target_x, target_y = self._target.value()
+            if self.route == "hid":
+                with self._status_lock:
+                    target_x, target_y = self.tx, self.ty
             self.x, self.y = self._mouse.step(target_x, target_y)
             with self._mapping_lock:
                 ox, oy, sx, sy = self.ox, self.oy, self.sx, self.sy

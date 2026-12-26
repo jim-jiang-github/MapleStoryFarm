@@ -103,6 +103,18 @@ class FriendRequestTest(unittest.TestCase):
                     friendrequest._loop()
                 click.assert_not_called()
 
+    def test_status_reports_detecting_only_when_enabled_in_bot(self):
+        friendrequest._state["enabled"] = True
+        with patch.object(friendrequest, "_bot_running", return_value=True), \
+                patch.object(friendrequest, "_lie_running", return_value=False):
+            self.assertTrue(friendrequest.status()["detecting"])
+        with patch.object(friendrequest, "_bot_running", return_value=False), \
+                patch.object(friendrequest, "_lie_running", return_value=False):
+            self.assertFalse(friendrequest.status()["detecting"])
+        with patch.object(friendrequest, "_bot_running", return_value=True), \
+                patch.object(friendrequest, "_lie_running", return_value=True):
+            self.assertFalse(friendrequest.status()["detecting"])
+
     def test_loop_clicks_after_confirm_hits(self):
         match = (0.99, 10, 20, 151, 35, 1.0)
         with (

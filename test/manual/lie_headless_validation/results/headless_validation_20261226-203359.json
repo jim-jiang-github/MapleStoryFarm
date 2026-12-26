@@ -1,0 +1,2813 @@
+{
+  "schema": "maplestoryfarm.lie-headless-validation/1",
+  "created_at": "2026-12-26T20:33:59",
+  "method": "production 640 detector + live same-class candidate post-processing + causal StreamViterbiSelector + mouse target output; no simulator/CH9329",
+  "weights": "C:\\lie\\runs\\ft_r20_hidden_anchor\\weights\\best.pt",
+  "weights_sha256": "c61884106acef4b128145081bd7e93847c6327231d0ce0051be136d3fb339a74",
+  "hit_radius": 40.0,
+  "pass_rate": 0.95,
+  "stream_params": {
+    "beam": 128,
+    "alpha": 0.65,
+    "gain": 0.2,
+    "beta": 0.85,
+    "gate": 70.0,
+    "maxjump": 60.0,
+    "limit": 24,
+    "dedup": 10.0,
+    "min_conf": 0.005,
+    "wc": 2.0,
+    "wp": 0.005,
+    "ws": 0.02,
+    "wv": 0.2,
+    "wbg": 8.0,
+    "bg_sigma": 10.0,
+    "bg_thr": 0.5,
+    "cluster_radius": 16.0,
+    "regap": 0.92,
+    "quant": 8.0,
+    "coast": 1.6,
+    "cross": 0.7,
+    "w_jump": 0.0075,
+    "jump_free": 3.0,
+    "commit_gate": 100.0,
+    "commit_gate_max": 101.0,
+    "tentative_min_hits": 3,
+    "tentative_max_misses": 3,
+    "tentative_max_age": 14,
+    "tentative_gate": 45.0,
+    "tentative_sep": 40.0,
+    "tentative_conf": 0.005,
+    "tentative_min_conf_sum": 0.0,
+    "tentative_min_bg": 85.0,
+    "tentative_max_mean_resid": 30.0,
+    "tentative_bonus": 5.0,
+    "tentative_pool": 24,
+    "tentative_main_radius": 24.0,
+    "tentative_clear_conf": 0.5,
+    "tentative_weak_support_conf": 0.15,
+    "tentative_unsupported_frames": 5,
+    "tentative_unsupported_max": 12,
+    "tentative_strong_unsupported_frames": 3,
+    "tentative_strong_conf_sum": 3.0,
+    "tentative_strong_mean_conf": 0.52,
+    "tentative_strong_min_bg": 60.0,
+    "tentative_early_conf_sum": 3.5,
+    "tentative_early_mean_conf": 0.6,
+    "tentative_early_min_bg": 60.0,
+    "tentative_early_margin": 0.1,
+    "tentative_urgent_conf_sum": 2.5,
+    "tentative_urgent_mean_conf": 0.6,
+    "tentative_urgent_min_bg": 80.0,
+    "tentative_fast_hits": 2,
+    "tentative_fast_conf_sum": 1.0,
+    "tentative_fast_mean_conf": 0.55,
+    "tentative_fast_min_bg": 30.0,
+    "tentative_fast_top_age": 2,
+    "tentative_fast_support_conf": 0.6,
+    "tentative_fast_support_bg": 20.0,
+    "tentative_fast_bg_gap": 15.0,
+    "tentative_reset_commit": true
+  },
+  "multi_scales": [],
+  "sessions_total": 41,
+  "sessions_passed": 38,
+  "all_passed": false,
+  "frames_total": 10190,
+  "hits_total": 10012,
+  "hit_rate_total": 0.982531894013739,
+  "elapsed_s": 325.8562568999987,
+  "detection_cache": "C:\\Users\\JimJiang\\AppData\\Roaming\\MapleStoryFarm\\cache\\lie_headless\\detections_16179518dce2c656aeb2.json",
+  "sessions": [
+    {
+      "scope": "pass",
+      "name": "20261209-235246-906",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\MapleStoryFarm\\debug\\pass\\20261209-235246-906",
+      "frames": 264,
+      "hits": 264,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 6.220255573930708,
+      "max_error_px": 29.041224418265447,
+      "inferred_frames": 264,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261210-002244-022",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\MapleStoryFarm\\debug\\pass\\20261210-002244-022",
+      "frames": 252,
+      "hits": 246,
+      "misses": 6,
+      "hit_rate": 0.9761904761904762,
+      "passed": true,
+      "mean_error_px": 7.673390954346431,
+      "max_error_px": 58.5282940769942,
+      "inferred_frames": 252,
+      "missed_frames": [
+        {
+          "frame": "frame-000164.jpg",
+          "gt": [
+            489.2,
+            52.2
+          ],
+          "pred": [
+            464.47,
+            84.35
+          ],
+          "error_px": 40.57
+        },
+        {
+          "frame": "frame-000165.jpg",
+          "gt": [
+            511.6,
+            46.4
+          ],
+          "pred": [
+            468.08,
+            85.54
+          ],
+          "error_px": 58.53
+        },
+        {
+          "frame": "frame-000166.jpg",
+          "gt": [
+            500.8,
+            53.0
+          ],
+          "pred": [
+            472.72,
+            86.23
+          ],
+          "error_px": 43.51
+        },
+        {
+          "frame": "frame-000167.jpg",
+          "gt": [
+            507.5,
+            54.6
+          ],
+          "pred": [
+            476.54,
+            88.19
+          ],
+          "error_px": 45.69
+        },
+        {
+          "frame": "frame-000168.jpg",
+          "gt": [
+            512.4,
+            53.0
+          ],
+          "pred": [
+            482.54,
+            83.21
+          ],
+          "error_px": 42.48
+        },
+        {
+          "frame": "frame-000170.jpg",
+          "gt": [
+            524.8,
+            44.7
+          ],
+          "pred": [
+            493.34,
+            77.93
+          ],
+          "error_px": 45.75
+        }
+      ]
+    },
+    {
+      "scope": "pass",
+      "name": "20261210-005510-222",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\MapleStoryFarm\\debug\\pass\\20261210-005510-222",
+      "frames": 204,
+      "hits": 204,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 9.02817280567587,
+      "max_error_px": 31.037013018974893,
+      "inferred_frames": 204,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261212-113558-786",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\MapleStoryFarm\\debug\\pass\\20261212-113558-786",
+      "frames": 257,
+      "hits": 253,
+      "misses": 4,
+      "hit_rate": 0.9844357976653697,
+      "passed": true,
+      "mean_error_px": 11.737616567563869,
+      "max_error_px": 59.37206991260862,
+      "inferred_frames": 257,
+      "missed_frames": [
+        {
+          "frame": "frame-000204.jpg",
+          "gt": [
+            64.8,
+            156.9
+          ],
+          "pred": [
+            15.11,
+            158.82
+          ],
+          "error_px": 49.73
+        },
+        {
+          "frame": "frame-000205.jpg",
+          "gt": [
+            70.1,
+            156.9
+          ],
+          "pred": [
+            10.75,
+            158.69
+          ],
+          "error_px": 59.37
+        },
+        {
+          "frame": "frame-000206.jpg",
+          "gt": [
+            75.4,
+            157.8
+          ],
+          "pred": [
+            19.66,
+            163.0
+          ],
+          "error_px": 55.98
+        },
+        {
+          "frame": "frame-000271.jpg",
+          "gt": [
+            397.6,
+            63.8
+          ],
+          "pred": [
+            356.98,
+            53.06
+          ],
+          "error_px": 42.01
+        }
+      ]
+    },
+    {
+      "scope": "pass",
+      "name": "20261212-160900-095",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\MapleStoryFarm\\debug\\pass\\20261212-160900-095",
+      "frames": 297,
+      "hits": 297,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 5.816963308765,
+      "max_error_px": 17.135647556503354,
+      "inferred_frames": 297,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261212-165959-266",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\MapleStoryFarm\\debug\\pass\\20261212-165959-266",
+      "frames": 249,
+      "hits": 249,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 7.964932338395458,
+      "max_error_px": 26.55636633099362,
+      "inferred_frames": 249,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261213-005602-365",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\MapleStoryFarm\\debug\\pass\\20261213-005602-365",
+      "frames": 251,
+      "hits": 251,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 8.436513891249708,
+      "max_error_px": 26.373064030181776,
+      "inferred_frames": 251,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261213-155206-649",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\MapleStoryFarm\\debug\\pass\\20261213-155206-649",
+      "frames": 253,
+      "hits": 253,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 9.63924961945281,
+      "max_error_px": 34.40673695390979,
+      "inferred_frames": 253,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261213-170807-220",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\MapleStoryFarm\\debug\\pass\\20261213-170807-220",
+      "frames": 262,
+      "hits": 262,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 10.604319393731734,
+      "max_error_px": 39.37251615618119,
+      "inferred_frames": 262,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261213-192207-709",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\MapleStoryFarm\\debug\\pass\\20261213-192207-709",
+      "frames": 264,
+      "hits": 264,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 7.155754598169201,
+      "max_error_px": 30.149008660392482,
+      "inferred_frames": 264,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261213-200507-620",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\MapleStoryFarm\\debug\\pass\\20261213-200507-620",
+      "frames": 212,
+      "hits": 208,
+      "misses": 4,
+      "hit_rate": 0.9811320754716981,
+      "passed": true,
+      "mean_error_px": 13.176483173461563,
+      "max_error_px": 66.8046515102993,
+      "inferred_frames": 212,
+      "missed_frames": [
+        {
+          "frame": "frame-000110.jpg",
+          "gt": [
+            484.6,
+            112.6
+          ],
+          "pred": [
+            513.15,
+            141.96
+          ],
+          "error_px": 40.95
+        },
+        {
+          "frame": "frame-000139.jpg",
+          "gt": [
+            653.5,
+            122.1
+          ],
+          "pred": [
+            636.72,
+            159.66
+          ],
+          "error_px": 41.14
+        },
+        {
+          "frame": "frame-000142.jpg",
+          "gt": [
+            667.1,
+            123.4
+          ],
+          "pred": [
+            638.83,
+            183.93
+          ],
+          "error_px": 66.8
+        },
+        {
+          "frame": "frame-000143.jpg",
+          "gt": [
+            663.0,
+            141.1
+          ],
+          "pred": [
+            639.19,
+            189.62
+          ],
+          "error_px": 54.04
+        }
+      ]
+    },
+    {
+      "scope": "pass",
+      "name": "20261213-204907-577",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\MapleStoryFarm\\debug\\pass\\20261213-204907-577",
+      "frames": 210,
+      "hits": 210,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 8.92757565608929,
+      "max_error_px": 31.625703230360173,
+      "inferred_frames": 210,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261215-115717-927",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\MapleStoryFarm\\debug\\pass\\20261215-115717-927",
+      "frames": 218,
+      "hits": 211,
+      "misses": 7,
+      "hit_rate": 0.9678899082568807,
+      "passed": true,
+      "mean_error_px": 13.827287157504555,
+      "max_error_px": 54.099197938393985,
+      "inferred_frames": 218,
+      "missed_frames": [
+        {
+          "frame": "frame-000105.jpg",
+          "gt": [
+            506.2,
+            99.4
+          ],
+          "pred": [
+            475.84,
+            131.4
+          ],
+          "error_px": 44.11
+        },
+        {
+          "frame": "frame-000108.jpg",
+          "gt": [
+            507.4,
+            94.5
+          ],
+          "pred": [
+            473.63,
+            122.54
+          ],
+          "error_px": 43.9
+        },
+        {
+          "frame": "frame-000109.jpg",
+          "gt": [
+            507.4,
+            83.4
+          ],
+          "pred": [
+            473.64,
+            119.48
+          ],
+          "error_px": 49.41
+        },
+        {
+          "frame": "frame-000110.jpg",
+          "gt": [
+            504.9,
+            72.3
+          ],
+          "pred": [
+            475.42,
+            115.68
+          ],
+          "error_px": 52.45
+        },
+        {
+          "frame": "frame-000111.jpg",
+          "gt": [
+            503.7,
+            64.9
+          ],
+          "pred": [
+            477.95,
+            112.48
+          ],
+          "error_px": 54.1
+        },
+        {
+          "frame": "frame-000112.jpg",
+          "gt": [
+            503.7,
+            68.6
+          ],
+          "pred": [
+            480.24,
+            110.67
+          ],
+          "error_px": 48.17
+        },
+        {
+          "frame": "frame-000113.jpg",
+          "gt": [
+            503.7,
+            71.1
+          ],
+          "pred": [
+            482.55,
+            108.46
+          ],
+          "error_px": 42.93
+        }
+      ]
+    },
+    {
+      "scope": "pass",
+      "name": "20261215-124718-011",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\MapleStoryFarm\\debug\\pass\\20261215-124718-011",
+      "frames": 220,
+      "hits": 216,
+      "misses": 4,
+      "hit_rate": 0.9818181818181818,
+      "passed": true,
+      "mean_error_px": 12.57952930303,
+      "max_error_px": 42.04781302213105,
+      "inferred_frames": 220,
+      "missed_frames": [
+        {
+          "frame": "frame-000114.jpg",
+          "gt": [
+            501.3,
+            39.1
+          ],
+          "pred": [
+            501.03,
+            80.33
+          ],
+          "error_px": 41.24
+        },
+        {
+          "frame": "frame-000115.jpg",
+          "gt": [
+            503.7,
+            39.1
+          ],
+          "pred": [
+            503.7,
+            81.03
+          ],
+          "error_px": 41.93
+        },
+        {
+          "frame": "frame-000126.jpg",
+          "gt": [
+            436.0,
+            45.2
+          ],
+          "pred": [
+            474.94,
+            59.37
+          ],
+          "error_px": 41.43
+        },
+        {
+          "frame": "frame-000127.jpg",
+          "gt": [
+            431.0,
+            45.2
+          ],
+          "pred": [
+            471.16,
+            57.67
+          ],
+          "error_px": 42.05
+        }
+      ]
+    },
+    {
+      "scope": "pass",
+      "name": "20261215-170719-105",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\MapleStoryFarm\\debug\\pass\\20261215-170719-105",
+      "frames": 264,
+      "hits": 264,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 5.777243797879251,
+      "max_error_px": 35.67464875334092,
+      "inferred_frames": 264,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261215-203219-393",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\MapleStoryFarm\\debug\\pass\\20261215-203219-393",
+      "frames": 273,
+      "hits": 273,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 5.488532317018152,
+      "max_error_px": 16.686902882989084,
+      "inferred_frames": 273,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261216-182725-151",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\MapleStoryFarm\\debug\\pass\\20261216-182725-151",
+      "frames": 248,
+      "hits": 243,
+      "misses": 5,
+      "hit_rate": 0.9798387096774194,
+      "passed": true,
+      "mean_error_px": 12.782335798386056,
+      "max_error_px": 42.29805379168386,
+      "inferred_frames": 248,
+      "missed_frames": [
+        {
+          "frame": "frame-000094.jpg",
+          "gt": [
+            438.4,
+            281.5
+          ],
+          "pred": [
+            446.75,
+            240.04
+          ],
+          "error_px": 42.3
+        },
+        {
+          "frame": "frame-000095.jpg",
+          "gt": [
+            440.9,
+            281.5
+          ],
+          "pred": [
+            446.45,
+            241.42
+          ],
+          "error_px": 40.46
+        },
+        {
+          "frame": "frame-000098.jpg",
+          "gt": [
+            456.9,
+            281.5
+          ],
+          "pred": [
+            438.04,
+            245.56
+          ],
+          "error_px": 40.59
+        },
+        {
+          "frame": "frame-000185.jpg",
+          "gt": [
+            650.3,
+            409.5
+          ],
+          "pred": [
+            644.61,
+            450.64
+          ],
+          "error_px": 41.53
+        },
+        {
+          "frame": "frame-000186.jpg",
+          "gt": [
+            652.8,
+            409.5
+          ],
+          "pred": [
+            647.05,
+            449.72
+          ],
+          "error_px": 40.62
+        }
+      ]
+    },
+    {
+      "scope": "pass",
+      "name": "20261216-220226-293",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\MapleStoryFarm\\debug\\pass\\20261216-220226-293",
+      "frames": 270,
+      "hits": 269,
+      "misses": 1,
+      "hit_rate": 0.9962962962962963,
+      "passed": true,
+      "mean_error_px": 8.074306409405011,
+      "max_error_px": 45.257088744006985,
+      "inferred_frames": 270,
+      "missed_frames": [
+        {
+          "frame": "frame-000291.jpg",
+          "gt": [
+            251.2,
+            76.0
+          ],
+          "pred": [
+            250.53,
+            30.75
+          ],
+          "error_px": 45.26
+        }
+      ]
+    },
+    {
+      "scope": "pass",
+      "name": "20261216-225426-248",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\MapleStoryFarm\\debug\\pass\\20261216-225426-248",
+      "frames": 228,
+      "hits": 217,
+      "misses": 11,
+      "hit_rate": 0.9517543859649122,
+      "passed": true,
+      "mean_error_px": 15.068296150658302,
+      "max_error_px": 65.10863605866545,
+      "inferred_frames": 228,
+      "missed_frames": [
+        {
+          "frame": "frame-000223.jpg",
+          "gt": [
+            428.6,
+            215.1
+          ],
+          "pred": [
+            418.28,
+            172.8
+          ],
+          "error_px": 43.54
+        },
+        {
+          "frame": "frame-000224.jpg",
+          "gt": [
+            434.7,
+            224.9
+          ],
+          "pred": [
+            418.31,
+            171.53
+          ],
+          "error_px": 55.83
+        },
+        {
+          "frame": "frame-000225.jpg",
+          "gt": [
+            438.4,
+            232.3
+          ],
+          "pred": [
+            418.35,
+            170.36
+          ],
+          "error_px": 65.11
+        },
+        {
+          "frame": "frame-000249.jpg",
+          "gt": [
+            513.6,
+            314.8
+          ],
+          "pred": [
+            473.29,
+            299.98
+          ],
+          "error_px": 42.95
+        },
+        {
+          "frame": "frame-000250.jpg",
+          "gt": [
+            518.5,
+            322.2
+          ],
+          "pred": [
+            474.08,
+            301.36
+          ],
+          "error_px": 49.07
+        },
+        {
+          "frame": "frame-000251.jpg",
+          "gt": [
+            519.7,
+            324.6
+          ],
+          "pred": [
+            474.5,
+            302.03
+          ],
+          "error_px": 50.52
+        },
+        {
+          "frame": "frame-000252.jpg",
+          "gt": [
+            521.0,
+            325.8
+          ],
+          "pred": [
+            477.13,
+            304.15
+          ],
+          "error_px": 48.92
+        },
+        {
+          "frame": "frame-000253.jpg",
+          "gt": [
+            523.4,
+            325.8
+          ],
+          "pred": [
+            478.17,
+            305.18
+          ],
+          "error_px": 49.71
+        },
+        {
+          "frame": "frame-000254.jpg",
+          "gt": [
+            523.4,
+            325.8
+          ],
+          "pred": [
+            479.13,
+            306.13
+          ],
+          "error_px": 48.45
+        },
+        {
+          "frame": "frame-000255.jpg",
+          "gt": [
+            524.7,
+            327.1
+          ],
+          "pred": [
+            480.01,
+            307.0
+          ],
+          "error_px": 49.0
+        },
+        {
+          "frame": "frame-000256.jpg",
+          "gt": [
+            524.7,
+            327.1
+          ],
+          "pred": [
+            483.26,
+            306.76
+          ],
+          "error_px": 46.16
+        }
+      ]
+    },
+    {
+      "scope": "pass",
+      "name": "20261216-233826-410",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\MapleStoryFarm\\debug\\pass\\20261216-233826-410",
+      "frames": 225,
+      "hits": 201,
+      "misses": 24,
+      "hit_rate": 0.8933333333333333,
+      "passed": false,
+      "mean_error_px": 23.45140087233429,
+      "max_error_px": 228.76647127532766,
+      "inferred_frames": 225,
+      "missed_frames": [
+        {
+          "frame": "frame-000159.jpg",
+          "gt": [
+            379.3,
+            157.2
+          ],
+          "pred": [
+            367.16,
+            111.99
+          ],
+          "error_px": 46.81
+        },
+        {
+          "frame": "frame-000160.jpg",
+          "gt": [
+            384.2,
+            160.9
+          ],
+          "pred": [
+            365.88,
+            110.81
+          ],
+          "error_px": 53.33
+        },
+        {
+          "frame": "frame-000161.jpg",
+          "gt": [
+            389.2,
+            163.4
+          ],
+          "pred": [
+            365.06,
+            110.0
+          ],
+          "error_px": 58.6
+        },
+        {
+          "frame": "frame-000162.jpg",
+          "gt": [
+            394.1,
+            165.8
+          ],
+          "pred": [
+            365.73,
+            108.44
+          ],
+          "error_px": 63.99
+        },
+        {
+          "frame": "frame-000163.jpg",
+          "gt": [
+            395.3,
+            165.8
+          ],
+          "pred": [
+            366.74,
+            106.22
+          ],
+          "error_px": 66.07
+        },
+        {
+          "frame": "frame-000164.jpg",
+          "gt": [
+            396.6,
+            170.8
+          ],
+          "pred": [
+            367.18,
+            104.58
+          ],
+          "error_px": 72.46
+        },
+        {
+          "frame": "frame-000165.jpg",
+          "gt": [
+            402.7,
+            181.8
+          ],
+          "pred": [
+            368.78,
+            99.14
+          ],
+          "error_px": 89.35
+        },
+        {
+          "frame": "frame-000166.jpg",
+          "gt": [
+            406.4,
+            188.0
+          ],
+          "pred": [
+            369.59,
+            96.18
+          ],
+          "error_px": 98.92
+        },
+        {
+          "frame": "frame-000167.jpg",
+          "gt": [
+            407.6,
+            194.2
+          ],
+          "pred": [
+            375.93,
+            93.56
+          ],
+          "error_px": 105.5
+        },
+        {
+          "frame": "frame-000168.jpg",
+          "gt": [
+            407.6,
+            197.8
+          ],
+          "pred": [
+            385.29,
+            89.32
+          ],
+          "error_px": 110.75
+        },
+        {
+          "frame": "frame-000169.jpg",
+          "gt": [
+            407.6,
+            204.0
+          ],
+          "pred": [
+            391.06,
+            86.23
+          ],
+          "error_px": 118.92
+        },
+        {
+          "frame": "frame-000170.jpg",
+          "gt": [
+            405.2,
+            215.1
+          ],
+          "pred": [
+            396.94,
+            81.88
+          ],
+          "error_px": 133.47
+        },
+        {
+          "frame": "frame-000171.jpg",
+          "gt": [
+            400.3,
+            222.5
+          ],
+          "pred": [
+            402.41,
+            77.44
+          ],
+          "error_px": 145.08
+        },
+        {
+          "frame": "frame-000172.jpg",
+          "gt": [
+            396.6,
+            226.2
+          ],
+          "pred": [
+            408.41,
+            72.84
+          ],
+          "error_px": 153.82
+        },
+        {
+          "frame": "frame-000173.jpg",
+          "gt": [
+            391.6,
+            227.4
+          ],
+          "pred": [
+            412.44,
+            70.84
+          ],
+          "error_px": 157.94
+        },
+        {
+          "frame": "frame-000174.jpg",
+          "gt": [
+            387.9,
+            229.8
+          ],
+          "pred": [
+            418.09,
+            67.86
+          ],
+          "error_px": 164.73
+        },
+        {
+          "frame": "frame-000175.jpg",
+          "gt": [
+            383.0,
+            232.3
+          ],
+          "pred": [
+            422.85,
+            65.12
+          ],
+          "error_px": 171.86
+        },
+        {
+          "frame": "frame-000176.jpg",
+          "gt": [
+            378.1,
+            236.0
+          ],
+          "pred": [
+            427.24,
+            62.6
+          ],
+          "error_px": 180.23
+        },
+        {
+          "frame": "frame-000177.jpg",
+          "gt": [
+            367.0,
+            237.2
+          ],
+          "pred": [
+            431.27,
+            60.28
+          ],
+          "error_px": 188.23
+        },
+        {
+          "frame": "frame-000178.jpg",
+          "gt": [
+            360.8,
+            238.5
+          ],
+          "pred": [
+            444.49,
+            56.54
+          ],
+          "error_px": 200.28
+        },
+        {
+          "frame": "frame-000179.jpg",
+          "gt": [
+            354.7,
+            242.2
+          ],
+          "pred": [
+            450.72,
+            55.21
+          ],
+          "error_px": 210.2
+        },
+        {
+          "frame": "frame-000180.jpg",
+          "gt": [
+            354.7,
+            250.8
+          ],
+          "pred": [
+            455.66,
+            54.69
+          ],
+          "error_px": 220.57
+        },
+        {
+          "frame": "frame-000181.jpg",
+          "gt": [
+            352.2,
+            255.7
+          ],
+          "pred": [
+            461.41,
+            54.69
+          ],
+          "error_px": 228.77
+        },
+        {
+          "frame": "frame-000203.jpg",
+          "gt": [
+            250.0,
+            302.5
+          ],
+          "pred": [
+            291.43,
+            313.94
+          ],
+          "error_px": 42.98
+        }
+      ]
+    },
+    {
+      "scope": "pass",
+      "name": "20261217-011626-788",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\MapleStoryFarm\\debug\\pass\\20261217-011626-788",
+      "frames": 222,
+      "hits": 213,
+      "misses": 9,
+      "hit_rate": 0.9594594594594594,
+      "passed": true,
+      "mean_error_px": 12.620648709474825,
+      "max_error_px": 74.47403041709129,
+      "inferred_frames": 222,
+      "missed_frames": [
+        {
+          "frame": "frame-000095.jpg",
+          "gt": [
+            422.4,
+            245.8
+          ],
+          "pred": [
+            453.16,
+            217.64
+          ],
+          "error_px": 41.71
+        },
+        {
+          "frame": "frame-000096.jpg",
+          "gt": [
+            427.3,
+            238.5
+          ],
+          "pred": [
+            460.23,
+            213.07
+          ],
+          "error_px": 41.6
+        },
+        {
+          "frame": "frame-000098.jpg",
+          "gt": [
+            436.0,
+            223.7
+          ],
+          "pred": [
+            475.19,
+            209.13
+          ],
+          "error_px": 41.81
+        },
+        {
+          "frame": "frame-000168.jpg",
+          "gt": [
+            546.8,
+            403.4
+          ],
+          "pred": [
+            568.45,
+            361.48
+          ],
+          "error_px": 47.18
+        },
+        {
+          "frame": "frame-000169.jpg",
+          "gt": [
+            544.4,
+            407.1
+          ],
+          "pred": [
+            570.85,
+            361.52
+          ],
+          "error_px": 52.7
+        },
+        {
+          "frame": "frame-000170.jpg",
+          "gt": [
+            538.2,
+            407.1
+          ],
+          "pred": [
+            571.11,
+            360.1
+          ],
+          "error_px": 57.38
+        },
+        {
+          "frame": "frame-000171.jpg",
+          "gt": [
+            523.4,
+            405.8
+          ],
+          "pred": [
+            572.25,
+            359.43
+          ],
+          "error_px": 67.36
+        },
+        {
+          "frame": "frame-000172.jpg",
+          "gt": [
+            521.0,
+            405.8
+          ],
+          "pred": [
+            569.47,
+            352.96
+          ],
+          "error_px": 71.7
+        },
+        {
+          "frame": "frame-000173.jpg",
+          "gt": [
+            519.7,
+            405.8
+          ],
+          "pred": [
+            569.14,
+            350.11
+          ],
+          "error_px": 74.47
+        }
+      ]
+    },
+    {
+      "scope": "pass",
+      "name": "20261217-015626-850",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\MapleStoryFarm\\debug\\pass\\20261217-015626-850",
+      "frames": 222,
+      "hits": 220,
+      "misses": 2,
+      "hit_rate": 0.990990990990991,
+      "passed": true,
+      "mean_error_px": 11.058803649763258,
+      "max_error_px": 66.54239787246222,
+      "inferred_frames": 222,
+      "missed_frames": [
+        {
+          "frame": "frame-000200.jpg",
+          "gt": [
+            641.7,
+            455.1
+          ],
+          "pred": [
+            701.28,
+            458.61
+          ],
+          "error_px": 59.69
+        },
+        {
+          "frame": "frame-000201.jpg",
+          "gt": [
+            634.3,
+            456.3
+          ],
+          "pred": [
+            700.72,
+            460.34
+          ],
+          "error_px": 66.54
+        }
+      ]
+    },
+    {
+      "scope": "pass",
+      "name": "20261217-025527-105",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\MapleStoryFarm\\debug\\pass\\20261217-025527-105",
+      "frames": 262,
+      "hits": 262,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 9.232938383648118,
+      "max_error_px": 37.23001232006568,
+      "inferred_frames": 262,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261217-033527-413",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\MapleStoryFarm\\debug\\pass\\20261217-033527-413",
+      "frames": 219,
+      "hits": 202,
+      "misses": 17,
+      "hit_rate": 0.9223744292237442,
+      "passed": false,
+      "mean_error_px": 17.96795115338415,
+      "max_error_px": 103.8604313938831,
+      "inferred_frames": 219,
+      "missed_frames": [
+        {
+          "frame": "frame-000091.jpg",
+          "gt": [
+            438.4,
+            178.2
+          ],
+          "pred": [
+            410.87,
+            207.63
+          ],
+          "error_px": 40.3
+        },
+        {
+          "frame": "frame-000098.jpg",
+          "gt": [
+            420.0,
+            164.6
+          ],
+          "pred": [
+            435.56,
+            124.23
+          ],
+          "error_px": 43.26
+        },
+        {
+          "frame": "frame-000121.jpg",
+          "gt": [
+            449.5,
+            52.6
+          ],
+          "pred": [
+            492.91,
+            62.83
+          ],
+          "error_px": 44.59
+        },
+        {
+          "frame": "frame-000122.jpg",
+          "gt": [
+            443.4,
+            52.6
+          ],
+          "pred": [
+            493.81,
+            61.43
+          ],
+          "error_px": 51.18
+        },
+        {
+          "frame": "frame-000229.jpg",
+          "gt": [
+            550.5,
+            444.0
+          ],
+          "pred": [
+            579.28,
+            479.87
+          ],
+          "error_px": 45.99
+        },
+        {
+          "frame": "frame-000230.jpg",
+          "gt": [
+            550.5,
+            440.3
+          ],
+          "pred": [
+            583.18,
+            482.46
+          ],
+          "error_px": 53.34
+        },
+        {
+          "frame": "frame-000231.jpg",
+          "gt": [
+            560.4,
+            429.2
+          ],
+          "pred": [
+            582.96,
+            485.99
+          ],
+          "error_px": 61.11
+        },
+        {
+          "frame": "frame-000232.jpg",
+          "gt": [
+            560.4,
+            421.8
+          ],
+          "pred": [
+            584.51,
+            488.81
+          ],
+          "error_px": 71.21
+        },
+        {
+          "frame": "frame-000233.jpg",
+          "gt": [
+            557.9,
+            416.9
+          ],
+          "pred": [
+            579.02,
+            503.99
+          ],
+          "error_px": 89.61
+        },
+        {
+          "frame": "frame-000234.jpg",
+          "gt": [
+            554.2,
+            413.2
+          ],
+          "pred": [
+            587.71,
+            494.84
+          ],
+          "error_px": 88.25
+        },
+        {
+          "frame": "frame-000235.jpg",
+          "gt": [
+            554.2,
+            409.5
+          ],
+          "pred": [
+            590.66,
+            496.12
+          ],
+          "error_px": 93.98
+        },
+        {
+          "frame": "frame-000236.jpg",
+          "gt": [
+            556.7,
+            407.1
+          ],
+          "pred": [
+            592.78,
+            498.02
+          ],
+          "error_px": 97.81
+        },
+        {
+          "frame": "frame-000237.jpg",
+          "gt": [
+            561.6,
+            405.8
+          ],
+          "pred": [
+            594.73,
+            499.76
+          ],
+          "error_px": 99.63
+        },
+        {
+          "frame": "frame-000238.jpg",
+          "gt": [
+            570.2,
+            400.9
+          ],
+          "pred": [
+            596.52,
+            501.37
+          ],
+          "error_px": 103.86
+        },
+        {
+          "frame": "frame-000239.jpg",
+          "gt": [
+            572.7,
+            398.5
+          ],
+          "pred": [
+            603.58,
+            495.35
+          ],
+          "error_px": 101.66
+        },
+        {
+          "frame": "frame-000240.jpg",
+          "gt": [
+            577.6,
+            398.5
+          ],
+          "pred": [
+            605.99,
+            495.52
+          ],
+          "error_px": 101.09
+        },
+        {
+          "frame": "frame-000241.jpg",
+          "gt": [
+            583.8,
+            397.2
+          ],
+          "pred": [
+            608.21,
+            495.67
+          ],
+          "error_px": 101.45
+        }
+      ]
+    },
+    {
+      "scope": "pass",
+      "name": "20261217-153617-667",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\MapleStoryFarm\\debug\\pass\\20261217-153617-667",
+      "frames": 234,
+      "hits": 234,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 11.125323933207726,
+      "max_error_px": 33.20368090611624,
+      "inferred_frames": 234,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261217-160617-866",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\MapleStoryFarm\\debug\\pass\\20261217-160617-866",
+      "frames": 236,
+      "hits": 227,
+      "misses": 9,
+      "hit_rate": 0.961864406779661,
+      "passed": true,
+      "mean_error_px": 13.250363859768695,
+      "max_error_px": 67.68633932903253,
+      "inferred_frames": 236,
+      "missed_frames": [
+        {
+          "frame": "frame-000197.jpg",
+          "gt": [
+            649.1,
+            381.2
+          ],
+          "pred": [
+            689.92,
+            369.47
+          ],
+          "error_px": 42.47
+        },
+        {
+          "frame": "frame-000198.jpg",
+          "gt": [
+            640.4,
+            376.3
+          ],
+          "pred": [
+            692.52,
+            368.07
+          ],
+          "error_px": 52.77
+        },
+        {
+          "frame": "frame-000199.jpg",
+          "gt": [
+            640.4,
+            376.3
+          ],
+          "pred": [
+            694.6,
+            365.78
+          ],
+          "error_px": 55.21
+        },
+        {
+          "frame": "frame-000200.jpg",
+          "gt": [
+            631.8,
+            372.6
+          ],
+          "pred": [
+            699.28,
+            367.37
+          ],
+          "error_px": 67.69
+        },
+        {
+          "frame": "frame-000263.jpg",
+          "gt": [
+            623.2,
+            281.5
+          ],
+          "pred": [
+            669.72,
+            288.28
+          ],
+          "error_px": 47.01
+        },
+        {
+          "frame": "frame-000264.jpg",
+          "gt": [
+            614.6,
+            277.8
+          ],
+          "pred": [
+            671.52,
+            297.53
+          ],
+          "error_px": 60.24
+        },
+        {
+          "frame": "frame-000265.jpg",
+          "gt": [
+            614.6,
+            276.6
+          ],
+          "pred": [
+            673.25,
+            301.51
+          ],
+          "error_px": 63.72
+        },
+        {
+          "frame": "frame-000266.jpg",
+          "gt": [
+            633.0,
+            276.6
+          ],
+          "pred": [
+            677.0,
+            305.54
+          ],
+          "error_px": 52.67
+        },
+        {
+          "frame": "frame-000267.jpg",
+          "gt": [
+            639.2,
+            270.5
+          ],
+          "pred": [
+            679.75,
+            309.31
+          ],
+          "error_px": 56.13
+        }
+      ]
+    },
+    {
+      "scope": "pass",
+      "name": "20261217-171518-151",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\MapleStoryFarm\\debug\\pass\\20261217-171518-151",
+      "frames": 276,
+      "hits": 265,
+      "misses": 11,
+      "hit_rate": 0.9601449275362319,
+      "passed": true,
+      "mean_error_px": 8.487135793995426,
+      "max_error_px": 58.98155656801817,
+      "inferred_frames": 276,
+      "missed_frames": [
+        {
+          "frame": "frame-000283.jpg",
+          "gt": [
+            317.7,
+            264.3
+          ],
+          "pred": [
+            292.18,
+            295.53
+          ],
+          "error_px": 40.33
+        },
+        {
+          "frame": "frame-000284.jpg",
+          "gt": [
+            322.7,
+            259.4
+          ],
+          "pred": [
+            291.49,
+            297.18
+          ],
+          "error_px": 49.0
+        },
+        {
+          "frame": "frame-000285.jpg",
+          "gt": [
+            327.6,
+            256.9
+          ],
+          "pred": [
+            288.48,
+            291.8
+          ],
+          "error_px": 52.43
+        },
+        {
+          "frame": "frame-000286.jpg",
+          "gt": [
+            327.6,
+            256.9
+          ],
+          "pred": [
+            287.5,
+            286.97
+          ],
+          "error_px": 50.12
+        },
+        {
+          "frame": "frame-000287.jpg",
+          "gt": [
+            327.6,
+            256.9
+          ],
+          "pred": [
+            286.36,
+            284.05
+          ],
+          "error_px": 49.38
+        },
+        {
+          "frame": "frame-000288.jpg",
+          "gt": [
+            331.3,
+            258.2
+          ],
+          "pred": [
+            289.58,
+            273.25
+          ],
+          "error_px": 44.35
+        },
+        {
+          "frame": "frame-000289.jpg",
+          "gt": [
+            336.2,
+            261.8
+          ],
+          "pred": [
+            290.17,
+            267.76
+          ],
+          "error_px": 46.42
+        },
+        {
+          "frame": "frame-000290.jpg",
+          "gt": [
+            342.4,
+            266.8
+          ],
+          "pred": [
+            290.71,
+            262.71
+          ],
+          "error_px": 51.86
+        },
+        {
+          "frame": "frame-000291.jpg",
+          "gt": [
+            347.3,
+            271.7
+          ],
+          "pred": [
+            298.55,
+            257.72
+          ],
+          "error_px": 50.72
+        },
+        {
+          "frame": "frame-000292.jpg",
+          "gt": [
+            351.0,
+            275.4
+          ],
+          "pred": [
+            300.58,
+            253.31
+          ],
+          "error_px": 55.05
+        },
+        {
+          "frame": "frame-000293.jpg",
+          "gt": [
+            354.7,
+            276.6
+          ],
+          "pred": [
+            302.45,
+            249.25
+          ],
+          "error_px": 58.98
+        }
+      ]
+    },
+    {
+      "scope": "pass",
+      "name": "20261217-202418-623",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\MapleStoryFarm\\debug\\pass\\20261217-202418-623",
+      "frames": 256,
+      "hits": 245,
+      "misses": 11,
+      "hit_rate": 0.95703125,
+      "passed": true,
+      "mean_error_px": 9.522858184841732,
+      "max_error_px": 110.04804370075759,
+      "inferred_frames": 256,
+      "missed_frames": [
+        {
+          "frame": "frame-000204.jpg",
+          "gt": [
+            604.7,
+            222.5
+          ],
+          "pred": [
+            646.42,
+            219.81
+          ],
+          "error_px": 41.8
+        },
+        {
+          "frame": "frame-000205.jpg",
+          "gt": [
+            603.5,
+            218.8
+          ],
+          "pred": [
+            649.5,
+            215.44
+          ],
+          "error_px": 46.12
+        },
+        {
+          "frame": "frame-000206.jpg",
+          "gt": [
+            603.5,
+            218.8
+          ],
+          "pred": [
+            660.41,
+            206.57
+          ],
+          "error_px": 58.21
+        },
+        {
+          "frame": "frame-000207.jpg",
+          "gt": [
+            596.1,
+            218.8
+          ],
+          "pred": [
+            673.73,
+            198.95
+          ],
+          "error_px": 80.12
+        },
+        {
+          "frame": "frame-000208.jpg",
+          "gt": [
+            586.2,
+            217.5
+          ],
+          "pred": [
+            693.73,
+            194.08
+          ],
+          "error_px": 110.05
+        },
+        {
+          "frame": "frame-000243.jpg",
+          "gt": [
+            403.9,
+            174.5
+          ],
+          "pred": [
+            444.78,
+            219.06
+          ],
+          "error_px": 60.47
+        },
+        {
+          "frame": "frame-000244.jpg",
+          "gt": [
+            402.7,
+            169.5
+          ],
+          "pred": [
+            445.72,
+            222.24
+          ],
+          "error_px": 68.06
+        },
+        {
+          "frame": "frame-000246.jpg",
+          "gt": [
+            378.1,
+            143.7
+          ],
+          "pred": [
+            410.02,
+            190.05
+          ],
+          "error_px": 56.28
+        },
+        {
+          "frame": "frame-000276.jpg",
+          "gt": [
+            331.3,
+            94.5
+          ],
+          "pred": [
+            371.23,
+            106.62
+          ],
+          "error_px": 41.73
+        },
+        {
+          "frame": "frame-000277.jpg",
+          "gt": [
+            327.6,
+            94.5
+          ],
+          "pred": [
+            371.81,
+            109.87
+          ],
+          "error_px": 46.81
+        },
+        {
+          "frame": "frame-000278.jpg",
+          "gt": [
+            320.2,
+            96.9
+          ],
+          "pred": [
+            363.14,
+            112.64
+          ],
+          "error_px": 45.73
+        }
+      ]
+    },
+    {
+      "scope": "pass",
+      "name": "20261217-205419-310",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\MapleStoryFarm\\debug\\pass\\20261217-205419-310",
+      "frames": 243,
+      "hits": 236,
+      "misses": 7,
+      "hit_rate": 0.9711934156378601,
+      "passed": true,
+      "mean_error_px": 14.117919424993241,
+      "max_error_px": 98.22425905951773,
+      "inferred_frames": 243,
+      "missed_frames": [
+        {
+          "frame": "frame-000240.jpg",
+          "gt": [
+            714.3,
+            409.5
+          ],
+          "pred": [
+            711.22,
+            473.91
+          ],
+          "error_px": 64.48
+        },
+        {
+          "frame": "frame-000241.jpg",
+          "gt": [
+            704.5,
+            403.4
+          ],
+          "pred": [
+            712.65,
+            476.79
+          ],
+          "error_px": 73.84
+        },
+        {
+          "frame": "frame-000242.jpg",
+          "gt": [
+            704.5,
+            403.4
+          ],
+          "pred": [
+            713.97,
+            479.43
+          ],
+          "error_px": 76.62
+        },
+        {
+          "frame": "frame-000243.jpg",
+          "gt": [
+            700.8,
+            402.2
+          ],
+          "pred": [
+            715.18,
+            481.87
+          ],
+          "error_px": 80.95
+        },
+        {
+          "frame": "frame-000244.jpg",
+          "gt": [
+            699.6,
+            398.5
+          ],
+          "pred": [
+            716.3,
+            484.1
+          ],
+          "error_px": 87.22
+        },
+        {
+          "frame": "frame-000245.jpg",
+          "gt": [
+            698.3,
+            389.8
+          ],
+          "pred": [
+            717.32,
+            486.16
+          ],
+          "error_px": 98.22
+        },
+        {
+          "frame": "frame-000246.jpg",
+          "gt": [
+            698.3,
+            382.5
+          ],
+          "pred": [
+            716.36,
+            426.98
+          ],
+          "error_px": 48.01
+        }
+      ]
+    },
+    {
+      "scope": "pass",
+      "name": "20261218-210927-338",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\MapleStoryFarm\\debug\\pass\\20261218-210927-338",
+      "frames": 208,
+      "hits": 208,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 9.655489671967592,
+      "max_error_px": 26.56126410237262,
+      "inferred_frames": 208,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261221-123241-272",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\MapleStoryFarm\\debug\\pass\\20261221-123241-272",
+      "frames": 251,
+      "hits": 251,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 10.306552122374734,
+      "max_error_px": 29.33676480971549,
+      "inferred_frames": 251,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261221-204343-585",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\MapleStoryFarm\\debug\\pass\\20261221-204343-585",
+      "frames": 223,
+      "hits": 217,
+      "misses": 6,
+      "hit_rate": 0.9730941704035875,
+      "passed": true,
+      "mean_error_px": 10.385191129648797,
+      "max_error_px": 52.9399021282015,
+      "inferred_frames": 223,
+      "missed_frames": [
+        {
+          "frame": "frame-000228.jpg",
+          "gt": [
+            75.1,
+            255.7
+          ],
+          "pred": [
+            79.87,
+            295.72
+          ],
+          "error_px": 40.3
+        },
+        {
+          "frame": "frame-000229.jpg",
+          "gt": [
+            72.6,
+            249.5
+          ],
+          "pred": [
+            79.0,
+            295.49
+          ],
+          "error_px": 46.44
+        },
+        {
+          "frame": "frame-000234.jpg",
+          "gt": [
+            87.4,
+            222.5
+          ],
+          "pred": [
+            83.04,
+            269.53
+          ],
+          "error_px": 47.23
+        },
+        {
+          "frame": "frame-000235.jpg",
+          "gt": [
+            87.4,
+            217.5
+          ],
+          "pred": [
+            84.36,
+            266.75
+          ],
+          "error_px": 49.34
+        },
+        {
+          "frame": "frame-000236.jpg",
+          "gt": [
+            87.4,
+            212.6
+          ],
+          "pred": [
+            85.58,
+            264.19
+          ],
+          "error_px": 51.62
+        },
+        {
+          "frame": "frame-000237.jpg",
+          "gt": [
+            87.4,
+            208.9
+          ],
+          "pred": [
+            86.69,
+            261.84
+          ],
+          "error_px": 52.94
+        }
+      ]
+    },
+    {
+      "scope": "pass",
+      "name": "20261221-215143-258",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\MapleStoryFarm\\debug\\pass\\20261221-215143-258",
+      "frames": 308,
+      "hits": 285,
+      "misses": 23,
+      "hit_rate": 0.9253246753246753,
+      "passed": false,
+      "mean_error_px": 16.746042355500578,
+      "max_error_px": 84.01834538490475,
+      "inferred_frames": 308,
+      "missed_frames": [
+        {
+          "frame": "frame-000188.jpg",
+          "gt": [
+            496.3,
+            444.0
+          ],
+          "pred": [
+            536.23,
+            449.19
+          ],
+          "error_px": 40.26
+        },
+        {
+          "frame": "frame-000189.jpg",
+          "gt": [
+            493.9,
+            444.0
+          ],
+          "pred": [
+            543.75,
+            453.93
+          ],
+          "error_px": 50.83
+        },
+        {
+          "frame": "frame-000229.jpg",
+          "gt": [
+            357.1,
+            451.4
+          ],
+          "pred": [
+            386.76,
+            414.01
+          ],
+          "error_px": 47.73
+        },
+        {
+          "frame": "frame-000230.jpg",
+          "gt": [
+            354.7,
+            452.6
+          ],
+          "pred": [
+            388.28,
+            409.97
+          ],
+          "error_px": 54.27
+        },
+        {
+          "frame": "frame-000231.jpg",
+          "gt": [
+            348.5,
+            451.4
+          ],
+          "pred": [
+            389.68,
+            406.26
+          ],
+          "error_px": 61.1
+        },
+        {
+          "frame": "frame-000321.jpg",
+          "gt": [
+            121.9,
+            327.1
+          ],
+          "pred": [
+            139.67,
+            365.24
+          ],
+          "error_px": 42.07
+        },
+        {
+          "frame": "frame-000322.jpg",
+          "gt": [
+            119.4,
+            327.1
+          ],
+          "pred": [
+            143.22,
+            365.84
+          ],
+          "error_px": 45.48
+        },
+        {
+          "frame": "frame-000323.jpg",
+          "gt": [
+            118.2,
+            325.8
+          ],
+          "pred": [
+            146.49,
+            366.39
+          ],
+          "error_px": 49.47
+        },
+        {
+          "frame": "frame-000324.jpg",
+          "gt": [
+            118.2,
+            320.9
+          ],
+          "pred": [
+            151.18,
+            371.59
+          ],
+          "error_px": 60.47
+        },
+        {
+          "frame": "frame-000325.jpg",
+          "gt": [
+            118.2,
+            319.7
+          ],
+          "pred": [
+            153.14,
+            374.05
+          ],
+          "error_px": 64.61
+        },
+        {
+          "frame": "frame-000326.jpg",
+          "gt": [
+            118.2,
+            317.2
+          ],
+          "pred": [
+            154.02,
+            376.16
+          ],
+          "error_px": 68.99
+        },
+        {
+          "frame": "frame-000327.jpg",
+          "gt": [
+            117.0,
+            314.8
+          ],
+          "pred": [
+            155.6,
+            378.14
+          ],
+          "error_px": 74.18
+        },
+        {
+          "frame": "frame-000328.jpg",
+          "gt": [
+            117.0,
+            314.8
+          ],
+          "pred": [
+            157.04,
+            379.97
+          ],
+          "error_px": 76.49
+        },
+        {
+          "frame": "frame-000329.jpg",
+          "gt": [
+            117.0,
+            314.8
+          ],
+          "pred": [
+            158.38,
+            381.64
+          ],
+          "error_px": 78.61
+        },
+        {
+          "frame": "frame-000330.jpg",
+          "gt": [
+            114.5,
+            312.3
+          ],
+          "pred": [
+            159.6,
+            383.19
+          ],
+          "error_px": 84.02
+        },
+        {
+          "frame": "frame-000331.jpg",
+          "gt": [
+            104.6,
+            309.8
+          ],
+          "pred": [
+            159.74,
+            363.12
+          ],
+          "error_px": 76.7
+        },
+        {
+          "frame": "frame-000355.jpg",
+          "gt": [
+            49.2,
+            359.1
+          ],
+          "pred": [
+            25.04,
+            394.83
+          ],
+          "error_px": 43.13
+        },
+        {
+          "frame": "frame-000356.jpg",
+          "gt": [
+            50.4,
+            359.1
+          ],
+          "pred": [
+            24.55,
+            399.57
+          ],
+          "error_px": 48.02
+        },
+        {
+          "frame": "frame-000357.jpg",
+          "gt": [
+            50.4,
+            359.1
+          ],
+          "pred": [
+            24.1,
+            403.93
+          ],
+          "error_px": 51.97
+        },
+        {
+          "frame": "frame-000361.jpg",
+          "gt": [
+            51.7,
+            354.2
+          ],
+          "pred": [
+            23.22,
+            384.22
+          ],
+          "error_px": 41.38
+        },
+        {
+          "frame": "frame-000362.jpg",
+          "gt": [
+            54.1,
+            354.2
+          ],
+          "pred": [
+            20.74,
+            385.28
+          ],
+          "error_px": 45.6
+        },
+        {
+          "frame": "frame-000363.jpg",
+          "gt": [
+            55.4,
+            354.2
+          ],
+          "pred": [
+            20.35,
+            388.33
+          ],
+          "error_px": 48.92
+        },
+        {
+          "frame": "frame-000364.jpg",
+          "gt": [
+            55.4,
+            354.2
+          ],
+          "pred": [
+            59.26,
+            415.08
+          ],
+          "error_px": 61.0
+        }
+      ]
+    },
+    {
+      "scope": "pass",
+      "name": "20261221-221343-915",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\MapleStoryFarm\\debug\\pass\\20261221-221343-915",
+      "frames": 309,
+      "hits": 297,
+      "misses": 12,
+      "hit_rate": 0.9611650485436893,
+      "passed": true,
+      "mean_error_px": 14.774388125151088,
+      "max_error_px": 113.79064084819687,
+      "inferred_frames": 309,
+      "missed_frames": [
+        {
+          "frame": "frame-000185.jpg",
+          "gt": [
+            565.2,
+            206.0
+          ],
+          "pred": [
+            521.48,
+            179.35
+          ],
+          "error_px": 51.21
+        },
+        {
+          "frame": "frame-000186.jpg",
+          "gt": [
+            570.0,
+            210.1
+          ],
+          "pred": [
+            518.85,
+            174.6
+          ],
+          "error_px": 62.26
+        },
+        {
+          "frame": "frame-000187.jpg",
+          "gt": [
+            574.7,
+            214.1
+          ],
+          "pred": [
+            515.37,
+            171.8
+          ],
+          "error_px": 72.87
+        },
+        {
+          "frame": "frame-000188.jpg",
+          "gt": [
+            579.5,
+            218.2
+          ],
+          "pred": [
+            511.43,
+            169.71
+          ],
+          "error_px": 83.57
+        },
+        {
+          "frame": "frame-000189.jpg",
+          "gt": [
+            584.2,
+            222.3
+          ],
+          "pred": [
+            507.31,
+            169.65
+          ],
+          "error_px": 93.19
+        },
+        {
+          "frame": "frame-000190.jpg",
+          "gt": [
+            588.9,
+            226.4
+          ],
+          "pred": [
+            503.44,
+            171.0
+          ],
+          "error_px": 101.85
+        },
+        {
+          "frame": "frame-000191.jpg",
+          "gt": [
+            593.1,
+            230.0
+          ],
+          "pred": [
+            501.02,
+            173.65
+          ],
+          "error_px": 107.96
+        },
+        {
+          "frame": "frame-000192.jpg",
+          "gt": [
+            596.3,
+            232.7
+          ],
+          "pred": [
+            498.23,
+            174.99
+          ],
+          "error_px": 113.79
+        },
+        {
+          "frame": "frame-000193.jpg",
+          "gt": [
+            597.9,
+            234.0
+          ],
+          "pred": [
+            498.97,
+            180.56
+          ],
+          "error_px": 112.44
+        },
+        {
+          "frame": "frame-000194.jpg",
+          "gt": [
+            598.4,
+            234.5
+          ],
+          "pred": [
+            498.69,
+            184.6
+          ],
+          "error_px": 111.5
+        },
+        {
+          "frame": "frame-000195.jpg",
+          "gt": [
+            598.8,
+            234.5
+          ],
+          "pred": [
+            499.09,
+            187.45
+          ],
+          "error_px": 110.26
+        },
+        {
+          "frame": "frame-000197.jpg",
+          "gt": [
+            603.9,
+            234.7
+          ],
+          "pred": [
+            643.06,
+            243.2
+          ],
+          "error_px": 40.07
+        }
+      ]
+    },
+    {
+      "scope": "pass",
+      "name": "20261222-213639-485",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\MapleStoryFarm\\debug\\pass\\20261222-213639-485",
+      "frames": 290,
+      "hits": 290,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 9.261615402370579,
+      "max_error_px": 33.442269986044806,
+      "inferred_frames": 290,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261226-104002-759",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\MapleStoryFarm\\debug\\pass\\20261226-104002-759",
+      "frames": 256,
+      "hits": 256,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 6.406231302410127,
+      "max_error_px": 25.868896778607862,
+      "inferred_frames": 256,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261226-105112-597",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\MapleStoryFarm\\debug\\pass\\20261226-105112-597",
+      "frames": 259,
+      "hits": 259,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 6.497566274210849,
+      "max_error_px": 22.175575505683142,
+      "inferred_frames": 259,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261226-124213-062",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\MapleStoryFarm\\debug\\pass\\20261226-124213-062",
+      "frames": 244,
+      "hits": 244,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 10.290203030902244,
+      "max_error_px": 36.86504758888558,
+      "inferred_frames": 244,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261226-130223-091",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\MapleStoryFarm\\debug\\pass\\20261226-130223-091",
+      "frames": 247,
+      "hits": 247,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 6.275597279573633,
+      "max_error_px": 36.785740172263786,
+      "inferred_frames": 247,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261226-134813-146",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\MapleStoryFarm\\debug\\pass\\20261226-134813-146",
+      "frames": 244,
+      "hits": 244,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 6.167206690621469,
+      "max_error_px": 23.163090138034416,
+      "inferred_frames": 244,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261226-163614-062",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\MapleStoryFarm\\debug\\pass\\20261226-163614-062",
+      "frames": 260,
+      "hits": 255,
+      "misses": 5,
+      "hit_rate": 0.9807692307692307,
+      "passed": true,
+      "mean_error_px": 11.020491747622088,
+      "max_error_px": 428.3178946856879,
+      "inferred_frames": 260,
+      "missed_frames": [
+        {
+          "frame": "frame-000230.jpg",
+          "gt": [
+            617.0,
+            176.9
+          ],
+          "pred": [
+            660.4,
+            166.04
+          ],
+          "error_px": 44.74
+        },
+        {
+          "frame": "frame-000231.jpg",
+          "gt": [
+            607.2,
+            176.9
+          ],
+          "pred": [
+            660.75,
+            164.28
+          ],
+          "error_px": 55.02
+        },
+        {
+          "frame": "frame-000232.jpg",
+          "gt": [
+            597.3,
+            173.2
+          ],
+          "pred": [
+            663.83,
+            166.48
+          ],
+          "error_px": 66.87
+        },
+        {
+          "frame": "frame-000233.jpg",
+          "gt": [
+            594.9,
+            168.3
+          ],
+          "pred": [
+            664.82,
+            171.72
+          ],
+          "error_px": 70.0
+        },
+        {
+          "frame": "frame-000292.jpg",
+          "gt": [
+            386.7,
+            249.5
+          ],
+          "pred": [
+            33.3,
+            491.5
+          ],
+          "error_px": 428.32
+        }
+      ]
+    }
+  ]
+}

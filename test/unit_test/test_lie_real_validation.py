@@ -73,6 +73,13 @@ class LieRealValidationTest(unittest.TestCase):
             unannotated.mkdir(parents=True)
 
             self.assertEqual(_attached_sessions(root), [eligible.resolve()])
+            self.assertEqual(
+                _attached_sessions(root, include_pass=True),
+                [eligible.resolve(), passed.resolve()])
+            self.assertEqual(
+                _resolve_session("pass/already-passed", root,
+                                 include_pass=True),
+                passed.resolve())
             with self.assertRaises(FileNotFoundError):
                 _resolve_session("pass/already-passed", root)
             with self.assertRaises(FileNotFoundError):

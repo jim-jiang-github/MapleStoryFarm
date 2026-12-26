@@ -25,6 +25,8 @@ from runtime import partyinvite
 
 
 ROOT = apppaths.RES_DIR.parent
+# 新手任务暂时屏蔽：保留内部实现便于恢复，入口和状态都标记为不可用。
+ENABLED = False
 BASE_OPERATION_FILE = ROOT / "assets" / "onboarding" / "baseoperation.png"
 STEP_ICON_FILE = ROOT / "assets" / "onboarding" / "step2_icon.png"
 NEXT_BUTTON_FILE = ROOT / "assets" / "onboarding" / "next_button.png"
@@ -2964,6 +2966,7 @@ def status():
         data["tasks"] = _task_snapshot(
             {item["key"]: item for item in _state["steps"]})
     data["input"] = partyinvite.input_route()
+    data["enabled"] = ENABLED
     return data
 
 
@@ -3022,6 +3025,8 @@ def _finish_completed_task(selected, reason=None):
 
 def run_once(explicit_task=None):
     """一键执行当前地图对应的新手任务，也可显式指定 task1 / task2。"""
+    if not ENABLED:
+        return {"ok": False, "msg": "新手任务功能已暂时屏蔽", **status()}
     selected = _select_task(explicit_task)
     current_map = _normalise_map_id(_current_map_id())
     with _lock:

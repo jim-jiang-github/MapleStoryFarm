@@ -59,7 +59,12 @@ def match_friend_request(frame):
 
 def status():
     with _lock:
-        return dict(_state)
+        data = dict(_state)
+    data["bot_running"] = _bot_running()
+    data["detecting"] = (bool(data["enabled"])
+                         and bool(data["bot_running"])
+                         and not _lie_running())
+    return data
 
 
 def set_enabled(enabled):

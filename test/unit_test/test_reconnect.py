@@ -28,6 +28,8 @@ from runtime import botrun, partyinvite, reconnect  # noqa: E402
 from vision import statusbars  # noqa: E402
 from web.routes import status as status_route  # noqa: E402
 
+DEFAULT_RECONNECT_ENABLED = reconnect._state["enabled"]
+
 
 class _FakeStopEvent:
     def __init__(self, values):
@@ -160,13 +162,15 @@ class ReconnectTest(unittest.TestCase):
         )
         self.assertTrue(all(step["state"] == "pending" for step in data["steps"]))
 
-    def test_enabled_flag_defaults_on_and_can_be_toggled(self):
+    def test_enabled_flag_defaults_off_and_can_be_toggled(self):
+        self.assertFalse(DEFAULT_RECONNECT_ENABLED)
+        reconnect._state["enabled"] = DEFAULT_RECONNECT_ENABLED
         with (
             patch.object(reconnect, "_bot_on", return_value=False),
             patch.object(partyinvite, "input_route", return_value="hid"),
         ):
             data = reconnect.status()
-            self.assertTrue(data["enabled"])
+            self.assertFalse(data["enabled"])
             self.assertEqual(data["server"], "蓝蜗牛")
             self.assertEqual(data["channel"], 1)
             self.assertEqual(data["account"], 1)
@@ -308,7 +312,7 @@ class ReconnectTest(unittest.TestCase):
         self.assertIn("/api/reconnect/set", html)
         self.assertIn("{ account: selected }", html)
         self.assertIn('id="reconnectSteps"', html)
-        self.assertIn("checked>断线重连", html)
+        self.assertIn('type="checkbox">断线重连', html)
         self.assertIn("/api/reconnect/status", html)
         self.assertIn("/api/reconnect/set", html)
         self.assertIn("重连完成 · 已进入游戏", html)
@@ -953,6 +957,7 @@ class ReconnectTest(unittest.TestCase):
             patch.object(reconnect, "_worker", worker),
             patch.object(reconnect.screen.grabber, "window_found", True),
             patch.object(reconnect, "_lie_running", return_value=False),
+            patch.object(reconnect, "_bot_on", return_value=True),
             patch.object(reconnect, "_hp_valid", return_value=False),
             patch.object(reconnect.time, "monotonic",
                          side_effect=[100.0, 105.0, 110.0, 110.0, 110.0]),
@@ -988,6 +993,7 @@ class ReconnectTest(unittest.TestCase):
             patch.object(reconnect, "_worker", worker),
             patch.object(reconnect.screen.grabber, "window_found", True),
             patch.object(reconnect, "_lie_running", return_value=False),
+            patch.object(reconnect, "_bot_on", return_value=True),
             patch.object(reconnect, "_hp_valid", return_value=False),
             patch.object(reconnect.time, "monotonic", return_value=100.0),
             patch.object(reconnect.screen.grabber, "snapshot") as snapshot,

@@ -524,10 +524,29 @@ test("shortcut dock is left of Buff and owns the action key settings", () => {
   assert.equal((html.match(/id="jumpKey"/g) || []).length, 1);
   assert.equal((html.match(/id="partyKey"/g) || []).length, 1);
   const keyDock = html.slice(keyDockAt, buffDockAt);
-  assert.match(keyDock, /id="pickKey"/);
-  assert.match(keyDock, /id="jumpKey"/);
-  assert.match(keyDock, /id="partyKey"[^>]*data-cfg="party_key"[^>]*data-def="KeyP"/);
-  assert.match(keyDock, /拾取间隔固定 200ms/);
+  assert.equal((keyDock.match(/class="shortcut-group"/g) || []).length, 3);
+  const pickupStart = keyDock.indexOf('aria-label="拾取设置"');
+  const pickup = keyDock.slice(pickupStart, keyDock.indexOf('</section>', pickupStart));
+  assert.match(pickup, /id="pickKey"/);
+  assert.match(pickup, /id="pickDetectSwitch"/);
+  assert.match(pickup, /class="shortcut-label">有掉落宝物才拾取<\/span>/);
+  assert.match(pickup, /只有 YOLO 识别到掉落的宝物/);
+  assert.match(pickup, /人物走到其上方或旁边时才拾取/);
+  assert.match(pickup, /拾取间隔固定 200ms/);
+  const jumpStart = keyDock.indexOf('aria-label="跳跃设置"');
+  const jump = keyDock.slice(jumpStart, keyDock.indexOf('</section>', jumpStart));
+  assert.match(jump, /id="jumpKey"[^>]*data-cfg="jump_key"[^>]*data-def="AltLeft"/);
+  assert.doesNotMatch(jump, /id="pickDetectSwitch"/);
+  const partyStart = keyDock.indexOf('aria-label="组队设置"');
+  const party = keyDock.slice(partyStart, keyDock.indexOf('</section>', partyStart));
+  assert.match(party, /id="partyKey"[^>]*data-cfg="party_key"[^>]*data-def="KeyP"/);
+  assert.doesNotMatch(party, /id="pickDetectSwitch"/);
+  assert.doesNotMatch(html, /#keyPopover \.shortcut-row/);
+  assert.doesNotMatch(html, /#keyPopover \.shortcut-note/);
+  const groupStyle = html.match(/#keyPopover \.shortcut-group \{([^}]*)\}/);
+  assert.ok(groupStyle);
+  assert.match(groupStyle[1], /background:#f7f6f5/);
+  assert.doesNotMatch(groupStyle[1], /border(?:-(?:top|bottom|left|right))?\s*:/);
 });
 
 test("terrain annotation switch is visible when navigation is available", () => {

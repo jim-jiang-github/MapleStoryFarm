@@ -1,0 +1,170 @@
+{
+  "schema": "maplestoryfarm.lie-headless-validation/1",
+  "created_at": "2026-12-26T19:35:44",
+  "method": "production 640 detector + live same-class candidate post-processing + causal StreamViterbiSelector + mouse target output; no simulator/CH9329",
+  "weights": "C:\\Users\\JimJiang\\AppData\\Roaming\\MapleStoryFarm\\resources\\models\\lie_detector\\cpu\\best.pt",
+  "weights_sha256": "d079748e9768cd7df4c6d4c8732c5770f3abf16adaf6d4bd91f6d9a2f7881617",
+  "hit_radius": 40.0,
+  "pass_rate": 0.95,
+  "stream_params": {
+    "beam": 128,
+    "alpha": 0.65,
+    "gain": 0.2,
+    "beta": 0.85,
+    "gate": 70.0,
+    "maxjump": 60.0,
+    "limit": 24,
+    "dedup": 10.0,
+    "min_conf": 0.005,
+    "wc": 2.0,
+    "wp": 0.005,
+    "ws": 0.02,
+    "wv": 0.3,
+    "wbg": 8.0,
+    "bg_sigma": 10.0,
+    "bg_thr": 0.5,
+    "cluster_radius": 16.0,
+    "regap": 0.92,
+    "quant": 8.0,
+    "coast": 1.6,
+    "cross": 0.7,
+    "w_jump": 0.0075,
+    "jump_free": 3.0,
+    "commit_gate": 100.0,
+    "commit_gate_max": 101.0,
+    "tentative_min_hits": 3,
+    "tentative_max_misses": 3,
+    "tentative_max_age": 14,
+    "tentative_gate": 45.0,
+    "tentative_sep": 40.0,
+    "tentative_conf": 0.005,
+    "tentative_min_conf_sum": 0.0,
+    "tentative_min_bg": 85.0,
+    "tentative_max_mean_resid": 30.0,
+    "tentative_bonus": 5.0,
+    "tentative_pool": 24,
+    "tentative_main_radius": 24.0,
+    "tentative_clear_conf": 0.5,
+    "tentative_weak_support_conf": 0.15,
+    "tentative_unsupported_frames": 5,
+    "tentative_unsupported_max": 12,
+    "tentative_strong_unsupported_frames": 3,
+    "tentative_strong_conf_sum": 3.0,
+    "tentative_strong_mean_conf": 0.52,
+    "tentative_strong_min_bg": 60.0,
+    "tentative_early_conf_sum": 3.5,
+    "tentative_early_mean_conf": 0.6,
+    "tentative_early_min_bg": 60.0,
+    "tentative_early_margin": 0.1,
+    "tentative_urgent_conf_sum": 2.5,
+    "tentative_urgent_mean_conf": 0.6,
+    "tentative_urgent_min_bg": 80.0,
+    "tentative_fast_hits": 2,
+    "tentative_fast_conf_sum": 1.0,
+    "tentative_fast_mean_conf": 0.55,
+    "tentative_fast_min_bg": 30.0,
+    "tentative_fast_top_age": 2,
+    "tentative_fast_support_conf": 0.6,
+    "tentative_fast_support_bg": 20.0,
+    "tentative_fast_bg_gap": 15.0,
+    "tentative_reset_commit": true
+  },
+  "multi_scales": [],
+  "sessions_total": 1,
+  "sessions_passed": 1,
+  "all_passed": true,
+  "frames_total": 219,
+  "hits_total": 213,
+  "hit_rate_total": 0.9726027397260274,
+  "elapsed_s": 10.5648308000018,
+  "detection_cache": "C:\\Users\\JimJiang\\AppData\\Roaming\\MapleStoryFarm\\cache\\lie_headless\\detections_b6c01920ab7435c7ed94.json",
+  "sessions": [
+    {
+      "scope": "pass",
+      "name": "20261217-033527-413",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\MapleStoryFarm\\debug\\pass\\20261217-033527-413",
+      "frames": 219,
+      "hits": 213,
+      "misses": 6,
+      "hit_rate": 0.9726027397260274,
+      "passed": true,
+      "mean_error_px": 13.7808940796931,
+      "max_error_px": 63.05516405903893,
+      "inferred_frames": 219,
+      "missed_frames": [
+        {
+          "frame": "frame-000091.jpg",
+          "gt": [
+            438.4,
+            178.2
+          ],
+          "pred": [
+            410.27,
+            209.67
+          ],
+          "error_px": 42.21
+        },
+        {
+          "frame": "frame-000097.jpg",
+          "gt": [
+            420.0,
+            168.3
+          ],
+          "pred": [
+            434.5,
+            130.32
+          ],
+          "error_px": 40.66
+        },
+        {
+          "frame": "frame-000098.jpg",
+          "gt": [
+            420.0,
+            164.6
+          ],
+          "pred": [
+            434.79,
+            123.74
+          ],
+          "error_px": 43.45
+        },
+        {
+          "frame": "frame-000121.jpg",
+          "gt": [
+            449.5,
+            52.6
+          ],
+          "pred": [
+            502.98,
+            68.25
+          ],
+          "error_px": 55.73
+        },
+        {
+          "frame": "frame-000122.jpg",
+          "gt": [
+            443.4,
+            52.6
+          ],
+          "pred": [
+            504.76,
+            67.11
+          ],
+          "error_px": 63.06
+        },
+        {
+          "frame": "frame-000229.jpg",
+          "gt": [
+            550.5,
+            444.0
+          ],
+          "pred": [
+            579.43,
+            478.58
+          ],
+          "error_px": 45.09
+        }
+      ]
+    }
+  ]
+}

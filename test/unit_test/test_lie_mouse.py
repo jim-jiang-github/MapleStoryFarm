@@ -60,6 +60,20 @@ class HumanMouseControllerTest(unittest.TestCase):
         path = simulate_mouse_path(points, fps=15, seed=3)
         self.assertTrue(all(0 <= x <= 750 and 0 <= y <= 500 for x, y in path))
 
+    def test_hid_profile_leads_repeated_motion_without_reaction_delay(self):
+        lead = HumanMouseController(
+            100, 100, 750, 500, hz=60, preset="hid",
+            initial_target=(100, 100))
+        no_lead = HumanMouseController(
+            100, 100, 750, 500, hz=60, preset="hid",
+            settings={"predict_s": 0.0}, initial_target=(100, 100))
+        for target_x in (120, 140, 160, 180):
+            for _ in range(4):
+                lead.step(target_x, 100)
+                no_lead.step(target_x, 100)
+        self.assertGreater(lead.x, no_lead.x)
+        self.assertEqual(lead.reaction_delay, 0.0)
+
 
 class TargetInterpolatorTest(unittest.TestCase):
     def test_spreads_detection_update_until_next_update(self):

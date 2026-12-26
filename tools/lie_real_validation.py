@@ -12,7 +12,7 @@ For every manually annotated session:
      schedule and effective FPS from it.
   2. Let the desktop simulator play annotated frames at that schedule.
   3. Capture the real simulator window and run the production YOLO weights at
-     640 and 960 with the same multi-scale merge as live WebUI detection.
+     the same configured inference scale as live WebUI detection.
   4. Feed detections to the production causal stream selector, drive CH9329
      hardware mouse to every solved position, and read the real cursor with
      Win32 GetCursorPos.
@@ -58,34 +58,43 @@ def _read_json(path, retries=3):
     return None
 
 
-def _is_annotated_debug_session(folder, root):
+def _is_annotated_debug_session(folder, root, include_pass=False):
     try:
         candidate = Path(folder).expanduser().resolve()
         debug_root = Path(root).expanduser().resolve()
     except OSError:
         return False
+    allowed_parents = {debug_root}
+    if include_pass:
+        allowed_parents.add(debug_root / "pass")
     return (candidate.is_dir()
-            and candidate.parent == debug_root
+            and candidate.parent in allowed_parents
             and candidate.name.casefold() != "pass"
             and (candidate / "manual_annotations.json").is_file())
 
 
-def _attached_sessions(root):
+def _attached_sessions(root, include_pass=False):
     root = Path(root).expanduser().resolve()
     if not root.is_dir():
         return []
-    return [folder.resolve() for folder in sorted(root.iterdir())
-            if _is_annotated_debug_session(folder, root)]
+    folders = [folder.resolve() for folder in sorted(root.iterdir())
+               if _is_annotated_debug_session(folder, root)]
+    if include_pass and (root / "pass").is_dir():
+        folders.extend(
+            folder.resolve() for folder in sorted((root / "pass").iterdir())
+            if _is_annotated_debug_session(folder, root, include_pass=True))
+    return folders
 
 
-def _resolve_session(value, root):
+def _resolve_session(value, root, include_pass=False):
     root = Path(root).expanduser().resolve()
     raw = Path(value).expanduser()
     candidates = [raw, root / value]
     if not raw.is_absolute():
         candidates.extend([REPO_ROOT / value, Path.cwd() / value])
     for candidate in candidates:
-        if _is_annotated_debug_session(candidate, root):
+        if _is_annotated_debug_session(candidate, root,
+                                       include_pass=include_pass):
             return candidate.resolve()
     raise FileNotFoundError(
         f"debug 根目录下找不到带 manual_annotations.json 的验证会话：{value}")
@@ -214,30 +223,95 @@ def _raise_debug_window(hwnd, foreground=False):
         return False
 
 
+def _grab_client_region(hwnd, roi):
+    """Read the simulator's rendered client pixels without desktop compositing."""
+    import win32con
+    import win32gui
+    import win32ui
+
+    x, y, w, h = (int(value) for value in roi)
+    hdc = win32gui.GetDC(hwnd)
+    if not hdc:
+        raise RuntimeError("读取模拟器客户区 DC 失败")
+    source = win32ui.CreateDCFromHandle(hdc)
+    memory = None
+    bitmap = None
+    try:
+        memory = source.CreateCompatibleDC()
+        bitmap = win32ui.CreateBitmap()
+        bitmap.CreateCompatibleBitmap(source, w, h)
+        memory.SelectObject(bitmap)
+        memory.BitBlt((0, 0), (w, h), source, (x, y), win32con.SRCCOPY)
+        bits = bitmap.GetBitmapBits(True)
+        if len(bits) < w * h * 4:
+            raise RuntimeError("模拟器客户区抓屏返回数据不完整")
+        # GetBitmapBits returns the 32-bit BGRX surface top-down; dropping the
+        # padding byte gives the BGR frame expected by OpenCV and YOLO.
+        return (np.frombuffer(bits, dtype=np.uint8)
+                  .reshape(h, w, 4)[:, :, :3].copy())
+    finally:
+        if memory is not None:
+            try:
+                memory.DeleteDC()
+            except Exception:  # noqa: BLE001
+                pass
+        if bitmap is not None:
+            try:
+                win32gui.DeleteObject(bitmap.GetHandle())
+            except Exception:  # noqa: BLE001
+                pass
+        win32gui.ReleaseDC(hwnd, hdc)
+
+
 def _capture_confirmed(sct, origin, roi, expected_sig, retries=30, hwnd=None):
     frame = None
     x, y, w, h = (int(value) for value in roi)
     region = {"left": origin[0] + x, "top": origin[1] + y,
               "width": w, "height": h}
     for attempt in range(retries):
-        raw = np.asarray(sct.grab(region))
-        frame = np.ascontiguousarray(raw[:, :, :3])
+        if hwnd is not None:
+            # Desktop BitBlt can return stale pixels when another window covers
+            # the simulator or when a prior simulator window left a compositor
+            # residue. Capturing the simulator's own client DC yields the exact
+            # pixels it rendered and stays correct even when occluded.
+            frame = np.ascontiguousarray(_grab_client_region(hwnd, roi))
+        else:
+            raw = np.asarray(sct.grab(region))
+            frame = np.ascontiguousarray(raw[:, :, :3])
         if _signature(frame) == expected_sig:
             return frame, True
         if hwnd is not None and attempt in (1, 4, 9, 19):
             _raise_debug_window(hwnd)
-        time.sleep(0.005)
+        time.sleep(0.001 if hwnd is not None else 0.005)
     return frame, False
 
 
-def _detect_boxes(model, frame):
-    from runtime import lie_validation
-    groups = []
-    for imgsz in (640, 960):
-        result = model.predict(frame, imgsz=imgsz, conf=0.005,
-                               verbose=False, device="cpu")[0]
-        groups.append(lie_validation._extract_boxes(result))
-    return lie_validation._merge_scale_boxes(groups)
+def _configured_scales():
+    from runtime import lie
+
+    cfg = lie.LIE_MODES.get(lie.DEFAULT_LIE_MODE, {})
+    primary = cfg.get("imgsz") or 640
+    if isinstance(primary, (list, tuple)):
+        primary = primary[0]
+    primary = int(primary)
+    return [primary] + [int(size) for size in lie.LIVE_MULTI_SCALES
+                        if int(size) != primary]
+
+
+def _detect_live_detections(model, frame):
+    """Run the same detection post-processing as the live lie tracker."""
+    from runtime import lie
+    from runtime import lie_track_core
+
+    primary = _configured_scales()[0]
+    result = model.predict(frame, imgsz=primary, conf=lie.LIVE_DET_CONF,
+                           verbose=False, device="cpu")[0]
+    primary_dets = lie_track_core.detections_from_result(result)
+    # Live uses this function for both the primary detection path and any
+    # configured extra scales. Reusing it here keeps validation candidate
+    # boxes and confidence scores identical to real gameplay.
+    return lie._live_selector_detections(
+        lie_track_core, frame, lie.LIVE_DET_CONF, primary_dets)
 
 
 def _screen_size():
@@ -278,14 +352,16 @@ def evaluate(
     ready_timeout=35.0,
     simulator_exe="",
     pass_rate=0.95,
+    include_pass=False,
 ):
     """Run annotated sessions through timeline-paced live capture and CH9329."""
     pass_rate = float(pass_rate)
     if not 0.0 <= pass_rate <= 1.0:
         raise ValueError(f"pass_rate 必须在 0~1 之间：{pass_rate}")
     root = Path(debug_root).expanduser().resolve()
-    selected = ([_resolve_session(value, root) for value in folders]
-                if folders else _attached_sessions(root))
+    selected = ([_resolve_session(value, root, include_pass=include_pass)
+                 for value in folders]
+                if folders else _attached_sessions(root, include_pass=include_pass))
     if not selected:
         raise FileNotFoundError(
             f"{root} 下没有待验证的人工标注会话（pass 目录已跳过）")
@@ -317,7 +393,6 @@ def evaluate(
     from runtime.lie_viterbi import (
         START as VITERBI_START,
         StreamViterbiSelector,
-        boxes_to_dets,
     )
 
     port = str(hid_port or hid.find_port(timeout=0.25) or "")
@@ -325,7 +400,8 @@ def evaluate(
         raise RuntimeError("没有找到应答的 CH9329（检查小板与 CH343 串口）")
     model = lie._load_model()
     warm = np.zeros((TRACK_ROI[3], TRACK_ROI[2], 3), dtype=np.uint8)
-    for warm_size in (640, 960):
+    configured_scales = _configured_scales()
+    for warm_size in configured_scales:
         model.predict(warm, imgsz=warm_size, conf=0.005,
                       verbose=False, device="cpu")
     weights = Path(lie.WEIGHTS)
@@ -457,8 +533,8 @@ def evaluate(
                         # frame and drop stale ones instead of building a lagging queue.
                         latest_frame[0] = None
                     try:
-                        boxes = _detect_boxes(model, frame)
-                        selected = selector.update(boxes_to_dets(boxes))
+                        detections = _detect_live_detections(model, frame)
+                        selected = selector.update(detections)
                         solved = (float(selector.target[0]),
                                   float(selector.target[1]))
                         with target_lock:
@@ -682,6 +758,7 @@ def evaluate(
             tracker_hits = sum(row["tracker_error_px"] <= hit_radius
                                for row in samples)
             errors = [row["error_px"] for row in samples]
+            already_in_pass = folder.parent == (root / "pass")
             row = {
                 "folder": str(folder),
                 "name": folder.name,
@@ -701,6 +778,7 @@ def evaluate(
                 "mean_error_px": sum(errors) / max(1, frames),
                 "max_error_px": max(errors, default=0.0),
                 "capture_verified": capture_ok,
+                "capture_backend": "window_gdi_client",
                 "source_cropped": cropped_source,
                 "source_roi": list(roi),
                 "fps": fps,
@@ -717,7 +795,9 @@ def evaluate(
                 "samples": samples,
             }
             row["accuracy_pass"] = _result_qualifies(row, pass_rate)
-            if row["accuracy_pass"]:
+            if row["accuracy_pass"] and already_in_pass:
+                row["pass"] = True
+            elif row["accuracy_pass"]:
                 try:
                     destination = _move_session_to_pass(folder, root)
                 except Exception as exc:  # noqa: BLE001
@@ -761,13 +841,16 @@ def evaluate(
 
         frame_count = sum(row["frames_sampled"] for row in all_rows)
         hit_count = sum(row["hits"] for row in all_rows)
+        scale_label = "+".join(str(size) for size in configured_scales)
         report = {
             "schema": "maplestoryfarm.lie-real-validation/4",
             "method": (
                 "frames.jsonl timeline + simulator screen capture + production "
-                "YOLO 640+960 + live StreamViterbiSelector + CH9329 real mouse "
+                f"YOLO {scale_label} + live StreamViterbiSelector + CH9329 real mouse "
                 "+ GetCursorPos; move > pass_rate sessions into debug/pass"
+                + ("; pass sessions included read-only" if include_pass else "")
             ),
+            "capture_backend": "window_gdi_client",
             "debug_root": str(root),
             "hid_port": port,
             "input_route": hardware.active_route(),
@@ -832,6 +915,9 @@ def main():
                         help="真实光标命中率严格超过该值时移入 debug/pass（默认 0.95）")
     parser.add_argument("--ready-timeout", type=float, default=35.0)
     parser.add_argument("--simulator-exe", default="")
+    parser.add_argument(
+        "--include-pass", action="store_true",
+        help="同时验证 debug/pass 中已有会话；pass 会话只读验证且不会移动")
     args = parser.parse_args()
     evaluate(
         args.sessions,
@@ -842,6 +928,7 @@ def main():
         ready_timeout=args.ready_timeout,
         simulator_exe=args.simulator_exe,
         pass_rate=args.pass_rate,
+        include_pass=args.include_pass,
     )
 
 

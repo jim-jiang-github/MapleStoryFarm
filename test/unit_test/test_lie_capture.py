@@ -142,7 +142,8 @@ class LieCaptureTest(unittest.TestCase):
         mover = lie._SmoothMouse.__new__(lie._SmoothMouse)
         mover._base_hz = 150.0
         self.assertEqual(mover._rate_for_route("hid"), lie.HID_MOUSE_HZ)
-        self.assertLessEqual(mover._rate_for_route("hid"), 50.0)
+        self.assertLessEqual(mover._rate_for_route("hid"), 60.0)
+        self.assertGreaterEqual(mover._rate_for_route("hid"), 30.0)
         self.assertEqual(mover._rate_for_route("soft"), 150.0)
 
     def test_start_box_snaps_cursor_before_tracking(self):

@@ -29,8 +29,16 @@ async def party_invite_set(payload: dict = Body(...)):
         except ValueError as e:
             return JSONResponse({"ok": False, "msg": str(e)}, status_code=400)
         changed = True
+    if "leave_minutes" in payload:
+        try:
+            partyinvite.set_leave_minutes(payload["leave_minutes"])
+        except ValueError as e:
+            return JSONResponse({"ok": False, "msg": str(e)}, status_code=400)
+        changed = True
     if not changed:
-        return JSONResponse({"error": "缺少 enabled 或 leave_below"}, status_code=400)
+        return JSONResponse(
+            {"error": "缺少 enabled、leave_below 或 leave_minutes"},
+            status_code=400)
     return JSONResponse(partyinvite.status())
 
 
