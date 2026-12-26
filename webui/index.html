@@ -438,6 +438,14 @@
     box-shadow: 0 4px 14px rgba(0,0,0,.22); cursor: pointer;
   }
   #exportBtn:disabled { opacity: .7; cursor: wait; }
+  #enterDebugBtn {
+    position: fixed; right: 130px; bottom: 14px; z-index: 50;
+    padding: 8px 13px; border: 0; border-radius: 99px;
+    background: #f0fdf4; color: #15803d; font-size: 12px; font-weight: 700;
+    box-shadow: 0 4px 14px rgba(0,0,0,.22); cursor: pointer;
+  }
+  #enterDebugBtn[hidden] { display: none; }
+  #enterDebugBtn:disabled { opacity: .7; cursor: wait; }
   #dbgBtn {
     border:0; border-radius:999px; padding:8px 13px; cursor:pointer;
     background:#1c1917; color:#f5f5f4; font-size:12px; font-weight:600;
@@ -1880,6 +1888,13 @@
     color:#a8a29e; font-size:11px; line-height:1.55;
   }
   .startup-progress[hidden], .startup-modes[hidden], .startup-resources[hidden], .startup-error[hidden] { display:none; }
+  .startup-debug-entry { margin-top:12px; text-align:center; }
+  .startup-debug-entry[hidden] { display:none; }
+  .startup-debug-entry button {
+    padding:7px 14px; border:1px solid rgba(22,163,74,.35); border-radius:999px;
+    background:#f0fdf4; color:#15803d; font-size:12px; font-weight:700; cursor:pointer;
+  }
+  .startup-debug-entry button:hover { background:#dcfce7; }
   .startup-modes { display:grid; gap:10px; margin-top:24px; }
   .startup-optional-nav {
     display:flex; align-items:center; justify-content:space-between; gap:12px;
@@ -2137,6 +2152,9 @@
       <div class="startup-connection-tag" id="connectionTag">检测中</div>
     </div>
     <div class="startup-auto-note" id="autoNote">正在自动选择连接方式…</div>
+    <div class="startup-debug-entry" id="startupDebugEntry" hidden>
+      <button id="startupDebugBtn" type="button">进入调试模式</button>
+    </div>
 
     <div class="startup-progress" id="startupProgress" hidden>
       <div class="startup-track" role="progressbar" aria-label="WebUI 加载进度"
@@ -2217,6 +2235,8 @@
   const optionalNavButton = document.getElementById("startupOptionalNavButton");
   const modeError = document.getElementById("startupModeError");
   const modeButtons = Array.from(root.querySelectorAll(".startup-mode"));
+  const debugEntry = document.getElementById("startupDebugEntry");
+  const debugBtn = document.getElementById("startupDebugBtn");
   const fill = document.getElementById("startupFill");
   const percent = document.getElementById("startupPercent");
   const timing = document.getElementById("startupTiming");
@@ -2497,6 +2517,7 @@
     deviceStage.hidden = false;
     deviceMeta.hidden = false;
     autoNote.hidden = false;
+    syncStartupModeAvailability();
   }
 
   function renderDevice(kind, port = "", note = "") {
@@ -2727,6 +2748,8 @@
     }
     const debugButton = modeButtons.find((button) => button.dataset.mode === "debug");
     if (debugButton) debugButton.hidden = !debugModeAvailable || isMobileStartupView();
+    const allowed = debugModeAvailable && !isMobileStartupView();
+    if (debugEntry) debugEntry.hidden = !allowed;
   }
   if (typeof startupNarrow.addEventListener === "function") {
     startupNarrow.addEventListener("change", syncStartupModeAvailability);
@@ -2924,7 +2947,8 @@
   }
 
   async function chooseMode(mode, options = {}) {
-    if (finished || switching || !Object.prototype.hasOwnProperty.call(MODE_LABELS, mode)) return;
+    if (finished || (!options.allowInterrupt && (switching || selectedMode))
+            || !Object.prototype.hasOwnProperty.call(MODE_LABELS, mode)) return;
     if (mode === "debug" && (!debugModeAvailable || isMobileStartupView())) {
       showModeError(isMobileStartupView()
         ? "手机查看页面不提供调试模式，请在电脑端选择。"
@@ -2936,6 +2960,7 @@
       return;
     }
     const baseline = backend && backend.instance;
+    if (options.allowInterrupt) stopSelectedModeProgress();
     selectedMode = mode;
     switching = true;
     switchAwaitingResponse = true;
@@ -3153,6 +3178,7 @@
   for (const button of modeButtons) {
     button.addEventListener("click", () => chooseMode(button.dataset.mode));
   }
+  if (debugBtn) debugBtn.addEventListener("click", () => chooseMode("debug", { allowInterrupt: true }));
   resourceImportButton.addEventListener("click", () => resourcePackInput.click());
   optionalNavButton.addEventListener("click", openNavigationPicker);
   resourcePackInput.addEventListener("change", handleResourcePackPicked);
@@ -3174,6 +3200,7 @@
 })();
 </script>
 <button id="exportBtn" type="button" title="导出时记录约 10 秒坐标、YOLO 原始框、挂机决策状态和截图。使用 CH9329F 且挂机开启时，导出期间挂机会继续运行；软件注入时保持原样以免按键打进浏览器。截图可能包含角色名和聊天内容，请检查后再分享">导出调试包</button>
+<button id="enterDebugBtn" type="button" hidden title="切换到调试模式并启动输入模拟器（会重启服务）">调试模式</button>
 <button id="navToggle" type="button"
      title="展开/收起自动寻路控制面板"
      style="position:fixed;right:14px;bottom:56px;z-index:50;padding:8px 13px;border-radius:99px;
@@ -3918,6 +3945,34 @@
       btn.textContent = label;
     }
   });
+
+  /* 已进入主页面后仍可切到调试模式：重启服务并启动模拟器。 */
+  (() => {
+    const btn = document.getElementById("enterDebugBtn");
+    if (!btn) return;
+    fetch("/api/launcher/status", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d && d.debug_available && !/Android.*Mobile|iPhone|iPod/i.test(navigator.userAgent || "")) {
+          btn.hidden = false;
+        }
+      })
+      .catch(() => {});
+    btn.addEventListener("click", async (e) => {
+      const el = e.currentTarget;
+      if (el.disabled) return;
+      el.disabled = true;
+      try {
+        const r = await postJSON("/api/launcher/start", { mode: "debug" });
+        if (!r.ok) throw new Error(r.error || "切换失败");
+        toast("正在切换到调试模式并启动模拟器，页面即将刷新…");
+        setTimeout(() => location.reload(), 1500);
+      } catch (err) {
+        toast("切换调试模式失败: " + (err && err.message ? err.message : err), true);
+        el.disabled = false;
+      }
+    });
+  })();
 
   /* 「画面」按钮：纯本机偏好，存 localStorage；切换后重连一次流。
      框选小地图 / 范围（mmCal）期间不管开关都显示画面，否则没东西可框。 */

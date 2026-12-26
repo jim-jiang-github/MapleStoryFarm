@@ -25,11 +25,8 @@ from runtime.lie_viterbi import track_session as _legacy_track_session
 
 
 def track_session(session, start=None, params=None):
-    if params is not None:
-        return _legacy_track_session(session, start=start, params=params)
-    marked = dict(session)
-    marked["use_ensemble_tracker"] = True
-    return _legacy_track_session(marked, start=start)
+    # 验证与真实挂机必须使用同一套纯因果流式跟踪器和生产参数。
+    return _legacy_track_session(session, start=start, params=params)
 
 TARGET = (750, 500)
 ROI = (308, 116, 1058, 616)

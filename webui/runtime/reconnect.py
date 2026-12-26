@@ -1153,6 +1153,13 @@ def _loop():
 
         hp_valid = _hp_valid()
         abnormal = is_abnormal()
+        # 没开挂机时不做任何断线/血条缺失判断，避免刚启动或调试模式误报异常。
+        # 已进入异常流程时继续跑完（流程里会先停挂机，_bot_on 会变 False）。
+        if not abnormal and not _bot_on():
+            hp_missing_since = None
+            _set_hp_missing_since(None)
+            time.sleep(NORMAL_POLL_S)
+            continue
         if not abnormal:
             if hp_valid:
                 hp_missing_since = None

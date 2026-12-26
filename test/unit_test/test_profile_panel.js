@@ -681,6 +681,10 @@ test("packaged builds hide debug mode and debug panel sits below the console", (
   assert.match(html, /mode === "debug" && \(!debugModeAvailable \|\| isMobileStartupView\(\)\)/);
   assert.match(html, /function isMobileStartupView\(\) \{[\s\S]*?startupNarrow\.matches[\s\S]*?userAgentData\.mobile[\s\S]*?Android\.\*Mobile\|iPhone\|iPod/);
   assert.match(html, /\.startup-mode\[hidden\] \{ display:none; \}/);
+  assert.match(html, /id="startupDebugBtn"[^>]*>进入调试模式<\/button>/);
+  assert.match(html, /chooseMode\("debug", \{ allowInterrupt: true \}\)/);
+  assert.match(html, /id="enterDebugBtn"[^>]*hidden[^>]*>调试模式<\/button>/);
+  assert.match(html, /postJSON\("\/api\/launcher\/start", \{ mode: "debug" \}\)/);
   const note = html.indexOf('<p class="note">');
   const debugPanel = html.indexOf('id="debugToolsPanel"');
   const navPanel = html.indexOf('id="navPanel"');

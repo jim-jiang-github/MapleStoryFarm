@@ -11,6 +11,48 @@ import statistics
 
 START = (375.0, 230.0)
 
+
+def cluster_boxes(boxes, radius, power=1.0):
+    """Cluster near-duplicate class 0/1 boxes by confidence-weighted center."""
+    if radius <= 0.0:
+        return boxes
+    untouched = [box for box in boxes if int(box[0]) not in (0, 1)]
+    rows = []
+    for box in boxes:
+        if int(box[0]) not in (0, 1):
+            continue
+        x = (float(box[2]) + float(box[4])) / 2.0
+        y = (float(box[3]) + float(box[5])) / 2.0
+        rows.append((x, y, float(box[1]), int(box[0])))
+    rows.sort(key=lambda row: -row[2])
+    clusters = []
+    for x, y, conf, cls in rows:
+        nearest = None
+        for cluster in clusters:
+            cx = cluster["sx"] / cluster["sw"]
+            cy = cluster["sy"] / cluster["sw"]
+            dist = math.hypot(x - cx, y - cy)
+            if dist <= radius and (nearest is None or dist < nearest[0]):
+                nearest = (dist, cluster)
+        weight = max(1e-6, conf ** power)
+        if nearest is None:
+            clusters.append({"sw": weight, "sx": x * weight,
+                             "sy": y * weight, "sumconf": conf,
+                             "cls": cls})
+        else:
+            cluster = nearest[1]
+            cluster["sw"] += weight
+            cluster["sx"] += x * weight
+            cluster["sy"] += y * weight
+            cluster["sumconf"] += conf
+    for cluster in clusters:
+        x = cluster["sx"] / cluster["sw"]
+        y = cluster["sy"] / cluster["sw"]
+        conf = min(1.0, cluster["sumconf"])
+        untouched.append([cluster["cls"], conf,
+                          x - 1.0, y - 1.0, x + 1.0, y + 1.0])
+    return untouched
+
 LEGACY_PARAM_KEYS = {
     "w_conf", "w_dist", "max_jump", "start_w", "carry_k",
     "coast_conf", "w_persist", "persist_radius", "persist_window",
@@ -18,27 +60,28 @@ LEGACY_PARAM_KEYS = {
 
 DEFAULT_PARAMS = {
     # 背景网格与 beam 跟踪参数。
-    "beam": 512,
-    "alpha": 0.8,
-    "gain": 0.15,
-    "beta": 0.9,
+    "beam": 128,
+    "alpha": 0.65,
+    "gain": 0.25,
+    "beta": 0.95,
     "gate": 70.0,
-    "maxjump": 75.0,
-    "min_conf": 0.005,
-    "limit": 16,
+    "maxjump": 60.0,
+    "min_conf": 0.03,
+    "limit": 24,
     "dedup": 6.0,
-    "coast": 0.8,
-    "cross": 0.02,
-    "wc": 5.0,
-    "wp": 0.03,
-    "ws": 0.005,
-    "wv": 0.015,
+    "coast": 3.5,
+    "cross": 1.5,
+    "wc": 2.0,
+    "wp": 0.005,
+    "ws": 0.02,
+    "wv": 0.3,
     "sw": 0.003,
     "init": 70.0,
-    "regap": 0.92,
+    "regap": 0.98,
     "quant": 8.0,
-    "wbg": 12.0,
+    "wbg": 8.0,
     "bg_sigma": 20.0,
+    "cluster_radius": 22.0,
     "W": 750.0,
     "H": 500.0,
     "bg_thr": 0.5,
@@ -170,6 +213,7 @@ class BackgroundGridBeamSolver:
         self.states = None
         self.frame_index = 0
         self.history = []
+        self.prev_bg_offset = (0.0, 0.0)
 
     @staticmethod
     def _wrap_delta(delta, size):
@@ -277,9 +321,17 @@ class BackgroundGridBeamSolver:
 
     def step(self, boxes):
         p = self.params
+        boxes = cluster_boxes(boxes, float(p.get("cluster_radius", 0.0)),
+                              1.0)
         grid = self._current_grid(boxes)
         candidates = self._candidates(boxes, grid)
         penalties = self._penalties(candidates)
+        bg_off = self.bg_offset
+        doff = ((bg_off[0] - self.prev_bg_offset[0] + 375.0) % 750.0 - 375.0,
+                (bg_off[1] - self.prev_bg_offset[1] + 250.0) % 500.0 - 250.0)
+        self.prev_bg_offset = bg_off
+        w_res = float(p.get("w_res", 0.0))
+        res_sigma = float(p.get("res_sigma", 12.0))
         if self.states is None:
             initial = []
             for (x, y, conf, _bg_dist), penalty in zip(candidates, penalties):
@@ -300,14 +352,21 @@ class BackgroundGridBeamSolver:
             for x, y, vx, vy, score, age in self.states:
                 predicted_x = x + float(p["alpha"]) * vx
                 predicted_y = y + float(p["alpha"]) * vy
+                coasting = age > 0
+                state_gate = float(p.get("coast_gate", p["gate"])) if coasting else float(p["gate"])
+                state_maxjump = float(p.get("coast_maxjump", p["maxjump"])) if coasting else float(p["maxjump"])
+                conf_cap = float(p.get("coast_conf_cap", 1.0)) if coasting else 1.0
                 valid = []
                 for candidate, penalty in zip(candidates, penalties):
                     cx, cy, conf, _bg_dist = candidate
+                    if coasting and conf < float(p.get("coast_min_conf", 0.0)):
+                        continue
+                    conf = min(conf, conf_cap)
                     move_distance = math.hypot(cx - x, cy - y)
                     prediction_distance = math.hypot(cx - predicted_x,
                                                      cy - predicted_y)
-                    if (move_distance > float(p["maxjump"])
-                            or prediction_distance > float(p["gate"])):
+                    if (move_distance > state_maxjump
+                            or prediction_distance > state_gate):
                         continue
                     valid.append((candidate, penalty, move_distance,
                                   prediction_distance))
@@ -321,13 +380,17 @@ class BackgroundGridBeamSolver:
                     nvy = (float(p["beta"]) * vy
                            + (1.0 - float(p["beta"])) * (cy - y))
                     velocity_change = math.hypot(nvx - vx, nvy - vy)
+                    residual = (math.hypot(cx - x - doff[0], cy - y - doff[1])
+                                if w_res > 0.0 else 0.0)
+                    flow_pen = (w_res * math.exp(-0.5 * (residual / res_sigma) ** 2)
+                                if w_res > 0.0 else 0.0)
                     next_states.append((
                         nx, ny, nvx, nvy,
                         score + float(p["wc"]) * conf
                         - float(p["wp"]) * prediction_distance
                         - float(p["ws"]) * move_distance
                         - float(p["wv"]) * velocity_change
-                        - (penalty - min_penalty),
+                        - (penalty - min_penalty) - flow_pen,
                         0,
                     ))
                 next_states.append((

@@ -479,6 +479,23 @@ class ReconnectTest(unittest.TestCase):
         match.assert_not_called()
 
     def test_disabling_clears_retry_timer(self):
+        reconnect._state["abnormal"] = False
+        worker = _fake_worker(False, False, True, True, True, True, True, True, True, True, True, True)
+        with (
+            patch.object(reconnect, "_worker", worker),
+            patch.object(reconnect, "_bot_on", return_value=False),
+            patch.object(reconnect, "_hp_valid", return_value=False),
+            patch.object(reconnect.screen.grabber, "window_found", True),
+            patch.object(reconnect, "_lie_running", return_value=False),
+            patch.object(reconnect, "_enter_abnormal") as enter,
+            patch.object(reconnect.time, "sleep"),
+        ):
+            reconnect._loop()
+        enter.assert_not_called()
+        self.assertFalse(reconnect.is_abnormal())
+        self.assertIsNone(reconnect.status()["hp_missing_since"])
+
+    def test_disabling_clears_retry_timer(self):
         reconnect._state["retry_at"] = time.time() + 10.0
         reconnect._state["retry_count"] = 3
         with (

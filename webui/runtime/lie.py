@@ -87,15 +87,27 @@ SHAPE_CONFIRM_HITS = 2            # 低阈值下要求连续两帧命中，避�
 LIVE_DET_CONF = 0.005            # 实时多候选推理与验证视频保持一致
 LIVE_MULTI_SCALES = (640, 960)
 LIVE_STREAM_PARAMS = {
+    "beam": 128,
     "alpha": 0.65,
     "gain": 0.25,
     "beta": 0.95,
-    "wp": 0.01,
+    "gate": 70.0,
+    "maxjump": 60.0,
+    "limit": 24,
+    "dedup": 6.0,
+    "min_conf": 0.03,
+    "wc": 2.0,
+    "wp": 0.005,
     "ws": 0.02,
-    "wv": 1.5,
-    "wbg": 2.0,
-    "coast": 2.5,
-    "cross": 0.0,
+    "wv": 0.3,
+    "wbg": 8.0,
+    "bg_sigma": 20.0,
+    "bg_thr": 0.5,
+    "cluster_radius": 22.0,
+    "regap": 0.98,
+    "quant": 8.0,
+    "coast": 3.5,
+    "cross": 1.5,
 }
 SHAPE_START_AREA_MIN = 2500.0
 SHAPE_START_AREA_MAX = 120000.0
