@@ -182,7 +182,7 @@ class BackgroundGridBeamSolver:
                    (float(box[3]) + float(box[5])) / 2.0)
                   for box in boxes
                   if int(box[0]) == 2 and float(box[1]) >= float(p["bg_thr"])]
-        if self.bg_template is None:
+        if self.bg_template is None and points:
             self.bg_template = list(points)
         elif self.bg_template and points:
             ox, oy = self.bg_offset
