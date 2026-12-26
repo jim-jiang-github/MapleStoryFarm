@@ -60,5 +60,61 @@ class LieRealValidationTest(unittest.TestCase):
         self.assertAlmostEqual(data["record_fps"], 29.0, places=6)
         self.assertEqual(data["metas"][0][1]["source_roi"], [308, 138, 750, 500])
 
+    def test_attached_sessions_only_reads_direct_debug_annotations(self):
+        from lie_real_validation import _attached_sessions, _resolve_session
+
+        with tempfile.TemporaryDirectory(prefix="lie-real-root-") as tmp:
+            root = Path(tmp) / "debug"
+            eligible = root / "eligible"
+            passed = root / "pass" / "already-passed"
+            unannotated = root / "unannotated"
+            self._write_session(eligible)
+            self._write_session(passed)
+            unannotated.mkdir(parents=True)
+
+            self.assertEqual(_attached_sessions(root), [eligible.resolve()])
+            with self.assertRaises(FileNotFoundError):
+                _resolve_session("pass/already-passed", root)
+            with self.assertRaises(FileNotFoundError):
+                _resolve_session(str(passed), root)
+
+    def test_hit_rate_must_strictly_exceed_threshold_and_capture_all_frames(self):
+        from lie_real_validation import _result_qualifies
+
+        row = {
+            "frames_expected": 100,
+            "frames_sampled": 100,
+            "frames_missed": 0,
+            "missed_frame_indexes": [],
+            "capture_verified": 100,
+            "hits": 96,
+        }
+        self.assertTrue(_result_qualifies(row, 0.95))
+        self.assertFalse(_result_qualifies({**row, "hits": 95}, 0.95))
+        self.assertFalse(_result_qualifies({**row, "frames_missed": 1}, 0.95))
+        self.assertFalse(_result_qualifies({**row, "frames_sampled": 99}, 0.95))
+        self.assertFalse(_result_qualifies({**row, "capture_verified": 99}, 0.95))
+
+    def test_move_passing_session_into_debug_pass_without_overwrite(self):
+        from lie_real_validation import _move_session_to_pass
+
+        with tempfile.TemporaryDirectory(prefix="lie-real-move-") as tmp:
+            root = Path(tmp) / "debug"
+            source = root / "session"
+            self._write_session(source)
+
+            destination = _move_session_to_pass(source, root)
+
+            self.assertEqual(destination, (root / "pass" / "session").resolve())
+            self.assertFalse(source.exists())
+            self.assertTrue((destination / "manual_annotations.json").is_file())
+
+            duplicate = root / "session"
+            self._write_session(duplicate)
+            with self.assertRaises(FileExistsError):
+                _move_session_to_pass(duplicate, root)
+            self.assertTrue((duplicate / "manual_annotations.json").is_file())
+
+
 if __name__ == "__main__":
     unittest.main()

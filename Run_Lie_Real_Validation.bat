@@ -5,9 +5,10 @@ set "PY=C:\Python312\python.exe"
 if not exist "%PY%" set "PY=python"
 
 echo MapleStoryFarm Lie Detector - Real Hardware Validation
-echo Pipeline: simulator, production YOLO, Viterbi tracker, CH9329 mouse, GetCursorPos.
+echo Pipeline: preloaded simulator, production YOLO, causal tracker, CH9329 mouse, GetCursorPos.
 echo Source: %%APPDATA%%\MapleStoryFarm\debug
-echo Only folders with manual_annotations.json are validated.
+echo Only direct folders with manual_annotations.json are validated.
+echo debug\pass is skipped. Sessions above 95%% hit rate are moved into debug\pass.
 echo CH9329 hardware mouse will take control during the run.
 echo.
 

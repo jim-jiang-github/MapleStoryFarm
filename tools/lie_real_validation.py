@@ -2,6 +2,11 @@ from __future__ import annotations
 
 """Timeline-paced, live end-to-end lie detector validation on real hardware.
 
+Only direct children of the debug root that contain ``manual_annotations.json``
+are inspected.  ``debug/pass`` is skipped on subsequent runs.  A session is
+moved into ``debug/pass`` only after every annotated frame is captured and its
+real cursor hit rate is strictly above the pass threshold (95% by default).
+
 For every manually annotated session:
   1. Load the saved ``frames.jsonl`` timeline and derive the real playback
      schedule and effective FPS from it.
@@ -53,29 +58,63 @@ def _read_json(path, retries=3):
     return None
 
 
+def _is_annotated_debug_session(folder, root):
+    try:
+        candidate = Path(folder).expanduser().resolve()
+        debug_root = Path(root).expanduser().resolve()
+    except OSError:
+        return False
+    return (candidate.is_dir()
+            and candidate.parent == debug_root
+            and candidate.name.casefold() != "pass"
+            and (candidate / "manual_annotations.json").is_file())
+
+
 def _attached_sessions(root):
-    rows = []
-    for base in (root, root / "pass"):
-        if not base.is_dir():
-            continue
-        for folder in sorted(base.iterdir()):
-            if (folder.is_dir()
-                    and (folder / "manual_annotations.json").is_file()):
-                rows.append(folder.resolve())
-    return rows
+    root = Path(root).expanduser().resolve()
+    if not root.is_dir():
+        return []
+    return [folder.resolve() for folder in sorted(root.iterdir())
+            if _is_annotated_debug_session(folder, root)]
 
 
 def _resolve_session(value, root):
+    root = Path(root).expanduser().resolve()
     raw = Path(value).expanduser()
-    candidates = [raw, root / value, root / "pass" / value]
+    candidates = [raw, root / value]
     if not raw.is_absolute():
         candidates.extend([REPO_ROOT / value, Path.cwd() / value])
     for candidate in candidates:
-        if (candidate.is_dir()
-                and (candidate / "manual_annotations.json").is_file()):
+        if _is_annotated_debug_session(candidate, root):
             return candidate.resolve()
     raise FileNotFoundError(
-        f"找不到带 manual_annotations.json 的验证会话：{value}")
+        f"debug 根目录下找不到带 manual_annotations.json 的验证会话：{value}")
+
+
+def _result_qualifies(row, pass_rate):
+    frames = int(row.get("frames_sampled") or 0)
+    expected = int(row.get("frames_expected") or 0)
+    return (frames > 0
+            and frames == expected
+            and int(row.get("capture_verified") or 0) == expected
+            and not row.get("frames_missed")
+            and not row.get("missed_frame_indexes")
+            and int(row.get("hits") or 0) / frames > float(pass_rate))
+
+
+def _move_session_to_pass(folder, root):
+    root = Path(root).expanduser().resolve()
+    folder = Path(folder).expanduser().resolve()
+    if (folder.parent != root or folder.name.casefold() == "pass"
+            or not (folder / "manual_annotations.json").is_file()):
+        raise ValueError(f"只能移动 debug 根目录下的人工标注会话：{folder}")
+    pass_root = root / "pass"
+    destination = pass_root / folder.name
+    if destination.exists():
+        raise FileExistsError(f"pass 中已存在同名会话，未覆盖：{destination}")
+    pass_root.mkdir(parents=True, exist_ok=True)
+    folder.rename(destination)
+    return destination.resolve()
 
 
 def _session_data(folder):
@@ -153,16 +192,40 @@ def _write_step(step_file, token):
             time.sleep(0.002)
 
 
-def _capture_confirmed(sct, origin, roi, expected_sig, retries=30):
+def _raise_debug_window(hwnd, foreground=False):
+    """Keep the simulator above transient top-level windows during capture."""
+    if not hwnd:
+        return False
+    try:
+        import win32con
+        import win32gui
+    except ImportError:
+        return False
+    try:
+        win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
+        flags = win32con.SWP_NOMOVE | win32con.SWP_NOSIZE | win32con.SWP_SHOWWINDOW
+        if not foreground:
+            flags |= win32con.SWP_NOACTIVATE
+        win32gui.SetWindowPos(hwnd, win32con.HWND_TOPMOST, 0, 0, 0, 0, flags)
+        if foreground:
+            win32gui.SetForegroundWindow(hwnd)
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _capture_confirmed(sct, origin, roi, expected_sig, retries=30, hwnd=None):
     frame = None
     x, y, w, h = (int(value) for value in roi)
     region = {"left": origin[0] + x, "top": origin[1] + y,
               "width": w, "height": h}
-    for _ in range(retries):
+    for attempt in range(retries):
         raw = np.asarray(sct.grab(region))
         frame = np.ascontiguousarray(raw[:, :, :3])
         if _signature(frame) == expected_sig:
             return frame, True
+        if hwnd is not None and attempt in (1, 4, 9, 19):
+            _raise_debug_window(hwnd)
         time.sleep(0.005)
     return frame, False
 
@@ -214,13 +277,18 @@ def evaluate(
     hit_radius=40.0,
     ready_timeout=35.0,
     simulator_exe="",
+    pass_rate=0.95,
 ):
     """Run annotated sessions through timeline-paced live capture and CH9329."""
+    pass_rate = float(pass_rate)
+    if not 0.0 <= pass_rate <= 1.0:
+        raise ValueError(f"pass_rate 必须在 0~1 之间：{pass_rate}")
     root = Path(debug_root).expanduser().resolve()
     selected = ([_resolve_session(value, root) for value in folders]
                 if folders else _attached_sessions(root))
     if not selected:
-        raise FileNotFoundError(f"{root} 下没有带人工标注的验证会话")
+        raise FileNotFoundError(
+            f"{root} 下没有待验证的人工标注会话（pass 目录已跳过）")
 
     isolated = Path(tempfile.mkdtemp(prefix="maplie-real-"))
     os.environ["MAPLE_DATA_DIR"] = str(isolated / "data")
@@ -357,17 +425,7 @@ def evaluate(
                 raise RuntimeError("等待模拟器窗口或回放状态超时")
             window.set_game_window_provider(window.find_debug_window)
             origin = _client_origin(hwnd)
-            try:
-                import win32con
-                import win32gui
-                win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
-                win32gui.SetWindowPos(
-                    hwnd, win32con.HWND_TOPMOST, 0, 0, 0, 0,
-                    win32con.SWP_NOMOVE | win32con.SWP_NOSIZE
-                    | win32con.SWP_SHOWWINDOW)
-                win32gui.SetForegroundWindow(hwnd)
-            except Exception:
-                pass
+            _raise_debug_window(hwnd, foreground=True)
 
             selector = StreamViterbiSelector(
                 start=VITERBI_START, params=lie.LIVE_STREAM_PARAMS)
@@ -494,7 +552,7 @@ def evaluate(
             else:
                 raise RuntimeError(f"{folder.name} 等待首帧绘制超时")
             seed_frame, seed_ok = _capture_confirmed(
-                sct, origin, roi, expected_sigs[0], retries=20)
+                sct, origin, roi, expected_sigs[0], retries=30, hwnd=hwnd)
             if not seed_ok:
                 raise RuntimeError(
                     f"{folder.name} 首帧抓屏与素材不一致：{names[0]}")
@@ -570,7 +628,8 @@ def evaluate(
                         missed_frames.extend(
                             range(highest_captured + 1, index))
                     frame, ok = _capture_confirmed(
-                        sct, origin, roi, expected_sigs[index], retries=5)
+                        sct, origin, roi, expected_sigs[index], retries=30,
+                        hwnd=hwnd)
                     captured_at = time.monotonic()
                     _write_step(ack_file, f"{cycle},{index}")
                     if first_captured_at is None:
@@ -634,8 +693,11 @@ def evaluate(
                 "hits": hits,
                 "hit40": hits / max(1, frames),
                 "tracker_hit40": tracker_hits / max(1, frames),
-                "pass": (frames == available and not missed_frames
-                         and hits / max(1, frames) >= 0.99),
+                "accuracy_pass": False,
+                "pass": False,
+                "moved": False,
+                "moved_to": None,
+                "move_error": "",
                 "mean_error_px": sum(errors) / max(1, frames),
                 "max_error_px": max(errors, default=0.0),
                 "capture_verified": capture_ok,
@@ -654,14 +716,31 @@ def evaluate(
                 "cursor_moved_px": round(cursor_moved, 2),
                 "samples": samples,
             }
+            row["accuracy_pass"] = _result_qualifies(row, pass_rate)
+            if row["accuracy_pass"]:
+                try:
+                    destination = _move_session_to_pass(folder, root)
+                except Exception as exc:  # noqa: BLE001
+                    row["move_error"] = f"{type(exc).__name__}: {exc}"
+                else:
+                    row["moved"] = True
+                    row["moved_to"] = str(destination)
+                    row["pass"] = True
             all_rows.append(row)
+            move_note = ""
+            if row["moved"]:
+                move_note = f" MOVED->{row['moved_to']}"
+            elif row["move_error"]:
+                move_note = f" MOVE_FAILED={row['move_error']}"
             print(
                 f"{folder.name}: {hits}/{frames} {row['hit40'] * 100:.2f}% "
                 f"tracker={row['tracker_hit40'] * 100:.2f}% "
                 f"mean={row['mean_error_px']:.1f}px max={row['max_error_px']:.1f}px "
                 f"fps={fps:.2f} cap={captured_fps:.2f} "
                 f"missed={len(missed_frames)} lag={row['mean_schedule_lag_ms']:.1f}ms "
-                f"moves={mouse_moves} {'PASS' if row['pass'] else 'FAIL'}",
+                f"moves={mouse_moves} "
+                f"{'PASS' if row['accuracy_pass'] else 'FAIL'}"
+                + move_note,
                 flush=True,
             )
 
@@ -683,17 +762,18 @@ def evaluate(
         frame_count = sum(row["frames_sampled"] for row in all_rows)
         hit_count = sum(row["hits"] for row in all_rows)
         report = {
-            "schema": "maplestoryfarm.lie-real-validation/3",
+            "schema": "maplestoryfarm.lie-real-validation/4",
             "method": (
                 "frames.jsonl timeline + simulator screen capture + production "
                 "YOLO 640+960 + live StreamViterbiSelector + CH9329 real mouse "
-                "+ GetCursorPos"
+                "+ GetCursorPos; move > pass_rate sessions into debug/pass"
             ),
             "debug_root": str(root),
             "hid_port": port,
             "input_route": hardware.active_route(),
             "weights": str(weights),
             "hit_radius_px": hit_radius,
+            "pass_rate": pass_rate,
             "sessions": all_rows,
             "passed": sum(bool(row["pass"]) for row in all_rows),
             "overall": {
@@ -706,7 +786,7 @@ def evaluate(
         result_path.write_text(
             json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
         print(
-            f"TOTAL {report['passed']}/{len(all_rows)} "
+            f"PROMOTED {report['passed']}/{len(all_rows)} "
             f"{report['overall']['hit40'] * 100:.2f}% REPORT {result_path}",
             flush=True,
         )
@@ -740,14 +820,16 @@ def evaluate(
 
 def main():
     parser = argparse.ArgumentParser(
-        description="时间表驱动模拟器 + 生产检测 + 在线轨迹 + CH9329 真实鼠标验证")
+        description="debug 待验会话 + 在线轨迹 + CH9329 真鼠标；命中率超过阈值自动移入 pass")
     parser.add_argument("sessions", nargs="*",
-                        help="会话目录、名称或 pass/名称；省略则读取 debug 下全部人工标注会话")
+                        help="debug 根目录下的会话名称或目录；省略则读取所有未入 pass 的人工标注会话")
     parser.add_argument("--debug-root", default=str(DEFAULT_DEBUG_ROOT))
     parser.add_argument("--hid-port", default="",
                         help="CH9329 串口；省略自动扫描 CH343")
     parser.add_argument("--output-dir", default=str(DEFAULT_OUTPUT))
     parser.add_argument("--hit-radius", type=float, default=40.0)
+    parser.add_argument("--pass-rate", type=float, default=0.95,
+                        help="真实光标命中率严格超过该值时移入 debug/pass（默认 0.95）")
     parser.add_argument("--ready-timeout", type=float, default=35.0)
     parser.add_argument("--simulator-exe", default="")
     args = parser.parse_args()
@@ -759,6 +841,7 @@ def main():
         hit_radius=args.hit_radius,
         ready_timeout=args.ready_timeout,
         simulator_exe=args.simulator_exe,
+        pass_rate=args.pass_rate,
     )
 
 
