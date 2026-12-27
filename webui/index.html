@@ -705,6 +705,44 @@
   body.mobile-bars-collapsed #bars:focus-visible {
     outline: 2px solid #2563eb; outline-offset: 4px; border-radius: 6px;
   }
+  /* 窄屏 / 触屏默认就是折叠态，不依赖脚本给 body 加 class；
+     只有用户主动点开后的 .mobile-bars-expanded 才恢复完整面板。 */
+  @media (max-width: 720px), (hover: none) and (pointer: coarse) and (max-width: 932px) {
+    body:not(.mobile-bars-expanded) .bars { gap: 6px; cursor: pointer; }
+    body:not(.mobile-bars-expanded) .bar.pot-bar {
+      display: grid; grid-template-columns: 28px minmax(44px, 1fr) 44px;
+      align-items: center; gap: 8px; margin: 0;
+    }
+    body:not(.mobile-bars-expanded) .bar.pot-bar.no-value,
+    body:not(.mobile-bars-expanded) .bar[data-k="exp"].no-value {
+      grid-template-columns: 28px minmax(0, 1fr);
+    }
+    body:not(.mobile-bars-expanded) .bar.pot-bar .pot-head { display: contents; }
+    body:not(.mobile-bars-expanded) .bar.pot-bar .pot-head .bk {
+      grid-column: 1; grid-row: 1; width: auto;
+    }
+    body:not(.mobile-bars-expanded) .bar.pot-bar .pot-head .bv {
+      grid-column: 3; grid-row: 1; width: auto;
+    }
+    body:not(.mobile-bars-expanded) .bar.pot-bar .pot-head .pot-add,
+    body:not(.mobile-bars-expanded) .bar.pot-bar .pot-head .potclear {
+      display: none !important;
+    }
+    body:not(.mobile-bars-expanded) .bar.pot-bar .pot-stage {
+      grid-column: 2; grid-row: 1; height: 18px; align-items: center;
+    }
+    body:not(.mobile-bars-expanded) .bar.pot-bar .pot-chips,
+    body:not(.mobile-bars-expanded) .bar.pot-bar .pot-edit-add {
+      display: none !important;
+    }
+    body:not(.mobile-bars-expanded) .pot-hint,
+    body:not(.mobile-bars-expanded) .trend {
+      display: none !important;
+    }
+    body:not(.mobile-bars-expanded) #bars:focus-visible {
+      outline: 2px solid #2563eb; outline-offset: 4px; border-radius: 6px;
+    }
+  }
   .pot-hint { color: var(--hint); font-size: 10px; line-height: 1.35; }
   .slot {
     flex: 1 1 0; min-width: 0; height: 17px;
@@ -1329,6 +1367,14 @@
     padding: 2px 6px; border: 1px solid var(--border); border-radius: 6px;
     background: #fff; color: var(--text); font-size: 11px;
   }
+  .lierow .game-shutdown {
+    display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
+  }
+  .lierow .game-shutdown input {
+    width: 58px; padding: 2px 6px; border: 1px solid var(--border);
+    border-radius: 6px; background: #fff; color: var(--text); font-size: 11px;
+    text-align: center;
+  }
   .lierow .mobile-key-config { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
   .lierow .mobile-key-config input,
   .lierow .mobile-key-config select {
@@ -1419,6 +1465,26 @@
     .gauge { flex-direction: column; gap: 8px; }
     .bars { flex: 0 0 auto; width: 100%; }
     .rows { padding-left: 0; border-left: 0; padding-top: 8px; border-top: 1px solid var(--border); }
+  }
+  /* iPhone 横屏：宽度超过 720 会命中桌面分栏，把右侧控件挤成一条竖缝。
+     横屏改成上下铺满，控件区两列排布。 */
+  @media (max-width: 932px) and (max-height: 520px) and (orientation: landscape) {
+    body { padding: 6px 10px; }
+    .wrap { --card-pad: 10px; }
+    .tile { height: min(42vh, 180px); aspect-ratio: auto; }
+    .low { flex-direction: column; align-items: stretch; gap: 8px; }
+    .panel, .side { flex: 0 0 auto; width: 100%; }
+    .bars { flex: 0 0 auto; width: 100%; }
+    .side {
+      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px 10px;
+    }
+    .side .actions {
+      grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px;
+    }
+    .side .lierow { min-width: 0; margin-top: 0; }
+    .side .lierow > span:last-child { margin-left: 0; }
+    .actions-toggle { white-space: nowrap; }
   }
 
   .navlocked { opacity:.45 !important; filter:saturate(.35); cursor:not-allowed !important; }
@@ -2373,10 +2439,19 @@
   let backendFailed = false;
   let debugModeAvailable = true;
   const startupNarrow = window.matchMedia("(max-width: 720px)");
+  // iOS 上 Chrome/Firefox/Edge 用 Macintosh UA，Safari 也不提供 userAgentData；
+  // 单靠 iPhone 关键字或 UA-CH 会漏判，补上 iOS 各家浏览器和触屏 Mac 特征。
+  function isTouchMobileBrowser() {
+    const ua = navigator.userAgent || "";
+    return !!(navigator.userAgentData && navigator.userAgentData.mobile)
+      || /Android.*Mobile|iPhone|iPod/i.test(ua)
+      || /\b(CriOS|FxiOS|EdgiOS)\b/i.test(ua)
+      || (/Macintosh/i.test(ua) && (navigator.maxTouchPoints || 0) > 1);
+  }
+  window.isTouchMobileBrowser = isTouchMobileBrowser;
   function isMobileStartupView() {
     return startupNarrow.matches
-      || !!(navigator.userAgentData && navigator.userAgentData.mobile)
-      || /Android.*Mobile|iPhone|iPod/i.test(navigator.userAgent || "");
+      || isTouchMobileBrowser();
   }
   let legacyBackend = false;
   let rendererReady = false;
@@ -3731,6 +3806,15 @@
           <button id="channelSwitchBtn" class="mini" type="button" title="识别游戏右下角菜单并切换到所选频道">切换频道</button>
           <span id="channelSwitchStat">待机</span>
         </div>
+        <div class="lierow" id="gameShutdownRow">
+          <label class="game-shutdown" title="到点后先停止挂机并释放按键、关闭断线重连，再向游戏窗口发送正常关闭请求；1~720 分钟">定时结束游戏
+            <input id="gameShutdownMinutes" type="number" min="1" max="720" step="1" value="30" aria-label="定时结束游戏分钟数">
+            <span>分钟</span>
+          </label>
+          <button id="gameShutdownStartBtn" class="mini" type="button" title="开始倒计时，到点优雅关闭游戏">开始定时</button>
+          <button id="gameShutdownCancelBtn" class="mini" type="button" title="取消已设定的定时">取消</button>
+          <span id="gameShutdownStat">未设定</span>
+        </div>
         <div class="lierow" id="onboardingRow" hidden>
           <label class="channel-switch" title="按当前地图执行任务：任务 1 灯泡接取与交付；任务 2 罗杰和苹果并学习蜗牛投掷术；任务 3 妮娜、珊与返回交付">新手任务</label>
           <button id="onboardingBtn" class="mini" type="button" title="一键执行当前任务；已完成的阶段会自动跳过，详细过程在下方日志">一键完成新手任务</button>
@@ -3916,20 +4000,49 @@
   const $ = (id) => document.getElementById(id);
   const view = $("view");
   const narrowPreview = window.matchMedia("(max-width: 720px)");
-  const isPhone = !!(navigator.userAgentData && navigator.userAgentData.mobile)
-    || /Android.*Mobile|iPhone|iPod/i.test(navigator.userAgent);
+  const isPhone = window.isTouchMobileBrowser
+    ? window.isTouchMobileBrowser()
+    : /Android.*Mobile|iPhone|iPod/i.test(navigator.userAgent || "");
   const mobilePreview = { get matches() { return isPhone || narrowPreview.matches; } };
   document.body.classList.toggle("phone-preview", isPhone);
   document.body.classList.add("no-hp");
   const overlayOn = true;         // 状态条标注常开：画面上持续显示识别终点竖线
   let hpActiveNow = false;
-  function setGameDataVisible(on) {
-    on = on === true;
-    if (on === hpActiveNow) return;
-    hpActiveNow = on;
-    document.body.classList.toggle("no-hp", !on);
+  const MOBILE_HP_VISIBLE_GRACE_MS = 5000;
+  let hpHideTimer = 0;
+  let lastBarValues = null;
+  function hideGameData() {
+    if (!hpActiveNow) return;
+    hpActiveNow = false;
+    document.body.classList.add("no-hp");
     if (typeof drawMasks === "function") drawMasks();
     if (typeof syncMmOutAlert === "function") syncMmOutAlert();
+    renderBars(null);
+  }
+  function setGameDataVisible(on) {
+    on = on === true;
+    if (on) {
+      if (hpHideTimer) {
+        clearTimeout(hpHideTimer);
+        hpHideTimer = 0;
+      }
+      if (hpActiveNow) return;
+      hpActiveNow = true;
+      document.body.classList.remove("no-hp");
+      if (typeof drawMasks === "function") drawMasks();
+      if (typeof syncMmOutAlert === "function") syncMmOutAlert();
+      return;
+    }
+    if (on === hpActiveNow) return;
+    if (mobilePreview.matches) {
+      if (hpHideTimer) return;
+      hpHideTimer = window.setTimeout(() => {
+        hpHideTimer = 0;
+        hideGameData();
+      }, MOBILE_HP_VISIBLE_GRACE_MS);
+      return;
+    }
+    hideGameData();
   }
 
   /* 画面只有一条路：MJPEG（/stream）。本地和局域网带宽充足，这条最省事、延迟最低，
@@ -4058,7 +4171,7 @@
     fetch("/api/launcher/status", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
-        if (d && d.debug_available && !/Android.*Mobile|iPhone|iPod/i.test(navigator.userAgent || "")) {
+        if (d && d.debug_available && !window.isTouchMobileBrowser()) {
           btn.hidden = false;
         }
       })
@@ -5451,8 +5564,14 @@
     try {
       const r = await (await fetch("/api/bars", { cache: "no-store" })).json();
       barsCfg = r.bars || {};
-      setGameDataVisible(r.hp_active === true);
-      renderBars(r.hp_active === true ? (r.display_values || r.values) : null);
+      if (r.hp_active === true) {
+        lastBarValues = r.display_values || r.values;
+        setGameDataVisible(true);
+        renderBars(lastBarValues);
+      } else {
+        setGameDataVisible(false);
+        renderBars(hpActiveNow ? lastBarValues : null);
+      }
       recordExp(r.exp_last);      // 服务端记录的最新 EXP 点（重启/刷新不丢）
       barsFail = 0;
       try { sessionStorage.removeItem("selfReload"); } catch (e) {}
@@ -7036,6 +7155,59 @@
   pollChannelSwitch();
   setInterval(pollChannelSwitch, 1000);
 
+  /* ================= 定时结束游戏 ================= */
+  const gameShutdownMinutes = $("gameShutdownMinutes"),
+    gameShutdownStartBtn = $("gameShutdownStartBtn"),
+    gameShutdownCancelBtn = $("gameShutdownCancelBtn"),
+    gameShutdownStat = $("gameShutdownStat");
+  function paintGameShutdown(s) {
+    if (!s) return;
+    if (gameShutdownStartBtn) gameShutdownStartBtn.disabled = !!s.enabled;
+    if (gameShutdownCancelBtn) gameShutdownCancelBtn.disabled = !s.enabled;
+    if (gameShutdownStat) {
+      if (s.enabled) {
+        gameShutdownStat.textContent = "倒计时 " + (s.remaining_text || "计算中…");
+        gameShutdownStat.title = "到点停止挂机、释放按键后正常关闭游戏";
+      } else {
+        gameShutdownStat.textContent = s.result || s.error || "未设定";
+        gameShutdownStat.title = s.error || "";
+      }
+    }
+  }
+  async function pollGameShutdown() {
+    try {
+      const res = await fetch("/api/game-shutdown/status", { cache: "no-store" });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      paintGameShutdown(await res.json());
+    } catch (e) {
+      if (gameShutdownStat) gameShutdownStat.textContent = "服务断开";
+    }
+  }
+  if (gameShutdownStartBtn) gameShutdownStartBtn.addEventListener("click", async () => {
+    const minutes = Number(gameShutdownMinutes && gameShutdownMinutes.value);
+    gameShutdownStartBtn.disabled = true;
+    try {
+      const s = await postJSON("/api/game-shutdown/set", { minutes });
+      paintGameShutdown(s);
+      toast("已设定 " + s.minutes + " 分钟后正常关闭游戏");
+    } catch (e) {
+      toast("定时设置失败: " + e.message, true);
+      await pollGameShutdown();
+    }
+  });
+  if (gameShutdownCancelBtn) gameShutdownCancelBtn.addEventListener("click", async () => {
+    gameShutdownCancelBtn.disabled = true;
+    try {
+      paintGameShutdown(await postJSON("/api/game-shutdown/set", { enabled: false }));
+      toast("已取消定时结束游戏");
+    } catch (e) {
+      toast("取消定时失败: " + e.message, true);
+      await pollGameShutdown();
+    }
+  });
+  pollGameShutdown();
+  setInterval(pollGameShutdown, 1000);
+
   /* ================= 新手任务 ================= */
   if ($("onboardingRow") && !$("onboardingRow").hidden) {
   const onboardingBtn = $("onboardingBtn"), onboardingStat = $("onboardingStat"),
@@ -7439,6 +7611,7 @@
   let potDeleteMode = false;
   let potKeyPickerSlot = null;
   const barsBox = $("bars");
+  const potKeyPicker = $("potKeyPicker");
   let mobileBarsExpanded = false;
   let barsFocusGraceUntil = 0;
   const POT_GROUPS = [
@@ -7985,7 +8158,6 @@
     "KeyZ", "KeyX", "KeyC", "KeyV", "KeyQ",
     "KeyW", "KeyE", "KeyR", "F1", "F2",
   ];
-  const potKeyPicker = $("potKeyPicker");
   const potKeyPickerSelect = $("potKeyPickerSelect");
   const potKeyPickerQuick = $("potKeyPickerQuick");
   populateKeySelect(potKeyPickerSelect, "选择按键…");

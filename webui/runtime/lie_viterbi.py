@@ -109,13 +109,6 @@ DEFAULT_PARAMS = {
     "beam": 128,
     "alpha": 0.65,
     "gain": 0.15,
-    # On a confident detection that is far from the prediction (for example
-    # when a constant-speed target turns), converge faster without changing
-    # the smoothing of normal frame-to-frame movement.
-    "adaptive_gain": 0.0,
-    "adaptive_gain_start": 5.0,
-    "adaptive_gain_ramp": 20.0,
-    "adaptive_gain_max": 0.65,
     "beta": 0.85,
     "gate": 70.0,
     "maxjump": 60.0,
@@ -133,10 +126,6 @@ DEFAULT_PARAMS = {
     "w_jump": 0.0,
     "w_jump_coast": 1.0,
     "w_jump_move": 0.0,
-    # A sustained, confident detection should be able to correct a stale
-    # coasting track after a turn; weak false detections keep the full jump
-    # penalty so they cannot pull the trajectory off course.
-    "jump_conf_relief": 0.0,
     "jump_free": 3.0,
     "coast_gate_step": 0.0,
     "coast_move_step": 0.0,
@@ -749,25 +738,12 @@ class BackgroundGridBeamSolver:
                 min_penalty = min((item[1] for item in valid), default=0.0)
                 for candidate, penalty, move_distance, prediction_distance in valid:
                     cx, cy, conf, _bg_dist = candidate
-                    nx = predicted_x + float(p["gain"]) * (cx - predicted_x)
-                    ny = predicted_y + float(p["gain"]) * (cy - predicted_y)
                     nvx = (float(p["beta"]) * vx
                            + (1.0 - float(p["beta"])) * (cx - x))
                     nvy = (float(p["beta"]) * vy
                            + (1.0 - float(p["beta"])) * (cy - y))
-                    state_gain = float(p["gain"])
-                    adaptive_gain = float(p.get("adaptive_gain", 0.0))
-                    if adaptive_gain > 0.0:
-                        excess = max(
-                            0.0, prediction_distance
-                            - float(p.get("adaptive_gain_start", 5.0)))
-                        ramp = max(1e-6, float(p.get("adaptive_gain_ramp", 20.0)))
-                        state_gain = min(
-                            float(p.get("adaptive_gain_max", 0.65)),
-                            state_gain + adaptive_gain * conf * min(1.0, excess / ramp),
-                        )
-                    nx = predicted_x + state_gain * (cx - predicted_x)
-                    ny = predicted_y + state_gain * (cy - predicted_y)
+                    nx = predicted_x + float(p["gain"]) * (cx - predicted_x)
+                    ny = predicted_y + float(p["gain"]) * (cy - predicted_y)
                     velocity_change = math.hypot(nvx - vx, nvy - vy)
                     jump_free = float(p.get("jump_free", 0.0))
                     jump_weight = float(p.get("w_jump", 0.0))
@@ -775,9 +751,6 @@ class BackgroundGridBeamSolver:
                         jump_weight *= float(p.get("w_jump_coast", 1.0))
                     jump_penalty = jump_weight * max(
                         0.0, prediction_distance - jump_free) ** 2
-                    relief = float(p.get("jump_conf_relief", 0.0))
-                    if relief > 0.0:
-                        jump_penalty *= max(0.0, 1.0 - relief * conf)
                     jump_move_penalty = float(p.get("w_jump_move", 0.0)) * max(
                         0.0, move_distance - jump_free) ** 2
                     residual = (math.hypot(cx - x - doff[0], cy - y - doff[1])
@@ -929,6 +902,20 @@ class StreamViterbiSelector:
             merged.update(self.params)
             self.solver = None
             self._beam = BackgroundGridBeamSolver(merged, self.start)
+
+    def predicted_target(self):
+        """Return the committed track's next-frame position for preprocessing."""
+        beam = getattr(self, "_beam", None)
+        if beam is None:
+            return self.target
+        main = beam.commit_state if beam.commit_state is not None else (
+            beam.states[0] if beam.states else None
+        )
+        if main is None:
+            return self.target
+        alpha = float(self.params.get("alpha", DEFAULT_PARAMS["alpha"]))
+        return (float(main[0]) + alpha * float(main[2]),
+                float(main[1]) + alpha * float(main[3]))
 
     @staticmethod
     def _box(det):

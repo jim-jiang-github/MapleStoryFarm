@@ -390,6 +390,7 @@ def evaluate(
     from inputs import hid
     from inputs.screen_geometry import cursor_pos
     from runtime import botrun, lie
+    from runtime import lie_reticle
     from runtime.lie_viterbi import (
         START as VITERBI_START,
         StreamViterbiSelector,
@@ -533,7 +534,9 @@ def evaluate(
                         # frame and drop stale ones instead of building a lagging queue.
                         latest_frame[0] = None
                     try:
-                        detections = _detect_live_detections(model, frame)
+                        detect_frame = lie_reticle.prepare_live_detection_frame(
+                            selector, frame)
+                        detections = _detect_live_detections(model, detect_frame)
                         selected = selector.update(detections)
                         solved = (float(selector.target[0]),
                                   float(selector.target[1]))

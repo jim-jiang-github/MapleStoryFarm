@@ -327,6 +327,62 @@ test("mobile status panel collapses to three lines and restores on outside tap o
   assert.match(html, /narrowPreview\.addEventListener\("change", syncMobileBarsCollapse\);/);
 });
 
+test("mobile health bars and minimap marker survive brief HP detection gaps", () => {
+  assert.match(html, /const MOBILE_HP_VISIBLE_GRACE_MS = 5000;/);
+  assert.match(html, /lastBarValues = r\.display_values \|\| r\.values;/);
+  assert.match(html, /renderBars\(hpActiveNow \? lastBarValues : null\);/);
+
+  const source = html.slice(
+    html.indexOf('  const overlayOn = true;'),
+    html.indexOf('  /* 画面只有一条路'),
+  );
+  const classes = new Set(['no-hp']);
+  const timers = new Map();
+  let nextTimer = 1;
+  const renders = [];
+  const context = {
+    mobilePreview: { matches: true },
+    document: { body: { classList: {
+      add: (c) => classes.add(c),
+      remove: (c) => classes.delete(c),
+    } } },
+    window: { setTimeout: (fn, delay) => {
+      const id = nextTimer++;
+      timers.set(id, { fn, delay });
+      return id;
+    } },
+    clearTimeout: (id) => timers.delete(id),
+    renderBars: (vals) => renders.push(vals),
+  };
+  vm.createContext(context);
+  vm.runInContext(source, context);
+  assert.equal(context.setGameDataVisible(true), undefined);
+  assert.equal(classes.has('no-hp'), false);
+
+  context.setGameDataVisible(false);
+  assert.equal(classes.has('no-hp'), false);
+  assert.equal(timers.size, 1);
+  assert.equal([...timers.values()][0].delay, 5000);
+  context.setGameDataVisible(false);
+  assert.equal(timers.size, 1);
+  context.setGameDataVisible(true);
+  assert.equal(timers.size, 0);
+
+  context.setGameDataVisible(false);
+  assert.equal(timers.size, 1);
+  [...timers.values()][0].fn();
+  timers.clear();
+  assert.equal(classes.has('no-hp'), true);
+  assert.equal(renders.at(-1), null);
+
+  context.mobilePreview.matches = false;
+  context.setGameDataVisible(true);
+  assert.equal(classes.has('no-hp'), false);
+  context.setGameDataVisible(false);
+  assert.equal(classes.has('no-hp'), true);
+  assert.equal(timers.size, 0);
+});
+
 test("phone preview removes tool buttons and zooms the minimap on tap", () => {
   assert.doesNotMatch(html, /id="mobileTools"/);
   assert.doesNotMatch(html, /id="mobileRefreshHudBtn"/);
@@ -605,4 +661,40 @@ test("zoomed minimap range bars use the crop's own coordinates and stay draggabl
   const handles = calls.filter((call) =>
     call[0] === "fillRect" && call[3] === 48 && call[4] === 26);
   assert.equal(handles.length, 2);
+});
+
+test("iPhone touch browsers collapse status lines by default and use a full-width landscape layout", () => {
+  const helper = html.slice(
+    html.indexOf("  function isTouchMobileBrowser()"),
+    html.indexOf("  window.isTouchMobileBrowser = isTouchMobileBrowser;"),
+  );
+  const context = { navigator: {} };
+  vm.createContext(context);
+  vm.runInContext(helper, context);
+
+  context.navigator = {
+    userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1",
+    maxTouchPoints: 1,
+  };
+  assert.equal(context.isTouchMobileBrowser(), true);
+  context.navigator = {
+    userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 CriOS/120.0.0.0 Safari/605.1.15",
+    maxTouchPoints: 5,
+  };
+  assert.equal(context.isTouchMobileBrowser(), true);
+  context.navigator = {
+    userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0.0.0 Safari/537.36",
+    maxTouchPoints: 0,
+  };
+  assert.equal(context.isTouchMobileBrowser(), false);
+
+  assert.match(html, /@media \(max-width: 720px\), \(hover: none\) and \(pointer: coarse\) and \(max-width: 932px\)/);
+  assert.match(html, /body:not\(\.mobile-bars-expanded\) \.pot-hint/);
+  assert.match(html, /@media \(max-width: 932px\) and \(max-height: 520px\) and \(orientation: landscape\)[\s\S]*?\.tile \{ height: min\(42vh, 180px\); aspect-ratio: auto; \}/);
+  assert.match(html, /@media \(max-width: 932px\) and \(max-height: 520px\) and \(orientation: landscape\)[\s\S]*?\.bars \{ flex: 0 0 auto; width: 100%; \}/);
+
+  // potKeyPicker 在折叠逻辑之前初始化，避免首次同步折叠态时触发 TDZ 报错中断主脚本。
+  assert.ok(html.indexOf('const potKeyPicker = $("potKeyPicker");')
+    < html.indexOf("  function setMobileBarsExpanded("));
+  assert.equal((html.match(/const potKeyPicker = \$\("potKeyPicker"\);/g) || []).length, 1);
 });

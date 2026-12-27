@@ -39,6 +39,9 @@ def _find_local_game_window():
             return
         if _is_simulator(h, sim_pid):
             return
+        # 关闭游戏后，标题含「冒险岛」的文件夹窗口不应被当成游戏本体。
+        if win32gui.GetClassName(h) == "CabinetWClass":
+            return
         title = win32gui.GetWindowText(h)
         if not any(k.casefold() in title.casefold() for k in GAME_TITLE_HINTS):
             return
@@ -214,3 +217,43 @@ def bring_to_front():
         return False, "前置被系统拒绝（游戏是否以管理员身份运行？手动点一下游戏窗口即可）"
     except Exception as e:  # noqa: BLE001
         return False, f"{type(e).__name__}: {e}"
+
+
+def close_game_window(hwnd=None, timeout=8.0, on_uipi_denied=None):
+    """优雅关闭游戏窗口：先发 WM_CLOSE，再等窗口自己退出。
+
+    WM_CLOSE 等价于点窗口右上角 ×，让游戏自己完成清理和保存；不做
+    TerminateProcess 之类的强杀。游戏提权导致 UIPI 拦下 WM_CLOSE 时，
+    可传入 on_uipi_denied(hwnd) 提供兜底关闭方式。返回 (ok, 说明文字)。
+    """
+    hwnd = find_game_window() if hwnd is None else hwnd
+    if not hwnd:
+        return False, "未找到游戏窗口"
+    try:
+        is_debug_title = win32gui.GetWindowText(hwnd) == DEBUG_WINDOW_TITLE
+    except Exception:  # noqa: BLE001
+        is_debug_title = False
+    if is_debug_title or _is_simulator(hwnd):
+        return False, "当前是调试模拟器，不能当作真实游戏关闭"
+    try:
+        win32gui.PostMessage(hwnd, win32con.WM_CLOSE, 0, 0)
+    except Exception as e:  # noqa: BLE001
+        denied = getattr(e, "winerror", None) == 5 or "Access is denied" in str(e)
+        if denied and on_uipi_denied is not None:
+            ok, message = on_uipi_denied(hwnd)
+            if not ok:
+                return False, message
+            sent_via = message
+        else:
+            return False, f"发送关闭请求失败: {type(e).__name__}: {e}"
+    else:
+        sent_via = "游戏窗口已正常关闭"
+    deadline = time.monotonic() + max(0.1, float(timeout))
+    while time.monotonic() < deadline:
+        try:
+            if not win32gui.IsWindow(hwnd):
+                return True, sent_via
+        except Exception:  # noqa: BLE001
+            return True, sent_via
+        time.sleep(0.2)
+    return False, "已发送关闭请求，但游戏窗口仍在（可能弹出确认框），请手动确认"

@@ -60,7 +60,7 @@ _HID_DIGITS = {"Digit1": 0x1E, "Digit2": 0x1F, "Digit3": 0x20,
                "Digit7": 0x24, "Digit8": 0x25, "Digit9": 0x26,
                "Digit0": 0x27}
 _HID_LETTERS = {f"Key{chr(65 + i)}": 0x04 + i for i in range(26)}   # KeyA=0x04
-_HID_FKEYS = {f"F{i}": 0x39 + i for i in range(1, 13)}             # F1=0x3A
+_HID_FKEYS = {f"F{i}": 0x39 + i for i in range(1, 13)}             # F1=0x3A, F4=0x3D
 _HID_OTHER = {   # Insert=0x49, Delete=0x4A, Home=0x4B, End=0x4C, PgUp=0x4D, PgDn=0x4E
     "Space": 0x2C, "Enter": 0x28, "Backspace": 0x2A, "Tab": 0x2B,
     "Minus": 0x2D, "Equal": 0x2E, "BracketLeft": 0x2F, "BracketRight": 0x30,

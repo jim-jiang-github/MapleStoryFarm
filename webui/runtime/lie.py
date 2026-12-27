@@ -29,6 +29,7 @@ from infra import jsonstore
 from infra import model_catalog, yolo_compat
 from infra import paths as apppaths
 from runtime import botrun
+from runtime import lie_reticle
 from runtime.lie_mouse import HumanMouseController, TargetInterpolator
 from runtime.lie_viterbi import START as VITERBI_START, StreamViterbiSelector
 from vision import detector
@@ -102,7 +103,7 @@ LIVE_STREAM_PARAMS = {
     "wc": 2.0,
     "wp": 0.005,
     "ws": 0.02,
-    "wv": 0.2,
+    "wv": 0.05,
     "wbg": 8.0,
     "bg_sigma": 10.0,
     "bg_thr": 0.5,
@@ -121,7 +122,7 @@ LIVE_STREAM_PARAMS = {
     "tentative_max_misses": 3,
     "tentative_max_age": 14,
     "tentative_gate": 45.0,
-    "tentative_sep": 40.0,
+    "tentative_sep": 30.0,
     "tentative_conf": 0.005,
     "tentative_min_conf_sum": 0.0,
     "tentative_min_bg": 85.0,
@@ -134,7 +135,7 @@ LIVE_STREAM_PARAMS = {
     "tentative_unsupported_frames": 5,
     "tentative_unsupported_max": 12,
     "tentative_strong_unsupported_frames": 3,
-    "tentative_strong_conf_sum": 3.0,
+    "tentative_strong_conf_sum": 2.0,
     "tentative_strong_mean_conf": 0.52,
     "tentative_strong_min_bg": 60.0,
     "tentative_early_conf_sum": 3.5,
@@ -2981,10 +2982,12 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
                         continue
                 else:
                     end_hits = 0
-            res = _predict_lie(core, frame, LIVE_DET_CONF)
+            detect_frame = lie_reticle.prepare_live_detection_frame(
+                selector, frame)
+            res = _predict_lie(core, detect_frame, LIVE_DET_CONF)
             dets = core.detections_from_result(res)
             selector_frame_dets = _live_selector_detections(
-                core, frame, LIVE_DET_CONF, dets)
+                core, detect_frame, LIVE_DET_CONF, dets)
             background_dets = [det for det in selector_frame_dets
                                if int(det[5]) == 2]
             if (contour_lock.locked and contour_lock.frames >= 8
@@ -2992,7 +2995,7 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
                 predicted = (live_pos[0] + live_vel[0],
                              live_pos[1] + live_vel[1])
                 matched = contour_lock.match_candidate(
-                    res, dets, predicted, frame)
+                    res, dets, predicted, detect_frame)
                 tracker_dets = [matched] if matched is not None else []
                 selector_main = list(tracker_dets)
             else:

@@ -59,7 +59,7 @@ from infra import bootstrap  # noqa: E402
 from infra import launcher, resources, simulator_launcher, tray as service_tray  # noqa: E402
 from infra.lifecycle import ApplicationServices  # noqa: E402
 from runtime import (autounlock, botrun, channelswitch, loginflow,  # noqa: E402,F401
-                     friendrequest, navbridge, partyinvite,
+                     friendrequest, gameshutdown, navbridge, partyinvite,
                      reconnect, revive, uistate, upgrade)
 from runtime import lie  # noqa: E402,F401
 from vision import (charfinder, detector, explog, masks, minimap,  # noqa: E402,F401
@@ -73,6 +73,7 @@ from web.routes import channelswitch as r_channelswitch  # noqa: E402
 from web.routes import debug as r_debug  # noqa: E402
 from web.routes import detect as r_detect  # noqa: E402
 from web.routes import friendrequest as r_friendrequest  # noqa: E402
+from web.routes import gameshutdown as r_gameshutdown  # noqa: E402
 from web.routes import input_test as r_input_test
 from web.routes import launcher as r_launcher  # noqa: E402
 from web.routes import lie as r_lie  # noqa: E402
@@ -156,6 +157,7 @@ def build_services(debug_frames=False):
         ("reconnect", reconnect.start, reconnect.stop),
         ("revive", revive.start, revive.stop),
         ("autounlock", autounlock.start, autounlock.stop),
+        ("game-shutdown", gameshutdown.start, gameshutdown.stop),
     ))
 
 
@@ -177,7 +179,7 @@ def create_app(services, *, auto_start=True):
         r_masks, r_char, r_stream, r_debug, r_lie, r_profiles, r_partyinvite,
         r_friendrequest, r_upgrade,
         r_channelswitch, r_onboarding,
-        r_resources, r_revive, r_autounlock,
+        r_resources, r_revive, r_autounlock, r_gameshutdown,
     ):
         app.include_router(module.router)
     return app

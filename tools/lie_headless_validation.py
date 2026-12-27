@@ -25,6 +25,7 @@ if str(WEBUI_ROOT) not in sys.path:
     sys.path.insert(0, str(WEBUI_ROOT))
 
 from runtime import lie, lie_track_core  # noqa: E402
+from runtime import lie_reticle  # noqa: E402
 from runtime.lie_viterbi import START, StreamViterbiSelector  # noqa: E402
 
 
@@ -41,7 +42,7 @@ DEFAULT_CACHE = (
     / "MapleStoryFarm" / "cache" / "lie_headless"
 )
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
-CACHE_SCHEMA = "maplestoryfarm.lie-headless-detections/1"
+CACHE_SCHEMA = "maplestoryfarm.lie-headless-detections/2"
 
 
 def _read_json(path):
@@ -169,6 +170,9 @@ def _detector_config():
         "multi_scales": [int(value) for value in lie.LIVE_MULTI_SCALES],
         "target": [TRACK_W, TRACK_H],
         "roi": list(DEFAULT_ROI),
+        "reticle_repair_gate": float(lie_reticle.RETICLE_REPAIR_GATE),
+        "reticle_dilate": int(lie_reticle.RETICLE_DILATE),
+        "reticle_inpaint_radius": int(lie_reticle.RETICLE_INPAINT_RADIUS),
     }
 
 
@@ -283,6 +287,7 @@ def evaluate_session(kind, folder, session_cache, detector_factory,
             if detector is None:
                 detector = detector_factory()
             frame = _load_track_frame(record["path"], record["meta"])
+            frame = lie_reticle.prepare_live_detection_frame(selector, frame)
             rows = detector.detect(frame)
             session_cache[record["name"]] = {
                 "mtime_ns": stamp[0], "size": stamp[1],
