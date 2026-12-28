@@ -18,7 +18,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 TEST_DATA = tempfile.TemporaryDirectory()
-os.environ["MAPLE_DATA_DIR"] = TEST_DATA.name
+os.environ["TIMESAVER_DATA_DIR"] = TEST_DATA.name
 sys.path.insert(0, str(ROOT / "webui"))
 
 from fastapi import FastAPI
@@ -470,7 +470,7 @@ class ProfilesTest(unittest.TestCase):
                 "if paths.data_file('charconf.json').exists() else None]))"
             )
             env = dict(
-                os.environ, MAPLE_DATA_DIR=str(root), PYTHONPATH=str(ROOT / "webui")
+                os.environ, TIMESAVER_DATA_DIR=str(root), PYTHONPATH=str(ROOT / "webui")
             )
             result = subprocess.run(
                 [sys.executable, "-c", code],
@@ -703,7 +703,7 @@ print(json.dumps({
         with tempfile.TemporaryDirectory() as tmp:
             env = dict(
                 os.environ,
-                MAPLE_DATA_DIR=tmp,
+                TIMESAVER_DATA_DIR=tmp,
                 PYTHONPATH=str(ROOT / "webui"),
             )
             result = subprocess.run(

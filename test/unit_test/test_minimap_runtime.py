@@ -16,7 +16,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 ASSETS = Path(__file__).resolve().parent / "assets" / "hud_box"
-os.environ.setdefault("MAPLE_DATA_DIR", tempfile.mkdtemp(prefix="msfarm-mm-runtime-"))
+os.environ.setdefault("TIMESAVER_DATA_DIR", tempfile.mkdtemp(prefix="msfarm-mm-runtime-"))
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "webui"))
 
@@ -59,10 +59,10 @@ class BasicMinimapResourcesTest(unittest.TestCase):
 
             frame = np.full((120, 160, 3), 20, np.uint8)
             frame[15:55, 15:95] = canvas
-            with patch.dict(os.environ, {"MAPLE_DATA_DIR": str(data)},
+            with patch.dict(os.environ, {"TIMESAVER_DATA_DIR": str(data)},
                             clear=False):
-                os.environ.pop("MAPLE_MAPDATA_DIR", None)
-                os.environ.pop("MAPLE_NAVDATA_DIR", None)
+                os.environ.pop("TIMESAVER_MAPDATA_DIR", None)
+                os.environ.pop("TIMESAVER_NAVDATA_DIR", None)
                 locator = MinimapLocator("001000000", quiet=True)
             locator.set_hud_box([10, 10, 100, 60])
             locator._refined_box = [10, 10, 100, 60]
@@ -88,10 +88,10 @@ class BasicMinimapResourcesTest(unittest.TestCase):
                 "fullmap": {"w": 100, "h": 100}, "footholds": [{"id": 1}],
             }), encoding="utf-8")
             (nav / "fullmap.png").write_bytes(b"full")
-            with patch.dict(os.environ, {"MAPLE_DATA_DIR": str(data)},
+            with patch.dict(os.environ, {"TIMESAVER_DATA_DIR": str(data)},
                             clear=False):
-                os.environ.pop("MAPLE_MAPDATA_DIR", None)
-                os.environ.pop("MAPLE_NAVDATA_DIR", None)
+                os.environ.pop("TIMESAVER_MAPDATA_DIR", None)
+                os.environ.pop("TIMESAVER_NAVDATA_DIR", None)
                 self.assertEqual(minidata.minimap_root(), data / "resources" / "mapdata")
                 self.assertEqual(minidata.navigation_root(), data / "mapdata")
 
@@ -118,10 +118,10 @@ class BasicMinimapResourcesTest(unittest.TestCase):
                 "footholds": [{"id": 1}],
             }), encoding="utf-8")
             (legacy / "fullmap.png").write_bytes(b"full")
-            with patch.dict(os.environ, {"MAPLE_DATA_DIR": str(data)},
+            with patch.dict(os.environ, {"TIMESAVER_DATA_DIR": str(data)},
                             clear=False):
-                os.environ.pop("MAPLE_MAPDATA_DIR", None)
-                os.environ.pop("MAPLE_NAVDATA_DIR", None)
+                os.environ.pop("TIMESAVER_MAPDATA_DIR", None)
+                os.environ.pop("TIMESAVER_NAVDATA_DIR", None)
                 self.assertEqual(minidata.minimap_root(), data / "resources" / "mapdata")
                 self.assertEqual(minidata.navigation_root(), data / "resources" / "navdata")
 
@@ -137,9 +137,9 @@ class BasicMinimapResourcesTest(unittest.TestCase):
             nav = data / "navdata"
             nav.mkdir()
             with patch.dict(os.environ, {
-                    "MAPLE_DATA_DIR": str(data), "MAPLE_NAVDATA_DIR": str(nav)},
+                    "TIMESAVER_DATA_DIR": str(data), "TIMESAVER_NAVDATA_DIR": str(nav)},
                     clear=False):
-                os.environ.pop("MAPLE_MAPDATA_DIR", None)
+                os.environ.pop("TIMESAVER_MAPDATA_DIR", None)
                 self.assertEqual(minidata.minimap_root(), data / "resources" / "mapdata")
                 self.assertEqual(minidata.navigation_root(), nav)
 
@@ -187,7 +187,7 @@ class BasicMinimapRuntimeTest(unittest.TestCase):
         self.frame = np.full((240, 400, 3), 40, np.uint8)
         self.frame[20:60, 15:95] = self.map_image
         self.patches = [
-            patch.dict(os.environ, {"MAPLE_MAPDATA_DIR": str(self.maproot)},
+            patch.dict(os.environ, {"TIMESAVER_MAPDATA_DIR": str(self.maproot)},
                        clear=False),
             patch.object(minimap.apppaths, "DATA_DIR", self.profile),
         ]
@@ -312,7 +312,7 @@ class BasicMinimapRouteTest(unittest.TestCase):
         self.assertIsNotNone(self.frame)
         self.patches = [
             patch.object(route.apppaths, "DATA_DIR", self.profile),
-            patch.dict(os.environ, {"MAPLE_MAPDATA_DIR": str(self.maproot)},
+            patch.dict(os.environ, {"TIMESAVER_MAPDATA_DIR": str(self.maproot)},
                        clear=False),
             patch.object(route.screen, "grabber",
                          SimpleNamespace(snapshot=lambda: self.frame)),

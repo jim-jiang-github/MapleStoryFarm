@@ -4,8 +4,8 @@ cd /d "%~dp0"
 set "PY=C:\Python312\python.exe"
 if not exist "%PY%" set "PY=python"
 
-echo MapleStoryFarm Lie Detector - Manual Annotation
-echo Source: %%APPDATA%%\MapleStoryFarm\debug and debug\pass
+echo TimeSaver Lie Detector - Manual Annotation
+echo Source: %%APPDATA%%\TimeSaver\debug and debug\pass
 echo Manual points are saved to each session's manual_annotations.json.
 echo.
 

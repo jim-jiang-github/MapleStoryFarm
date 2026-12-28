@@ -7,8 +7,8 @@ import sys
 from pathlib import Path
 
 
-SIMULATOR_DIR = "MapleStoryFarmSimulator"
-SIMULATOR_EXE = "MapleStoryFarmSimulator.exe"
+SIMULATOR_DIR = "TimeSaverSimulator"
+SIMULATOR_EXE = "TimeSaverSimulator.exe"
 SIMULATOR_SOURCE = Path("tools") / "input_simulator.py"
 SIMULATOR_BUILD = Path("scripts") / "packaging" / "build_simulator.py"
 

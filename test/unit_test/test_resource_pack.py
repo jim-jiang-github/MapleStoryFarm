@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT / "webui"))
 sys.path.insert(0, str(ROOT / "scripts" / "packaging"))
 
 DATA_TMP = tempfile.TemporaryDirectory()
-os.environ["MAPLE_DATA_DIR"] = DATA_TMP.name
+os.environ["TIMESAVER_DATA_DIR"] = DATA_TMP.name
 
 from infra import paths as apppaths
 from infra import resources
@@ -206,9 +206,9 @@ class ResourcePackTest(unittest.TestCase):
             (mapdir / "minimap.png").write_bytes(b"mini")
             (mapdir / "minimap_mask.png").write_bytes(b"mask")
             with patch.object(apppaths, "RESOURCE_ROOT", target), \
-                 patch.dict(os.environ, {"MAPLE_DATA_DIR": str(data)}, clear=False):
-                os.environ.pop("MAPLE_MAPDATA_DIR", None)
-                os.environ.pop("MAPLE_NAVDATA_DIR", None)
+                 patch.dict(os.environ, {"TIMESAVER_DATA_DIR": str(data)}, clear=False):
+                os.environ.pop("TIMESAVER_MAPDATA_DIR", None)
+                os.environ.pop("TIMESAVER_NAVDATA_DIR", None)
                 result = resources.migrate_legacy_mapdata()
                 navdir = target / "navdata" / "001000000"
                 self.assertEqual(result["migrated"], ["001000000"])

@@ -11,7 +11,7 @@ import cv2
 import numpy as np
 
 os.environ.setdefault(
-    "MAPLE_DATA_DIR", tempfile.mkdtemp(prefix="maplestoryfarm-lie-match-")
+    "TIMESAVER_DATA_DIR", tempfile.mkdtemp(prefix="timesaver-lie-match-")
 )
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "webui"))

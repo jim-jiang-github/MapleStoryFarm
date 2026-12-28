@@ -26,7 +26,7 @@ try:
 except Exception:                                    # noqa: BLE001
     WIN32_OK = False
 
-WINDOW_TITLE = "冒险岛怀旧服"
+WINDOW_TITLE = "\u5192\u9669\u5c9b\u6000\u65e7\u670d"
 
 
 def is_admin():
@@ -50,7 +50,7 @@ def find_window():
     def cb(h, _):
         if win32gui.IsWindowVisible(h):
             t = win32gui.GetWindowText(h)
-            if t and (WINDOW_TITLE in t or "冒险岛" in t):
+            if t and (WINDOW_TITLE in t or "\u5192\u9669\u5c9b" in t):
                 hits.append(h)
 
     win32gui.EnumWindows(cb, None)

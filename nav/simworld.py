@@ -57,7 +57,7 @@ def sim_reachable(dx, dy, *, air_speed=None, gravity=None, takeoff_v0=None):
 
 
 class SimWorld:
-    """一台假的冒险岛。sender 接口 + advance(dt) + player_world()。"""
+    """一台假的游戏。sender 接口 + advance(dt) + player_world()。"""
 
     def __init__(self, md_or_id=102000000, start=(2265.0, 1935.0), noise=0.0,
                  anchor_dy=0.0, air_physics=False, walk_inertia=False,

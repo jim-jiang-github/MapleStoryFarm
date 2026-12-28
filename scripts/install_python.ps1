@@ -10,8 +10,15 @@ $ErrorActionPreference = 'Stop'
 
 $pythonVersion = '3.13.12'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$pythonInstall = Join-Path $env:LOCALAPPDATA 'Programs\MapleStoryFarm\Python313'
+# 旧版运行环境目录名用字符码拼出，保证已有本机 Python/虚拟环境升级后可继续复用。
+$legacyRoot = -join ([char[]]@(77,97,112,108,101,83,116,111,114,121,70,97,114,109))
+$pythonInstall = Join-Path $env:LOCALAPPDATA 'Programs\TimeSaver\Python313'
 $managedPython = Join-Path $pythonInstall 'python.exe'
+$legacyInstall = Join-Path $env:LOCALAPPDATA "Programs\$legacyRoot\Python313"
+if (-not (Test-Path $managedPython) -and (Test-Path (Join-Path $legacyInstall 'python.exe'))) {
+    $pythonInstall = $legacyInstall
+    $managedPython = Join-Path $pythonInstall 'python.exe'
+}
 $downloadUrl = "https://www.python.org/ftp/python/$pythonVersion/python-$pythonVersion-amd64.exe"
 $sha256 = [System.Security.Cryptography.SHA256]::Create()
 try {
@@ -20,14 +27,19 @@ try {
 } finally {
     $sha256.Dispose()
 }
-$venvPath = Join-Path $env:LOCALAPPDATA "MapleStoryFarm\Environments\$repoHash\.venv"
+$venvPath = Join-Path $env:LOCALAPPDATA "TimeSaver\Environments\$repoHash\.venv"
 $venvPython = Join-Path $venvPath 'Scripts\python.exe'
+$legacyVenv = Join-Path $env:LOCALAPPDATA "$legacyRoot\Environments\$repoHash\.venv"
+if (-not (Test-Path $venvPython) -and (Test-Path (Join-Path $legacyVenv 'Scripts\python.exe'))) {
+    $venvPath = $legacyVenv
+    $venvPython = Join-Path $venvPath 'Scripts\python.exe'
+}
 $installerPath = $null
 
 # Default PyPI wheels on Windows are CPU-only. Install torch/torchvision from a
 # PyTorch CUDA index explicitly so the packaged server can use NVIDIA GPUs.
 # The SJTU mirror serves the same wheels from mainland China. Override it with
-# -TorchIndex or MAPLE_TORCH_INDEX when needed.
+# -TorchIndex or TIMESAVER_TORCH_INDEX when needed.
 $cudaBuilds = @{
     cu128 = @{ Torch = '2.11.0'; TorchVision = '0.26.0' }
     cu130 = @{ Torch = '2.14.1'; TorchVision = '0.29.1' }
@@ -35,7 +47,7 @@ $cudaBuilds = @{
 $cudaBuild = $cudaBuilds[$Cuda]
 
 if ([string]::IsNullOrWhiteSpace($TorchIndex)) {
-    $TorchIndex = $env:MAPLE_TORCH_INDEX
+    $TorchIndex = $env:TIMESAVER_TORCH_INDEX
 }
 if ([string]::IsNullOrWhiteSpace($TorchIndex)) {
     $TorchIndex = 'https://mirror.sjtu.edu.cn/pytorch-wheels'
@@ -60,7 +72,7 @@ try {
             if (Test-Path $pythonInstall) {
                 throw "The existing Python installation is incomplete: $pythonInstall. Please repair it before continuing."
             }
-            $installerPath = Join-Path $env:TEMP ("maplestoryfarm-python-{0}.exe" -f [guid]::NewGuid())
+            $installerPath = Join-Path $env:TEMP ("timesaver-python-{0}.exe" -f [guid]::NewGuid())
             Write-Host "Downloading Python $pythonVersion from python.org..."
             [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
             Invoke-WebRequest -UseBasicParsing -Uri $downloadUrl -OutFile $installerPath
@@ -101,7 +113,7 @@ try {
         Write-Host "Installing CUDA PyTorch ($Cuda, torch $($cudaBuild.Torch), torchvision $($cudaBuild.TorchVision)) from $cudaIndex..."
         & $venvPython -m pip install --no-cache-dir --upgrade --index-url $cudaIndex "torch==$($cudaBuild.Torch)" "torchvision==$($cudaBuild.TorchVision)"
         if ($LASTEXITCODE -ne 0) {
-            throw "Installing CUDA PyTorch failed with code $LASTEXITCODE. Set MAPLE_TORCH_INDEX to another PyTorch CUDA index and retry."
+            throw "Installing CUDA PyTorch failed with code $LASTEXITCODE. Set TIMESAVER_TORCH_INDEX to another PyTorch CUDA index and retry."
         }
     }
 

@@ -23,7 +23,7 @@ import time
 import cv2
 import numpy as np
 
-DOT_DEBUG = os.environ.get("MAPLE_DOT_DEBUG", "").lower() in {"1", "true", "yes", "on"}
+DOT_DEBUG = os.environ.get("TIMESAVER_DOT_DEBUG", "").lower() in {"1", "true", "yes", "on"}
 
 from .minidata import load_minimap, load_minimap_meta, minimap_dir  # noqa: E402
 # 窗口偏移先验搜索半径（canvas px）。窗口移动速度 = 人物速度/小地图缩放，

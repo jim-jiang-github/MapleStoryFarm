@@ -4,11 +4,11 @@ rem NOTE: Keep this file ASCII/ANSI with CRLF line endings.
 rem cmd parses .bat in the system ANSI codepage; non-ASCII text can break.
 setlocal
 cd /d "%~dp0.."
-title Build MapleStoryFarm exe
+title Build TimeSaver exe
 
 set "PICKED="
 set "CUDA=cu128"
-if defined MAPLE_CUDA set "CUDA=%MAPLE_CUDA%"
+if defined TIMESAVER_CUDA set "CUDA=%TIMESAVER_CUDA%"
 powershell -NoProfile -ExecutionPolicy Bypass -File "scripts\install_python.ps1" -Build -Cuda %CUDA%
 if errorlevel 1 (
     echo [ERROR] Environment setup failed. Build was not started.
@@ -33,8 +33,8 @@ set "RC=%errorlevel%"
 
 echo.
 if "%RC%"=="0" (
-    echo Build done. Directory build: copy dist\MapleStoryFarm.
-    echo Onefile build: copy dist\MapleStoryFarm.exe. Debug mode needs start.bat.
+    echo Build done. Directory build: copy dist\TimeSaver.
+    echo Onefile build: copy dist\TimeSaver.exe. Debug mode needs start.bat.
 ) else (
     echo Build FAILED ^(exit code %RC%^). Check the errors above.
 )

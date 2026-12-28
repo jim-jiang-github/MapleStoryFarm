@@ -5,7 +5,7 @@ rem Double-click starts the WebUI. Mode selection happens inside the page;
 rem optional CLI arguments are forwarded for diagnostics.
 setlocal
 cd /d "%~dp0"
-title Capture Preview
+title Time Saver
 
 set "PICKED="
 powershell -NoProfile -ExecutionPolicy Bypass -File "scripts\install_python.ps1"
@@ -22,8 +22,8 @@ if not defined PICKED (
     exit /b 1
 )
 
-set "HANDOFF=%APPDATA%\MapleStoryFarm\launcher_handoff.json"
-if defined MAPLE_DATA_DIR set "HANDOFF=%MAPLE_DATA_DIR%\launcher_handoff.json"
+set "HANDOFF=%APPDATA%\TimeSaver\launcher_handoff.json"
+if defined TIMESAVER_DATA_DIR set "HANDOFF=%TIMESAVER_DATA_DIR%\launcher_handoff.json"
 if exist "%HANDOFF%" del /f /q "%HANDOFF%"
 
 echo Python : %PICKED%

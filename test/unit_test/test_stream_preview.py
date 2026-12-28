@@ -12,7 +12,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 TEST_DATA = tempfile.TemporaryDirectory()
-os.environ["MAPLE_DATA_DIR"] = TEST_DATA.name
+os.environ["TIMESAVER_DATA_DIR"] = TEST_DATA.name
 sys.path.insert(0, str(ROOT / "webui"))
 
 from web.routes import stream as stream_route
@@ -192,6 +192,102 @@ class HiddenDataPreviewTest(unittest.TestCase):
                 self.assertEqual(response.body, b"image")
                 encode.assert_called_once_with(
                     "raw", width=None, quality=92)
+
+        asyncio.run(run())
+
+
+class PhoneFastPreviewTest(unittest.TestCase):
+    CLIENT = "phone-fast-test-01"
+
+    def tearDown(self):
+        with stream_route._PHONE_PROFILE_LOCK:
+            stream_route._PHONE_PROFILES.pop(self.CLIENT, None)
+
+    def test_capture_boost_temporarily_raises_rate_and_restores_config(self):
+        grabber = stream_route.screen.Grabber(target_fps=15)
+        self.assertAlmostEqual(grabber.interval, 1 / 15)
+        low = grabber.acquire_capture_boost(30)
+        self.assertAlmostEqual(grabber.interval, 1 / 30)
+        high = grabber.acquire_capture_boost(60)
+        self.assertAlmostEqual(grabber.interval, 1 / 60)
+        grabber.release_capture_boost(high)
+        self.assertAlmostEqual(grabber.interval, 1 / 30)
+        grabber.set_capture_fps(20, persist=False)
+        self.assertAlmostEqual(grabber.interval, 1 / 30)
+        grabber.release_capture_boost(low)
+        self.assertAlmostEqual(grabber.interval, 1 / 20)
+
+    def test_fast_phone_profile_uses_low_bandwidth_stream_and_releases_boost(self):
+        async def run():
+            stream_route.set_phone_preview_profile(self.CLIENT, True)
+            token = object()
+            with (
+                patch.object(stream_route.statusbars, "hp_active", return_value=False),
+                patch.object(stream_route.screen.grabber, "snapshot", return_value="raw"),
+                patch.object(stream_route.screen.grabber, "note_sent"),
+                patch.object(stream_route.screen.grabber, "acquire_capture_boost",
+                             return_value=token) as acquire,
+                patch.object(stream_route.screen.grabber, "release_capture_boost") as release,
+                patch.object(stream_route.render, "encode", return_value=b"image") as encode,
+            ):
+                response = await stream_route.stream(
+                    raw=1, w=1366, q=90, client=self.CLIENT)
+                await response.body_iterator.__anext__()
+                await response.body_iterator.aclose()
+            acquire.assert_called_once_with(stream_route.PHONE_FAST_FPS)
+            release.assert_called_once_with(token)
+            self.assertEqual(encode.call_args.args[1], 960)
+            self.assertEqual(encode.call_args.args[2], 80)
+
+        asyncio.run(run())
+
+    def test_profile_switch_applies_to_the_existing_stream(self):
+        async def no_sleep(_delay):
+            return None
+
+        async def run():
+            stream_route.set_phone_preview_profile(self.CLIENT, False)
+            token = object()
+            with (
+                patch.object(stream_route.statusbars, "hp_active", return_value=False),
+                patch.object(stream_route.screen.grabber, "snapshot", return_value="raw"),
+                patch.object(stream_route.screen.grabber, "note_sent"),
+                patch.object(stream_route.screen.grabber, "acquire_capture_boost",
+                             return_value=token) as acquire,
+                patch.object(stream_route.screen.grabber, "release_capture_boost") as release,
+                patch.object(stream_route.asyncio, "sleep", side_effect=no_sleep),
+                patch.object(stream_route.render, "encode", side_effect=[
+                    b"normal", b"fast", b"normal-again",
+                ]) as encode,
+            ):
+                response = await stream_route.stream(
+                    raw=1, w=1366, q=90, client=self.CLIENT)
+                iterator = response.body_iterator
+                await iterator.__anext__()
+                self.assertEqual(encode.call_args.args[1:], (1366, 90))
+
+                stream_route.set_phone_preview_profile(self.CLIENT, True)
+                await iterator.__anext__()
+                self.assertEqual(encode.call_args.args[1:], (960, 80))
+                acquire.assert_called_once_with(stream_route.PHONE_FAST_FPS)
+
+                stream_route.set_phone_preview_profile(self.CLIENT, False)
+                await iterator.__anext__()
+                self.assertEqual(encode.call_args.args[1:], (1366, 90))
+                release.assert_called_once_with(token)
+                await iterator.aclose()
+
+        asyncio.run(run())
+
+    def test_profile_endpoint_validates_client_id(self):
+        async def run():
+            bad = await stream_route.phone_stream_profile(
+                {"client": "x", "fast": True})
+            self.assertEqual(bad.status_code, 400)
+            good = await stream_route.phone_stream_profile(
+                {"client": self.CLIENT, "fast": True})
+            self.assertEqual(good.status_code, 200)
+            self.assertTrue(stream_route._phone_preview_profile_fast(self.CLIENT))
 
         asyncio.run(run())
 

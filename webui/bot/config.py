@@ -16,6 +16,9 @@ POT_SLOTS = 3
 # 技能顺序就是使用顺序；数量不设上限。
 # Buff 不参与目标判定：挂机关闭时也会按间隔释放；HP/MP 下限满足才按键。
 BUFF_DFLT = {"key": "", "interval_ms": 60000, "hp_min_pct": 0.0, "mp_min_pct": 0.0}
+# 自定义按键：数量不限。当前先支持“发送一次按键”，以后增加动作时沿用同一结构。
+CUSTOM_KEY_ACTIONS = ("send_once",)
+CUSTOM_KEY_DFLT = {"name": "", "key": "", "action": "send_once"}
 # 拾取按键间隔固定，不再允许角色配置覆盖。
 PICK_INTERVAL_MS = 200
 # 范围挂机没设活动范围时的默认边界：小地图最左到最右（归一化 HUD X）。
@@ -25,8 +28,10 @@ DEFAULT_MM_ZONE = [0.0, 0.0, 1.0, 1.0]
 # ---------------- 配置 ----------------
 DEFAULTS = {
     "on": False,
-    # 自动回血/回魔/拾取总开关：独立于挂机；挂机开启时会默认打开。
+    # 自动回血/回魔的兼容总开关：只控制 HP / MP，不控制拾取。
     "auto_supplies": False,
+    "auto_hp": False,           # 自动识别 HP 并按血药链补血
+    "auto_mp": False,           # 自动识别 MP 并按蓝药链补魔
     "hp_pct": 40.0,      # 血低于这个百分比就喝药
     "pot_sec": 3.0,      # 旧版蓝药间隔，仅兼容老配置；现在红蓝都按每格阈值 + 独立冷却
     "pot_key": "pot8",   # 旧版红药主键；只有 pot_chain 全空时才退回它
@@ -41,15 +46,19 @@ DEFAULTS = {
     "mp_thresholds": [30.0, 30.0, 30.0],
     # ↑ 每格蓝药的蓝量阈值（%）。按界面顺序逐格判断；蓝量≤阈值就按该格；0=关闭。
     "jump_key": "AltLeft",      # 跳跃键（跳放连招用）
+    # 走动时连续跳跃：挂机移动且四周没怪 / 怪不在攻击范围内时，边走边按跳。
+    "move_jump": False,
+    "move_jump_ms": 900,        # 两次点跳的间隔（毫秒），400~3000；默认对齐起跳落地节奏
     "pick_key": "KeyZ",         # 拾取键
     # 掉落检测拾取：默认关闭，沿用原来的「全程按拾取键」。
     # 开启后只在人物走到掉落物上/旁边时按拾取键，且要求 YOLO 检测已开启。
     "pick_detect": False,
     "party_key": "KeyP",        # 打开/关闭社区功能面板的组队键
     "party_leave_below": 2,      # 队伍有效人数连续多少分钟小于等于此值时自动退出
-    "party_leave_minutes": 3,    # 自动退队持续时间（分钟，1~30）
+    "party_leave_minutes": 2,    # 自动退队持续时间（分钟，1~30）
     "mobile_key": "",            # 手机快捷按钮发送的快捷键，空 = 未设置
     "mobile_key_label": "快捷",  # 手机快捷按钮显示文字
+    "custom_keys": [],           # 自定义按键：[{key, action}]，旧 mobile_key 会自动迁移
     "reconnect_server": "蓝蜗牛", # 断线重连后默认选择的服务器
     "reconnect_channel": 1,      # 断线重连后默认选择的频道（1~20）
     "reconnect_account": 1,      # 断线重连登录时选择第几个已保存账号（1~5）
@@ -91,7 +100,7 @@ DEFAULTS = {
     #   hp_min_pct   当前血量 >= 它才释放，0 = 不限制
     #   mp_min_pct   当前魔法 >= 它才释放，0 = 不限制
     "buffs": [],
-    "pick": True,        # 全程按 Z 拾取
+    "pick": True,        # 挂机运行时自动拾取；每次启动挂机都会打开
     "pick_ms": PICK_INTERVAL_MS, # 拾取按键间隔（固定 200 毫秒）
     # 走位逻辑由 bot_mode 唯一控制：
     #   fixed = 原地不动，只对技能范围内的目标左右转向攻击
@@ -135,6 +144,7 @@ CLAMP = {
     "mp_pct": (10.0, 95.0),
     "pot_sec": (0.5, 30.0),
     "dy_tol": (40, 400),
+    "move_jump_ms": (400, 3000),
     "base_w": (0, 8192),
     "party_leave_below": (1, 6),
     "party_leave_minutes": (1, 30),
@@ -282,6 +292,25 @@ def _clamp_buffs(v, dflt):
             })
     return out
 
+
+def _clamp_custom_keys(v):
+    """自定义按键列表：保留顺序；未知按键和动作退回空键/默认动作。"""
+    out = []
+    if not isinstance(v, list):
+        return out
+    for item in v:
+        if not isinstance(item, dict):
+            continue
+        key = str(item.get("key") or "").strip()
+        action = str(item.get("action") or CUSTOM_KEY_DFLT["action"]).strip()
+        name = " ".join(str(item.get("name") or "").split())[:24]
+        out.append({
+            "name": name,
+            "key": key if key in keymap.CODE_VK else "",
+            "action": action if action in CUSTOM_KEY_ACTIONS else CUSTOM_KEY_DFLT["action"],
+        })
+    return out
+
 def _clamp_rect01(v, dflt):
     """归一化矩形 [x1,y1,x2,y2]：4 个 0~1、自动排好 x1<x2 / y1<y2，太窄不要。
     坏值退回 dflt（mm_zone 传 [] = 未设置范围，范围模式会补成整张小地图）。"""
@@ -320,6 +349,9 @@ def clamp_cfg(raw):
     missing_pot_thresholds = "pot_thresholds" not in raw
     missing_mp_thresholds = "mp_thresholds" not in raw
     missing_bot_mode = "bot_mode" not in raw
+    missing_custom_keys = "custom_keys" not in raw
+    missing_auto_hp = "auto_hp" not in raw
+    missing_auto_mp = "auto_mp" not in raw
     out = dict(DEFAULTS)
     for k, dv in DEFAULTS.items():
         if k not in raw:
@@ -331,6 +363,9 @@ def clamp_cfg(raw):
             continue
         if k == "buffs":
             out[k] = _clamp_buffs(v, dv)
+            continue
+        if k == "custom_keys":
+            out[k] = _clamp_custom_keys(v)
             continue
         if k == "mm_zone":
             zone = _clamp_rect01(v, [])
@@ -395,11 +430,22 @@ def clamp_cfg(raw):
     # 老配置没有这个键：原来挂机开着就必定喝药/拾取，升级后保持这个行为。
     if "auto_supplies" not in raw:
         out["auto_supplies"] = bool(raw.get("on", False))
+    if missing_auto_hp:
+        out["auto_hp"] = bool(out["auto_supplies"])
+    if missing_auto_mp:
+        out["auto_mp"] = bool(out["auto_supplies"])
+    if "auto_hp" in raw or "auto_mp" in raw:
+        out["auto_supplies"] = bool(out["auto_hp"] or out["auto_mp"])
     if missing_pot_thresholds:
         out["pot_thresholds"] = [out["hp_pct"]] * POT_SLOTS
     if missing_mp_thresholds:
         out["mp_thresholds"] = [out["mp_pct"]] * POT_SLOTS
-    for k in ("dy_tol", "base_w", "party_leave_below", "party_leave_minutes",
+    if missing_custom_keys:
+        # 旧界面只有一个 mobile_key；升级后收进新列表，原行为保持不变。
+        legacy_key = out.get("mobile_key") or ""
+        out["custom_keys"] = ([{"name": "", "key": legacy_key, "action": "send_once"}]
+                              if legacy_key else [])
+    for k in ("dy_tol", "base_w", "move_jump_ms", "party_leave_below", "party_leave_minutes",
               "reconnect_channel", "reconnect_account"):   # 像素/人数/频道/账号：整数更好读
         out[k] = int(out[k])
     out["pick_ms"] = PICK_INTERVAL_MS

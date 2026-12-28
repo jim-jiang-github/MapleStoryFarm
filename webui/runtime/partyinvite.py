@@ -18,6 +18,7 @@ from capture import screen, window
 from infra import paths as apppaths
 from infra.worker import Worker
 from inputs import keymap
+from inputs.mouse_motion import plan_human_move
 from inputs.screen_geometry import cursor_pos, monitor_rect_for_point, virtual_screen
 
 
@@ -64,11 +65,12 @@ MEMBER_SEARCH_Y0 = 0.30
 MEMBER_SEARCH_Y1 = 0.88
 MEMBER_CHECK_INTERVAL_S = 1.0
 DEFAULT_LEAVE_BELOW = 2
-DEFAULT_LEAVE_MINUTES = 3
+DEFAULT_LEAVE_MINUTES = 2
 AUTO_LEAVE_SUSTAIN_S = DEFAULT_LEAVE_MINUTES * 60.0
 AUTO_LEAVE_COOLDOWN_S = 30.0
 
 _lock = threading.RLock()
+_cursor_move_lock = threading.RLock()
 _state = {
     "enabled": True,
     "last_score": 0.0,
@@ -620,9 +622,9 @@ def _park_point(point=None):
     return (max(0, width - 2), 1)
 
 
-def park_cursor(point=None):
+def park_cursor(point=None, direct=False):
     """把光标停到点击所在的显示器右上角，避免继续遮挡画面。"""
-    return _move_cursor(_park_point(point))
+    return _move_cursor(_park_point(point), direct=direct)
 
 
 def _ensure_screen_point(point):
@@ -656,14 +658,52 @@ def _clamp_virtual_point(point):
             max(oy, min(point[1], oy + height - 1)))
 
 
-def _move_cursor(point):
+def _human_move_to(sender, target, width, height):
+    """按随机弧线和末端晃动滑向目标，返回最后一次输入出口。"""
+    target = (int(round(target[0])), int(round(target[1])))
+    start = cursor_pos()
+    if start is None:
+        raise RuntimeError("无法读取鼠标当前位置")
+    target_bounds = monitor_rect_for_point(target[0], target[1])
+    start_bounds = monitor_rect_for_point(start[0], start[1])
+    bounds = target_bounds
+    if target_bounds and start_bounds:
+        bounds = (min(target_bounds[0], start_bounds[0]),
+                  min(target_bounds[1], start_bounds[1]),
+                  max(target_bounds[2], start_bounds[2]),
+                  max(target_bounds[3], start_bounds[3]))
+    samples = plan_human_move(start, target, bounds=bounds)
+    started = time.perf_counter()
+    planned = 0.0
+    route = sender.active_route() if hasattr(sender, "active_route") else "hid"
+    for sample in samples:
+        planned += sample.delay_s
+        wait = started + planned - time.perf_counter()
+        if wait > 0:
+            time.sleep(wait)
+        route = sender.mouse_move_abs(
+            int(round(sample.x)), int(round(sample.y)), width, height)
+    return route
+
+
+def _direct_move_to(sender, target, width, height):
+    return sender.mouse_move_abs(target[0], target[1], width, height)
+
+
+def _move_cursor(point, direct=False):
+    with _cursor_move_lock:
+        return _move_cursor_impl(point, direct=direct)
+
+
+def _move_cursor_impl(point, direct=False):
     sender = _input_sender()
     if sender is None or not hasattr(sender, "mouse_move_abs"):
         raise RuntimeError("全局键鼠出口尚未初始化")
     width, height = _primary_screen_size()
     target = (int(point[0]), int(point[1]))
-    route = sender.mouse_move_abs(target[0], target[1], width, height)
-    actual = _wait_cursor(target)
+    move = (_direct_move_to if direct else _human_move_to)
+    route = move(sender, target, width, height)
+    actual = _wait_cursor(target, timeout=0.22)
     if actual is None or (abs(actual[0] - target[0]) <= 3
                           and abs(actual[1] - target[1]) <= 3):
         return route
@@ -676,8 +716,8 @@ def _move_cursor(point):
     corrected = _clamp_virtual_point((
         target[0] - (actual[0] - target[0]),
         target[1] - (actual[1] - target[1])))
-    sender.mouse_move_abs(corrected[0], corrected[1], width, height)
-    actual2 = _wait_cursor(target)
+    route = move(sender, corrected, width, height)
+    actual2 = _wait_cursor(target, timeout=0.22)
     if actual2 is None or (abs(actual2[0] - target[0]) <= 3
                            and abs(actual2[1] - target[1]) <= 3):
         return route
@@ -703,8 +743,8 @@ def _move_cursor(point):
             f"鼠标没有移到目标位置：目标 {target}，实际 {actual2}")
     final = _clamp_virtual_point((sx, sy))
     if final != corrected:
-        sender.mouse_move_abs(final[0], final[1], width, height)
-        actual3 = _wait_cursor(target)
+        route = move(sender, final, width, height)
+        actual3 = _wait_cursor(target, timeout=0.22)
         if actual3 is None or (abs(actual3[0] - target[0]) <= 3
                                and abs(actual3[1] - target[1]) <= 3):
             return route
@@ -839,7 +879,7 @@ def _record_click(kind, x, y, width, height, route):
 
 
 def click_point(point, kind, frame_point=None, frame=None, focus=True, park=True,
-                settle_s=0.04, hold_s=0.05):
+                settle_s=0.04, hold_s=0.05, snap_first=False):
     """用挂机当前鼠标出口点击一次；point 是屏幕坐标。"""
     if point is None:
         raise RuntimeError("无法把按钮映射到屏幕坐标")
@@ -850,7 +890,10 @@ def click_point(point, kind, frame_point=None, frame=None, focus=True, park=True
 
     if focus:
         _focus_game()
-    route = _move_cursor(point)
+    if snap_first:
+        route = _move_cursor(point, direct=True)
+    else:
+        route = _move_cursor(point)
     time.sleep(max(0.0, float(settle_s)))
     _mouse_button(True)
     time.sleep(max(0.02, float(hold_s)))
@@ -1055,7 +1098,7 @@ def _loop():
 
 
 def start():
-    if os.environ.get("MAPLE_HEADLESS") == "1":
+    if os.environ.get("TIMESAVER_HEADLESS") == "1":
         return
     with _lock:
         _state["leave_below"] = _load_saved_leave_below()

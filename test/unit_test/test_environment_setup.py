@@ -177,7 +177,7 @@ class EnvironmentSetupTests(unittest.TestCase):
 
     def test_missing_user_environment_is_created_from_user_python(self):
         self.env["LOCALAPPDATA"] = str(self.root / "new user")
-        managed = Path(self.env["LOCALAPPDATA"]) / "Programs" / "MapleStoryFarm" / "Python313"
+        managed = Path(self.env["LOCALAPPDATA"]) / "Programs" / "TimeSaver" / "Python313"
         subprocess.run(
             [sys.executable, "-m", "venv", "--without-pip", str(managed)],
             check=True,
@@ -202,9 +202,9 @@ class EnvironmentSetupTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         args = json.loads((self.root / "server-args.json").read_text())
         self.assertEqual(args, ["--open"])
-        self.assertNotIn("== MapleStoryFarm ==", result.stdout)
+        self.assertNotIn("== TimeSaver ==", result.stdout)
     def test_start_treats_mode_handoff_as_expected_exit(self):
-        handoff = Path(self.env["APPDATA"]) / "MapleStoryFarm" / "launcher_handoff.json"
+        handoff = Path(self.env["APPDATA"]) / "TimeSaver" / "launcher_handoff.json"
         self.env["FAKE_HANDOFF"] = str(handoff)
         result = subprocess.run(
             ["cmd.exe", "/c", "start.bat"],

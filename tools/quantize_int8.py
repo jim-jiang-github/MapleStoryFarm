@@ -23,7 +23,7 @@ N_FRAMES = 60
 
 def grab_calibration():
     os.makedirs(CALIB_DIR, exist_ok=True)
-    hwnd = win32gui.FindWindow(None, "冒险岛怀旧服")
+    hwnd = win32gui.FindWindow(None, "\u5192\u9669\u5c9b\u6000\u65e7\u670d")
     if hwnd:
         win32gui.SetForegroundWindow(hwnd)
         time.sleep(0.8)

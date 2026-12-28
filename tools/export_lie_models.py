@@ -160,7 +160,7 @@ def main():
     )
     parser.add_argument(
         "--source",
-        default=str(Path.home() / "AppData" / "Roaming" / "MapleStoryFarm"
+        default=str(Path.home() / "AppData" / "Roaming" / "TimeSaver"
                     / "resources" / "models" / "lie_detector" / "cpu" / "best.pt"),
         help="源 best.pt，默认当前线上 CPU 权重",
     )

@@ -25,10 +25,15 @@ def cluster_boxes(boxes, radius, power=1.0):
         y = (float(box[3]) + float(box[5])) / 2.0
         bw = max(1.0, float(box[4]) - float(box[2]))
         bh = max(1.0, float(box[5]) - float(box[3]))
-        rows.append((x, y, float(box[1]), int(box[0]), bw, bh))
+        rotation = (box[6] if len(box) > 6
+                    and isinstance(box[6], (tuple, list)) else None)
+        diff_feature = (box[7] if len(box) > 7
+                        and isinstance(box[7], (tuple, list)) else None)
+        rows.append((x, y, float(box[1]), int(box[0]), bw, bh,
+                     rotation, diff_feature))
     rows.sort(key=lambda row: -row[2])
     clusters = []
-    for x, y, conf, cls, bw, bh in rows:
+    for x, y, conf, cls, bw, bh, rotation, diff_feature in rows:
         nearest = None
         for cluster in clusters:
             cx = cluster["sx"] / cluster["sw"]
@@ -38,10 +43,13 @@ def cluster_boxes(boxes, radius, power=1.0):
                 nearest = (dist, cluster)
         weight = max(1e-6, conf ** power)
         if nearest is None:
-            clusters.append({"sw": weight, "sx": x * weight,
-                             "sy": y * weight, "sumconf": conf,
-                             "sww": bw * weight, "swh": bh * weight,
-                             "cls": cls})
+            cluster = {
+                "sw": weight, "sx": x * weight, "sy": y * weight,
+                "sumconf": conf, "sww": bw * weight, "swh": bh * weight,
+                "cls": cls, "rotw": 0.0, "swrot": [0.0, 0.0, 0.0],
+                "diffw": 0.0, "swdiff": [0.0, 0.0, 0.0, 0.0],
+            }
+            clusters.append(cluster)
         else:
             cluster = nearest[1]
             cluster["sw"] += weight
@@ -50,15 +58,32 @@ def cluster_boxes(boxes, radius, power=1.0):
             cluster["sumconf"] += conf
             cluster["sww"] += bw * weight
             cluster["swh"] += bh * weight
+        if rotation is not None:
+            cluster["rotw"] += weight
+            for axis in range(3):
+                cluster["swrot"][axis] += rotation[axis] * weight
+        if diff_feature is not None:
+            cluster["diffw"] += weight
+            for axis in range(min(4, len(diff_feature))):
+                cluster["swdiff"][axis] += (
+                    float(diff_feature[axis]) * weight)
     for cluster in clusters:
         x = cluster["sx"] / cluster["sw"]
         y = cluster["sy"] / cluster["sw"]
         conf = min(1.0, cluster["sumconf"])
         bw = cluster["sww"] / cluster["sw"]
         bh = cluster["swh"] / cluster["sw"]
-        untouched.append([cluster["cls"], conf,
-                          x - bw / 2.0, y - bh / 2.0,
-                          x + bw / 2.0, y + bh / 2.0])
+        row = [cluster["cls"], conf,
+               x - bw / 2.0, y - bh / 2.0,
+               x + bw / 2.0, y + bh / 2.0]
+        if cluster["rotw"] > 0.0 or cluster["diffw"] > 0.0:
+            row.append(
+                tuple(value / cluster["rotw"] for value in cluster["swrot"])
+                if cluster["rotw"] > 0.0 else None)
+        if cluster["diffw"] > 0.0:
+            row.append(tuple(value / cluster["diffw"]
+                             for value in cluster["swdiff"][:4]))
+        untouched.append(row)
     return untouched
 
 
@@ -126,6 +151,11 @@ DEFAULT_PARAMS = {
     "w_jump": 0.0,
     "w_jump_coast": 1.0,
     "w_jump_move": 0.0,
+    # Cap the association jump penalty only for confident detections that are
+    # clearly away from the rotating background grid.
+    "jump_conf_bg_cap": 0.0,
+    "jump_conf_bg_thr": 0.5,
+    "jump_conf_bg_min": 45.0,
     "jump_free": 3.0,
     "coast_gate_step": 0.0,
     "coast_move_step": 0.0,
@@ -329,12 +359,17 @@ class BackgroundGridBeamSolver:
         self.rigid_tf = (1.0, 0.0, 0.0, 0.0)
         self.rigid_valid = False
         self._last_sizes = []
+        self._last_rotations = []
+        self._last_diffs = []
+        self._last_classes = []
+        self.frames_since_visible0 = 999
         self.commit_state = None
         self.commit_miss = 0
         self.tentative_tracks = []
         self.main_unsupported_frames = 0
 
-    def _update_tentative_tracks(self, candidates, penalties):
+    def _update_tentative_tracks(self, candidates, penalties, bg_shift=(0.0, 0.0),
+                                 diffs=None):
         """Grow independent candidate tracks and return confirmed ones.
 
         Candidates near the committed output belong to the main association
@@ -344,6 +379,9 @@ class BackgroundGridBeamSolver:
         """
         p = self.params
         min_hits = int(p.get("tentative_min_hits", 0))
+        override_hits = int(p.get("tentative_override_hits", 0))
+        recent_limit = max(4, override_hits,
+                           int(p.get("tentative_quick_hits", 0)))
         if min_hits <= 0 or not candidates:
             self.tentative_tracks = []
             return []
@@ -356,12 +394,21 @@ class BackgroundGridBeamSolver:
         ]
         support_conf, support_bg = max(support_rows, default=(0.0, 0.0),
                                        key=lambda row: row[0])
+        support_diff = 0.0
+        if diffs is not None:
+            for candidate, feature in zip(candidates, diffs):
+                if feature is None or len(feature) < 1:
+                    continue
+                if math.hypot(float(candidate[0]) - main_x,
+                              float(candidate[1]) - main_y) <= main_radius:
+                    support_diff = max(support_diff, float(feature[0]))
         keep_background_anchor = (
             int(p.get("tentative_fast_hits", 0)) > 0
             and support_conf >= float(p.get("tentative_fast_support_conf", 0.6))
             and support_bg <= float(p.get("tentative_fast_support_bg", 20.0))
         )
-        if (support_conf >= float(p.get("tentative_clear_conf", 0.5))
+        if (override_hits <= 0
+                and support_conf >= float(p.get("tentative_clear_conf", 0.5))
                 and not keep_background_anchor):
             self.tentative_tracks = []
             self.main_unsupported_frames = 0
@@ -380,23 +427,30 @@ class BackgroundGridBeamSolver:
             cx, cy, conf, bg_dist = candidate
             if conf < min_conf:
                 continue
-            item = (index, cx, cy, conf, bg_dist, penalty)
+            feature = (diffs[index] if diffs is not None
+                       and index < len(diffs) else None)
+            diff_value = (float(feature[0]) if feature is not None
+                          and len(feature) >= 1 else 0.0)
+            item = (index, cx, cy, conf, bg_dist, penalty, diff_value)
             eligible.append(item)
 
         pairs = []
         for track_index, track in enumerate(self.tentative_tracks):
             pred_x = track["x"] + track["vx"]
             pred_y = track["y"] + track["vy"]
-            for item_index, (_, cx, cy, conf, bg_dist, penalty) in enumerate(eligible):
+            for item_index, (_, cx, cy, conf, bg_dist, penalty,
+                             diff_value) in enumerate(eligible):
                 residual = math.hypot(cx - pred_x, cy - pred_y)
                 if residual <= gate:
                     pairs.append((residual - 2.0 * conf + 0.15 * penalty,
                                   track_index, item_index,
-                                  residual, cx, cy, conf, bg_dist))
+                                  residual, cx, cy, conf, bg_dist,
+                                  diff_value))
         pairs.sort(key=lambda row: row[0])
         used_tracks = set()
         used_items = set()
-        for _, track_index, item_index, residual, cx, cy, conf, bg_dist in pairs:
+        for (_, track_index, item_index, residual, cx, cy, conf, bg_dist,
+             diff_value) in pairs:
             if track_index in used_tracks or item_index in used_items:
                 continue
             used_tracks.add(track_index)
@@ -413,6 +467,26 @@ class BackgroundGridBeamSolver:
             track["conf_sum"] += conf
             track["bg_sum"] += bg_dist
             track["resid_sum"] += residual
+            track["diff_sum"] = track.get("diff_sum", 0.0) + diff_value
+            track["diff_count"] = track.get("diff_count", 0) + 1
+            track["last_diff"] = diff_value
+            if track.get("was_fresh"):
+                track.setdefault("recent_conf", []).append(conf)
+                track.setdefault("recent_diff", []).append(diff_value)
+            else:
+                track["recent_conf"] = [conf]
+                track["recent_diff"] = [diff_value]
+            track["recent_conf"] = track["recent_conf"][-recent_limit:]
+            track["recent_diff"] = track["recent_diff"][-recent_limit:]
+            if track.get("was_fresh"):
+                dx_bg = cx - track.get("prev_x", cx) - bg_shift[0]
+                dy_bg = cy - track.get("prev_y", cy) - bg_shift[1]
+                track["bg_resid_sum"] = (
+                    track.get("bg_resid_sum", 0.0)
+                    + math.hypot(dx_bg, dy_bg))
+                track["bg_resid_count"] = track.get("bg_resid_count", 0) + 1
+            track["prev_x"], track["prev_y"] = cx, cy
+            track["was_fresh"] = True
 
         max_misses = int(p.get("tentative_max_misses", 3))
         max_age = int(p.get("tentative_max_age", 14))
@@ -422,6 +496,9 @@ class BackgroundGridBeamSolver:
                 track["age"] += 1
                 track["misses"] += 1
                 track["fresh"] = False
+                track["was_fresh"] = False
+                track["recent_conf"] = []
+                track["recent_diff"] = []
                 track["vx"] *= 0.85
                 track["vy"] *= 0.85
                 track["x"] += track["vx"]
@@ -429,7 +506,8 @@ class BackgroundGridBeamSolver:
             if track["misses"] <= max_misses and track["age"] <= max_age:
                 kept.append(track)
 
-        for item_index, (_, cx, cy, conf, bg_dist, penalty) in enumerate(eligible):
+        for item_index, (_, cx, cy, conf, bg_dist, penalty,
+                         diff_value) in enumerate(eligible):
             if item_index in used_items:
                 continue
             kept.append({
@@ -437,6 +515,11 @@ class BackgroundGridBeamSolver:
                 "hits": 1, "age": 0, "misses": 0, "fresh": True,
                 "conf_sum": conf, "bg_sum": bg_dist,
                 "resid_sum": 0.0,
+                "prev_x": cx, "prev_y": cy, "was_fresh": True,
+                "bg_resid_sum": 0.0, "bg_resid_count": 0,
+                "diff_sum": diff_value, "diff_count": 1,
+                "last_diff": diff_value,
+                "recent_conf": [conf], "recent_diff": [diff_value],
             })
         pool = int(p.get("tentative_pool", 24))
         kept.sort(key=lambda track: (
@@ -465,6 +548,19 @@ class BackgroundGridBeamSolver:
         fast_support_conf = float(p.get("tentative_fast_support_conf", 0.6))
         fast_support_bg = float(p.get("tentative_fast_support_bg", 20.0))
         fast_bg_gap = float(p.get("tentative_fast_bg_gap", 15.0))
+        quick_hits = int(p.get("tentative_quick_hits", 0))
+        quick_conf_sum = float(p.get("tentative_quick_conf_sum", 1.0))
+        quick_mean_conf = float(p.get("tentative_quick_mean_conf", 0.5))
+        quick_bg_resid = float(p.get("tentative_quick_bg_resid", 3.0))
+        quick_margin = float(p.get("tentative_quick_margin", 0.2))
+        override_mean_conf = float(
+            p.get("tentative_override_mean_conf", 0.55))
+        override_support_conf = float(
+            p.get("tentative_override_support_conf", 0.15))
+        override_diff_min = float(
+            p.get("tentative_override_diff_min", 8.0))
+        override_diff_gap = float(
+            p.get("tentative_override_diff_gap", 4.0))
         unsupported_frames = int(p.get("tentative_unsupported_frames", 5))
         unsupported_max = int(p.get("tentative_unsupported_max", 20))
         strong_unsupported = int(p.get(
@@ -472,15 +568,19 @@ class BackgroundGridBeamSolver:
         confirmed = []
         for track in self.tentative_tracks:
             fast_eligible = fast_hits > 0 and track["hits"] >= fast_hits
+            override_eligible = (override_hits > 0
+                                 and track["hits"] >= override_hits
+                                 and track["misses"] == 0)
             if (not track["fresh"]
-                    or (track["hits"] < min_hits and not fast_eligible)
+                    or (track["hits"] < min_hits
+                        and not (fast_eligible or override_eligible))
                     or track["conf_sum"] < min_conf_sum):
                 continue
             mean_bg = track["bg_sum"] / track["hits"]
             min_allowed_bg = min(min_bg, strong_min_bg)
             if fast_hits > 0:
                 min_allowed_bg = min(min_allowed_bg, fast_min_bg)
-            if mean_bg < min_allowed_bg:
+            if mean_bg < min_allowed_bg and not override_eligible:
                 continue
             mean_resid = track["resid_sum"] / max(1, track["hits"] - 1)
             if mean_resid > max_resid:
@@ -510,13 +610,48 @@ class BackgroundGridBeamSolver:
                     and support_conf >= fast_support_conf
                     and support_bg <= fast_support_bg
                     and mean_bg >= support_bg + fast_bg_gap)
+            bg_resid_count = track.get("bg_resid_count", 0)
+            diff_count = track.get("diff_count", 0)
+            mean_diff = track.get("diff_sum", 0.0) / max(1, diff_count)
+            recent_conf = track.get("recent_conf", [])[-override_hits:] \
+                if override_hits > 0 else []
+            recent_diff = track.get("recent_diff", [])[-override_hits:] \
+                if override_hits > 0 else []
+            recent_mean_conf = (sum(recent_conf) / len(recent_conf)
+                                if recent_conf else 0.0)
+            recent_mean_diff = (sum(recent_diff) / len(recent_diff)
+                                if recent_diff else 0.0)
+            quick = (
+                quick_hits > 0
+                and track["hits"] >= quick_hits
+                and track["misses"] == 0
+                and track["conf_sum"] >= quick_conf_sum
+                and mean_conf >= quick_mean_conf
+                and bg_resid_count > 0
+                and track.get("bg_resid_sum", 0.0) / bg_resid_count
+                >= quick_bg_resid
+                and mean_conf >= support_conf + quick_margin
+            )
+            override = (
+                override_hits > 0
+                and track["hits"] >= override_hits
+                and track["misses"] == 0
+                and len(recent_conf) >= override_hits
+                and recent_mean_conf >= override_mean_conf
+                and (support_conf <= override_support_conf
+                     or (len(recent_diff) >= override_hits
+                         and recent_mean_diff >= override_diff_min
+                         and recent_mean_diff
+                         >= support_diff + override_diff_gap))
+            )
             unsupported = (unsupported_frames <= frames <= unsupported_max
                            and mean_bg >= min_bg
                            and self.states[0][5] > 0)
             if track["hits"] < min_hits:
-                if not fast:
+                if not (fast or override):
                     continue
-            elif not (strong or early or urgent or fast or unsupported):
+            elif not (strong or early or urgent or fast or quick
+                      or override or unsupported):
                 continue
             confirmed.append(track)
         confirmed.sort(key=lambda track: (
@@ -574,7 +709,6 @@ class BackgroundGridBeamSolver:
             full_width = statistics.median(item[0] for item in self.full_sizes)
             full_height = statistics.median(item[1] for item in self.full_sizes)
         rows = []
-        size_by_row = {}
         for box in boxes:
             cls = int(box[0])
             conf = float(box[1])
@@ -595,21 +729,36 @@ class BackgroundGridBeamSolver:
                 elif y2 >= height - 3.0:
                     y += (full_height - box_height) / 2.0
             row = (x, y, conf, self._grid_distance(x, y, grid))
-            rows.append(row)
-            size_by_row[row] = (box_width, box_height)
-        rows.sort(key=lambda row: -row[2])
+            rotation = (tuple(box[6]) if len(box) > 6
+                        and isinstance(box[6], (tuple, list)) else None)
+            diff_feature = (tuple(box[7]) if len(box) > 7
+                            and isinstance(box[7], (tuple, list)) else None)
+            rows.append((row, (box_width, box_height), rotation,
+                         diff_feature, cls))
+        rows.sort(key=lambda item: -item[0][2])
         limit = int(p["limit"])
         if limit > 0:
             rows = rows[:limit]
         dedup = float(p["dedup"])
         picked = []
+        picked_sizes = []
+        picked_rotations = []
+        picked_diffs = []
+        picked_classes = []
         for row in rows:
-            if any((row[0] - old[0]) ** 2 + (row[1] - old[1]) ** 2
+            if any((row[0][0] - old[0]) ** 2
+                   + (row[0][1] - old[1]) ** 2
                    < dedup * dedup for old in picked):
                 continue
-            picked.append(row)
-        self._last_sizes = [size_by_row.get(row, (2.0, 2.0))
-                            for row in picked]
+            picked.append(row[0])
+            picked_sizes.append(row[1])
+            picked_rotations.append(row[2])
+            picked_diffs.append(row[3])
+            picked_classes.append(int(row[4]))
+        self._last_sizes = picked_sizes
+        self._last_rotations = picked_rotations
+        self._last_diffs = picked_diffs
+        self._last_classes = picked_classes
         return picked
 
     def _penalties(self, candidates):
@@ -619,6 +768,91 @@ class BackgroundGridBeamSolver:
                   for item in candidates]
         baseline = min(values, default=0.0)
         return [value - baseline for value in values]
+
+    def _rotation_rewards(self, rotations, classes=None):
+        p = self.params
+        w_zero = float(p.get("w_rot_zero", 0.0))
+        w_angle = float(p.get("w_rot_angle", 0.0))
+        w_gain = float(p.get("w_rot_gain", 0.0))
+        w_static = float(p.get("w_rot_static", 0.0))
+        w_missing = float(p.get("w_rot_missing", 0.0))
+        cls0_scale = float(p.get("rot_cls0_scale", 1.0))
+        cls1_scale = float(p.get("rot_cls1_scale", 1.0))
+        max_angle = max(1.0, float(p.get("rot_max_angle", 20.0)))
+        min_angle = float(p.get("rot_angle_min", 0.0))
+        rewards = []
+        for index, feature in enumerate(rotations):
+            scale = (cls0_scale if classes is not None
+                     and int(classes[index]) == 0 else cls1_scale)
+            if feature is None:
+                rewards.append(w_missing * scale)
+                continue
+            zero, best, angle = (float(value) for value in feature)
+            zero_reward = max(0.0, 1.0 - max(-1.0, min(1.0, zero)))
+            angle_span = max(1e-6, max_angle - min_angle)
+            angle_reward = max(0.0, min(1.0, (angle - min_angle) / angle_span))
+            gain_reward = max(0.0, min(2.0, best - zero))
+            static_high = max(0.0, min(1.0,
+                                       (zero - float(p.get("rot_static_min", 0.45)))
+                                       / max(1e-6, 1.0
+                                             - float(p.get("rot_static_min", 0.45)))))
+            static_gain = max(0.0, min(1.0,
+                                       1.0 - gain_reward
+                                       / max(1e-6, float(p.get("rot_static_gain", 0.08)))))
+            static_angle = max(0.0, min(1.0,
+                                        1.0 - angle
+                                        / max(1e-6, float(p.get("rot_static_angle", 5.0)))))
+            value = (w_zero * zero_reward + w_angle * angle_reward
+                     + w_gain * gain_reward
+                     - w_static * static_high * static_gain * static_angle)
+            rewards.append(scale * value)
+        return rewards
+
+    def _class_rewards(self, classes, fade_penalty=0.0):
+        p = self.params
+        w_cls1 = float(p.get("w_cls1", 0.0))
+        w_cls0 = float(p.get("w_cls0", 0.0))
+        return [w_cls0 if int(cls) == 0 else -w_cls1 - fade_penalty
+                for cls in classes]
+
+    def _bgdiff_rewards(self, features, classes, candidates=None, main=None):
+        p = self.params
+        w_narrow = float(p.get("w_bgdiff", 0.0))
+        w_wide = float(p.get("w_bgdiff_wide", 0.0))
+        w_clf = float(p.get("w_clf", 0.0))
+        cap = max(1e-6, float(p.get("bgdiff_cap", 80.0)))
+        relative = bool(p.get("bgdiff_relative", False))
+        support_narrow = 0.0
+        support_wide = 0.0
+        if relative and candidates is not None and main is not None:
+            radius = float(p.get("bgdiff_main_radius", 24.0))
+            for candidate, feature, cls in zip(candidates, features, classes):
+                if feature is None or len(feature) < 2:
+                    continue
+                if (math.hypot(float(candidate[0]) - float(main[0]),
+                               float(candidate[1]) - float(main[1]))
+                        <= radius):
+                    support_narrow = max(support_narrow, float(feature[0]))
+                    support_wide = max(support_wide, float(feature[1]))
+        rewards = []
+        for feature, cls in zip(features, classes):
+            if not isinstance(feature, (tuple, list)) or len(feature) < 2:
+                rewards.append(0.0)
+                continue
+            clf_value = (float(feature[3]) if len(feature) >= 4
+                         and feature[3] is not None else 0.0)
+            mean32 = max(0.0, min(cap, float(feature[0])))
+            mean48 = max(0.0, min(cap, float(feature[1])))
+            if relative:
+                mean32 = max(0.0, mean32 - support_narrow)
+                mean48 = max(0.0, mean48 - support_wide)
+            scale = (float(p.get("bgdiff_cls0_scale", 1.0))
+                     if int(cls) == 0
+                     else float(p.get("bgdiff_cls1_scale", 1.0)))
+            rewards.append(scale
+                           * (w_narrow * mean32 + w_wide * mean48
+                              + w_clf * clf_value))
+        return rewards
 
     def _remember_full_sizes(self, boxes):
         p = self.params
@@ -634,23 +868,86 @@ class BackgroundGridBeamSolver:
 
     def step(self, boxes):
         p = self.params
-        boxes = cluster_boxes(boxes, float(p.get("cluster_radius", 0.0)),
-                              1.0)
+        cluster_radius = float(p.get("cluster_radius", 0.0))
+        bg_thr = float(p["bg_thr"])
+        rigid_radius = float(p.get("rigid_radius", 25.0))
+        boxes = cluster_boxes(boxes, cluster_radius, 1.0)
         cur_bg_points = [((float(box[2]) + float(box[4])) / 2.0,
                           (float(box[3]) + float(box[5])) / 2.0)
                          for box in boxes
                          if int(box[0]) == 2
-                         and float(box[1]) >= float(p["bg_thr"])]
+                         and float(box[1]) >= bg_thr]
         if self.prev_bg_points and cur_bg_points:
             rigid = _fit_rigid(self.prev_bg_points, cur_bg_points,
                                prior=self.rigid_tf,
-                               radius=float(p.get("rigid_radius", 25.0)))
+                               radius=rigid_radius)
             if rigid is not None:
                 self.rigid_tf = rigid
                 self.rigid_valid = True
         grid = self._current_grid(boxes)
         candidates = self._candidates(boxes, grid)
         penalties = self._penalties(candidates)
+        main = self.commit_state if self.commit_state is not None else (
+            self.states[0] if self.states else None)
+        visible0_conf = float(p.get("cls0_vis_conf", 0.10))
+        visible0_radius = float(p.get("cls0_vis_radius", 80.0))
+        visible0 = (main is not None and any(
+            int(box[0]) == 0 and float(box[1]) >= visible0_conf
+            and math.hypot((float(box[2]) + float(box[4])) / 2.0 - main[0],
+                           (float(box[3]) + float(box[5])) / 2.0 - main[1])
+            <= visible0_radius for box in boxes))
+        self.frames_since_visible0 = (0 if visible0
+                                      else self.frames_since_visible0 + 1)
+        fade_frames = int(p.get("fade_frames", 0))
+        w_fade_cls1 = float(p.get("w_fade_cls1", 0.0))
+        w_hidden_cls1 = float(p.get("w_hidden_cls1", 0.0))
+        fade_penalty = w_fade_cls1 if (
+            1 <= self.frames_since_visible0
+            <= fade_frames) else 0.0
+        if not visible0:
+            fade_penalty += w_hidden_cls1
+        evidence_rewards = [
+            rotation + cls + diff
+            for rotation, cls, diff in zip(
+                self._rotation_rewards(self._last_rotations, self._last_classes),
+                self._class_rewards(self._last_classes, fade_penalty),
+                self._bgdiff_rewards(self._last_diffs, self._last_classes,
+                                     candidates, main),
+            )
+        ]
+        cls1_cap = float(p.get("cls1_conf_cap", 1.0))
+        static_drop = float(p.get("cls1_static_conf_drop", 0.0))
+        rotation_boost = float(p.get("cls1_rotation_conf_boost", 1.0))
+        rot_static_min = float(p.get("rot_static_min", 0.45))
+        rot_static_gain = float(p.get("rot_static_gain", 0.08))
+        rot_static_angle = float(p.get("rot_static_angle", 5.0))
+        rot_target_zero_max = float(p.get("rot_target_zero_max", 0.50))
+        rot_target_angle_min = float(p.get("rot_target_angle_min", 6.0))
+        score_confs = []
+        for candidate, cls, feature in zip(
+                candidates, self._last_classes, self._last_rotations):
+            score_conf = (min(candidate[2], cls1_cap)
+                          if int(cls) == 1 else candidate[2])
+            if int(cls) == 1 and feature is not None:
+                zero, best, angle = (float(value) for value in feature)
+                gain = max(0.0, best - zero)
+                static_high = max(0.0, min(1.0,
+                                           (zero - rot_static_min)
+                                           / max(1e-6, 1.0
+                                                 - rot_static_min)))
+                static_gain = max(0.0, min(
+                    1.0, 1.0 - gain / max(
+                        1e-6, rot_static_gain)))
+                static_angle = max(0.0, min(
+                    1.0, 1.0 - angle / max(
+                        1e-6, rot_static_angle)))
+                score_conf *= (1.0 - static_drop * static_high
+                               * static_gain * static_angle)
+                if (zero <= rot_target_zero_max
+                        and angle >= rot_target_angle_min):
+                    score_conf *= rotation_boost
+            score_confs.append(score_conf)
+        cls1_motion_mult = float(p.get("cls1_motion_mult", 1.0))
         size_profile = p.get("size_profile")
         w_size = float(p.get("w_size", 0.0))
         if size_profile and w_size > 0.0 and self._last_sizes:
@@ -673,13 +970,15 @@ class BackgroundGridBeamSolver:
         res_sigma = float(p.get("res_sigma", 12.0))
         if self.states is None:
             initial = []
-            for (x, y, conf, _bg_dist), penalty in zip(candidates, penalties):
+            for (x, y, _conf, _bg_dist), penalty, evidence_reward, score_conf in zip(
+                    candidates, penalties, evidence_rewards, score_confs):
                 distance = math.hypot(x - self.origin[0], y - self.origin[1])
                 if distance > float(p["init"]):
                     continue
                 initial.append((x, y, 0.0, 0.0,
-                                float(p["wc"]) * conf
-                                - float(p["sw"]) * distance - penalty, 0))
+                                float(p["wc"]) * score_conf
+                                - float(p["sw"]) * distance - penalty
+                                + evidence_reward, 0))
             if not initial:
                 initial = [(self.origin[0], self.origin[1], 0.0, 0.0, 0.0, 0)]
             initial.sort(key=lambda state: -state[4])
@@ -688,12 +987,67 @@ class BackgroundGridBeamSolver:
             self._remember_full_sizes(boxes)
         else:
             next_states = []
+            alpha = float(p["alpha"])
+            beta = float(p["beta"])
+            gain = float(p["gain"])
+            wc = float(p["wc"])
+            wp = float(p["wp"])
+            ws = float(p["ws"])
+            wv = float(p["wv"])
+            regap = float(p["regap"])
+            coast = float(p["coast"])
+            cross = float(p["cross"])
+            gate = float(p["gate"])
+            maxjump = float(p["maxjump"])
+            coast_gate = float(p.get("coast_gate", p["gate"]))
+            coast_gate_step = float(p.get("coast_gate_step", 0.0))
+            coast_maxjump = float(p.get("coast_maxjump", p["maxjump"]))
+            coast_move_step = float(p.get("coast_move_step", 0.0))
+            coast_conf_cap = float(p.get("coast_conf_cap", 1.0))
+            coast_min_conf = float(p.get("coast_min_conf", 0.0))
+            low_conf_thr = float(p.get("low_conf_thr", 0.0))
+            low_conf_radius = float(p.get("low_conf_radius", 0.0))
+            low_conf_move = float(p.get("low_conf_move", 0.0))
+            jump_free = float(p.get("jump_free", 0.0))
+            jump_weight_base = float(p.get("w_jump", 0.0))
+            jump_weight_coast = float(p.get("w_jump_coast", 1.0))
+            jump_cap = float(p.get("jump_conf_bg_cap", 0.0))
+            jump_thr = float(p.get("jump_conf_bg_thr", 0.5))
+            jump_min = float(p.get("jump_conf_bg_min", 45.0))
+            w_jump_move = float(p.get("w_jump_move", 0.0))
             rigid_mix = float(p.get("rigid_mix", 0.0))
             rc, rs, rtx, rty = self.rigid_tf
             use_rigid = self.rigid_valid and rigid_mix > 0.0
+            turn_deg = float(p.get("turn_branch_deg", 0.0))
+            if turn_deg > 0.0 and self.states:
+                source_count = max(1, int(p.get("turn_branch_sources", 8)))
+                fan = max(2, int(p.get("turn_branch_fan", 2)))
+                turn_speed = float(p.get("turn_branch_speed", 1.0))
+                turn_penalty = float(p.get("turn_branch_penalty", 0.5))
+                angles = []
+                for step_index in range(1, fan // 2 + 1):
+                    value = math.radians(turn_deg * step_index)
+                    angles.extend((-value, value))
+                for source in self.states[:source_count]:
+                    sx, sy, svx, svy, source_score, _source_age = source
+                    if math.hypot(svx, svy) < 1.0:
+                        continue
+                    for angle in angles[:fan]:
+                        cosine = math.cos(angle)
+                        sine = math.sin(angle)
+                        branch_vx = (cosine * svx - sine * svy) * turn_speed
+                        branch_vy = (sine * svx + cosine * svy) * turn_speed
+                        next_states.append((
+                            sx + alpha * branch_vx,
+                            sy + alpha * branch_vy,
+                            branch_vx,
+                            branch_vy,
+                            source_score - turn_penalty,
+                            0,
+                        ))
             for x, y, vx, vy, score, age in self.states:
-                velocity_x = x + float(p["alpha"]) * vx
-                velocity_y = y + float(p["alpha"]) * vy
+                velocity_x = x + alpha * vx
+                velocity_y = y + alpha * vy
                 if use_rigid:
                     rigid_x = rc * x - rs * y + rtx
                     rigid_y = rs * x + rc * y + rty
@@ -706,52 +1060,63 @@ class BackgroundGridBeamSolver:
                 coasting = age > 0
                 if coasting:
                     growth = max(0, int(age) - 1)
-                    state_gate = min(float(p["gate"]),
-                                     float(p.get("coast_gate", p["gate"]))
-                                     + float(p.get("coast_gate_step", 0.0)) * growth)
-                    state_maxjump = min(float(p["maxjump"]),
-                                        float(p.get("coast_maxjump", p["maxjump"]))
-                                        + float(p.get("coast_move_step", 0.0)) * growth)
+                    state_gate = min(gate,
+                                     coast_gate + coast_gate_step * growth)
+                    state_maxjump = min(maxjump,
+                                        coast_maxjump + coast_move_step * growth)
                 else:
-                    state_gate = float(p["gate"])
-                    state_maxjump = float(p["maxjump"])
-                conf_cap = float(p.get("coast_conf_cap", 1.0)) if coasting else 1.0
+                    state_gate = gate
+                    state_maxjump = maxjump
+                conf_cap = coast_conf_cap if coasting else 1.0
                 valid = []
-                for candidate, penalty in zip(candidates, penalties):
-                    cx, cy, conf, _bg_dist = candidate
-                    if coasting and conf < float(p.get("coast_min_conf", 0.0)):
+                min_penalty = None
+                for (candidate, penalty, evidence_reward, score_conf,
+                     cls) in zip(candidates, penalties, evidence_rewards,
+                                 score_confs, self._last_classes):
+                    cx, cy, raw_conf, _bg_dist = candidate
+                    if coasting and raw_conf < coast_min_conf:
                         continue
-                    conf = min(conf, conf_cap)
+                    conf = raw_conf if raw_conf < conf_cap else conf_cap
                     move_distance = math.hypot(cx - x, cy - y)
                     prediction_distance = math.hypot(cx - predicted_x,
                                                      cy - predicted_y)
-                    low_conf_thr = float(p.get("low_conf_thr", 0.0))
-                    if (low_conf_thr > 0.0 and conf < low_conf_thr
-                            and (prediction_distance > float(p.get("low_conf_radius", 0.0))
-                                 or move_distance > float(p.get("low_conf_move", 0.0)))):
+                    if (low_conf_thr > 0.0 and raw_conf < low_conf_thr
+                            and (prediction_distance > low_conf_radius
+                                 or move_distance > low_conf_move)):
                         continue
                     if (move_distance > state_maxjump
                             or prediction_distance > state_gate):
                         continue
-                    valid.append((candidate, penalty, move_distance,
-                                  prediction_distance))
-                min_penalty = min((item[1] for item in valid), default=0.0)
-                for candidate, penalty, move_distance, prediction_distance in valid:
-                    cx, cy, conf, _bg_dist = candidate
-                    nvx = (float(p["beta"]) * vx
-                           + (1.0 - float(p["beta"])) * (cx - x))
-                    nvy = (float(p["beta"]) * vy
-                           + (1.0 - float(p["beta"])) * (cy - y))
-                    nx = predicted_x + float(p["gain"]) * (cx - predicted_x)
-                    ny = predicted_y + float(p["gain"]) * (cy - predicted_y)
+                    capped_score_conf = (score_conf if score_conf < conf_cap
+                                         else conf_cap)
+                    valid.append((candidate, penalty, evidence_reward,
+                                  capped_score_conf,
+                                  move_distance, prediction_distance,
+                                  int(cls)))
+                    if min_penalty is None or penalty < min_penalty:
+                        min_penalty = penalty
+                if min_penalty is None:
+                    min_penalty = 0.0
+                for (candidate, penalty, evidence_reward,
+                     score_conf, move_distance, prediction_distance, cls) in valid:
+                    cx, cy, raw_conf, bg_dist = candidate
+                    conf = raw_conf if raw_conf < conf_cap else conf_cap
+                    motion_mult = (cls1_motion_mult if cls == 1 else 1.0)
+                    nvx = beta * vx + (1.0 - beta) * (cx - x)
+                    nvy = beta * vy + (1.0 - beta) * (cy - y)
+                    nx = predicted_x + gain * (cx - predicted_x)
+                    ny = predicted_y + gain * (cy - predicted_y)
                     velocity_change = math.hypot(nvx - vx, nvy - vy)
-                    jump_free = float(p.get("jump_free", 0.0))
-                    jump_weight = float(p.get("w_jump", 0.0))
+                    jump_weight = jump_weight_base
                     if coasting:
-                        jump_weight *= float(p.get("w_jump_coast", 1.0))
+                        jump_weight *= jump_weight_coast
                     jump_penalty = jump_weight * max(
                         0.0, prediction_distance - jump_free) ** 2
-                    jump_move_penalty = float(p.get("w_jump_move", 0.0)) * max(
+                    if (jump_cap > 0.0
+                            and conf >= jump_thr
+                            and bg_dist >= jump_min):
+                        jump_penalty = min(jump_penalty, jump_cap)
+                    jump_move_penalty = w_jump_move * max(
                         0.0, move_distance - jump_free) ** 2
                     residual = (math.hypot(cx - x - doff[0], cy - y - doff[1])
                                 if w_res > 0.0 else 0.0)
@@ -759,18 +1124,20 @@ class BackgroundGridBeamSolver:
                                 if w_res > 0.0 else 0.0)
                     next_states.append((
                         nx, ny, nvx, nvy,
-                        score + float(p["wc"]) * conf
-                        - float(p["wp"]) * prediction_distance
-                        - float(p["ws"]) * move_distance
-                        - float(p["wv"]) * velocity_change
-                        - jump_penalty - jump_move_penalty
-                        - (penalty - min_penalty) - flow_pen,
+                        score + wc * score_conf
+                        - motion_mult * (
+                            wp * prediction_distance
+                            + ws * move_distance
+                            + wv * velocity_change
+                            + jump_penalty + jump_move_penalty)
+                        - (penalty - min_penalty) - flow_pen
+                        + evidence_reward,
                         0,
                     ))
                 next_states.append((
                     predicted_x, predicted_y,
-                    vx * float(p["regap"]), vy * float(p["regap"]),
-                    score - float(p["coast"]) - float(p["cross"]) * age,
+                    vx * regap, vy * regap,
+                    score - coast - cross * age,
                     age + 1,
                 ))
             birth_penalty = float(p.get("birth_penalty", 0.0))
@@ -779,7 +1146,8 @@ class BackgroundGridBeamSolver:
                 birth_conf = float(p.get("birth_conf", 0.4))
                 birth_sep = float(p.get("birth_sep", 10.0))
                 base_penalty = min(penalties) if penalties else 0.0
-                for (cx, cy, conf, _bg), penalty in zip(candidates, penalties):
+                for (cx, cy, conf, _bg), penalty, evidence_reward, score_conf in zip(
+                        candidates, penalties, evidence_rewards, score_confs):
                     if conf < birth_conf:
                         continue
                     if any(math.hypot(cx - state[0], cy - state[1]) < birth_sep
@@ -788,7 +1156,8 @@ class BackgroundGridBeamSolver:
                     next_states.append((
                         cx, cy, 0.0, 0.0,
                         best_score - birth_penalty
-                        + float(p["wc"]) * conf - (penalty - base_penalty),
+                        + float(p["wc"]) * score_conf - (penalty - base_penalty)
+                        + evidence_reward,
                         0,
                     ))
             next_states.sort(key=lambda state: -state[4])
@@ -813,7 +1182,8 @@ class BackgroundGridBeamSolver:
                     if len(picked) >= beam:
                         break
             self.states = picked
-        confirmed = self._update_tentative_tracks(candidates, penalties)
+        confirmed = self._update_tentative_tracks(
+            candidates, penalties, doff, self._last_diffs)
         if confirmed:
             chosen = confirmed[0]
             max_score = max(state[4] for state in self.states)
@@ -891,6 +1261,9 @@ class StreamViterbiSelector:
         self.start = tuple(float(value) for value in (start or START))
         self.target = self.start
         self.frames = []
+        self._prev_rotation_frame = None
+        self._prev_rotation_dets = []
+        self._prev_diff_frame = None
         self._legacy = bool(LEGACY_PARAM_KEYS.intersection(self.params))
         if self._legacy:
             merged = dict(DEFAULT_PARAMS)
@@ -920,13 +1293,76 @@ class StreamViterbiSelector:
     @staticmethod
     def _box(det):
         x, y, width, height, conf, cls = det[:6]
-        return [int(cls), max(0.0, min(1.0, float(conf))),
-                float(x) - float(width) / 2.0,
-                float(y) - float(height) / 2.0,
-                float(x) + float(width) / 2.0,
-                float(y) + float(height) / 2.0]
+        row = [int(cls), max(0.0, min(1.0, float(conf))),
+               float(x) - float(width) / 2.0,
+               float(y) - float(height) / 2.0,
+               float(x) + float(width) / 2.0,
+               float(y) + float(height) / 2.0]
+        if len(det) > 9:
+            extra = det[9]
+            row.append(tuple(extra) if isinstance(extra, (tuple, list))
+                       else extra)
+        if len(det) > 10:
+            extra = det[10]
+            row.append(tuple(extra) if isinstance(extra, (tuple, list))
+                       else extra)
+        return row
 
-    def update(self, dets):
+    def _rotation_enabled(self):
+        if self._beam is None:
+            return False
+        p = self._beam.params
+        return any(float(p.get(key, 0.0)) != 0.0 for key in
+                   ("w_rot_zero", "w_rot_angle", "w_rot_gain",
+                    "w_rot_static", "w_rot_missing"))
+
+    def _bgdiff_enabled(self):
+        if self._beam is None:
+            return False
+        p = self._beam.params
+        return (float(p.get("w_bgdiff", 0.0)) != 0.0
+                or float(p.get("w_bgdiff_wide", 0.0)) != 0.0)
+
+    def update(self, dets, frame=None):
+        dets = list(dets)
+        raw_dets = dets
+        rotation_enabled = self._rotation_enabled()
+        bgdiff_enabled = self._bgdiff_enabled()
+        if (frame is not None and not self._legacy
+                and (rotation_enabled or bgdiff_enabled)):
+            rotation_features = [None] * len(dets)
+            diff_features = [None] * len(dets)
+            if rotation_enabled:
+                try:
+                    from runtime import lie_rotation
+                except ImportError:  # 兼容把 webui/runtime 直接加入 sys.path 的旧调用
+                    import lie_rotation
+                rotation_features = lie_rotation.score_detections(
+                    frame, self._prev_rotation_frame, dets,
+                    self._prev_rotation_dets, self._beam.params,
+                )
+            if bgdiff_enabled:
+                try:
+                    from runtime import lie_bgdiff
+                except ImportError:
+                    import lie_bgdiff
+                diff_features = lie_bgdiff.score_detections(
+                    self._prev_diff_frame, frame, dets)
+            enriched = []
+            for det, rotation_feature, diff_feature in zip(
+                    dets, rotation_features, diff_features):
+                row = list(det[:9])
+                while len(row) < 9:
+                    row.append(0.0)
+                row.append(rotation_feature)
+                row.append(diff_feature)
+                enriched.append(row)
+            dets = enriched
+        if rotation_enabled:
+            self._prev_rotation_frame = frame
+            self._prev_rotation_dets = [tuple(det) for det in raw_dets]
+        if bgdiff_enabled:
+            self._prev_diff_frame = frame
         boxes = [self._box(det) for det in dets
                  if int(det[5]) in (0, 1, 2)]
         if self._legacy:

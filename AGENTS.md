@@ -5,7 +5,7 @@
 
 ## 项目用途
 
-MapleStoryFarm 是运行在 Windows 上的 FastAPI WebUI：抓取游戏或模拟画面，识别画面内容，
+Time Saver 是运行在 Windows 上的 FastAPI WebUI：抓取游戏或模拟画面，识别画面内容，
 并可发送键盘、鼠标输入。改动时优先保护输入安全和用户已有配置，不要为了结构整齐而改变行为。
 
 ## 目录与入口
@@ -45,14 +45,14 @@ MapleStoryFarm 是运行在 Windows 上的 FastAPI WebUI：抓取游戏或模拟
 - 真实输入可能影响正在运行的游戏：保留前台与权限检查，停止时释放按键，自动测试使用
   替身。未获用户同意，不要在真实游戏或物理设备上执行操作。
 - `webui\defaults\` 是受版本管理的配置模板。角色运行数据位于数据根目录的
-  %APPDATA%\MapleStoryFarm\profiles\<id>\，测谎取证在 `debug\`，导入的模型在 `models\`，地图数据在 `mapdata\`；旧版 `resources\` 子目录仍可读取。可用 `MAPLE_DATA_DIR` 隔离。未经明确要求，不改变现有数据、迁移、
+  %APPDATA%\TimeSaver\profiles\<id>\，测谎取证在 `debug\`，导入的模型在 `models\`，地图数据在 `mapdata\`；旧版 `resources\` 子目录仍可读取。可用 `TIMESAVER_DATA_DIR` 隔离。未经明确要求，不改变现有数据、迁移、
   API 响应或脚本入口的兼容行为。
 - 拆分前端资源时，同步维护资源路由、`/api/ver` 和 `scripts\packaging\build_exe.py` 的打包收集，并分别
   验证源码与打包路径。
 
 ## 验证方式
 
-使用项目 `.venv`；导入运行时模块的测试要使用临时 `MAPLE_DATA_DIR`，不能指向用户正在
+使用项目 `.venv`；导入运行时模块的测试要使用临时 `TIMESAVER_DATA_DIR`，不能指向用户正在
 使用的配置。以下是在仓库根目录运行的 PowerShell 示例：
 
 ```powershell

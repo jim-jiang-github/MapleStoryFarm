@@ -10,7 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "webui"))
 _TMP_DATA = tempfile.TemporaryDirectory(prefix="msf-char-hint-")
-os.environ.setdefault("MAPLE_DATA_DIR", _TMP_DATA.name)
+os.environ.setdefault("TIMESAVER_DATA_DIR", _TMP_DATA.name)
 
 import cv2  # noqa: E402
 import numpy as np  # noqa: E402

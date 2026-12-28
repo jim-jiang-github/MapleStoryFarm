@@ -5,8 +5,8 @@
 3. 等脚本跑完，会在本文件夹生成五个目录：
    amd_gpu / nvidia_gpu / cpu / cpu_fast / intel_gpu
 4. 把五个目录复制到对应模型的目录：
-   怪物检测：%%APPDATA%%\MapleStoryFarm\resources\models\monster_detector\
-   测谎模型：%%APPDATA%%\MapleStoryFarm\resources\models\lie_detector\
+   怪物检测：%%APPDATA%%\TimeSaver\resources\models\monster_detector\
+   测谎模型：%%APPDATA%%\TimeSaver\resources\models\lie_detector\
 5. 重启 WebUI 服务。
 
 说明

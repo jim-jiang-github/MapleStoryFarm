@@ -7,8 +7,7 @@ const vm = require("node:vm");
 const html = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "index.html"), "utf8");
 
 test("navigation control is visible and unfinished controls remain hidden", () => {
-  assert.doesNotMatch(html, /<button id="navToggle"[^>]*\shidden(?:\s|>)/);
-  assert.match(html, /<button id="navToggle"[^>]*bottom:56px/);
+  assert.match(html, /body\.phone-preview #navToggle \{ display: none !important; \}/);
   assert.doesNotMatch(html, /const lockIds = \["navToggle"/);
   assert.match(html, /<div id="dbgDock"\s+hidden>/);
   assert.match(html, /<div class="row conf nav-only">\s*<span class="k">寻路 \/ 地形标注<\/span>/);
@@ -41,7 +40,7 @@ test("floating debug export requires confirmation before recording", async () =>
     addEventListener: (_, fn) => { handler = fn; },
   };
   const context = {
-    document: { getElementById: () => button },
+    document: { getElementById: (id) => id === "exportBtn" ? button : null },
     window: { confirm: (message) => {
       assert.equal(message, "是否确认导出调试数据？");
       return approved;
@@ -271,8 +270,86 @@ test("phone preview places picture and FPS controls together on the right", () =
 
 test("compact desktop widths keep the settings beside the status panel", () => {
   assert.match(html, /\.low \{ display: flex; gap: 14px; align-items: flex-start; \}/);
-  assert.doesNotMatch(html, /@media \(max-width: 860px\)/);
-  assert.match(html, /@media \(max-width: 720px\) \{\s*\.low \{ flex-direction: column; align-items: stretch; \}\s*\.panel \{ flex: 1 1 auto; width: 100%; \}\s*\/\*[^*]*\*\/\s*\.bars \{ flex: 0 0 auto; width: 100%; \}/);
+  assert.doesNotMatch(html, /@media \(min-width: 861px\)/);
+  assert.match(html, /body\.desktop-scaled \.wrap \{\s*width: var\(--desktop-base\); max-width: none;\s*zoom: var\(--desktop-scale\);/);
+  assert.match(html, /body\.mobile-layout \.low \{ flex-direction: column; align-items: stretch; \}/);
+  assert.match(html, /body\.mobile-layout \.bars \{ flex: 0 0 auto; width: 100%; \}/);
+  assert.match(html, /content="width=device-width, initial-scale=1, viewport-fit=cover"/);
+  assert.match(html, /body\.mobile-layout:fullscreen/);
+  assert.match(html, /function requestPhoneFullscreen\(\)/);
+  assert.match(html, /function refreshOnWidthChange\(\)[\s\S]*?if \(streamKey\(\) !== lastStreamKey\) refresh\(true\);/);
+  assert.match(html, /narrowPreview\.addEventListener\("change", refreshOnWidthChange\);/);
+  assert.match(html, /\/api\/stream\/profile/);
+  assert.match(html, /window\.streamClientId = window\.streamClientId \|\|/);
+  assert.match(html, /landscapePhone\.addEventListener\("change", syncPhoneStreamProfile\)/);
+  assert.match(html, /手机横屏触控 -> CH9329F 鼠标/);
+  assert.match(html, /\/ws\/phone-control/);
+  assert.match(html, /const MOVE_INTERVAL_MS = 16;/);
+  assert.match(html, /const payload = \{ type: "tap", x: p\.x, y: p\.y, button \};/);
+  assert.match(html, /const payload = \{ type: "move", x: p\.x, y: p\.y \};/);
+  assert.match(html, /fallbackPost\("\/api\/phone-control\/move", payload\)/);
+  assert.match(html, /fallbackPost\("\/api\/phone-control\/tap", payload\)/);
+  assert.match(html, /const button = pending\.count === 2 \? "right" : "left";/);
+  assert.match(html, /if \(mobilePreview\.matches && landscapePhone\.matches\) return;/);
+  assert.match(html, /body\.mobile-layout \{ padding: 8px 10px 16px; align-items: flex-start; \}/);
+  assert.match(html, /@media \(orientation: landscape\) \{\s*body\.phone-preview #exportBtn \{ display: none !important; \}/);
+  assert.match(html, /body\.phone-preview #lieMobileHud \{ display: none !important; \}/);
+  assert.match(html, /body\.mobile-layout\.phone-preview #tile \{\s*touch-action: none;/);
+});
+
+test("phone landscape switches to the fast stream profile without reconnecting MJPEG", async () => {
+  const wantSource = html.slice(
+    html.indexOf("  function wantStreamW()"),
+    html.indexOf("  let curStreamW = 0;"),
+  );
+  const streamSource = html.slice(
+    html.indexOf("  function streamURL()"),
+    html.indexOf("  /* 「导出调试包」"),
+  );
+  const fetched = [];
+  const mobilePreview = { matches: true };
+  const landscapePhone = { matches: false };
+  const context = {
+    mobilePreview,
+    landscapePhone,
+    showGame: true,
+    curStreamW: 0,
+    overlayOn: true,
+    window: {
+      streamClientId: "phone12345678",
+      mmCalOn: false,
+      navEnabled: false,
+      navAnnotReady: false,
+    },
+    fetch: async (url, options) => { fetched.push({ url, options }); return { ok: true }; },
+    Date,
+  };
+  vm.createContext(context);
+  vm.runInContext(wantSource + streamSource, context);
+
+  const portrait = context.streamURL().replace(/&t=\d+/, "");
+  landscapePhone.matches = true;
+  const landscape = context.streamURL().replace(/&t=\d+/, "");
+  assert.equal(landscape, portrait);
+  assert.match(landscape, /[?&]w=1366(&|$)/);
+  assert.match(landscape, /[?&]q=90(&|$)/);
+  assert.match(landscape, /[?&]client=phone12345678(&|$)/);
+
+  context.syncPhoneStreamProfile();
+  assert.equal(fetched.length, 1);
+  assert.equal(fetched[0].url, "/api/stream/profile");
+  assert.equal(fetched[0].options.keepalive, true);
+  assert.deepEqual(JSON.parse(fetched[0].options.body), {
+    client: "phone12345678",
+    fast: true,
+  });
+
+  landscapePhone.matches = false;
+  context.syncPhoneStreamProfile();
+  assert.deepEqual(JSON.parse(fetched[1].options.body), {
+    client: "phone12345678",
+    fast: false,
+  });
 });
 
 test("mobile potion chips support iPhone-style delete and keep reset visible", () => {
@@ -308,11 +385,12 @@ test("mobile potion chips support iPhone-style delete and keep reset visible", (
 
 test("mobile status panel collapses to three lines and restores on outside tap or blur", () => {
   assert.match(html, /body\.mobile-bars-collapsed \.bars \{ gap: 6px; cursor: pointer; \}/);
-  assert.match(html, /body\.mobile-bars-collapsed \.bar\.pot-bar \{\s*display: grid; grid-template-columns: 28px minmax\(44px, 1fr\) 44px;/);
+  assert.match(html, /body\.mobile-bars-collapsed \.bar\.pot-bar \{\s*display: grid; grid-template-columns: 50px minmax\(44px, 1fr\) 44px;/);
   assert.match(html, /body\.mobile-bars-collapsed \.bar\.pot-bar \.pot-head \{ display: contents; \}/);
-  assert.match(html, /body\.mobile-bars-collapsed \.bar\.pot-bar\.no-value,[\s\S]*?grid-template-columns: 28px minmax\(0, 1fr\);/);
+  assert.match(html, /body\.mobile-bars-collapsed \.bar\.pot-bar\.no-value \{\s*grid-template-columns: 50px minmax\(0, 1fr\);/);
+  assert.match(html, /body\.mobile-bars-collapsed \.bar\[data-k="exp"\]\.no-value \{\s*grid-template-columns: 28px minmax\(0, 1fr\);/);
   assert.match(html, /\.bar\.no-value \.bv \{ display: none; \}/);
-  assert.match(html, /\.bar\.pot-bar\.no-value \.pot-head \{\s*grid-template-columns: 22px minmax\(0, 1fr\) auto;/);
+  assert.match(html, /\.bar\.pot-bar\.no-value \.pot-head \{\s*grid-template-columns: 50px minmax\(0, 1fr\) auto;/);
   assert.match(html, /class="bar pot-bar no-value" data-k="hp"/);
   assert.match(html, /class="bar no-value" data-k="exp"/);
   assert.match(html, /txt\.textContent = "";\s*el\.classList\.add\("no-value"\);/);
@@ -688,13 +766,196 @@ test("iPhone touch browsers collapse status lines by default and use a full-widt
   };
   assert.equal(context.isTouchMobileBrowser(), false);
 
-  assert.match(html, /@media \(max-width: 720px\), \(hover: none\) and \(pointer: coarse\) and \(max-width: 932px\)/);
-  assert.match(html, /body:not\(\.mobile-bars-expanded\) \.pot-hint/);
-  assert.match(html, /@media \(max-width: 932px\) and \(max-height: 520px\) and \(orientation: landscape\)[\s\S]*?\.tile \{ height: min\(42vh, 180px\); aspect-ratio: auto; \}/);
-  assert.match(html, /@media \(max-width: 932px\) and \(max-height: 520px\) and \(orientation: landscape\)[\s\S]*?\.bars \{ flex: 0 0 auto; width: 100%; \}/);
+  assert.match(html, /body\.phone-preview:not\(\.mobile-bars-expanded\) \.pot-hint/);
+  assert.match(html, /@media \(max-width: 932px\) and \(max-height: 520px\) and \(orientation: landscape\)[\s\S]*?body\.mobile-layout \{[\s\S]*?position: fixed; inset: 0;[\s\S]*?overflow: hidden; overscroll-behavior: none; touch-action: none;/);
+  assert.match(html, /@media \(max-width: 932px\) and \(max-height: 520px\) and \(orientation: landscape\)[\s\S]*?body\.mobile-layout #tile \{\s*height: 100%; aspect-ratio: auto; border-radius: 0;\s*\}/);
+  assert.match(html, /body\.mobile-layout \.low,\s*body\.mobile-layout \.note,\s*body\.mobile-layout \.debug-tools,/);
+  assert.match(html, /body\.mobile-layout \.bars \{ flex: 0 0 auto; width: 100%; \}/);
 
   // potKeyPicker 在折叠逻辑之前初始化，避免首次同步折叠态时触发 TDZ 报错中断主脚本。
   assert.ok(html.indexOf('const potKeyPicker = $("potKeyPicker");')
     < html.indexOf("  function setMobileBarsExpanded("));
   assert.equal((html.match(/const potKeyPicker = \$\("potKeyPicker"\);/g) || []).length, 1);
+});
+
+test("app icons stay visible, bot toggles directly, and other app details open in a popup", () => {
+  assert.match(html, /<div class="app-grid" id="appGrid" aria-label="功能入口"><\/div>/);
+  assert.match(html, /<div class="app-panes" id="appPanes"><\/div>/);
+  assert.match(html, /#tile #detDock, #tile #lieDock, #tile #skillDock, #tile #keyDock,\s*#tile #buffDock, #tile #profileDock, #tile #customKeyDock \{ display: none !important; \}/);
+  assert.match(html, /\.app-pane #detDockPanel, \.app-pane #lieDockPanel \{[\s\S]*?opacity: 1; visibility: visible;/);
+  assert.match(html, /\.app-pane #skillPopover, \.app-pane #keyPopover, \.app-pane #buffPopover \{[\s\S]*?display: flex;/);
+  assert.match(html, /\.app-icon:hover \.app-tile::after, \.app-icon\.active \.app-tile::after \{[\s\S]*?linear-gradient\(135deg, #38bdf8, #a855f7 50%, #f97316\)/);
+  assert.match(html, /\.app-tile \{\s*width: 36px; height: 36px; border-radius: 10px;/);
+  assert.match(html, /\.app-tile svg \{\s*width: 18px; height: 18px;/);
+  assert.match(html, /\.app-badge \{\s*position: absolute; top: -4px; right: -4px;/);
+  assert.match(html, /\{ id: "bot", label: "挂机", icon: "#ico-bot", direct: true \}/);
+  assert.doesNotMatch(html, /id="botToggle"|id="botWrap"|blocks: \["actions"\]/);
+  assert.match(html, /app\.direct/);
+  assert.match(html, /if \(btn\.dataset\.app === "bot"\) \{\s*if \(activeApp\) openApp\(""\);\s*toggleBotFromButton\(btn\);/);
+  assert.match(html, /await botFetch\("\/api\/bot\/toggle", \{[\s\S]*?body: JSON\.stringify\(\{ on: desired \}\)/);
+  assert.match(html, /paintBotCfg\(r\.cfg\);\s*pollDetProg\(\);/);
+  assert.match(html, /button\.matches\(":hover"\) \? "点击停止" : "运行中"/);
+  assert.match(html, /setAttribute\("aria-pressed", String\(on\)\)/);
+  assert.match(html, /const lockIds = \["lieEnable", "appBotButton", "hpAutoToggle", "mpAutoToggle"\]/);
+  assert.match(html, /\.app-icon\[data-app="bot"\]\.bot-running \.app-tile \{[\s\S]*?outline:1\.5px solid #6ee7b7;[\s\S]*?animation:bot-breathe 2\.2s ease-in-out infinite;/);
+  assert.match(html, /\.app-icon\[data-app="bot"\]\.bot-running \.app-bot-dot \{[\s\S]*?animation:bot-dot-pulse 1\.6s/);
+  assert.match(html, /\.app-icon\[data-app="bot"\]\.bot-starting \.app-tile \{[\s\S]*?animation:bot-tile-pop 220ms/);
+  assert.match(html, /@keyframes bot-ripple/);
+  assert.match(html, /prefers-reduced-motion: reduce/);
+  assert.match(html, /'<span class="app-tile"><svg[\s\S]*?<span class="app-badge"><\/span><\/span>'/);
+  assert.doesNotMatch(html, /id="appMenuBtn"/);
+  assert.doesNotMatch(html, /id="appMenuClose"/);
+  assert.match(html, /\.app-menu \{ display: block; position: relative; \}/);
+  assert.match(html, /\.app-panes \{[\s\S]*?display: none; position: absolute; z-index: 75; left: 0; top: 0;/);
+  assert.doesNotMatch(html, /\.app-panes \{[^}]*top: calc\(100% \+ 8px\)/);
+  assert.match(html, /\.app-panes\.open \{ display: block; \}/);
+  assert.match(html, /body\.mobile-layout \.app-menu \{ grid-column: 1 \/ -1; \}/);
+  assert.match(html, /body\.desktop-scaled \.app-grid \{\s*grid-template-columns: repeat\(6, minmax\(0, 1fr\)\);/);
+  assert.match(html, /body\.desktop-scaled \.wrap \{\s*width: var\(--desktop-base\); max-width: none;\s*zoom: var\(--desktop-scale\);/);
+  assert.doesNotMatch(html, /@media \(min-width: 861px\)/);
+
+  const launcher = html.slice(
+    html.indexOf("  /* ================= App 图标式功能入口"),
+    html.indexOf("  })();", html.indexOf("  /* ================= App 图标式功能入口")),
+  );
+  for (const id of ["detDock", "lieDock", "skillDock", "keyDock", "buffDock",
+                    "profileDock", "partyRow", "friendRow",
+                    "reconnectRow", "channelSwitchRow", "gameShutdownRow", "customKeyDock",
+                    "questRow", "questTrace"]) {
+    assert.ok(launcher.includes('"' + id + '"'), "missing app block " + id);
+  }
+  assert.match(launcher, /panes\.classList\.toggle\("open", !!activeApp\)/);
+  assert.match(launcher, /function positionAppPane/);
+  assert.match(launcher, /let top = btn\.offsetTop - paneHeight - 8/);
+  assert.match(launcher, /document\.addEventListener\("pointerdown", \(event\) => \{[\s\S]*?\.app-panes, \.app-icon, #skillModal, #buffModal, #profileConfirmBox[\s\S]*?\}, true\);/);
+  assert.doesNotMatch(html, /#customKeyModal|id="customKeyModal"/);
+  assert.match(html, /#customKeyDock \.custom-key-name-input/);
+  assert.match(html, /#customKeyDock \.custom-key-fields/);
+  assert.match(launcher, /event\.key === "Escape" && panes\.classList\.contains\("open"\)/);
+  assert.match(html, /activeSkillAnchor/);
+  assert.match(html, /openSkillConfig\(Number\(button\.dataset\.slot\), button\.dataset\.name, button\)/);
+  assert.match(html, /activeBuffAnchor/);
+  assert.match(html, /<div class="actions" id="actions">/);
+  assert.doesNotMatch(html, /id="supplyWrap"|id="supplyToggle"/);
+  assert.match(html, /id="hpAutoToggle"[^>]*aria-pressed="false"/);
+  assert.match(html, /id="mpAutoToggle"[^>]*aria-pressed="false"/);
+  assert.match(html, /\.auto-supply-toggle\[aria-pressed="false"\] \.auto-supply-icon::after/);
+  assert.match(html, /paintSupplyToggle\(r\.cfg\)/);
+  assert.match(html, /body: JSON\.stringify\(\{ kind, on: desired \}\)/);
+
+  assert.match(html, /<input id="moveJumpSwitch" type="checkbox" aria-label="走动时连续跳跃">/);
+  assert.match(html, /<input id="moveJumpMs" type="number" min="400" max="3000" step="100" aria-label="走动跳跃间隔毫秒">/);
+  assert.match(html, /<select id="questItem"[^>]*>/);
+  assert.match(html, /<input id="questLoops"[^>]*>/);
+  assert.match(html, /<input id="questHumanMouse" type="checkbox" checked[^>]*>/);
+  assert.match(html, /<button id="questRunBtn"[^>]*>开始任务<\/button>/);
+  assert.match(html, /<button id="questStopBtn"[^>]*>停止<\/button>/);
+  assert.match(html, /fetch\("\/api\/quest\/status"/);
+  assert.match(html, /postJSON\("\/api\/quest\/run"/);
+  assert.match(html, /human_mouse: humanMouse/);
+  assert.match(html, /postJSON\("\/api\/quest\/stop"/);
+  assert.match(html, /questItem\.replaceChildren\(\.\.\.s\.items\.map/);
+});
+
+test("phone landscape touch input streams moves and keeps tap gestures distinct", async () => {
+  const touchSource = html.slice(
+    html.indexOf("  /* ================= 手机横屏触控"),
+    html.indexOf("  /* ================= App 图标式功能入口"),
+  );
+
+  function makeHarness(active = true) {
+    const handlers = {};
+    const tile = {
+      addEventListener(type, fn) { handlers[type] = fn; },
+      dispatch(type, event) { handlers[type](event); },
+    };
+    const sockets = [];
+    class FakeSocket {
+      constructor(url) {
+        this.url = url;
+        this.readyState = 0;
+        this.listeners = {};
+        this.sent = [];
+        sockets.push(this);
+      }
+      addEventListener(type, fn) { this.listeners[type] = fn; }
+      send(raw) { this.sent.push(JSON.parse(raw)); }
+      close() {
+        this.readyState = 3;
+        if (this.listeners.close) this.listeners.close();
+      }
+      emit(type, event = {}) {
+        if (this.listeners[type]) this.listeners[type](event);
+      }
+    }
+    FakeSocket.CONNECTING = 0;
+    FakeSocket.OPEN = 1;
+
+    const mobilePreview = { matches: active };
+    const landscapePhone = {
+      matches: active,
+      addEventListener(type, fn) { this.change = fn; },
+    };
+    const context = {
+      $: (id) => id === "tile" ? tile : null,
+      mobilePreview,
+      landscapePhone,
+      WebSocket: FakeSocket,
+      location: { protocol: "http:", host: "phone.test" },
+      performance,
+      setTimeout,
+      clearTimeout,
+      fetch: async () => { throw new Error("测试不应走 HTTP 回退"); },
+      toast: () => {},
+      toNorm: (event) => ({ x: event.clientX / 100, y: event.clientY / 100 }),
+    };
+    vm.createContext(context);
+    vm.runInContext(touchSource, context);
+    if (sockets.length) {
+      sockets[0].readyState = FakeSocket.OPEN;
+      sockets[0].emit("open");
+    }
+    return { tile, sockets };
+  }
+
+  const target = { closest: () => null };
+  const touch = (id, clientX, clientY) => ({ identifier: id, clientX, clientY });
+  const touchEvent = (touches) => ({
+    touches,
+    target,
+    preventDefault() {},
+  });
+
+  const { tile, sockets } = makeHarness(true);
+  assert.equal(sockets.length, 1);
+  assert.equal(sockets[0].url, "ws://phone.test/ws/phone-control");
+
+  tile.dispatch("touchstart", touchEvent([touch(1, 10, 10)]));
+  assert.deepEqual(sockets[0].sent.at(-1), { type: "move", x: 0.1, y: 0.1 });
+  tile.dispatch("touchmove", touchEvent([touch(1, 30, 50)]));
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.deepEqual(sockets[0].sent.at(-1), { type: "move", x: 0.3, y: 0.5 });
+  tile.dispatch("touchend", touchEvent([]));
+  assert.equal(sockets[0].sent.some((message) => message.type === "tap"), false);
+
+  tile.dispatch("touchstart", touchEvent([touch(2, 40, 60)]));
+  tile.dispatch("touchend", touchEvent([]));
+  assert.deepEqual(sockets[0].sent.at(-1), {
+    type: "tap", x: 0.4, y: 0.6, button: "left",
+  });
+
+  tile.dispatch("touchstart", touchEvent([touch(3, 50, 55)]));
+  tile.dispatch("touchstart", touchEvent([
+    touch(3, 50, 55), touch(4, 70, 75),
+  ]));
+  tile.dispatch("touchend", touchEvent([touch(4, 70, 75)]));
+  tile.dispatch("touchend", touchEvent([]));
+  assert.deepEqual(sockets[0].sent.at(-1), {
+    type: "tap", x: 0.5, y: 0.55, button: "right",
+  });
+
+  const portrait = makeHarness(false);
+  assert.equal(portrait.sockets.length, 0);
+  portrait.tile.dispatch("touchstart", touchEvent([touch(1, 20, 20)]));
+  assert.equal(portrait.sockets.length, 0);
 });

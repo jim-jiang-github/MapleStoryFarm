@@ -14,7 +14,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 ASSETS = Path(__file__).resolve().parent / "assets" / "hud_box"
-os.environ.setdefault("MAPLE_DATA_DIR", tempfile.mkdtemp(prefix="msfarm-hud-box-test-"))
+os.environ.setdefault("TIMESAVER_DATA_DIR", tempfile.mkdtemp(prefix="msfarm-hud-box-test-"))
 sys.path.insert(0, str(ROOT))
 
 from nav.minilocator import (  # noqa: E402

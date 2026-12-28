@@ -13,8 +13,9 @@ For every manually annotated session:
   2. Let the desktop simulator play annotated frames at that schedule.
   3. Capture the real simulator window and run the production YOLO weights at
      the same configured inference scale as live WebUI detection.
-  4. Feed detections to the production causal stream selector, drive CH9329
-     hardware mouse to every solved position, and read the real cursor with
+  4. Feed the primary detections and raw frames into the shared production
+     causal fusion, drive CH9329 hardware mouse to every solved position, and
+     read the real cursor with
      Win32 GetCursorPos.
   5. Compare the real cursor against manual annotations and report hit rate.
 """
@@ -42,7 +43,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 SIMULATOR_SOURCE = REPO_ROOT / "tools" / "input_simulator.py"
 DEFAULT_DEBUG_ROOT = (
     Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
-    / "MapleStoryFarm" / "debug"
+    / "TimeSaver" / "debug"
 )
 DEFAULT_OUTPUT = REPO_ROOT / "test" / "manual" / "lie_real_validation" / "results"
 TRACK_ROI = (308, 116, 750, 500)
@@ -108,7 +109,7 @@ def _result_qualifies(row, pass_rate):
             and int(row.get("capture_verified") or 0) == expected
             and not row.get("frames_missed")
             and not row.get("missed_frame_indexes")
-            and int(row.get("hits") or 0) / frames > float(pass_rate))
+            and int(row.get("hits") or 0) / frames >= float(pass_rate))
 
 
 def _move_session_to_pass(folder, root):
@@ -351,7 +352,7 @@ def evaluate(
     hit_radius=40.0,
     ready_timeout=35.0,
     simulator_exe="",
-    pass_rate=0.95,
+    pass_rate=0.99,
     include_pass=False,
 ):
     """Run annotated sessions through timeline-paced live capture and CH9329."""
@@ -367,11 +368,11 @@ def evaluate(
             f"{root} 下没有待验证的人工标注会话（pass 目录已跳过）")
 
     isolated = Path(tempfile.mkdtemp(prefix="maplie-real-"))
-    os.environ["MAPLE_DATA_DIR"] = str(isolated / "data")
-    os.environ.pop("MAPLE_HEADLESS", None)
+    os.environ["TIMESAVER_DATA_DIR"] = str(isolated / "data")
+    os.environ.pop("TIMESAVER_HEADLESS", None)
     installed_models = (
         Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
-        / "MapleStoryFarm" / "resources" / "models" / "lie_detector"
+        / "TimeSaver" / "resources" / "models" / "lie_detector"
     )
     isolated_models = isolated / "data" / "resources" / "models" / "lie_detector"
     if installed_models.is_dir():
@@ -389,22 +390,22 @@ def evaluate(
     from capture import window
     from inputs import hid
     from inputs.screen_geometry import cursor_pos
-    from runtime import botrun, lie
+    from runtime import botrun, lie, lie_live_fusion
     from runtime import lie_reticle
-    from runtime.lie_viterbi import (
-        START as VITERBI_START,
-        StreamViterbiSelector,
-    )
+    from runtime.lie_viterbi import START as VITERBI_START
 
     port = str(hid_port or hid.find_port(timeout=0.25) or "")
     if not port:
         raise RuntimeError("没有找到应答的 CH9329（检查小板与 CH343 串口）")
+    lie_live_fusion.preload_models()
     model = lie._load_model()
     warm = np.zeros((TRACK_ROI[3], TRACK_ROI[2], 3), dtype=np.uint8)
     configured_scales = _configured_scales()
     for warm_size in configured_scales:
         model.predict(warm, imgsz=warm_size, conf=0.005,
                       verbose=False, device="cpu")
+    lie_live_fusion.warm_up_models()
+    auxiliary_weights = lie_live_fusion.weight_info()
     weights = Path(lie.WEIGHTS)
     sct = mss.MSS()
 
@@ -421,8 +422,8 @@ def evaluate(
     try:
         hardware.configure("hid", port)
         hardware.start()
-        deadline = time.monotonic() + 8.0
-        while time.monotonic() < deadline and hardware.hid is None:
+        deadline = time.perf_counter() + 8.0
+        while time.perf_counter() < deadline and hardware.hid is None:
             time.sleep(0.05)
         if hardware.hid is None:
             raise RuntimeError("CH9329 打开失败：" + str(hardware.err or "未知错误"))
@@ -486,10 +487,10 @@ def evaluate(
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             _prioritize_simulator(simulator.pid)
-            deadline = time.monotonic() + ready_timeout
+            deadline = time.perf_counter() + ready_timeout
             hwnd = None
             status = None
-            while time.monotonic() < deadline:
+            while time.perf_counter() < deadline:
                 hwnd = window.find_debug_window()
                 status = _read_json(status_file, retries=1)
                 if hwnd and status and status.get("frame_total") and status.get("paused"):
@@ -504,7 +505,7 @@ def evaluate(
             origin = _client_origin(hwnd)
             _raise_debug_window(hwnd, foreground=True)
 
-            selector = StreamViterbiSelector(
+            fusion = lie_live_fusion.LiveLieFusion(
                 start=VITERBI_START, params=lie.LIVE_STREAM_PARAMS)
             samples = []
             missed_frames = []
@@ -515,6 +516,7 @@ def evaluate(
             current_roi_target = [None]
             current_target_index = [-1]
             current_selected = [False]
+            current_inferred_at = [None]
             mover_ref = [None]
             worker_errors = []
             frame_condition = threading.Condition()
@@ -522,6 +524,7 @@ def evaluate(
             stop_inference = [False]
             first_inferred = threading.Event()
 
+            @lie_live_fusion.pause_gc_collection
             def inference_loop():
                 while True:
                     with frame_condition:
@@ -535,15 +538,19 @@ def evaluate(
                         latest_frame[0] = None
                     try:
                         detect_frame = lie_reticle.prepare_live_detection_frame(
-                            selector, frame)
-                        detections = _detect_live_detections(model, detect_frame)
-                        selected = selector.update(detections)
-                        solved = (float(selector.target[0]),
-                                  float(selector.target[1]))
+                            fusion, frame)
+                        detections, v2style = fusion.predict_primary_and_temporal(
+                            frame,
+                            lambda: _detect_live_detections(model, detect_frame),
+                        )
+                        outcome = fusion.update(detections, v2style)
+                        selected = outcome.selected
+                        solved = outcome.target
                         with target_lock:
                             current_roi_target[0] = solved
                             current_target_index[0] = frame_index
                             current_selected[0] = selected is not None
+                            current_inferred_at[0] = time.perf_counter()
                             mover = mover_ref[0]
                         if mover is not None:
                             mover.set_target(solved[0], solved[1])
@@ -580,9 +587,11 @@ def evaluate(
                     applied_roi = current_roi_target[0]
                     applied_index = current_target_index[0]
                     applied_selected = current_selected[0]
+                    inferred_at = current_inferred_at[0]
                 mover_status = (mover_ref[0].control_status()
                                 if mover_ref[0] is not None else {})
                 mouse_target = mover_status.get("target")
+                mouse_sent_at = mover_status.get("last_set_at")
                 gt_roi = (gt_client[0] - roi[0], gt_client[1] - roi[1])
                 tracker_error = (
                     math.hypot(applied_roi[0] - gt_roi[0],
@@ -598,6 +607,12 @@ def evaluate(
                         (actual_offset - expected_offset) * 1000.0, 2),
                     "evaluated_after_capture_ms": round(
                         (now - pending["captured_at"]) * 1000.0, 2),
+                    "inferred_after_capture_ms": round(
+                        (inferred_at - pending["captured_at"]) * 1000.0, 2)
+                    if inferred_at is not None else None,
+                    "mouse_sent_after_capture_ms": round(
+                        (mouse_sent_at - pending["captured_at"]) * 1000.0, 2)
+                    if mouse_sent_at else None,
                     "manual_gt": manual.get(name),
                     "manual_gt_client": [gt_client[0], gt_client[1]],
                     "expected_screen": [expected[0], expected[1]],
@@ -621,8 +636,8 @@ def evaluate(
             # parallel, so processing never slows the frames.jsonl clock.
             # Seed frame 0 while the simulator is still paused, mirroring the
             # live start-up where the first selected target snaps the cursor.
-            seed_deadline = time.monotonic() + 3.0
-            while time.monotonic() < seed_deadline:
+            seed_deadline = time.perf_counter() + 3.0
+            while time.perf_counter() < seed_deadline:
                 seed_status = _read_json(status_file, retries=1)
                 seed_drawn = (seed_status or {}).get("drawn_frame_index")
                 if seed_drawn is not None and int(seed_drawn) == 0:
@@ -655,7 +670,7 @@ def evaluate(
             )
             mover_ref[0] = mover
             time.sleep(0.04)
-            pending_at = time.monotonic()
+            pending_at = time.perf_counter()
             first_captured_at = pending_at
             last_captured_at = pending_at
             capture_ok = 1
@@ -668,9 +683,9 @@ def evaluate(
                 "captured_at": pending_at,
             }
             _write_step(step_file, "play")
-            deadline = time.monotonic() + max(5.0, float(info["duration"]) + 15.0)
+            deadline = time.perf_counter() + max(5.0, float(info["duration"]) + 15.0)
             try:
-                while time.monotonic() < deadline:
+                while time.perf_counter() < deadline:
                     if simulator.poll() is not None:
                         raise RuntimeError(
                             f"模拟器运行中退出 code={simulator.returncode}，日志：{log_path}")
@@ -693,7 +708,7 @@ def evaluate(
                         time.sleep(0.001)
                         continue
                     last_key = key
-                    now = time.monotonic()
+                    now = time.perf_counter()
                     if pending is not None:
                         finalize_sample(pending, now)
                         pending = None
@@ -709,7 +724,7 @@ def evaluate(
                     frame, ok = _capture_confirmed(
                         sct, origin, roi, expected_sigs[index], retries=30,
                         hwnd=hwnd)
-                    captured_at = time.monotonic()
+                    captured_at = time.perf_counter()
                     _write_step(ack_file, f"{cycle},{index}")
                     if first_captured_at is None:
                         first_captured_at = captured_at
@@ -729,7 +744,7 @@ def evaluate(
                         "captured_at": captured_at,
                     }
                 if pending is not None:
-                    finalize_sample(pending, time.monotonic())
+                    finalize_sample(pending, time.perf_counter())
                     pending = None
                 if highest_captured + 1 < available:
                     missed_frames.extend(range(highest_captured + 1, available))
@@ -846,11 +861,12 @@ def evaluate(
         hit_count = sum(row["hits"] for row in all_rows)
         scale_label = "+".join(str(size) for size in configured_scales)
         report = {
-            "schema": "maplestoryfarm.lie-real-validation/4",
+            "schema": "timesaver.lie-real-validation/4",
             "method": (
                 "frames.jsonl timeline + simulator screen capture + production "
-                f"YOLO {scale_label} + live StreamViterbiSelector + CH9329 real mouse "
-                "+ GetCursorPos; move > pass_rate sessions into debug/pass"
+                f"YOLO {scale_label} + shared causal temporal fusion + "
+                "CH9329 real mouse + GetCursorPos; move sessions meeting "
+                "pass_rate into debug/pass"
                 + ("; pass sessions included read-only" if include_pass else "")
             ),
             "capture_backend": "window_gdi_client",
@@ -858,6 +874,14 @@ def evaluate(
             "hid_port": port,
             "input_route": hardware.active_route(),
             "weights": str(weights),
+            "weight_files": {
+                "primary": {
+                    "path": str(weights),
+                    "sha256": hashlib.sha256(weights.read_bytes()).hexdigest(),
+                },
+                **auxiliary_weights,
+            },
+            "fusion": lie_live_fusion.describe(),
             "hit_radius_px": hit_radius,
             "pass_rate": pass_rate,
             "sessions": all_rows,
@@ -914,8 +938,8 @@ def main():
                         help="CH9329 串口；省略自动扫描 CH343")
     parser.add_argument("--output-dir", default=str(DEFAULT_OUTPUT))
     parser.add_argument("--hit-radius", type=float, default=40.0)
-    parser.add_argument("--pass-rate", type=float, default=0.95,
-                        help="真实光标命中率严格超过该值时移入 debug/pass（默认 0.95）")
+    parser.add_argument("--pass-rate", type=float, default=0.99,
+                        help="真实光标命中率达到该值时可移入 debug/pass（默认 0.99）")
     parser.add_argument("--ready-timeout", type=float, default=35.0)
     parser.add_argument("--simulator-exe", default="")
     parser.add_argument(

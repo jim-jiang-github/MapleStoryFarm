@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 TEST_DATA = tempfile.mkdtemp(prefix="lie-validation-test-")
-os.environ["MAPLE_DATA_DIR"] = TEST_DATA
+os.environ["TIMESAVER_DATA_DIR"] = TEST_DATA
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "webui"))
 

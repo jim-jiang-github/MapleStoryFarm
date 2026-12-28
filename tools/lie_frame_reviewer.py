@@ -1,5 +1,6 @@
 import argparse
 import hashlib
+import io
 import json
 import os
 import queue
@@ -11,14 +12,19 @@ from tkinter import filedialog, messagebox, ttk
 
 from PIL import Image, ImageTk
 
+try:
+    from frame_timeline import build_frame_timeline as _build_metas_timeline
+except ImportError:
+    from tools.frame_timeline import build_frame_timeline as _build_metas_timeline
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 ROOT = (
     Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
-    / "MapleStoryFarm" / "debug"
+    / "TimeSaver" / "debug"
 )
 MODEL = (
     Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
-    / "MapleStoryFarm" / "resources" / "models" / "lie_detector"
+    / "TimeSaver" / "resources" / "models" / "lie_detector"
     / "cpu" / "best.pt"
 )
 DATA = REPO_ROOT / "test" / "manual" / "lie_frame_reviewer"
@@ -164,6 +170,12 @@ def read_log(folder):
     return records
 
 
+def build_frame_timeline(files, logs, fallback_fps=15.0):
+    """Build the reviewer timeline with the shared simulator logic."""
+    metas = [(path, logs.get(path.name) or {}) for path in files]
+    return _build_metas_timeline(metas, fallback_fps)
+
+
 def choose_detection(boxes, previous, missing):
     candidates = []
     for box in boxes:
@@ -201,6 +213,11 @@ class Reviewer:
         self.folders = discover_sessions(ROOT)
         self.folder = None
         self.files = []
+        self.frame_data = []
+        self.frame_times = []
+        self.duration = 0.0
+        self.timeline_mode = False
+        self.play_start = 0.0
         self.logs = {}
         self.predictions = {}
         self.temporal_predictions = {}
@@ -216,6 +233,9 @@ class Reviewer:
         self.photo = None
         self.render_bounds = None
         self.dragging = False
+        self._drag_xy = None
+        self._overlay_after = None
+        self.manual_dirty = False
         self.space_held = False
         self.space_timer = None
         self.space_release_timer = None
@@ -241,6 +261,7 @@ class Reviewer:
         self.canvas.bind("<ButtonPress-1>", self.start_mark)
         self.canvas.bind("<B1-Motion>", self.drag_mark)
         self.canvas.bind("<ButtonRelease-1>", self.end_mark)
+        self.window.bind("<ButtonRelease-1>", self.end_mark, add="+")
 
         controls = ttk.Frame(window, padding=(8, 4))
         controls.pack(fill="x")
@@ -254,9 +275,13 @@ class Reviewer:
         )
         ttk.Label(controls, text="速度 FPS").pack(side="left", padx=(15, 3))
         self.fps = tk.StringVar(value="15")
-        ttk.Spinbox(controls, from_=1, to=60, width=5, textvariable=self.fps).pack(
+        self.fps_spin = ttk.Spinbox(
+            controls, from_=1, to=60, width=5, textvariable=self.fps)
+        self.fps_spin.pack(
             side="left"
         )
+        self.play_mode = tk.StringVar(value="")
+        ttk.Label(controls, textvariable=self.play_mode).pack(side="left", padx=6)
         self.frame_label = tk.StringVar()
         ttk.Label(controls, textvariable=self.frame_label).pack(side="left", padx=15)
         ttk.Button(controls, text="清除本帧人工标记", command=self.clear_mark).pack(
@@ -389,7 +414,7 @@ class Reviewer:
                 self.window.after_cancel(self.space_release_timer)
                 self.space_release_timer = None
             self.stop_held_space()
-            self.dragging = False
+            self.finish_drag()
 
     def enqueue(self, folder):
         if folder not in self.queued:
@@ -478,6 +503,48 @@ class Reviewer:
         snapshot = json.loads(json.dumps(manual, ensure_ascii=False))
         self.annotation_queue.put((str(self.folder.resolve()), snapshot))
 
+    def flush_manual(self, sync=False):
+        """Persist all annotations buffered during a drag in one write."""
+        if self.folder is None or not self.manual_dirty:
+            return False
+        if sync:
+            try:
+                save_manual_annotations(self.folder, self.current_manual())
+            except OSError as error:
+                self.messages.put(("annotation-error", str(self.folder), str(error)))
+        else:
+            self.queue_manual_save()
+        self.manual_dirty = False
+        return True
+
+    def _cancel_overlay_update(self):
+        if self._overlay_after is not None:
+            try:
+                self.window.after_cancel(self._overlay_after)
+            except Exception:  # noqa: BLE001
+                pass
+            self._overlay_after = None
+
+    def _schedule_overlay_update(self):
+        if self._overlay_after is None:
+            self._overlay_after = self.window.after(16, self._flush_overlay_update)
+
+    def _flush_overlay_update(self):
+        self._overlay_after = None
+        self._draw_overlays()
+
+    def _drag_mark_at_pointer(self):
+        if not self.dragging:
+            return
+        try:
+            px, py = self.canvas.winfo_pointerxy()
+            x, y = px - self.canvas.winfo_rootx(), py - self.canvas.winfo_rooty()
+            self._drag_xy = (x, y)
+        except Exception:  # noqa: BLE001
+            x, y = self._drag_xy or (None, None)
+        if x is not None and y is not None:
+            self.mark_at(x, y)
+
     def poll(self):
         changed = False
         while True:
@@ -557,6 +624,11 @@ class Reviewer:
         self.select_folder(self.folder_from_label(self.selected.get()))
 
     def select_folder(self, folder):
+        if self.dragging:
+            self.dragging = False
+            self._drag_xy = None
+        self.flush_manual()
+        self._cancel_overlay_update()
         try:
             files = image_files(folder)
             logs = read_log(folder)
@@ -571,6 +643,30 @@ class Reviewer:
         self.folder = folder
         self.files = files
         self.logs = logs
+        self.frame_data = self._preload_frames(files)
+        try:
+            fallback_fps = float(self.fps.get())
+        except ValueError:
+            fallback_fps = 15.0
+        self.frame_times, self.duration, effective_fps, skipped_gaps = (
+            build_frame_timeline(files, logs, fallback_fps)
+        )
+        timed = sum(
+            1 for path in files
+            if (logs.get(path.name) or {}).get("t") is not None
+            or (logs.get(path.name) or {}).get("wall_ts") is not None
+        )
+        self.timeline_mode = timed >= 2 and len(self.frame_times) == len(files)
+        if self.timeline_mode:
+            self.fps.set(str(round(effective_fps, 1)))
+            self.fps_spin.config(state="disabled")
+            note = f"按帧时间戳回放（{effective_fps:.1f} FPS"
+            if skipped_gaps:
+                note += f"，压缩 {skipped_gaps} 处时间空洞"
+            self.play_mode.set(note + "）")
+        else:
+            self.fps_spin.config(state="normal")
+            self.play_mode.set("固定 FPS 回放（无时间戳）")
         if folder.parent == ROOT:
             temporal_file = DATA / f"temporal-{folder.name}.json"
             if temporal_file.exists():
@@ -595,18 +691,17 @@ class Reviewer:
             width = max(1, self.slider.winfo_width() - 20)
             fraction = min(1.0, max(0.0, (event.x - 10) / width))
             self.index = min(len(self.files) - 1, int(fraction * len(self.files)))
+            self._sync_play_start()
             self.render()
 
     def step(self, delta):
         if self.files:
             previous = self.index
             self.index = max(0, min(len(self.files) - 1, self.index + delta))
-            self.render()
+            self._sync_play_start()
             if self.dragging and self.index != previous:
-                x, y = self.canvas.winfo_pointerxy()
-                self.mark_at(
-                    x - self.canvas.winfo_rootx(), y - self.canvas.winfo_rooty()
-                )
+                self._drag_mark_at_pointer()
+            self.render()
 
     def render_timeline(self):
         self.slider.delete("all")
@@ -639,6 +734,10 @@ class Reviewer:
         self.playing = not self.playing
         self.play_button.config(text="暂停" if self.playing else "播放")
         if self.playing:
+            if self.index >= len(self.files) - 1:
+                self.index = 0
+                self.render()
+            self._sync_play_start()
             self.tick()
         elif self.timer is not None:
             self.window.after_cancel(self.timer)
@@ -647,6 +746,29 @@ class Reviewer:
     def tick(self):
         self.timer = None
         if not self.playing:
+            return
+        if self.timeline_mode and self.frame_times:
+            pos = time.perf_counter() - self.play_start
+            if pos >= self.duration:
+                self.index = len(self.files) - 1
+                self.render()
+                self.playing = False
+                self.play_button.config(text="播放")
+                return
+            target = self.index
+            while (target + 1 < len(self.frame_times)
+                   and self.frame_times[target + 1] <= pos):
+                target += 1
+            if target != self.index:
+                self.index = target
+                if self.dragging:
+                    self._drag_mark_at_pointer()
+                self.render()
+            boundary = (self.frame_times[self.index + 1]
+                        if self.index + 1 < len(self.frame_times)
+                        else self.duration)
+            delay = max(1, int((boundary - pos) * 1000))
+            self.timer = self.window.after(delay, self.tick)
             return
         if self.index >= len(self.files) - 1:
             self.playing = False
@@ -659,6 +781,26 @@ class Reviewer:
             fps = 15
         self.timer = self.window.after(int(1000 / fps), self.tick)
 
+    def _sync_play_start(self):
+        if self.timeline_mode and self.frame_times:
+            self.play_start = time.perf_counter() - self.frame_times[self.index]
+
+    def _preload_frames(self, files):
+        """Read the whole sequence once so playback never touches the disk."""
+        data = []
+        total = len(files)
+        for index, path in enumerate(files):
+            try:
+                data.append(path.read_bytes())
+            except OSError as error:
+                self.info.set(f"预载图片失败：{path.name}（{error}）")
+                data.append(None)
+            if index % 50 == 0 or index == total - 1:
+                self.info.set(f"正在预载图片：{index + 1} / {total}")
+                self.window.update_idletasks()
+        self.info.set(f"已预载 {total} 帧到内存")
+        return data
+
     def current_manual(self):
         if self.folder is None:
             return {}
@@ -668,16 +810,32 @@ class Reviewer:
         return self.manual_cache[folder_key]
 
     def start_mark(self, event):
+        if self.dragging:
+            self.finish_drag()
+        elif self.manual_dirty:
+            self.flush_manual()
+        self._drag_xy = (event.x, event.y)
         self.dragging = self.mark_at(event.x, event.y)
+        if not self.dragging:
+            self._drag_xy = None
 
     def drag_mark(self, event):
         if self.dragging:
+            self._drag_xy = (event.x, event.y)
             self.mark_at(event.x, event.y)
 
     def end_mark(self, event):
+        self.finish_drag()
+
+    def finish_drag(self):
         if self.dragging:
-            self.mark_at(event.x, event.y)
+            self._drag_mark_at_pointer()
         self.dragging = False
+        self._drag_xy = None
+        self._cancel_overlay_update()
+        if self.flush_manual():
+            self.render_timeline()
+            self._draw_overlays()
 
     def mark_at(self, canvas_x, canvas_y):
         if not self.files or not self.render_bounds:
@@ -695,11 +853,11 @@ class Reviewer:
             return True
         had_manual = bool(manual)
         manual[name] = point
-        self.queue_manual_save()
+        self.manual_dirty = True
         if not had_manual:
             self.refresh_selector()
             self.selected.set(self.label_for_folder(self.folder))
-        self.render()
+        self._schedule_overlay_update()
         return True
 
     def clear_mark(self):
@@ -711,6 +869,7 @@ class Reviewer:
             return
         manual.pop(name)
         self.queue_manual_save()
+        self.manual_dirty = False
         if not manual:
             self.refresh_selector()
             self.selected.set(self.label_for_folder(self.folder))
@@ -719,9 +878,13 @@ class Reviewer:
     def cross(self, x, y, color, label):
         left, top, width, height, iw, ih = self.render_bounds
         sx, sy = left + x * width / iw, top + y * height / ih
-        self.canvas.create_oval(sx - 9, sy - 9, sx + 9, sy + 9, outline=color, width=3)
-        self.canvas.create_line(sx - 14, sy, sx + 14, sy, fill=color, width=2)
-        self.canvas.create_line(sx, sy - 14, sx, sy + 14, fill=color, width=2)
+        tags = ("overlay",)
+        self.canvas.create_oval(sx - 9, sy - 9, sx + 9, sy + 9,
+                                outline=color, width=3, tags=tags)
+        self.canvas.create_line(sx - 14, sy, sx + 14, sy,
+                                fill=color, width=2, tags=tags)
+        self.canvas.create_line(sx, sy - 14, sx, sy + 14,
+                                fill=color, width=2, tags=tags)
         self.canvas.create_text(
             sx + 14,
             sy - 16,
@@ -729,11 +892,13 @@ class Reviewer:
             anchor="w",
             fill=color,
             font=("Arial", 11, "bold"),
+            tags=tags,
         )
 
     def render(self):
         if not self.files:
             return
+        self._cancel_overlay_update()
         self.render_timeline()
         path = self.files[self.index]
         if self.prediction_source.get() == "temporal":
@@ -746,7 +911,11 @@ class Reviewer:
             self.status.set(self.progress.get(str(self.folder), "等待分析"))
         self.frame_label.set(f"第 {self.index + 1} / {len(self.files)} 帧  {path.name}")
         try:
-            with Image.open(path) as source:
+            raw = self.frame_data[self.index] if self.index < len(self.frame_data) else None
+            if raw is None:
+                self.info.set("图片读取失败：未预载到内存")
+                return
+            with Image.open(io.BytesIO(raw)) as source:
                 image = source.convert("RGB")
         except OSError as error:
             self.info.set(f"图片读取失败：{error}")
@@ -761,7 +930,15 @@ class Reviewer:
             image.resize((width, height), Image.Resampling.LANCZOS)
         )
         self.canvas.delete("all")
-        self.canvas.create_image(left, top, image=self.photo, anchor="nw")
+        self.canvas.create_image(left, top, image=self.photo, anchor="nw",
+                                 tags=("base",))
+        self._draw_overlays()
+
+    def _draw_overlays(self):
+        if not self.files or not self.render_bounds:
+            return
+        path = self.files[self.index]
+        self.canvas.delete("overlay")
         temporal = self.prediction_source.get() == "temporal"
         detections = (self.temporal_predictions if temporal else self.predictions).get(
             str(self.folder), {}
@@ -801,15 +978,24 @@ class Reviewer:
 
     def close(self):
         self.playing = False
+        if self.dragging:
+            self._drag_mark_at_pointer()
+            self.dragging = False
+            self._drag_xy = None
+        self.flush_manual(sync=True)
+        self._cancel_overlay_update()
+        if self.timer is not None:
+            self.window.after_cancel(self.timer)
+            self.timer = None
         self.annotation_queue.put(None)
         self.window.destroy()
 
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="MapleStoryFarm 测谎录像人工标注工具")
+        description="TimeSaver 测谎录像人工标注工具")
     parser.add_argument("--root", type=Path, default=ROOT,
-                        help="自动取证目录，默认使用 MapleStoryFarm\\debug")
+                        help="自动取证目录，默认使用 TimeSaver\\debug")
     parser.add_argument("--model", type=Path, default=MODEL,
                         help="用于候选提示的测谎权重，默认使用已部署生产权重")
     return parser.parse_args()

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """寻路可选加载门面（webui/navui/feature.py）的测试：没有地图数据时整块停用。
 
-只 import navfeature 本身（不碰 server.py，不开抓屏线程），用 MAPLE_NAV=0
+只 import navfeature 本身（不碰 server.py，不开抓屏线程），用 TIMESAVER_NAV=0
 强制走「不可用」分支，所以有没有 mapdata/ 的机器上结果都一样。
 跑法：python test/unit_test/test_navfeature.py
 """
@@ -12,7 +12,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-os.environ["MAPLE_NAV"] = "0"
+os.environ["TIMESAVER_NAV"] = "0"
 sys.path.insert(0, str(ROOT / "webui"))
 
 import numpy as np  # noqa: E402
@@ -54,7 +54,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check("完整寻路标注齐全 → 有数据", nf.has_map_data(data))
 
 print("[2] 停用后的空实现")
-check("available=False 且带原因", nf.available is False and "MAPLE_NAV" in nf.reason,
+check("available=False 且带原因", nf.available is False and "TIMESAVER_NAV" in nf.reason,
       nf.info())
 frame = np.zeros((4, 4, 3), np.uint8)
 check("地形叠图原样返回同一帧", nf.terrain_overlay(frame) is frame)
@@ -80,7 +80,7 @@ check("maptool 接口回 503", r.status_code == 503 and r.json()["available"] is
 for path in ("/navdbg", "/maptool"):
     r = c.get(path)
     check(f"{path} 页面回 503 并写明原因",
-          r.status_code == 503 and "MAPLE_NAV" in r.text, r.status_code)
+          r.status_code == 503 and "TIMESAVER_NAV" in r.text, r.status_code)
 
 print(f"\n通过 {ok} / {ok + fail}")
 sys.exit(1 if fail else 0)

@@ -8,9 +8,9 @@
     python test/unit_test/test_headless.py
 
 原理：
-  - MAPLE_DATA_DIR=临时目录  → 配置指到临时目录下 profiles/default，
+  - TIMESAVER_DATA_DIR=临时目录  → 配置指到临时目录下 profiles/default，
     跑多少遍都不碰仓库里真实的那几份配置；
-  - MAPLE_HEADLESS=1         → 跳过启动时的模型预热线程；
+  - TIMESAVER_HEADLESS=1         → 跳过启动时的模型预热线程；
   - 停掉真实抓屏线程，改由测试往 grabber 里塞合成画面（暗底 + 三条状态槽
     + 白字名字牌 + 标记色怪方块）；
   - srv.detector._YOLO 塞一个假 YOLO：按标记色扫描画面返回检测框，格式与真模型一致，
@@ -41,10 +41,10 @@ from pathlib import Path
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
-DATA = Path(tempfile.mkdtemp(prefix="maple-headless-"))
+DATA = Path(tempfile.mkdtemp(prefix="timesaver-headless-"))
 # ↓ 必须在 import server 之前设好：paths / 预热线程都在 import 时就定了
-os.environ["MAPLE_DATA_DIR"] = str(DATA)
-os.environ["MAPLE_HEADLESS"] = "1"
+os.environ["TIMESAVER_DATA_DIR"] = str(DATA)
+os.environ["TIMESAVER_HEADLESS"] = "1"
 
 sys.path.insert(0, str(ROOT / "webui"))
 import cv2  # noqa: E402
@@ -1302,9 +1302,9 @@ finally:
 print("[S10] 服务端启动自提权")
 check("已提权子进程(--elevated)不再重复提权",
       srv.bootstrap.need_elevation(["webui/server.py", "--open", "--elevated"], {}) is False)
-check("MAPLE_HEADLESS=1 跳过提权（自测不会弹 UAC）",
+check("TIMESAVER_HEADLESS=1 跳过提权（自测不会弹 UAC）",
       srv.bootstrap.need_elevation(["webui/server.py", "--open"],
-                         {"MAPLE_HEADLESS": "1"}) is False)
+                         {"TIMESAVER_HEADLESS": "1"}) is False)
 _src = (ROOT / "webui" / "server.py").read_text(encoding="utf-8")
 _main = _src.split('if __name__ == "__main__":')[-1]
 check("server.py __main__ 调用 ensure_admin() 自提权", "ensure_admin()" in _main)
@@ -1526,11 +1526,11 @@ check("go_top.bat 带上两个默认值",
       "--step-len 40" in _gb and "--walk-lead 0" in _gb)
 
 # ---- 参数持久化（页面调好的值重启服务不再丢）---------------------------
-# navdbg.json 只认 MAPLE_DATA_DIR 下实际存在的文件（不走 data_file 的内置默认
+# navdbg.json 只认 TIMESAVER_DATA_DIR 下实际存在的文件（不走 data_file 的内置默认
 # 复制），所以仓库里即使有别的值也不会污染自测；出口等敏感项同样落盘但自测
 # 里始终保持 none，非默认出口只在真实数据目录出现。
 import json as _json                                            # noqa: E402
-_cf = Path(os.environ["MAPLE_DATA_DIR"]) / "profiles" / "default" / "navdbg.json"
+_cf = Path(os.environ["TIMESAVER_DATA_DIR"]) / "profiles" / "default" / "navdbg.json"
 check("config 应用后参数原子落盘到数据目录",
       _cf.exists()
       and (lambda j: j.get("jump_up") == 78.0 and j.get("step_len") == 40.0

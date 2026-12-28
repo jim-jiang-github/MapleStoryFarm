@@ -8,7 +8,7 @@ navdata/<图号>/，旧版 mapdata/<图号>/ 仍可读取。mapdata/ 和 navdata
 
 现在统一从这里走：
   - 加载成功 → available=True，行为与以前完全一致；
-  - 缺代码 / 缺地图数据 / MAPLE_NAV=0 → available=False，reason 写明原因，
+  - 缺代码 / 缺地图数据 / TIMESAVER_NAV=0 → available=False，reason 写明原因，
     server.py 拿到的是一组「空实现」：叠图原样返回、人物锚点恒为未就绪、
     /api/navdbg/* 与 /api/maptool/* 统一回「功能不可用」，页面据此隐藏入口。
     基础小地图不经过这里，独立由 vision.minimap 和 /api/mm/* 提供。
@@ -63,8 +63,8 @@ def has_map_data(data_dir):
 
 def _load():
     global available, reason, navdbg, maptool, REF_SCALE, REF_TPL_H, NAME_DX, NAME_DY
-    if os.environ.get("MAPLE_NAV") == "0":
-        reason = "已用环境变量 MAPLE_NAV=0 关闭"
+    if os.environ.get("TIMESAVER_NAV") == "0":
+        reason = "已用环境变量 TIMESAVER_NAV=0 关闭"
         return
     try:
         from navui import debugger as nd

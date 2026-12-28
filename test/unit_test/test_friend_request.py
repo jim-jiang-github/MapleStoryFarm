@@ -11,8 +11,8 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
-os.environ.setdefault("MAPLE_DATA_DIR", tempfile.mkdtemp(prefix="maple-friend-request-"))
-os.environ.setdefault("MAPLE_HEADLESS", "1")
+os.environ.setdefault("TIMESAVER_DATA_DIR", tempfile.mkdtemp(prefix="timesaver-friend-request-"))
+os.environ.setdefault("TIMESAVER_HEADLESS", "1")
 sys.path.insert(0, str(ROOT / "webui"))
 
 import cv2  # noqa: E402

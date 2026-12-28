@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 _TEST_DATA = tempfile.TemporaryDirectory(prefix="msfarm-bars-blank-")
-os.environ.setdefault("MAPLE_DATA_DIR", _TEST_DATA.name)
+os.environ.setdefault("TIMESAVER_DATA_DIR", _TEST_DATA.name)
 sys.path.insert(0, str(ROOT / "webui"))
 
 import cv2  # noqa: E402

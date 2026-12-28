@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DATA_DIR = Path(os.environ.get("MAPLE_MAPDATA_DIR") or (ROOT / "mapdata"))
+DATA_DIR = Path(os.environ.get("TIMESAVER_MAPDATA_DIR") or (ROOT / "mapdata"))
 DATA_DIR_WZ = DATA_DIR
 _DEFAULT_DATA_DIR = DATA_DIR
 

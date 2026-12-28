@@ -251,8 +251,10 @@ class Bot:
         on = bool(on)
         patch = {"on": on}
         if on:
-            # 挂机打开时默认把三项自动补给一起打开；单独关掉后可以保持关闭。
+            # 挂机打开时自动补血/补魔，并单独开启自动拾取。
             patch["auto_supplies"] = True
+            patch["auto_hp"] = True
+            patch["auto_mp"] = True
             patch["pick"] = True
         self.update_cfg(patch, save=save, source=source)
         if on:
@@ -270,14 +272,11 @@ class Bot:
         return on
 
     def set_auto_supplies(self, on, save=True):
-        """自动喝血/喝魔/拾取的独立总开关；挂机开启时强制保持开启。"""
+        """自动补 HP / MP 的兼容总开关；拾取由挂机流程单独控制。"""
         on = bool(on)
         if self.cfg.get("on", False) and not on:
             on = True
-        patch = {"auto_supplies": on}
-        if on:
-            # 自动补给包含拾取；老配置里 pick 关着也要跟着这组开关一起打开。
-            patch["pick"] = True
+        patch = {"auto_supplies": on, "auto_hp": on, "auto_mp": on}
         self.update_cfg(patch, save=save)
         if on:
             self.release_all()
@@ -286,16 +285,32 @@ class Bot:
             self.release_all()
         return on
 
-    def _has_active_buff(self, cfg):
-        return any(
-            isinstance(buff, dict) and buff.get("key") in keymap.CODE_VK
-            for buff in (cfg.get("buffs") or [])
-        )
+    def set_auto_potion(self, kind, on, save=True):
+        """分别开关自动补 HP / MP；挂机开启时保持自动打开。"""
+        if kind not in ("hp", "mp"):
+            raise ValueError("未知的自动补给类型")
+        on = bool(on)
+        if self.cfg.get("on", False) and not on:
+            on = True
+        patch = {f"auto_{kind}": on}
+        hp = bool(self.cfg.get("auto_hp", False))
+        mp = bool(self.cfg.get("auto_mp", False))
+        if kind == "hp":
+            hp = on
+        else:
+            mp = on
+        patch["auto_supplies"] = hp or mp
+        self.update_cfg(patch, save=save, source=f"auto-{kind}")
+        if patch["auto_supplies"]:
+            self.release_all()
+            self._ensure_thread()
+        elif not self.cfg.get("on", False):
+            self.release_all()
+        return on
 
     def ensure_active(self):
-        """配置变化后启动决策线程，让独立 Buff 也能按间隔执行。"""
-        if (self.cfg.get("on") or self.cfg.get("auto_supplies")
-                or self._has_active_buff(self.cfg)):
+        """配置变化后按需启动决策线程；Buff 只在挂机运行时执行。"""
+        if self.cfg.get("on") or self.cfg.get("auto_supplies"):
             self._ensure_thread()
 
     def _ensure_thread(self):
@@ -382,6 +397,28 @@ class Bot:
                 released = self._release(name) and released
         return pressed and released
 
+    def _move_jump_step(self, cfg, now):
+        """移动途中按配置间隔点跳：方向键保持按住，边走边跳。
+
+        只在没有怪进入攻击范围、人物确实正在走（_held 非 0）时调用；
+        跳放连招等待段不会插入移动跳，_t_jump 也沿用同一个跳跃冷却时钟。
+        """
+        if not cfg.get("move_jump") or not self._held or self._jcast:
+            return
+        try:
+            interval_ms = float(cfg.get("move_jump_ms") or tuning.JUMP_COOLDOWN_MS)
+        except (TypeError, ValueError):
+            interval_ms = tuning.JUMP_COOLDOWN_MS
+        if (now - self._t_jump) * 1000.0 < interval_ms:
+            return
+        if not self._tap(cfg.get("jump_key") or "AltLeft"):
+            return
+        self._t_jump = now
+        self._count("jmp")
+        act = str(self._status.get("act") or "")
+        if "边走边跳" not in act:
+            self._set_status(act=(act + " · 边走边跳") if act else "边走边跳")
+
     def _set_dir(self, want, force=False, limit=True):
         """把「按住的左右」调整到 want（-1 左 / 0 松 / 1 右）。
 
@@ -423,6 +460,7 @@ class Bot:
         self._set_dir(side)
         time.sleep(0.04)
         self._tap(self.cfg.get("jump_key") or "AltLeft")
+        self._t_jump = time.time()
         self._set_dir(0)
 
     def release_all(self):
@@ -535,7 +573,7 @@ class Bot:
             self._patrol_last_u = float(dot[0])
         self._patrol_stall_since = now
 
-    def _area_walk(self, zone, dot, now, return_dir=None):
+    def _area_walk(self, zone, dot, now, return_dir=None, cfg=None):
         """按黄点 X 在活动范围内左右往返，越界时先朝圈内走。
 
         地形卡住时黄点会长时间不动，原来只有撞到小地图边界才掉头，于是
@@ -623,6 +661,8 @@ class Bot:
             self._set_dir(0)
             self._set_status(act="范围：到达边界，等待黄点更新", err="")
         self._set_diag(held=self._held, patrol_dir=self._patrol_dir)
+        if cfg is not None:
+            self._move_jump_step(cfg, now)
 
     def _reset_face(self):
         """朝向记忆作废（死亡/失焦回来/丢定位）：锚点一起清，从当前位移重新攒。"""
@@ -664,8 +704,7 @@ class Bot:
         while not self._stop_event.is_set():
             with self._lock:
                 cfg = dict(self.cfg)
-            active = (bool(cfg.get("on")) or bool(cfg.get("auto_supplies"))
-                      or self._has_active_buff(cfg))
+            active = bool(cfg.get("on")) or bool(cfg.get("auto_supplies"))
             if not active:
                 self.release_all()
                 # 全停时也继续观测朝向：画面上的身前技能框得跟着你手动转向翻
@@ -778,11 +817,16 @@ class Bot:
     def _buff_step(self, cfg, hp, mp, now):
         """按每个 Buff 自己的间隔和 HP/MP 下限释放，完全不看怪物坐标。
 
-        Buff 是独立定时任务：挂机关闭时也会按间隔释放。间隔到点且条件满足
-        就点一下按键；HP/MP 下限为 0 表示不限制。
+        只在挂机运行时按间隔释放；间隔到点且条件满足就点一下按键，
+        HP/MP 下限为 0 表示不限制。
         条件设了但血量/魔法读不到时保守跳过，免得误放。诊断里保留每个
         Buff 的放行原因，方便从调试包判断是条件没到还是冷却没到。
         """
+        with self._lock:
+            enabled = bool(self.cfg.get("on", False))
+        if not enabled:
+            self._set_diag(buffs=[])
+            return
         rows = []
         fired = []
         for index, buff in enumerate(cfg.get("buffs") or []):
@@ -842,6 +886,12 @@ class Bot:
                 left = self._buff_retry_at[stamp_key] - now
                 row["reason"] = f"发送失败重试({left:.1f}s)"
                 continue
+
+            # 等待期间用户可能已经关闭挂机；停止后不再补发任何 Buff。
+            with self._lock:
+                if not bool(self.cfg.get("on", False)):
+                    row["reason"] = "挂机已停止"
+                    break
 
             # 只有按键出口真的接受了这次按下/抬起，才算这次 Buff 释放成功。
             # 否则不能推进 last，不然 CH9329/软件注入失败时会静默漏掉整整一轮。
@@ -971,23 +1021,28 @@ class Bot:
         if bot_mode not in ("fixed", "area", "patrol"):
             bot_mode = "fixed"
 
-        # 自动补给是独立功能：挂机关着也能喝药、喝蓝和拾取。
-        auto_supplies = bool(cfg.get("auto_supplies", cfg.get("on", False)))
-        if auto_supplies:
+        # 自动补给是独立功能；HP / MP 分别开关，旧配置只写 auto_supplies 时两项都跟随它。
+        legacy_supplies = bool(cfg.get("auto_supplies", cfg.get("on", False)))
+        explicit_auto = bool(cfg.get("auto_hp", False) or cfg.get("auto_mp", False))
+        auto_hp = bool(cfg.get("auto_hp", False)) or (legacy_supplies and not explicit_auto)
+        auto_mp = bool(cfg.get("auto_mp", False)) or (legacy_supplies and not explicit_auto)
+        auto_supplies = auto_hp or auto_mp
+        if auto_hp:
             # 1) 喝药：按格位顺序找第一个到阈值且本格不在冷却中的药
             if hp is not None:
                 self._pot_step(cfg, hp, now)
 
+        if auto_mp:
             # 1.5) 喝蓝：按格位顺序找第一个到阈值且本格不在冷却中的药
             if mp is not None:
                 self._mpot_step(cfg, mp, now)
 
-            # 2) 拾取：默认无脑一直按；开启掉落检测后只在靠近掉落物时按。
-            if (cfg["pick"] and self._pick_needed(cfg, st)
-                    and (now - self._t_pick) * 1000.0 >= config.PICK_INTERVAL_MS):
-                self._tap(cfg["pick_key"], 25)
-                self._t_pick = now
-                self._count("pick")
+        # 拾取只在挂机运行中触发，和自动补 HP / MP 两套开关互不绑定。
+        if (cfg.get("on", False) and cfg["pick"] and self._pick_needed(cfg, st)
+                and (now - self._t_pick) * 1000.0 >= config.PICK_INTERVAL_MS):
+            self._tap(cfg["pick_key"], 25)
+            self._t_pick = now
+            self._count("pick")
 
         if not cfg.get("on", False):
             # 只开自动补给时绝不攻击/走位；方向键保持松开，朝向继续跟着手动走位翻。
@@ -996,8 +1051,6 @@ class Bot:
             if st.get("char"):
                 self._watch_face(st["char"])
             self._set_status(act="自动补给中" if auto_supplies else "已停止")
-            # Buff 不依赖挂机和自动补给：保存配置后仍按自己的间隔释放。
-            self._buff_step(cfg, hp, mp, now)
             return
 
         # 小地图限位要在跳放等待段之前算：连招等待期间也必须用当前黄点
@@ -1080,7 +1133,7 @@ class Bot:
                                       if action == "skill" else "等待补跳"), err="")
             return
 
-        # Buff 不依赖坐标/目标：挂机运行时按各自间隔与 HP/MP 下限释放。
+        # Buff 只在挂机运行时按各自间隔与 HP/MP 下限释放。
         # 跳放连招等待段不插入别的按键。
         if cfg.get("on", False):
             self._buff_step(cfg, hp, mp, now)
@@ -1156,7 +1209,7 @@ class Bot:
                            filtered_monsters=[], chase_target=[],
                            selected_key=None, selected_hits=[])
             self._set_status(target="")
-            self._area_walk(area_zone, dot, now, return_dir=return_dir)
+            self._area_walk(area_zone, dot, now, return_dir=return_dir, cfg=cfg)
             return
         # 3) 技能选择：逐个技能算判定框（skill_rects），数框里的怪。
         #    列表顺序 = 技能使用顺序；从第一个罩到怪且 CD 已转好的技能开始，
@@ -1403,6 +1456,8 @@ class Bot:
                       and now >= self._chase_recover_at):
                     self._set_dir(0)
                     self._tap(cfg.get("jump_key") or "AltLeft")
+                    self._t_jump = now
+                    self._count("jmp")
                     self._set_dir(side)
                     self._chase_stuck_since = now
                     self._chase_last_dist = dist
@@ -1416,6 +1471,7 @@ class Bot:
                 self._face = side
                 act = "走向下方目标" if tgt_below else "走向目标"
                 self._set_status(act=act, err="")
+                self._move_jump_step(cfg, now)
             else:
                 self._chase_side = 0
                 self._chase_last_dist = None
@@ -1436,7 +1492,7 @@ class Bot:
                 self._patrol_last_u = None
                 self._area_walk(area_zone, None, now)
             elif area_on:
-                self._area_walk(area_zone, dot, now)
+                self._area_walk(area_zone, dot, now, cfg=cfg)
             elif patrol_on:
                 u = None
                 if dot is not None and len(dot) >= 2:
@@ -1472,6 +1528,7 @@ class Bot:
                     self._set_dir(self._patrol_dir)
                     self._face = self._patrol_dir
                     self._set_status(act="全图巡逻往返", err="")
+                    self._move_jump_step(cfg, now)
                 else:
                     self._set_dir(0)
                     self._set_status(act="全图巡逻边界，等待黄点更新")

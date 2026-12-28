@@ -81,18 +81,18 @@ class StartupDependencyTest(unittest.TestCase):
     def test_onedir_build_packages_the_simulator_beside_the_service(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            app_dir = root / "MapleStoryFarm"
-            simulator_dir = root / "MapleStoryFarmSimulator"
+            app_dir = root / "TimeSaver"
+            simulator_dir = root / "TimeSaverSimulator"
             app_dir.mkdir()
             simulator_dir.mkdir()
-            (simulator_dir / "MapleStoryFarmSimulator.exe").write_bytes(b"exe")
+            (simulator_dir / "TimeSaverSimulator.exe").write_bytes(b"exe")
             (simulator_dir / "_internal").mkdir()
             (simulator_dir / "_internal" / "runtime.dll").write_bytes(b"dll")
 
             packaged = build_exe.package_simulator(app_dir, simulator_dir)
 
             self.assertEqual(
-                (packaged / "MapleStoryFarmSimulator.exe").read_bytes(), b"exe")
+                (packaged / "TimeSaverSimulator.exe").read_bytes(), b"exe")
             self.assertEqual(
                 (packaged / "_internal" / "runtime.dll").read_bytes(), b"dll")
 
@@ -105,16 +105,16 @@ class StartupDependencyTest(unittest.TestCase):
         simulator_build_source = BUILD_SIMULATOR.read_text(encoding="utf-8")
         install_script = INSTALL_SCRIPT.read_text(encoding="utf-8")
 
-        self.assertIn('"--icon", str(ASSETS / "maplestoryfarm.ico")', build_source)
+        self.assertIn('"--icon", str(ASSETS / "timesaver.ico")', build_source)
         self.assertIn('"--hidden-import", "pystray._win32"', build_source)
-        self.assertIn('"maplestoryfarm.ico"', simulator_build_source)
+        self.assertIn('"timesaver.ico"', simulator_build_source)
         self.assertIn("$packages['pystray'] = 'pystray'", install_script)
 
     def test_debug_startup_imports_without_starting_service(self):
         with tempfile.TemporaryDirectory(prefix="msfarm-startup-") as tmp:
             env = dict(os.environ)
-            env["MAPLE_DATA_DIR"] = tmp
-            env["MAPLE_HEADLESS"] = "1"
+            env["TIMESAVER_DATA_DIR"] = tmp
+            env["TIMESAVER_HEADLESS"] = "1"
             env["PYTHONIOENCODING"] = "utf-8"
             result = subprocess.run(
                 [sys.executable, "-c", DRY_RUN, str(ROOT)],
@@ -132,7 +132,7 @@ class StartupDependencyTest(unittest.TestCase):
         self.assertIn("[dry] uvicorn.Server.run", output)
         self.assertIn("[dry] Popen ", output)
         self.assertTrue(
-            "input_simulator.py" in output or "MapleStoryFarmSimulator.exe" in output,
+            "input_simulator.py" in output or "TimeSaverSimulator.exe" in output,
             output,
         )
 

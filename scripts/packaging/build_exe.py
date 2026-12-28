@@ -3,19 +3,19 @@
 
 用法（在项目根目录执行）：
 
-    python scripts/packaging/build_exe.py       # 目录版，推荐：dist/MapleStoryFarm/
+    python scripts/packaging/build_exe.py       # 目录版，推荐：dist/TimeSaver/
     python scripts/packaging/build_exe.py --onefile     # 主程序单文件；打包版不提供调试模式
     python scripts/packaging/build_exe.py --clean       # 先删掉 build/ 和 dist/ 再打
 
 产物：
 
-    dist/MapleStoryFarm/
-        MapleStoryFarm.exe      <- 双击运行，浏览器开 http://127.0.0.1:8765
-        MapleStoryFarmSimulator.exe <- 调试输入模拟器（运行时合并进 _internal）
+    dist/TimeSaver/
+        TimeSaver.exe      <- 双击运行，浏览器开 http://127.0.0.1:8765
+        TimeSaverSimulator.exe <- 调试输入模拟器（运行时合并进 _internal）
         _internal/              <- 运行时、torch、openvino（模型走独立资源包）
         data/                   <- 第一次运行自动生成：标定/配置/人物模板
 
-**整个 dist/MapleStoryFarm 文件夹一起拷**，目标机器不用装 Python。
+**整个 dist/TimeSaver 文件夹一起拷**，目标机器不用装 Python。
 data/ 里的东西不会因为换 exe 被覆盖，用户标定好的血条和屏蔽区能留住。
 
 为什么要盯着一堆 --collect-*：ultralytics 的模型/跟踪器是运行时按名字导入的，
@@ -38,8 +38,8 @@ ASSETS = ROOT / "assets"
 BUILD = ROOT / "build"
 DIST = ROOT / "dist"
 STAGE = BUILD / "stage"
-APP_NAME = "MapleStoryFarm"
-SIMULATOR_NAME = "MapleStoryFarmSimulator"
+APP_NAME = "TimeSaver"
+SIMULATOR_NAME = "TimeSaverSimulator"
 SIMULATOR_DIST = DIST / SIMULATOR_NAME
 SIMULATOR_BUILD_SCRIPT = ROOT / "scripts" / "packaging" / "build_simulator.py"
 
@@ -375,7 +375,7 @@ def build(onefile, clean, dry_run=False):
         sys.executable, "-m", "PyInstaller",
         "--noconfirm", "--clean",
         "--name", APP_NAME,
-        "--icon", str(ASSETS / "maplestoryfarm.ico"),
+        "--icon", str(ASSETS / "timesaver.ico"),
         "--onefile" if onefile else "--onedir",
         "--console",                      # 保留控制台：要看端口、局域网地址和报错
         "--paths", str(WEBUI),            # webui 下的各功能包（capture / vision / bot …）靠它
@@ -457,12 +457,12 @@ def build(onefile, clean, dry_run=False):
         log("config/标定会写到 exe 旁边的 data/ 里。")
         log("单文件版不提供调试模式；需要调试请用 start.bat 启动源码服务。")
     else:
-        log("拷贝时把整个 dist/MapleStoryFarm 文件夹带走；data/ 会在第一次运行时生成。")
+        log("拷贝时把整个 dist/TimeSaver 文件夹带走；data/ 会在第一次运行时生成。")
         prune_backups()
 
 
 def main():
-    ap = argparse.ArgumentParser(description="打包 MapleStoryFarm 服务")
+    ap = argparse.ArgumentParser(description="打包 TimeSaver 服务")
     ap.add_argument("--onefile", action="store_true", help="单文件 exe（启动要解压，慢）")
     ap.add_argument("--clean", action="store_true", help="先删 build/ dist/")
     ap.add_argument("--dry-run", action="store_true", help="只组装 PyInstaller 命令，不真的打包")

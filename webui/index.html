@@ -2,9 +2,12 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="Time Saver" />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%231c1917'/%3E%3Ccircle cx='8' cy='8' r='3.2' fill='%2322c55e'/%3E%3C/svg%3E" />
-<title>Capture 预览</title>
+<title>Time Saver</title>
 <style>
   :root {
     --bg: #f7f7f6;
@@ -17,6 +20,8 @@
     --bad: #dc2626;
     /* 预览最大 1366（= 游戏客户区宽度）；外面留出卡片的 padding/border */
     --page-max: 1400px;
+    --desktop-base: 960px;
+    --desktop-scale: 1;
     --card-pad: 16px;
   }
   * { box-sizing: border-box; }
@@ -34,6 +39,12 @@
     font: 14px/1.6 system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
   }
   .wrap { width: 100%; max-width: var(--page-max); margin: 0 auto; }
+  /* 桌面固定一套基准布局，用 zoom 整体等比缩放；不再按宽度断点重排内容。 */
+  body.desktop-scaled .wrap {
+    width: var(--desktop-base); max-width: none;
+    zoom: var(--desktop-scale);
+  }
+  body.desktop-scaled .bars { flex: 0 0 320px; }
   .card {
     display: flex;
     flex-direction: column;
@@ -109,18 +120,6 @@
   }
   #tileWrap.controls-awake #tile #bgBtn,
   #tileWrap.controls-awake #tile #fpsBadge { opacity: 1; }
-  @media (max-width: 720px) {
-    .preview-controls {
-      display: flex; position: absolute; right: 8px; top: 50%;
-      transform: translateY(-50%); z-index: 60; flex-direction: column;
-      align-items: flex-end;
-      gap: 8px; pointer-events: none;
-    }
-    .preview-controls > #bgBtn,
-    .preview-controls > #fpsBadge {
-      position: static; left: auto; right: auto; top: auto; transform: none;
-    }
-  }
   body.phone-preview .preview-controls {
     display: flex; position: absolute; right: 8px; top: 50%;
     transform: translateY(-50%); z-index: 60; flex-direction: column;
@@ -167,18 +166,9 @@
   .lie-mobile-hud .v { font-size: 11px; font-weight: 800; }
   .lie-mobile-hud .ok { color: #22c55e; }
   .lie-mobile-hud .bad { color: #ef4444; }
-  @media (max-width: 720px) {
-    #tile #detDock, #tile #profileDock, #tile #skillDock, #tile #buffDock, #tile #keyDock, #tile #lieDock,
-    #tile #navHudMask, #tile #mmLayer, #tile .hudstats,
-    #tileWrap #maskLayer, #rangeGuide, .pot-add, .chip-remove { display: none; }
-    #fpsBadge { z-index: 60; pointer-events: auto; cursor: pointer; border-radius: 6px; }
-    #fpsBadge.collapsed .fps-stats { display: none; }
-    #fpsBadge.collapsed .fps-icon { display: block; font-size: 14px; }
-    #lieMobileHud { display: flex; }
-    #navToggle, #navPanel { display: none !important; }
-  }
   body.phone-preview #tile #detDock, body.phone-preview #tile #profileDock,
   body.phone-preview #tile #skillDock, body.phone-preview #tile #buffDock, body.phone-preview #tile #keyDock, body.phone-preview #tile #lieDock,
+  body.phone-preview #tile #customKeyDock,
   body.phone-preview #tile #navHudMask,
   body.phone-preview #tile #mmLayer, body.phone-preview #tile .hudstats,
   body.phone-preview #tileWrap #maskLayer, body.phone-preview #rangeGuide,
@@ -186,7 +176,7 @@
   body.phone-preview #fpsBadge { z-index: 60; pointer-events: auto; cursor: pointer; border-radius: 6px; }
   body.phone-preview #fpsBadge.collapsed .fps-stats { display: none; }
   body.phone-preview #fpsBadge.collapsed .fps-icon { display: block; font-size: 14px; }
-  body.phone-preview #lieMobileHud { display: flex; }
+  body.phone-preview #lieMobileHud { display: none !important; }
   body.phone-preview #tileWrap,
   body.phone-preview #tileWrap *:not(input):not(textarea) {
     -webkit-user-select: none; user-select: none;
@@ -423,6 +413,11 @@
     box-shadow: 0 4px 14px rgba(0,0,0,.22); cursor: pointer;
   }
   #exportBtn:disabled { opacity: .7; cursor: wait; }
+  /* 手机专属：寻路控制入口隐藏；导出调试包只在手机竖屏显示，手机横屏隐藏。 */
+  body.phone-preview #navToggle { display: none !important; }
+  @media (orientation: landscape) {
+    body.phone-preview #exportBtn { display: none !important; }
+  }
   #enterDebugBtn {
     position: fixed; right: 130px; bottom: 14px; z-index: 50;
     padding: 8px 13px; border: 0; border-radius: 99px;
@@ -558,11 +553,51 @@
     margin: 0 0 5px; min-width: 0;
   }
   .pot-head {
-    display: grid; grid-template-columns: 22px minmax(0, 1fr) auto auto;
-    align-items: center; gap: 5px; height: 18px;
+    display: grid; grid-template-columns: 50px minmax(0, 1fr) auto auto;
+    align-items: center; gap: 5px; height: 32px;
   }
-  .pot-head .bk { order: 0; width: auto; }
   .pot-head .bv { order: 0; width: auto; text-align: right; }
+  .auto-supply-toggle {
+    order: 0; position: relative; width: 48px; height: 30px; padding: 3px 5px 3px 3px;
+    display: inline-flex; align-items: center; gap: 3px; border: 1px solid #d6d3d1;
+    border-radius: 10px; background: #f5f5f4; color: #78716c;
+    font-family: inherit; cursor: pointer; transition: border-color .15s, background .15s, color .15s;
+  }
+  .auto-supply-toggle .auto-supply-icon {
+    position: relative; flex: 0 0 22px; width: 22px; height: 22px; border-radius: 50%;
+    display: grid; place-items: center; background: #d6d3d1; color: #78716c;
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,.55);
+  }
+  .auto-supply-icon svg {
+    width: 14px; height: 14px; fill: none; stroke: currentColor;
+    stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+  }
+  .auto-supply-label { font-size: 9px; font-weight: 800; letter-spacing: .02em; }
+  .auto-supply-toggle.hp[aria-pressed="true"] {
+    border-color: #fca5a5; background: #fff1f2; color: #b91c1c;
+  }
+  .auto-supply-toggle.hp[aria-pressed="true"] .auto-supply-icon {
+    background: linear-gradient(145deg, #fb7185, #dc2626); color: #fff;
+  }
+  .auto-supply-toggle.mp[aria-pressed="true"] {
+    border-color: #93c5fd; background: #eff6ff; color: #1d4ed8;
+  }
+  .auto-supply-toggle.mp[aria-pressed="true"] .auto-supply-icon {
+    background: linear-gradient(145deg, #38bdf8, #2563eb); color: #fff;
+  }
+  .auto-supply-toggle[aria-pressed="true"]::after {
+    content: "✓"; position: absolute; right: -4px; top: -4px; width: 13px; height: 13px;
+    border: 1px solid #fff; border-radius: 50%; background: #16a34a; color: #fff;
+    font-size: 8px; font-weight: 900; line-height: 11px; text-align: center;
+    box-shadow: 0 1px 3px rgba(0,0,0,.22);
+  }
+  .auto-supply-toggle[aria-pressed="false"] .auto-supply-icon::after {
+    content: ""; position: absolute; width: 27px; height: 2px; border-radius: 2px;
+    background: #fff; transform: rotate(-45deg); box-shadow: 0 0 0 1px rgba(120,113,108,.18);
+  }
+  .auto-supply-toggle:not(:disabled):hover { border-color: #a8a29e; color: var(--text); }
+  .auto-supply-toggle:not(:disabled):hover .auto-supply-icon { filter: saturate(1.08); }
+  .auto-supply-toggle:disabled { cursor: not-allowed; opacity: .88; }
   .pot-add, .potclear {
     height: 18px; padding: 0 5px; border: 1px solid var(--border);
     border-radius: 5px; background: #fff; color: var(--muted);
@@ -666,16 +701,21 @@
   /* 手机端折叠态只保留 HP / MP / EXP 三条状态线，点击后展开完整面板。 */
   body.mobile-bars-collapsed .bars { gap: 6px; cursor: pointer; }
   body.mobile-bars-collapsed .bar.pot-bar {
-    display: grid; grid-template-columns: 28px minmax(44px, 1fr) 44px;
+    display: grid; grid-template-columns: 50px minmax(44px, 1fr) 44px;
     align-items: center; gap: 8px; margin: 0;
   }
-  body.mobile-bars-collapsed .bar.pot-bar.no-value,
+  body.mobile-bars-collapsed .bar.pot-bar.no-value {
+    grid-template-columns: 50px minmax(0, 1fr);
+  }
   body.mobile-bars-collapsed .bar[data-k="exp"].no-value {
     grid-template-columns: 28px minmax(0, 1fr);
   }
   body.mobile-bars-collapsed .bar.pot-bar .pot-head { display: contents; }
   body.mobile-bars-collapsed .bar.pot-bar .pot-head .bk {
     grid-column: 1; grid-row: 1; width: auto;
+  }
+  body.mobile-bars-collapsed .bar.pot-bar .pot-head .auto-supply-toggle {
+    grid-column: 1; grid-row: 1; width: 46px; height: 26px;
   }
   body.mobile-bars-collapsed .bar.pot-bar .pot-head .bv {
     grid-column: 3; grid-row: 1; width: auto;
@@ -698,7 +738,7 @@
   /* 没有读数时不再给右侧数值留空列，三条进度条直接铺满整行。 */
   .bar.no-value .bv { display: none; }
   .bar.pot-bar.no-value .pot-head {
-    grid-template-columns: 22px minmax(0, 1fr) auto;
+    grid-template-columns: 50px minmax(0, 1fr) auto;
   }
   .bar.pot-bar.no-value .pot-head .pot-add { grid-column: 2; justify-self: end; }
   .bar.pot-bar.no-value .pot-head .potclear { grid-column: 3; justify-self: end; }
@@ -707,41 +747,45 @@
   }
   /* 窄屏 / 触屏默认就是折叠态，不依赖脚本给 body 加 class；
      只有用户主动点开后的 .mobile-bars-expanded 才恢复完整面板。 */
-  @media (max-width: 720px), (hover: none) and (pointer: coarse) and (max-width: 932px) {
-    body:not(.mobile-bars-expanded) .bars { gap: 6px; cursor: pointer; }
-    body:not(.mobile-bars-expanded) .bar.pot-bar {
-      display: grid; grid-template-columns: 28px minmax(44px, 1fr) 44px;
-      align-items: center; gap: 8px; margin: 0;
-    }
-    body:not(.mobile-bars-expanded) .bar.pot-bar.no-value,
-    body:not(.mobile-bars-expanded) .bar[data-k="exp"].no-value {
-      grid-template-columns: 28px minmax(0, 1fr);
-    }
-    body:not(.mobile-bars-expanded) .bar.pot-bar .pot-head { display: contents; }
-    body:not(.mobile-bars-expanded) .bar.pot-bar .pot-head .bk {
-      grid-column: 1; grid-row: 1; width: auto;
-    }
-    body:not(.mobile-bars-expanded) .bar.pot-bar .pot-head .bv {
-      grid-column: 3; grid-row: 1; width: auto;
-    }
-    body:not(.mobile-bars-expanded) .bar.pot-bar .pot-head .pot-add,
-    body:not(.mobile-bars-expanded) .bar.pot-bar .pot-head .potclear {
-      display: none !important;
-    }
-    body:not(.mobile-bars-expanded) .bar.pot-bar .pot-stage {
-      grid-column: 2; grid-row: 1; height: 18px; align-items: center;
-    }
-    body:not(.mobile-bars-expanded) .bar.pot-bar .pot-chips,
-    body:not(.mobile-bars-expanded) .bar.pot-bar .pot-edit-add {
-      display: none !important;
-    }
-    body:not(.mobile-bars-expanded) .pot-hint,
-    body:not(.mobile-bars-expanded) .trend {
-      display: none !important;
-    }
-    body:not(.mobile-bars-expanded) #bars:focus-visible {
-      outline: 2px solid #2563eb; outline-offset: 4px; border-radius: 6px;
-    }
+  /* 手机默认折叠态：不依赖宽度断点，只认手机 UA 标记，桌面窄窗口不受影响。 */
+  body.phone-preview:not(.mobile-bars-expanded) .bars { gap: 6px; cursor: pointer; }
+  body.phone-preview:not(.mobile-bars-expanded) .bar.pot-bar {
+    display: grid; grid-template-columns: 50px minmax(44px, 1fr) 44px;
+    align-items: center; gap: 8px; margin: 0;
+  }
+  body.phone-preview:not(.mobile-bars-expanded) .bar.pot-bar.no-value {
+    grid-template-columns: 50px minmax(0, 1fr);
+  }
+  body.phone-preview:not(.mobile-bars-expanded) .bar[data-k="exp"].no-value {
+    grid-template-columns: 28px minmax(0, 1fr);
+  }
+  body.phone-preview:not(.mobile-bars-expanded) .bar.pot-bar .pot-head { display: contents; }
+  body.phone-preview:not(.mobile-bars-expanded) .bar.pot-bar .pot-head .bk {
+    grid-column: 1; grid-row: 1; width: auto;
+  }
+  body.phone-preview:not(.mobile-bars-expanded) .bar.pot-bar .pot-head .auto-supply-toggle {
+    grid-column: 1; grid-row: 1; width: 46px; height: 26px;
+  }
+  body.phone-preview:not(.mobile-bars-expanded) .bar.pot-bar .pot-head .bv {
+    grid-column: 3; grid-row: 1; width: auto;
+  }
+  body.phone-preview:not(.mobile-bars-expanded) .bar.pot-bar .pot-head .pot-add,
+  body.phone-preview:not(.mobile-bars-expanded) .bar.pot-bar .pot-head .potclear {
+    display: none !important;
+  }
+  body.phone-preview:not(.mobile-bars-expanded) .bar.pot-bar .pot-stage {
+    grid-column: 2; grid-row: 1; height: 18px; align-items: center;
+  }
+  body.phone-preview:not(.mobile-bars-expanded) .bar.pot-bar .pot-chips,
+  body.phone-preview:not(.mobile-bars-expanded) .bar.pot-bar .pot-edit-add {
+    display: none !important;
+  }
+  body.phone-preview:not(.mobile-bars-expanded) .pot-hint,
+  body.phone-preview:not(.mobile-bars-expanded) .trend {
+    display: none !important;
+  }
+  body.phone-preview:not(.mobile-bars-expanded) #bars:focus-visible {
+    outline: 2px solid #2563eb; outline-offset: 4px; border-radius: 6px;
   }
   .pot-hint { color: var(--hint); font-size: 10px; line-height: 1.35; }
   .slot {
@@ -1007,19 +1051,9 @@
   .expfoot span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   button:disabled { opacity: .55; cursor: default; }
   button.on { background: #eaf3de; border-color: #b5cf8f; }
-  .actions { display: flex; flex-wrap: wrap; gap: 8px; }
-  .actions-toggle {
-    display: inline-flex; align-items: center; gap: 7px;
-    min-width: 104px; height: 32px; padding: 0 12px;
-    border: 1px solid var(--border); border-radius: 6px;
-    background: #fff; color: var(--text); font-size: 12.5px;
-    user-select: none;
-  }
-  .actions-toggle.disabled { opacity: .55; cursor: default; }
-  .actions-toggle.disabled .switch,
-  .actions-toggle.disabled .switch input { cursor: default; }
+  .actions { display: contents; }
   .switch input:disabled + .knob { opacity: .55; }
-  #calBox { display: contents; }
+  #calBox { display: flex; gap: 8px; }
   #calBox[hidden] { display: none; }
   button {
     flex: 1;
@@ -1367,6 +1401,14 @@
     padding: 2px 6px; border: 1px solid var(--border); border-radius: 6px;
     background: #fff; color: var(--text); font-size: 11px;
   }
+  .lierow .quest-loops { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+  .lierow .quest-loops input {
+    width: 52px; padding: 2px 5px; border: 1px solid var(--border); border-radius: 6px;
+    background: #fff; color: var(--text); font-size: 11px; text-align: center;
+  }
+  .lierow .quest-human-mouse {
+    display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
+  }
   .lierow .game-shutdown {
     display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
   }
@@ -1391,6 +1433,213 @@
   }
   .lierow .unlock-password input[type="number"] { width: 44px; text-align: center; }
   .lierow .unlock-password input[type="password"] { width: 150px; }
+  /* 功能入口：所有 App 图标直接常驻，点击后详细配置以 popup 浮层显示。 */
+  .app-menu { display: block; position: relative; }
+  body.mobile-layout .app-menu { grid-column: 1 / -1; }
+  .app-grid {
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px 4px; padding: 2px 0;
+  }
+  body.desktop-scaled .app-grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px 6px;
+  }
+  .app-icon {
+    appearance: none; border: 0; background: transparent; padding: 0;
+    display: flex; flex-direction: column; align-items: center; gap: 3px;
+    color: var(--text); font: inherit; cursor: pointer; position: relative;
+    min-width: 0;
+  }
+  .app-icon, .app-icon:hover, .app-icon:focus, .app-icon:focus-visible,
+  .app-icon.active { background: transparent !important; box-shadow: none; }
+  .app-tile {
+    width: 36px; height: 36px; border-radius: 10px;
+    display: grid; place-items: center; color: #fff; position: relative;
+    box-shadow: 0 4px 12px rgba(15, 23, 42, .16);
+  }
+  /* 选中 / hover 只给图标外缘一圈渐变高亮边框，不铺灰色底。 */
+  .app-icon:hover .app-tile::after, .app-icon.active .app-tile::after {
+    content: ""; position: absolute; inset: -3px; border-radius: 12px;
+    padding: 2px; pointer-events: none;
+    background: linear-gradient(135deg, #38bdf8, #a855f7 50%, #f97316);
+    -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    -webkit-mask-composite: xor; mask-composite: exclude;
+  }
+  .app-tile svg {
+    width: 18px; height: 18px; fill: none; stroke: currentColor;
+    stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round;
+  }
+  .app-label { font-size: 10px; font-weight: 700; line-height: 1.2; white-space: nowrap; }
+  .app-sub { font-size: 8.5px; color: var(--hint); max-width: 64px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .app-sub:empty { display: none; }
+  .app-badge {
+    position: absolute; top: -4px; right: -4px; z-index: 2;
+    display: flex; gap: 2px;
+  }
+  #lieDockBadges { position: static; right: auto; top: auto; gap: 2px; }
+  .app-badge small {
+    min-width: 12px; height: 12px; padding: 0 3px; border-radius: 999px;
+    background: #dc2626; color: #fff; font-size: 8px; line-height: 12px;
+    text-align: center; box-shadow: 0 1px 4px rgba(0, 0, 0, .25);
+  }
+  .app-badge #lieSuccessBadge, .app-badge #lieFailBadge {
+    min-width: 12px; height: 12px; padding: 0 3px; font-size: 8px; line-height: 10px;
+  }
+  .app-panes {
+    display: none; position: absolute; z-index: 75; left: 0; top: 0;
+    width: min(440px, calc(100vw - 16px)); max-height: min(62vh, 560px); overflow: auto;
+    padding: 10px; border: 1px solid var(--border); border-radius: 14px;
+    background: rgba(255,255,255,.98); box-shadow: 0 18px 50px rgba(15,23,42,.24);
+    backdrop-filter: blur(8px);
+  }
+  .app-panes.open { display: block; }
+  .app-pane {
+    padding: 10px; border: 1px solid var(--border); border-radius: 10px;
+    background: #fff;
+  }
+  .app-pane[hidden] { display: none; }
+  .app-pane[data-app="profile"] {
+    padding: 0; border: 0; background: transparent;
+  }
+  .app-pane[data-app="profile"] .app-pane-head,
+  .app-pane[data-app="profile"] #profileSelect { display: none; }
+  .app-pane[data-app="profile"] .profile-controls { display: block; }
+  .app-pane[data-app="profile"] #profileMenu {
+    position: static; display: block; width: 100%; padding: 0;
+    border: 0; border-radius: 0; box-shadow: none;
+  }
+  .app-pane-head {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 8px; margin-bottom: 8px; font-size: 12px; font-weight: 800; color: var(--text);
+  }
+  .app-pane-close {
+    flex: 0 0 auto;
+    border: 1px solid var(--border); border-radius: 6px; background: #fafaf9;
+    color: var(--muted); font-size: 11px; padding: 2px 8px; cursor: pointer;
+  }
+  .app-pane .lierow { margin-top: 0; margin-bottom: 8px; }
+  .app-pane .lierow:last-child { margin-bottom: 0; }
+  .app-pane .actions { margin-bottom: 8px; }
+  /* 移进详细面板后，预览上的悬浮定位全部失效，面板内容常规铺开。 */
+  .app-pane .dock, .app-pane #detDock, .app-pane #lieDock,
+  .app-pane #skillDock, .app-pane #keyDock, .app-pane #buffDock,
+  .app-pane #profileDock, .app-pane #customKeyDock {
+    position: static; right: auto; bottom: auto; z-index: auto;
+    width: 100%; max-width: none; margin: 0; font-size: 12px;
+  }
+  .app-pane .dock-icon-btn, .app-pane .dock::before { display: none !important; }
+  .app-pane #customKeyDock .custom-key-list { width: 100%; }
+  .app-pane #detDockPanel, .app-pane #lieDockPanel {
+    position: static; display: block; width: 100%; max-height: none;
+    overflow: visible; opacity: 1; visibility: visible; transform: none;
+    pointer-events: auto; border: 0; border-radius: 0; padding: 0;
+    background: transparent; box-shadow: none; backdrop-filter: none;
+  }
+  .app-pane #skillPopover, .app-pane #keyPopover, .app-pane #buffPopover {
+    position: static; display: flex; width: 100%; max-height: none;
+    overflow: visible; opacity: 1; visibility: visible; transform: none;
+    pointer-events: auto; border: 0; border-radius: 0; padding: 0;
+    background: transparent; box-shadow: none; backdrop-filter: none;
+  }
+  .app-pane #detDockPanel details.group > summary { display: flex; }
+  .app-pane #detDockPanel .gbody { padding: 4px 0 0; }
+  .app-pane #lieDockPanel .lie-head { flex-wrap: wrap; }
+  .app-icon[data-app="bot"] .app-tile {
+    overflow:visible; background:linear-gradient(145deg, #22c55e, #15803d);
+    transition:transform .16s cubic-bezier(.2,.8,.2,1), filter .18s ease,
+      box-shadow .18s ease, background .18s ease;
+  }
+  .app-icon[data-app="bot"].bot-busy { opacity:.8; cursor:progress; }
+  .app-icon[data-app="bot"]:active:not(:disabled) .app-tile { transform:scale(.94); }
+  .app-icon[data-app="bot"]:hover .app-tile::after {
+    background:linear-gradient(135deg, #a7f3d0, #34d399);
+  }
+  .app-icon[data-app="bot"] .app-bot-ripple {
+    position:absolute; inset:-2px; z-index:3; border:2px solid rgba(110,231,183,.9);
+    border-radius:12px; opacity:0; pointer-events:none;
+  }
+  .app-icon[data-app="bot"] .app-bot-dot {
+    position:absolute; right:-2px; bottom:-2px; z-index:4; width:9px; height:9px;
+    border:2px solid #fff; border-radius:50%; background:#86efac;
+    opacity:0; transform:scale(.45); pointer-events:none;
+    transition:opacity .18s ease, transform .18s ease;
+  }
+  .app-icon[data-app="bot"] .app-bot-stop {
+    position:absolute; left:50%; top:50%; z-index:3; width:10px; height:10px;
+    border-radius:2px; background:#fff; opacity:0; pointer-events:none;
+    transform:translate(-50%,-50%) scale(.65);
+    transition:opacity .16s ease, transform .16s ease;
+  }
+  .app-icon[data-app="bot"] .app-tile > svg { transition:opacity .16s ease, transform .16s ease; }
+  .app-icon[data-app="bot"].bot-running .app-tile {
+    background:linear-gradient(145deg, #34d399, #059669);
+    outline:1.5px solid #6ee7b7; outline-offset:2px;
+    animation:bot-breathe 2.2s ease-in-out infinite;
+  }
+  .app-icon[data-app="bot"].bot-running:hover .app-tile,
+  .app-icon[data-app="bot"].bot-running:focus-visible .app-tile {
+    filter:brightness(1.06) drop-shadow(0 0 5px rgba(52,211,153,.55));
+  }
+  .app-icon[data-app="bot"].bot-running:hover .app-tile > svg,
+  .app-icon[data-app="bot"].bot-running:focus-visible .app-tile > svg {
+    opacity:0; transform:scale(.78);
+  }
+  .app-icon[data-app="bot"].bot-running:hover .app-bot-stop,
+  .app-icon[data-app="bot"].bot-running:focus-visible .app-bot-stop {
+    opacity:1; transform:translate(-50%,-50%) scale(1);
+  }
+  .app-icon[data-app="bot"].bot-running .app-bot-dot {
+    opacity:1; transform:scale(1); animation:bot-dot-pulse 1.6s ease-out infinite;
+  }
+  .app-icon[data-app="bot"].bot-starting .app-tile {
+    animation:bot-tile-pop 220ms cubic-bezier(.2,.9,.3,1.25);
+  }
+  .app-icon[data-app="bot"].bot-starting .app-bot-ripple {
+    animation:bot-ripple 360ms ease-out;
+  }
+  @keyframes bot-breathe {
+    0%, 100% { box-shadow:0 4px 12px rgba(15,23,42,.16), 0 0 4px 1px rgba(52,211,153,.24); }
+    50% { box-shadow:0 4px 14px rgba(15,23,42,.18), 0 0 12px 4px rgba(52,211,153,.5); }
+  }
+  @keyframes bot-dot-pulse {
+    0% { box-shadow:0 0 0 0 rgba(52,211,153,.62), 0 1px 3px rgba(15,23,42,.24); }
+    70%, 100% { box-shadow:0 0 0 5px rgba(52,211,153,0), 0 1px 3px rgba(15,23,42,.24); }
+  }
+  @keyframes bot-tile-pop {
+    0% { transform:scale(.94); }
+    55% { transform:scale(1.06); }
+    100% { transform:scale(1); }
+  }
+  @keyframes bot-ripple {
+    0% { opacity:.85; transform:scale(.86); }
+    100% { opacity:0; transform:scale(1.3); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .app-icon[data-app="bot"] .app-tile,
+    .app-icon[data-app="bot"] .app-bot-dot,
+    .app-icon[data-app="bot"] .app-bot-stop,
+    .app-icon[data-app="bot"] .app-tile > svg { transition:none; }
+    .app-icon[data-app="bot"].bot-running .app-tile,
+    .app-icon[data-app="bot"].bot-running .app-bot-dot,
+    .app-icon[data-app="bot"].bot-starting .app-tile,
+    .app-icon[data-app="bot"].bot-starting .app-bot-ripple { animation:none; }
+    .app-icon[data-app="bot"] .app-bot-ripple { display:none; }
+  }
+  .app-icon[data-app="profile"] .app-tile { background: linear-gradient(145deg, #334155, #0f172a); }
+  .app-icon[data-app="detect"] .app-tile { background: linear-gradient(145deg, #38bdf8, #2563eb); }
+  .app-icon[data-app="lie"] .app-tile { background: linear-gradient(145deg, #fb7185, #dc2626); }
+  .app-icon[data-app="skill"] .app-tile { background: linear-gradient(145deg, #34d399, #059669); }
+  .app-icon[data-app="buff"] .app-tile { background: linear-gradient(145deg, #a78bfa, #7c3aed); }
+  .app-icon[data-app="keys"] .app-tile { background: linear-gradient(145deg, #fbbf24, #d97706); }
+  .app-icon[data-app="customKeys"] .app-tile { background: linear-gradient(145deg, #f472b6, #be185d); }
+  .app-icon[data-app="party"] .app-tile { background: linear-gradient(145deg, #818cf8, #4f46e5); }
+  .app-icon[data-app="friend"] .app-tile { background: linear-gradient(145deg, #f472b6, #db2777); }
+  .app-icon[data-app="reconnect"] .app-tile { background: linear-gradient(145deg, #22d3ee, #0891b2); }
+  .app-icon[data-app="channel"] .app-tile { background: linear-gradient(145deg, #2dd4bf, #0d9488); }
+  .app-icon[data-app="shutdown"] .app-tile { background: linear-gradient(145deg, #fb923c, #ea580c); }
+  .app-icon[data-app="quest"] .app-tile { background: linear-gradient(145deg, #f59e0b, #b45309); }
+  /* 预览画面不再保留功能图标入口 */
+  #tile #detDock, #tile #lieDock, #tile #skillDock, #tile #keyDock,
+  #tile #buffDock, #tile #profileDock, #tile #customKeyDock { display: none !important; }
   .unlock-trace {
     margin: 6px 0 0; padding: 6px 8px; border: 1px solid var(--border);
     border-radius: 6px; background: #f8fafc; color: #475569;
@@ -1443,48 +1692,57 @@
     font: 11.5px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
     white-space: pre-wrap; color: var(--text);
   }
-  /* 宽屏时按钮/输入框别拉成一整条，贴着左边排成一行更清爽 */
-  @media (min-width: 720px) {
-    .actions button { flex: 0 0 auto; min-width: 104px; padding: 7px 16px; }
+  .actions button { flex: 0 0 auto; min-width: 104px; padding: 7px 16px; }
+  /* 手机专属布局：只认 body.mobile-layout，桌面窄窗口按基准宽度等比缩放。 */
+  body.mobile-layout .low { flex-direction: column; align-items: stretch; }
+  body.mobile-layout .panel { flex: 1 1 auto; width: 100%; }
+  body.mobile-layout .bars { flex: 0 0 auto; width: 100%; }
+  body.mobile-layout { padding: 8px 10px 16px; align-items: flex-start; }
+  body.mobile-layout .wrap { --card-pad: 12px; }
+  body.mobile-layout .gauge { flex-direction: column; gap: 8px; }
+  body.mobile-layout .rows {
+    padding-left: 0; border-left: 0; padding-top: 8px;
+    border-top: 1px solid var(--border);
   }
-  /* 电脑宽屏：HP/MP 面板至少和手机端显示一样宽，右侧仍有空间放挂机参数 */
-  @media (min-width: 861px) {
-    .bars { flex: 0 0 560px; min-width: 0; }
-  }
-  /* 手机宽度才上下排列；较窄的电脑窗口仍保留右侧配置区。 */
-  @media (max-width: 720px) {
-    .low { flex-direction: column; align-items: stretch; }
-    .panel { flex: 1 1 auto; width: 100%; }
-    /* 上下排列后血/蓝/经验条独占整张卡片，避免仍被旧的 252px 宽度限制。 */
-    .bars { flex: 0 0 auto; width: 100%; }
-  }
-  @media (max-width: 560px) {
-    body { padding: 16px 10px; }
-    .wrap { --card-pad: 12px; }
-    /* 手机屏：血条一行、指标一行，上下排列 */
-    .gauge { flex-direction: column; gap: 8px; }
-    .bars { flex: 0 0 auto; width: 100%; }
-    .rows { padding-left: 0; border-left: 0; padding-top: 8px; border-top: 1px solid var(--border); }
-  }
-  /* iPhone 横屏：宽度超过 720 会命中桌面分栏，把右侧控件挤成一条竖缝。
-     横屏改成上下铺满，控件区两列排布。 */
+  /* iPhone 横屏：纯预览画布，隐藏下方所有内容与浮动按钮，禁止浏览器拖动/回弹。
+     为后续横屏远程控制预留，PC 端不受影响。 */
   @media (max-width: 932px) and (max-height: 520px) and (orientation: landscape) {
-    body { padding: 6px 10px; }
-    .wrap { --card-pad: 10px; }
-    .tile { height: min(42vh, 180px); aspect-ratio: auto; }
-    .low { flex-direction: column; align-items: stretch; gap: 8px; }
-    .panel, .side { flex: 0 0 auto; width: 100%; }
-    .bars { flex: 0 0 auto; width: 100%; }
-    .side {
-      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 6px 10px;
+    body.mobile-layout {
+      position: fixed; inset: 0; padding: 0; margin: 0;
+      overflow: hidden; overscroll-behavior: none; touch-action: none;
+      -webkit-user-select: none; user-select: none;
+      -webkit-touch-callout: none;
     }
-    .side .actions {
-      grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px;
+    body.mobile-layout .wrap {
+      width: 100%; max-width: none; height: 100vh; height: 100dvh;
+      --card-pad: 0; margin: 0;
     }
-    .side .lierow { min-width: 0; margin-top: 0; }
-    .side .lierow > span:last-child { margin-left: 0; }
-    .actions-toggle { white-space: nowrap; }
+    body.mobile-layout .card {
+      height: 100%; padding: 0; gap: 0;
+      border: 0; border-radius: 0;
+    }
+    body.mobile-layout .tileWrap {
+      height: 100%; margin: 0; padding: 0;
+    }
+    body.mobile-layout #tile {
+      height: 100%; aspect-ratio: auto; border-radius: 0;
+    }
+    body.mobile-layout.phone-preview #tile {
+      touch-action: none;
+      -webkit-user-select: none; user-select: none;
+    }
+    body.mobile-layout:fullscreen,
+    body.mobile-layout:-webkit-full-screen {
+      width: 100vw; height: 100dvh; inset: 0;
+    }
+    body.mobile-layout .low,
+    body.mobile-layout .note,
+    body.mobile-layout .debug-tools,
+    body.mobile-layout #mmZoomTools,
+    body.mobile-layout #exportBtn,
+    body.mobile-layout #navToggle,
+    body.mobile-layout #dbgDock,
+    body.mobile-layout #mapMatchBox { display: none !important; }
   }
 
   .navlocked { opacity:.45 !important; filter:saturate(.35); cursor:not-allowed !important; }
@@ -1540,22 +1798,11 @@
   }
   #navHudMask .nh-name { color:#8ef0bd; max-width:180px; overflow:hidden; text-overflow:ellipsis; }
   /* 手机端只显示当前小地图的绿色识别框，隐藏视窗、黄点和地图名，避免遮住画面。 */
-  @media (max-width: 720px) {
-    #tile #navHudMask.ng-on { display:block; }
-    #tile #navHudMask .nh-view,
-    #tile #navHudMask .nh-dot,
-    #tile #navHudMask .nh-tag { display:none !important; }
-  }
   body.phone-preview #tile #navHudMask.ng-on { display:block; }
   body.phone-preview #tile #navHudMask .nh-view,
   body.phone-preview #tile #navHudMask .nh-dot,
   body.phone-preview #tile #navHudMask .nh-tag { display:none !important; }
   /* 点击绿色小地图框切换放大预览；手机和桌面端行为一致。 */
-  @media (max-width: 720px) {
-    #tile #navHudMask.ng-on .nh-box {
-      pointer-events: auto; cursor: zoom-in;
-    }
-  }
   body.phone-preview #tile #navHudMask.ng-on .nh-box {
     pointer-events: auto; cursor: zoom-in;
   }
@@ -1570,6 +1817,7 @@
   body.mm-zoom-on #tile #buffDock,
   body.mm-zoom-on #tile #keyDock,
   body.mm-zoom-on #tile #lieDock,
+  body.mm-zoom-on #tile #customKeyDock,
   body.mm-zoom-on #tile .hudstats,
   body.mm-zoom-on .preview-controls { display: none !important; }
   body.mm-zoom-on:not(.mm-zoom-area) #tileWrap #maskLayer { display: none !important; }
@@ -1596,9 +1844,6 @@
     background: #fbfaf9; color: #475569;
     font-size: 12px; font-weight: 650; line-height: 1.4;
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  }
-  @media (max-width: 720px) {
-    .mm-zoom-map-name { display: inline-block; }
   }
   body.phone-preview .mm-zoom-map-name { display: inline-block; }
   .mm-zoom-toggle .mode-name { transition: color .15s, font-weight .15s; }
@@ -1826,6 +2071,14 @@
   #keyPopover .shortcut-help {
     margin-top:5px; color:#78716c; font-size:9.5px; line-height:1.45;
   }
+  #keyPopover .move-jump-interval {
+    display:flex; align-items:center; gap:6px;
+    margin-top:5px; color:#57534e; font-size:11px; font-weight:700;
+  }
+  #keyPopover .move-jump-interval input {
+    width:58px; padding:2px 4px; border:1px solid var(--border); border-radius:6px;
+    font:inherit; font-size:11px; color:var(--text); text-align:center;
+  }
   /* Buff 入口：技能按钮左边的小按钮，悬停后同样向上展开竖向列表 */
   #buffDock {
     position:absolute; right:68px; bottom:8px; z-index:45;
@@ -1888,6 +2141,84 @@
     background:#fafaf9; color:#57534e; font-size:18px; line-height:1;
   }
   #buffAddButton:hover { background:#eff6ff; border-color:#2563eb; color:#1d4ed8; }
+
+  /* 自定义按键：每个一级卡片直接完成名称、键盘按键和对应功能的配置。 */
+  #customKeyDock { font-size:12px; color:#1c1917; }
+  #customKeyDock .custom-key-list { display:flex; flex-direction:column; gap:7px; }
+  #customKeyDock .custom-key-card {
+    padding:8px; border:1px solid #e7e5e4; border-radius:10px;
+    background:#fff; transition:border-color .14s ease, box-shadow .14s ease;
+  }
+  #customKeyDock .custom-key-card:hover {
+    border-color:#f9a8d4; box-shadow:0 3px 10px rgba(190,24,93,.07);
+  }
+  #customKeyDock .custom-key-card-head {
+    display:grid; grid-template-columns:22px minmax(0,1fr) auto auto;
+    align-items:center; gap:6px;
+  }
+  #customKeyDock .custom-key-index {
+    width:22px; height:22px; border-radius:7px;
+    background:#fdf2f8; color:#be185d; font-size:10px; font-weight:800;
+    line-height:22px; text-align:center;
+  }
+  #customKeyDock .custom-key-name-input {
+    width:100%; min-width:0; height:28px; padding:0 8px;
+    border:1px solid #e7e5e4; border-radius:7px; outline:0;
+    background:#fafaf9; color:#1c1917; font-family:inherit;
+    font-size:12px; font-weight:700; line-height:1;
+  }
+  #customKeyDock .custom-key-name-input::placeholder { color:#a8a29e; font-weight:600; }
+  #customKeyDock .custom-key-name-input:hover { border-color:#f9a8d4; }
+  #customKeyDock .custom-key-name-input:focus {
+    border-color:#ec4899; background:#fff; box-shadow:0 0 0 2px rgba(236,72,153,.12);
+  }
+  #customKeyDock .custom-key-run,
+  #customKeyDock .custom-key-delete {
+    height:28px; padding:0 8px; border:1px solid #e7e5e4; border-radius:7px;
+    background:#fff; color:#57534e; font-family:inherit;
+    font-size:11px; font-weight:700; line-height:1; cursor:pointer;
+  }
+  #customKeyDock .custom-key-run { border-color:#fbcfe8; background:#fdf2f8; color:#be185d; }
+  #customKeyDock .custom-key-run:hover:not(:disabled) { border-color:#ec4899; background:#fce7f3; }
+  #customKeyDock .custom-key-delete:hover { border-color:#fecaca; background:#fef2f2; color:#b91c1c; }
+  #customKeyDock .custom-key-run:disabled { opacity:.4; cursor:not-allowed; }
+  #customKeyDock .custom-key-fields {
+    display:grid; grid-template-columns:repeat(2, minmax(0,1fr));
+    gap:7px; margin-top:7px;
+  }
+  #customKeyDock .custom-key-field {
+    display:grid; grid-template-columns:auto minmax(0,1fr);
+    align-items:center; gap:5px; min-width:0;
+  }
+  #customKeyDock .custom-key-field > span {
+    color:#78716c; font-size:10px; font-weight:700; white-space:nowrap;
+  }
+  #customKeyDock .custom-key-slot,
+  #customKeyDock .custom-key-action {
+    width:100%; min-width:0; height:28px; padding:0 7px;
+    border:1px solid #e7e5e4; border-radius:7px; outline:0;
+    background:#fff; color:#1c1917; font-family:inherit;
+    font-size:11px; font-weight:600; line-height:1;
+  }
+  #customKeyDock .custom-key-slot { line-height:26px; }
+  #customKeyDock .custom-key-action { cursor:pointer; }
+  #customKeyDock .custom-key-slot:hover,
+  #customKeyDock .custom-key-action:hover { border-color:#db2777; }
+  #customKeyDock .custom-key-slot:focus,
+  #customKeyDock .custom-key-action:focus {
+    border-color:#ec4899; box-shadow:0 0 0 2px rgba(236,72,153,.12);
+  }
+  #customKeyDock .custom-key-slot.rec {
+    border-color:#dc2626; background:#fef2f2; color:#dc2626;
+  }
+  #customKeyDock .custom-key-empty {
+    padding:12px 8px; color:#78716c; font-size:11px; text-align:center;
+  }
+  #customKeyAddButton {
+    width:100%; min-height:34px; margin-top:5px; border:1px dashed #a8a29e;
+    border-radius:9px; background:#fafaf9; color:#57534e; font-size:18px; line-height:1;
+  }
+  #customKeyAddButton:hover { background:#fdf2f8; border-color:#db2777; color:#be185d; }
 
   #skillModal {
     position:fixed; z-index:90; display:none;
@@ -2221,8 +2552,8 @@
   <div class="startup-card">
     <div class="startup-brand">
       <div class="startup-brand-left">
-        <div class="startup-mark" aria-hidden="true">M</div>
-        <div><b>MapleStory Farm</b><span>WEBUI · 启动准备</span></div>
+        <div class="startup-mark" aria-hidden="true">T</div>
+        <div><b>Time Saver</b><span>WEBUI · 启动准备</span></div>
       </div>
       <div class="startup-device-state"><i></i><span id="deviceStateText">正在检测设备</span></div>
     </div>
@@ -2450,8 +2781,9 @@
   }
   window.isTouchMobileBrowser = isTouchMobileBrowser;
   function isMobileStartupView() {
-    return startupNarrow.matches
-      || isTouchMobileBrowser();
+    return isTouchMobileBrowser()
+      || (startupNarrow.matches
+        && window.matchMedia("(hover: none) and (pointer: coarse)").matches);
   }
   let legacyBackend = false;
   let rendererReady = false;
@@ -3431,8 +3763,19 @@
   <symbol id="ico-scan" viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 0 1 1-1h3M20 8V5a1 1 0 0 0-1-1h-3M4 16v3a1 1 0 0 0 1 1h3M20 16v3a1 1 0 0 1-1 1h-3"/><circle cx="12" cy="12" r="3.2"/><path d="M12 6.5v2M12 15.5v2M6.5 12h2M15.5 12h2"/></symbol>
   <symbol id="ico-lie" viewBox="0 0 24 24"><path d="M3 12h3l2-5 3 10 3-13 2 8h5"/></symbol>
   <symbol id="ico-key" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="M7 10h.01M11 10h.01M15 10h.01M7.5 14h9"/></symbol>
+  <symbol id="ico-custom-key" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="11" rx="2.5"/><path d="M7 11h.01M11 11h.01M15 11h.01M7.5 15h9M18 3v5M15.5 5.5h5"/></symbol>
+  <symbol id="ico-auto-hp" viewBox="0 0 24 24"><path d="M12 20s-7-4.3-7-9.4A4.1 4.1 0 0 1 12 8a4.1 4.1 0 0 1 7 2.6c0 5.1-7 9.4-7 9.4Z"/><path d="M7.5 13h3l1.2-2.2 1.8 4 1.3-1.8h1.8"/></symbol>
+  <symbol id="ico-auto-mp" viewBox="0 0 24 24"><path d="M12 3.5c3.1 4 5.5 6.8 5.5 10.1A5.5 5.5 0 0 1 12 19a5.5 5.5 0 0 1-5.5-5.4C6.5 10.3 8.9 7.5 12 3.5Z"/><path d="M9 13.5c.7 1.4 1.7 2 3 2.1"/></symbol>
   <symbol id="ico-buff" viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.4 3 8.2 7 10 4-1.8 7-5.6 7-10V6l-7-3Z"/><path d="M12 16V9M9 12l3-3 3 3"/></symbol>
   <symbol id="ico-skill" viewBox="0 0 24 24"><path d="M14.5 3.5 20.5 9.5 12 18l-6-6 8.5-8.5Z"/><path d="M9.5 3.5 3.5 9.5 12 18l6-6-8.5-8.5Z"/><path d="M4 20l4-4M20 20l-4-4"/></symbol>
+  <symbol id="ico-bot" viewBox="0 0 24 24"><rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 4v4M9 14h.01M15 14h.01M9 17h6"/></symbol>
+  <symbol id="ico-profile" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c0-3.6 3.1-6 7-6s7 2.4 7 6"/></symbol>
+  <symbol id="ico-party" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><circle cx="17" cy="9" r="2.3"/><path d="M3 19c0-3 2.7-5 6-5s6 2 6 5M15 15c2.6.1 5 1.6 5 4"/></symbol>
+  <symbol id="ico-friend" viewBox="0 0 24 24"><path d="M12 20s-7-4.4-7-9.6A4 4 0 0 1 12 8a4 4 0 0 1 7 2.4C19 15.6 12 20 12 20Z"/></symbol>
+  <symbol id="ico-reconnect" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.2 6M20 5v6h-6"/></symbol>
+  <symbol id="ico-channel" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M3.8 12h16.4M12 3.5c2.3 2.3 3.5 5.2 3.5 8.5s-1.2 6.2-3.5 8.5c-2.3-2.3-3.5-5.2-3.5-8.5S9.7 5.8 12 3.5Z"/></symbol>
+  <symbol id="ico-shutdown" viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4M12 5V2"/></symbol>
+  <symbol id="ico-quest" viewBox="0 0 24 24"><path d="M7 4h10v16H7z"/><path d="M9.5 8h5M9.5 12h5M9.5 16l1.5 1.5 3.5-4"/></symbol>
 </svg>
 <div class="wrap">
   <div class="card">
@@ -3637,15 +3980,21 @@
               </div>
               <div class="shortcut-toggle-row">
                 <span class="shortcut-label">有掉落宝物才拾取</span>
-                <label class="switch" title="关闭时仍会全程按拾取键。开启后，只有 YOLO 识别到掉落的宝物，并且人物走到宝物上方或旁边时，才会按拾取键执行拾取；开启时会自动启用 YOLO 识别"><input id="pickDetectSwitch" type="checkbox" aria-label="有掉落宝物才拾取"><span class="knob"></span></label>
+                <label class="switch" title="挂机时：关闭后全程按拾取键；开启后，只有 YOLO 识别到掉落的宝物，并且人物走到宝物上方或旁边时，才会按拾取键执行拾取；开启时会自动启用 YOLO 识别"><input id="pickDetectSwitch" type="checkbox" aria-label="有掉落宝物才拾取"><span class="knob"></span></label>
               </div>
-              <div class="shortcut-help">关闭：全程按拾取键<br>开启：YOLO 识别到掉落宝物，且人物走到其上方或旁边时才拾取<br>拾取间隔固定 200ms</div>
+              <div class="shortcut-help">挂机时生效：每次启动挂机都会自动开启拾取<br>关闭：全程按拾取键<br>开启：YOLO 识别到掉落宝物且靠近时才拾取<br>拾取间隔固定 200ms</div>
             </section>
             <section class="shortcut-group" aria-label="跳跃设置">
               <div class="shortcut-group-head">
                 <span class="shortcut-group-title">跳跃</span>
                 <button id="jumpKey" class="slot" data-hint="Alt" aria-label="跳跃快捷键" title="跳放技能的起跳键。点格子后按一个键即可设置" data-cfg="jump_key" data-def="AltLeft"></button>
               </div>
+              <div class="shortcut-toggle-row">
+                <span class="shortcut-label">走动时连续跳跃</span>
+                <label class="switch" title="挂机移动、且四周没有怪物或怪物不在攻击范围内时，边走边按跳跃键"><input id="moveJumpSwitch" type="checkbox" aria-label="走动时连续跳跃"><span class="knob"></span></label>
+              </div>
+              <label class="move-jump-interval" title="边走边跳时两次点跳的间隔（毫秒），400~3000ms">间隔 <input id="moveJumpMs" type="number" min="400" max="3000" step="100" aria-label="走动跳跃间隔毫秒"> ms</label>
+              <div class="shortcut-help">开启后：移动途中按间隔点跳，怪物进入攻击范围就停下攻击</div>
             </section>
             <section class="shortcut-group" aria-label="组队设置">
               <div class="shortcut-group-head">
@@ -3661,6 +4010,10 @@
             <div id="buffQuickList"></div>
             <button id="buffAddButton" type="button" aria-label="添加 Buff" title="添加 Buff">＋</button>
           </div>
+        </div>
+        <div id="customKeyDock" aria-label="自定义按键">
+          <div id="customKeyList" class="custom-key-list"></div>
+          <button id="customKeyAddButton" type="button" aria-label="添加自定义按键" title="添加自定义按键">＋</button>
         </div>
         <div id="mmOutHint" aria-hidden="true"><span class="mm-out-label">超出范围</span></div>
         <div id="lieAlertLayer" aria-hidden="true"><div id="lieAlertBox"><span class="lie-alert-label">⚠ 正在测谎 ⚠</span></div></div>
@@ -3685,11 +4038,11 @@
         <div class="gauge">
           <div class="bars" id="bars">
             <div class="bar pot-bar no-value" data-k="hp">
-              <div class="pot-head"><span class="bk">HP</span><span class="bv"></span><button id="hpPotAdd" class="pot-add" type="button" title="添加一个血药喝药点，最多 3 个">＋ 添加</button><button type="button" class="potclear" title="清零血药和蓝药次数" aria-label="清零喝药次数">↺</button></div>
+              <div class="pot-head"><button id="hpAutoToggle" class="auto-supply-toggle hp" type="button" aria-pressed="false" aria-label="自动补 HP 已关闭" title="自动补 HP 已关闭，点击开启"><span class="auto-supply-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#ico-auto-hp"></use></svg></span><span class="auto-supply-label">HP</span></button><span class="bv"></span><button id="hpPotAdd" class="pot-add" type="button" title="添加一个血药喝药点，最多 3 个">＋ 添加</button><button type="button" class="potclear" title="清零血药和蓝药次数" aria-label="清零喝药次数">↺</button></div>
               <div class="pot-stage"><div id="potChain" class="pot-chips" title="血药喝药点：血量≤阈值时按这一格设置的键。点击药点录键；按住左右拖动改阈值；拖到最左=关闭。Del 清空，Esc 取消"></div><button id="hpPotEditAdd" class="pot-edit-add" type="button" title="添加一个血药喝药点，然后选择快捷键" aria-label="添加血药喝药点并选择快捷键"><span class="pot-edit-add-plus">＋</span><small>添加</small></button><div class="btrack"><i></i></div></div>
             </div>
             <div class="bar pot-bar no-value" data-k="mp">
-              <div class="pot-head"><span class="bk">MP</span><span class="bv"></span><button id="mpPotAdd" class="pot-add" type="button" title="添加一个魔药喝药点，最多 3 个">＋ 添加</button><button type="button" class="potclear" title="清零血药和蓝药次数" aria-label="清零喝药次数">↺</button></div>
+              <div class="pot-head"><button id="mpAutoToggle" class="auto-supply-toggle mp" type="button" aria-pressed="false" aria-label="自动补 MP 已关闭" title="自动补 MP 已关闭，点击开启"><span class="auto-supply-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#ico-auto-mp"></use></svg></span><span class="auto-supply-label">MP</span></button><span class="bv"></span><button id="mpPotAdd" class="pot-add" type="button" title="添加一个魔药喝药点，最多 3 个">＋ 添加</button><button type="button" class="potclear" title="清零血药和蓝药次数" aria-label="清零喝药次数">↺</button></div>
               <div class="pot-stage"><div id="mpChain" class="pot-chips" title="魔药喝药点：蓝量≤阈值时按这一格设置的键。点击药点录键；按住左右拖动改阈值；拖到最左=关闭。Del 清空，Esc 取消"></div><button id="mpPotEditAdd" class="pot-edit-add" type="button" title="添加一个魔药喝药点，然后选择快捷键" aria-label="添加魔药喝药点并选择快捷键"><span class="pot-edit-add-plus">＋</span><small>添加</small></button><div class="btrack"><i></i></div></div>
             </div>
             <div class="pot-hint">点击药点录键 · 按住左右拖动改阈值 · 桌面端选中第 2/3 格后右上角减号删除 · 手机端长按药点进入编辑模式，可删除或从右侧添加并选择快捷键 · 最多 3 格 · ↺ 清零次数</div>
@@ -3718,15 +4071,11 @@
       </div>
 
       <div class="side">
-        <div class="actions">
-          <div id="supplyWrap" class="actions-toggle" title="自动喝血药、自动喝蓝药和自动拾取。挂机关闭时可单独开关；挂机开启时会自动保持开启。只有游戏窗口在前台时才会发按键">
-            <label class="switch"><input id="supplyToggle" type="checkbox"><span class="knob"></span></label>
-            <span>自动补给</span>
-          </div>
-          <div id="botWrap" class="actions-toggle" title="只负责自动打怪；开启时会自动打开并锁定自动补给（回血/回魔/拾取）。只有游戏窗口在前台时才会发按键">
-            <label class="switch"><input id="botToggle" type="checkbox"><span class="knob"></span></label>
-            <span>挂机</span>
-          </div>
+        <div class="app-menu" id="appMenu">
+          <div class="app-grid" id="appGrid" aria-label="功能入口"></div>
+          <div class="app-panes" id="appPanes"></div>
+        </div>
+        <div class="actions" id="actions">
           <input type="file" id="charFile" accept="image/*" hidden>
           <!-- 标定/自动定位平时用不上：auto 定位在后台自己跑，坐标存在 webui/bars.json。
                真要手动框的时候在地址后面加 ?cal=1 把这两个按钮放出来。 -->
@@ -3735,20 +4084,11 @@
             <button id="autoBtn" title="在画面底部自动找三条血/蓝/经验条；自动模式下换客户端、换分辨率会自己重新定位">自动定位</button>
           </span>
         </div>
-        <div class="lierow" id="mobileKeyRow">
-          <label class="mobile-key-config" title="选择要测试发送的快捷键，选择「未设置」可关闭">测试快捷键
-            <select id="mobileKeySelect" aria-label="手机快捷按钮发送的快捷键" title="点击手机上的快捷按钮时发送的按键">
-              <option value="">未设置</option>
-            </select>
-          </label>
-          <button id="mobileKeySendBtn" class="mini" type="button" title="测试发送一次当前设置的快捷键">发送一次</button>
-          <span id="mobileKeyStat">未设置</span>
-        </div>
         <div class="lierow" id="partyRow">
           <label class="check" title="挂机开启时自动识别组队邀请并点击加入；开启后手动按钮会置灰"><input id="partyAuto" type="checkbox" checked>自动加入组队</label>
           <button id="partyJoinBtn" class="mini" title="识别当前画面中的组队邀请并点击一次加入按钮">加入组队</button>
           <button id="partyLeaveBtn" class="mini" title="查找社区功能面板并点击退出；找不到时按组队快捷键重试 3 次">退出组队</button>
-          <label class="party-leave-rule" title="队伍有效人数连续达到设定分钟数且小于等于这个值时自动退出组队；挂机开启时生效">有效人数小于等于 <input id="partyLeaveBelow" type="number" min="1" max="6" step="1" value="2" aria-label="自动退出组队的有效人数阈值"> 满 <input id="partyLeaveMinutes" type="number" min="1" max="30" step="1" value="3" aria-label="自动退出组队的持续分钟数"> 分钟自动退队</label>
+          <label class="party-leave-rule" title="队伍有效人数连续达到设定分钟数且小于等于这个值时自动退出组队；挂机开启时生效">有效人数小于等于 <input id="partyLeaveBelow" type="number" min="1" max="6" step="1" value="2" aria-label="自动退出组队的有效人数阈值"> 满 <input id="partyLeaveMinutes" type="number" min="1" max="30" step="1" value="2" aria-label="自动退出组队的持续分钟数"> 分钟自动退队</label>
           <span id="partyCount" class="party-count" title="当前队伍总人数与在线有效人数（按右下角队伍血条槽统计）">队伍 0 人 · 有效 0 人</span>
           <span id="partyLeaveTimer" class="party-leave-timer" aria-live="polite" title="有效人数连续达到设定分钟数且低于或等于阈值后自动退出组队"><span id="partyLeaveTimerText">自动退队倒计时</span><span class="hp-track"><i id="partyLeaveTimerFill"></i></span></span>
           <span id="partyStat">待机</span>
@@ -3815,6 +4155,22 @@
           <button id="gameShutdownCancelBtn" class="mini" type="button" title="取消已设定的定时">取消</button>
           <span id="gameShutdownStat">未设定</span>
         </div>
+        <div class="lierow" id="questRow">
+          <label class="channel-switch" title="选择要提交的任务物品；列表只显示物品名称">任务
+            <select id="questItem" aria-label="任务物品"><option value="">加载中…</option></select>
+          </label>
+          <label class="quest-loops" title="完成完整对话和执行交换的循环次数">循环
+            <input id="questLoops" type="number" min="1" max="999" step="1" value="1" aria-label="委托循环次数"> 次
+          </label>
+          <label class="quest-human-mouse" title="开启时鼠标按拟人轨迹平滑移动并晃动后点击；关闭时鼠标直接瞬间移到目标并点击">模拟人鼠标
+            <span class="switch"><input id="questHumanMouse" type="checkbox" checked aria-label="模拟人鼠标操作"><span class="knob"></span></span>
+          </label>
+          <button id="questRunBtn" class="mini" type="button" title="优先识别人物脸部，被遮挡时改用屋顶定位，并按所选物品循环完成交换">开始任务</button>
+          <button id="questStopBtn" class="mini" type="button" title="停止后续识别与点击" disabled>停止</button>
+          <button id="questResetBtn" class="mini" type="button" title="清除当前委托的执行结果">重置</button>
+          <span id="questStat">待机</span>
+        </div>
+        <pre id="questTrace" class="unlock-trace" hidden aria-live="polite"></pre>
         <div class="lierow" id="onboardingRow" hidden>
           <label class="channel-switch" title="按当前地图执行任务：任务 1 灯泡接取与交付；任务 2 罗杰和苹果并学习蜗牛投掷术；任务 3 妮娜、珊与返回交付">新手任务</label>
           <button id="onboardingBtn" class="mini" type="button" title="一键执行当前任务；已完成的阶段会自动跳过，详细过程在下方日志">一键完成新手任务</button>
@@ -4000,11 +4356,68 @@
   const $ = (id) => document.getElementById(id);
   const view = $("view");
   const narrowPreview = window.matchMedia("(max-width: 720px)");
+  const coarsePointer = window.matchMedia("(hover: none) and (pointer: coarse)");
   const isPhone = window.isTouchMobileBrowser
     ? window.isTouchMobileBrowser()
     : /Android.*Mobile|iPhone|iPod/i.test(navigator.userAgent || "");
-  const mobilePreview = { get matches() { return isPhone || narrowPreview.matches; } };
+  const mobilePreview = {
+    get matches() { return isPhone || (narrowPreview.matches && coarsePointer.matches); }
+  };
   document.body.classList.toggle("phone-preview", isPhone);
+
+  /* 桌面按 960px 基准布局整体等比缩放：宽度变化只改缩放比，不跳断点。
+     手机（phone-preview / 触屏窄视口）走独立布局，不受这里影响。 */
+  const DESKTOP_BASE_W = 960, DESKTOP_MAX_W = 1400;
+  function applyDesktopScale() {
+    const mobile = mobilePreview.matches;
+    document.body.classList.toggle("mobile-layout", mobile);
+    document.body.classList.toggle("desktop-scaled", !mobile);
+    const scale = mobile ? 1 : Math.max(
+      0.45, Math.min(DESKTOP_MAX_W / DESKTOP_BASE_W, (window.innerWidth - 40) / DESKTOP_BASE_W));
+    document.documentElement.style.setProperty("--desktop-scale", scale.toFixed(4));
+  }
+  function uiZoom() {
+    const el = $("tile");
+    if (!el || !el.clientWidth) return 1;
+    return el.getBoundingClientRect().width / el.clientWidth;
+  }
+  window.uiZoom = uiZoom;
+  window.addEventListener("resize", applyDesktopScale);
+  narrowPreview.addEventListener("change", applyDesktopScale);
+  coarsePointer.addEventListener("change", applyDesktopScale);
+  applyDesktopScale();
+
+  /* 手机横屏：尽量进入浏览器全屏，隐藏地址栏和工具栏；
+     iOS Safari 不支持任意元素全屏时保持铺满视口，不报错。 */
+  const landscapePhone = window.matchMedia(
+    "(max-width: 932px) and (max-height: 520px) and (orientation: landscape)");
+  window.streamClientId = window.streamClientId || (
+    Date.now().toString(36) + Math.random().toString(36).slice(2, 12));
+  function requestPhoneFullscreen() {
+    if (!mobilePreview.matches || !landscapePhone.matches) return;
+    if (document.fullscreenElement || document.webkitFullscreenElement) return;
+    const el = document.body;
+    const req = el.requestFullscreen || el.webkitRequestFullscreen;
+    if (!req) return;
+    try {
+      const result = req.call(el);
+      if (result && typeof result.catch === "function") result.catch(() => {});
+    } catch (e) { /* 需要用户手势或浏览器不支持时忽略 */ }
+  }
+  landscapePhone.addEventListener("change", (event) => {
+    if (event.matches) {
+      requestPhoneFullscreen();
+    } else if (document.fullscreenElement || document.webkitFullscreenElement) {
+      const exit = document.exitFullscreen || document.webkitExitFullscreen;
+      if (exit) {
+        try { exit.call(document); } catch (e) { /* 忽略 */ }
+      }
+    }
+  });
+  landscapePhone.addEventListener("change", syncPhoneStreamProfile);
+  syncPhoneStreamProfile();
+  window.addEventListener("orientationchange", () => setTimeout(requestPhoneFullscreen, 250));
+  document.addEventListener("pointerdown", requestPhoneFullscreen, { passive: true });
   document.body.classList.add("no-hp");
   const overlayOn = true;         // 状态条标注常开：画面上持续显示识别终点竖线
   let hpActiveNow = false;
@@ -4049,10 +4462,9 @@
      编辑屏蔽区 / 标定姿态条也靠它。
 
 
-  /* 按"画面上真正占的像素"去要素材，别让服务端傻推 1366 宽的原图：
-     原图每帧 200KB+，浏览器每帧都要完整解一次；推流压到 800 宽 / q75 后，
-     就会掉到十几帧、看着一顿一顿。按显示尺寸 + q85，体积只有 1/3，
-     帧率反而能顶到 30。窗口拉大时会自动重新按新尺寸连一次。 */
+  /* 桌面和手机竖屏继续用 1366 / q90，保证识别框和标注清晰。
+     手机横屏通过服务端记录的低延迟档位，在同一个 MJPEG 长连接内切到
+     960 / q80 / 30fps，并临时提高抓屏刷新率；旋转时不需要重新连流。 */
   function wantStreamW() {
     // 标注和游戏画面保持同一输出分辨率；隐藏底图时不再缩图，避免框线和文字放大后发糊。
     return 1366;
@@ -4092,10 +4504,25 @@
     const rawQ = zoomOn
       ? "&raw=1&crop=" + zoomBox.map((v) => Number(v).toFixed(6)).join(",")
       : (unlockLive || (mobilePreview.matches && !hidden) ? "&raw=1&raw_bars=1" : "");
+    const clientQ = mobilePreview.matches && window.streamClientId
+      ? "&client=" + encodeURIComponent(window.streamClientId) : "";
     return "/stream?w=" + curStreamW + "&q=" + quality
       + "&bg=" + (hidden ? 0 : 1)
       + rawQ + "&t=" + Date.now()
-      + (!zoomOn && overlayOn ? "&bars=1" : "") + navQ;
+      + (!zoomOn && overlayOn ? "&bars=1" : "") + navQ + clientQ;
+  }
+
+  function syncPhoneStreamProfile() {
+    const client = window.streamClientId || "";
+    if (!client || !mobilePreview.matches || typeof fetch !== "function") return;
+    const fast = mobilePreview.matches && landscapePhone.matches;
+    fetch("/api/stream/profile", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ client, fast }),
+      cache: "no-store",
+      keepalive: true,
+    }).catch(() => {});
   }
 
   function setMmZoom(on, box) {
@@ -4219,9 +4646,19 @@
      本地看着就成了幻灯片。宁可不兜底：真断了刷新页面重连。 */
   let refreshToken = 0;
   let resumeSnapshotPending = window.__msfResumeSnapshot === true;
+  let lastStreamKey = "";
+  function streamKey() {
+    return streamURL().replace(/&t=\d+/, "");
+  }
+  function refreshOnWidthChange() {
+    // 手机竖横屏切换时流参数可能完全没变，别断开 MJPEG 长连接：
+    // Safari 重连 multipart 流经常要等旧连接释放，画面会卡很久才出来。
+    if (streamKey() !== lastStreamKey) refresh(true);
+  }
   function refresh(force = false) {
     const token = ++refreshToken;
     const url = streamURL();
+    lastStreamKey = url.replace(/&t=\d+/, "");
     if (resumeSnapshotPending) {
       resumeSnapshotPending = false;
       const showStream = () => {
@@ -4262,7 +4699,7 @@
   window.addEventListener("focus", () => {
     if (!document.hidden && previewWasHidden) resumePreviewAfterForeground();
   });
-  narrowPreview.addEventListener("change", () => refresh(true));
+  narrowPreview.addEventListener("change", refreshOnWidthChange);
   function syncFpsDefaultCollapsed() {
     const badge = $("fpsBadge");
     const collapsed = true;
@@ -4305,6 +4742,7 @@
   let masks = [];                 // [{id,x1,y1,x2,y2}] 归一化
   let fixedMasks = [];            // 后端内置固定屏蔽区，只用于显示
   let botCfgNow = {};             // 最近一次轮询回来的挂机配置（动作键读值用）
+  let botToggleBusy = false;
   let mmCfgNow = null;            // 最近一次 /api/stats 的 mm 段
   const maskHatchPatterns = {};   // 按颜色缓存斜线纹理
   let maskOn = true;              // 与后端 det_state["mask"] 同步
@@ -4399,8 +4837,9 @@
     maskLayer.style.height = ch + "px";
     // 用实测矩形定位（tileWrap 有 padding + 负 margin，offsetLeft 不再可靠）
     const tr = tile.getBoundingClientRect(), wr = tileWrap.getBoundingClientRect();
-    maskLayer.style.left = (tr.left - wr.left - PAD) + "px";
-    maskLayer.style.top = (tr.top - wr.top - PAD) + "px";
+    const z = uiZoom();
+    maskLayer.style.left = (tr.left - wr.left - PAD) / z + "px";
+    maskLayer.style.top = (tr.top - wr.top - PAD) / z + "px";
     const dpr = window.devicePixelRatio || 1;
     const pxw = Math.round(cw * dpr), pxh = Math.round(ch * dpr);
     if (maskLayer.width !== pxw || maskLayer.height !== pxh) {
@@ -4415,8 +4854,9 @@
     const layer = $("lieAlertLayer"), box = $("lieAlertBox"), glow = $("lieAlertScreenGlow");
     if (!layer || !box || !glow) return;
     const tr = tile.getBoundingClientRect(), wr = tileWrap.getBoundingClientRect();
-    layer.style.left = (tr.left - wr.left - PAD) + "px";
-    layer.style.top = (tr.top - wr.top - PAD) + "px";
+    const z = uiZoom();
+    layer.style.left = (tr.left - wr.left - PAD) / z + "px";
+    layer.style.top = (tr.top - wr.top - PAD) / z + "px";
     layer.style.width = (tile.clientWidth + 2 * PAD) + "px";
     layer.style.height = (tile.clientHeight + 2 * PAD) + "px";
     const active = !!(lieAlertActive && L.w && L.h);
@@ -4590,7 +5030,8 @@
     if (!g) return null;
     const zoomed = typeof window !== "undefined" && window.mmZoomOn === true;
     const r = maskLayer.getBoundingClientRect();
-    const x = e.clientX - r.left, y = e.clientY - r.top;
+    const z = uiZoom();
+    const x = (e.clientX - r.left) / z, y = (e.clientY - r.top) / z;
     if (y < g.y1 - 20
         || y > g.y2 + MM_HANDLE_GAP + MM_HANDLE_H + 12 + (zoomed ? 16 : 0)) return null;
     const d1 = Math.abs(x - g.x1), d2 = Math.abs(x - g.x2);
@@ -4893,9 +5334,10 @@
   function toNorm(e) {
     const r = maskLayer.getBoundingClientRect();
     if (!L.w || !L.h) return { x: 0, y: 0 };
+    const z = uiZoom();
     // canvas 四周多出 PAD（外加 tile 内可能的黑边），坐标换算要扣掉
-    return { x: clamp01((e.clientX - r.left - L.ox) / L.w),
-             y: clamp01((e.clientY - r.top - L.oy) / L.h) };
+    return { x: clamp01(((e.clientX - r.left) / z - L.ox) / L.w),
+             y: clamp01(((e.clientY - r.top) / z - L.oy) / L.h) };
   }
 
   const inside = (m, p) => p.x >= m.x1 && p.x <= m.x2 && p.y >= m.y1 && p.y <= m.y2;
@@ -6789,7 +7231,7 @@
     try {
       const s = await postJSON("/api/party-invite/set", { leave_below: value });
       paintParty(s);
-      const minutes = Number(s.leave_minutes) || 3;
+      const minutes = Number(s.leave_minutes) || 2;
       toast(`有效人数连续 ${minutes} 分钟小于等于 ${value} 人时自动退出组队`);
     } catch (e) {
       const current = partyState ? Number(partyState.leave_below) : 2;
@@ -6810,8 +7252,8 @@
     const value = Number(partyLeaveMinutes.value);
     if (!Number.isInteger(value) || value < 1 || value > 30) {
       toast("自动退队时长必须是 1~30 分钟的整数", true);
-      const current = partyState ? Number(partyState.leave_minutes) : 3;
-      partyLeaveMinutes.value = String(Number.isFinite(current) ? current : 3);
+      const current = partyState ? Number(partyState.leave_minutes) : 2;
+      partyLeaveMinutes.value = String(Number.isFinite(current) ? current : 2);
       return;
     }
     partyLeaveMinutes.disabled = true;
@@ -6821,8 +7263,8 @@
       const below = Number(s.leave_below) || 2;
       toast(`有效人数连续 ${value} 分钟小于等于 ${below} 人时自动退出组队`);
     } catch (e) {
-      const current = partyState ? Number(partyState.leave_minutes) : 3;
-      partyLeaveMinutes.value = String(Number.isFinite(current) ? current : 3);
+      const current = partyState ? Number(partyState.leave_minutes) : 2;
+      partyLeaveMinutes.value = String(Number.isFinite(current) ? current : 2);
       toast("自动退队时长设置失败: " + e.message, true);
     } finally {
       partyLeaveMinutes.disabled = false;
@@ -7208,6 +7650,131 @@
   pollGameShutdown();
   setInterval(pollGameShutdown, 1000);
 
+  /* ================= 材料委托 ================= */
+  const questRunBtn = $("questRunBtn"), questStopBtn = $("questStopBtn"),
+    questResetBtn = $("questResetBtn"),
+    questItem = $("questItem"), questLoops = $("questLoops"),
+    questHumanMouse = $("questHumanMouse"),
+    questStat = $("questStat"), questTrace = $("questTrace");
+  const QUEST_HUMAN_MOUSE_KEY = "questHumanMouse";
+  let questState = null;
+  if (questHumanMouse) {
+    let humanMouse = true;
+    try {
+      const savedHuman = localStorage.getItem(QUEST_HUMAN_MOUSE_KEY);
+      if (savedHuman !== null) humanMouse = savedHuman !== "0";
+    } catch (e) { /* 隐私模式等拿不到 localStorage 时保持默认开启 */ }
+    questHumanMouse.checked = humanMouse;
+    questHumanMouse.addEventListener("change", () => {
+      try {
+        localStorage.setItem(QUEST_HUMAN_MOUSE_KEY,
+          questHumanMouse.checked ? "1" : "0");
+      } catch (e) { /* 隐私模式 */ }
+    });
+  }
+  function paintQuest(s) {
+    if (!s) return;
+    questState = s;
+    if (questItem && Array.isArray(s.items) && s.items.length
+        && questItem.options.length !== s.items.length) {
+      const previous = questItem.value;
+      questItem.replaceChildren(...s.items.map((name) => {
+        const option = document.createElement("option");
+        option.value = name;
+        option.textContent = name;
+        return option;
+      }));
+      if (previous && s.items.includes(previous)) questItem.value = previous;
+    }
+    if (questRunBtn) questRunBtn.disabled = !!s.running;
+    if (questStopBtn) questStopBtn.disabled = !s.running;
+    if (questResetBtn) questResetBtn.disabled = !!s.running;
+    if (questHumanMouse) questHumanMouse.disabled = !!s.running;
+    if (questStat) {
+      let text = "待机";
+      if (s.running) text = s.step || "执行中…";
+      else if (s.error) text = "失败: " + s.error;
+      else if (s.done) text = s.step || "已完成";
+      else if (s.step && s.step !== "待机") text = s.step;
+      questStat.textContent = text;
+      questStat.title = s.last_score
+        ? "最近模板匹配分 " + Number(s.last_score).toFixed(3) : (s.error || "");
+    }
+    if (questTrace) {
+      const trace = Array.isArray(s.trace) ? s.trace : [];
+      const lines = trace.slice(-18).map((item) =>
+        "[" + (item.time || "--:--:--") + "] " + (item.message || ""));
+      questTrace.hidden = lines.length === 0;
+      questTrace.textContent = lines.join("\n");
+      questTrace.scrollTop = questTrace.scrollHeight;
+    }
+  }
+  async function pollQuest() {
+    try {
+      const res = await fetch("/api/quest/status", { cache: "no-store" });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      paintQuest(await res.json());
+    } catch (e) {
+      if (questStat) questStat.textContent = "服务断开";
+    }
+  }
+  if (questRunBtn) questRunBtn.addEventListener("click", async () => {
+    const item = questItem ? questItem.value : "";
+    const loops = Math.max(1, Math.min(999,
+      Math.round(Number(questLoops && questLoops.value) || 1)));
+    const humanMouse = questHumanMouse ? questHumanMouse.checked : true;
+    if (questLoops) questLoops.value = String(loops);
+    if (!item) {
+      toast("请先选择任务物品", true);
+      return;
+    }
+    questRunBtn.disabled = true;
+    if (questHumanMouse) questHumanMouse.disabled = true;
+    if (questStat) questStat.textContent = "正在执行委托流程…";
+    try {
+      const pending = postJSON("/api/quest/run", {
+        item, loops, human_mouse: humanMouse,
+      });
+      // 等服务端真正进入运行态后再启用“停止”，避免启动瞬间的请求竞态。
+      pollQuest();
+      const s = await pending;
+      paintQuest(s);
+      toast(s.step || "委托流程已执行");
+    } catch (e) {
+      if (e.data) paintQuest(e.data);
+      else if (questStat) questStat.textContent = "失败: " + e.message;
+      toast("委托流程失败: " + e.message, true);
+    } finally {
+      if (questRunBtn) questRunBtn.disabled = !!(questState && questState.running);
+      if (questHumanMouse) questHumanMouse.disabled = !!(questState && questState.running);
+    }
+  });
+  if (questStopBtn) questStopBtn.addEventListener("click", async () => {
+    questStopBtn.disabled = true;
+    if (questStat) questStat.textContent = "正在停止…";
+    try {
+      const s = await postJSON("/api/quest/stop", {});
+      paintQuest(s);
+      toast("已发送停止请求");
+    } catch (e) {
+      if (e.data) paintQuest(e.data);
+      else toast("停止委托失败: " + e.message, true);
+      if (questStopBtn) questStopBtn.disabled = !!(questState && questState.running);
+    }
+  });
+  if (questResetBtn) questResetBtn.addEventListener("click", async () => {
+    questResetBtn.disabled = true;
+    try {
+      paintQuest(await postJSON("/api/quest/reset", {}));
+    } catch (e) {
+      toast("重置委托状态失败: " + e.message, true);
+    } finally {
+      questResetBtn.disabled = !!(questState && questState.running);
+    }
+  });
+  pollQuest();
+  setInterval(pollQuest, 1000);
+
   /* ================= 新手任务 ================= */
   if ($("onboardingRow") && !$("onboardingRow").hidden) {
   const onboardingBtn = $("onboardingBtn"), onboardingStat = $("onboardingStat"),
@@ -7545,6 +8112,8 @@
       ShiftLeft: "LSh", ShiftRight: "RSh",
       ControlLeft: "LCt", ControlRight: "RCt",
       AltLeft: "LAt", AltRight: "RAt",
+      Semicolon: ";", Quote: "'", Comma: ",", Period: ".", Slash: "/",
+      Backslash: "\\", BracketLeft: "[", BracketRight: "]", Minus: "-", Equal: "=",
     })[code]
       || (code.startsWith("Key") ? code.slice(3)
         : code.startsWith("Digit") ? code.slice(5)
@@ -8112,8 +8681,8 @@
     Object.values(ACTION_SLOTS).forEach((s) => s.paint());
   }
 
-  // 手机快捷按钮：手机模式的悬浮按钮，点击从统一输入出口发送一次配置的快捷键。
-  const MOBILE_KEY_CODES = [
+  // 常用键位：键盘事件录入与手机端药水键选择共用同一套名称。
+  const KEY_CODES = [
     ...Array.from({ length: 26 }, (_, i) => "Key" + String.fromCharCode(65 + i)),
     ...Array.from({ length: 10 }, (_, i) => "Digit" + i),
     ...Array.from({ length: 12 }, (_, i) => "F" + (i + 1)),
@@ -8122,7 +8691,7 @@
     "Semicolon", "Quote", "Comma", "Period", "Slash", "Backslash",
     "BracketLeft", "BracketRight", "Minus", "Equal",
   ];
-  function mobileKeyLabel(code) {
+  function keyCodeLabel(code) {
     return ({
       Space: "空格", Enter: "回车",
       ShiftLeft: "左 Shift", ShiftRight: "右 Shift",
@@ -8132,7 +8701,6 @@
       Backslash: "反斜杠", BracketLeft: "[", BracketRight: "]", Minus: "-", Equal: "=",
     })[code] || potKeyLabel(code);
   }
-  const mobileKeySelect = $("mobileKeySelect");
   function populateKeySelect(select, emptyLabel) {
     if (!select) return;
     select.textContent = "";
@@ -8142,15 +8710,13 @@
       empty.textContent = emptyLabel;
       select.appendChild(empty);
     }
-    MOBILE_KEY_CODES.forEach((code) => {
+    KEY_CODES.forEach((code) => {
       const opt = document.createElement("option");
       opt.value = code;
-      opt.textContent = mobileKeyLabel(code);
+      opt.textContent = keyCodeLabel(code);
       select.appendChild(opt);
     });
   }
-  populateKeySelect(mobileKeySelect, "未设置");
-
   // 手机端没有物理键盘事件，用常用键快捷按钮 + 全键位下拉框选择喝药点按键。
   const POT_KEY_PICKER_QUICK = [
     "Digit1", "Digit2", "Digit3", "Digit4", "Digit5",
@@ -8165,7 +8731,7 @@
     const btn = document.createElement("button");
     btn.type = "button";
     btn.dataset.code = code;
-    btn.textContent = mobileKeyLabel(code);
+    btn.textContent = keyCodeLabel(code);
     potKeyPickerQuick.appendChild(btn);
   });
   function syncPotKeyPickerQuick() {
@@ -8220,67 +8786,238 @@
       closePotKeyPicker();
     }
   }, true);
-  let mobileKeySending = false;
-  function mobileKeyState(cfg) {
-    return {
-      key: String((cfg && cfg.mobile_key) || "").trim(),
-      label: String((cfg && cfg.mobile_key_label) || "").trim() || "快捷",
-    };
+  const CUSTOM_KEY_ACTIONS = [
+    { id: "send_once", label: "发送一次按键" },
+  ];
+  const customKeyList = $("customKeyList");
+  let customKeysNow = [];
+  let customKeySnapshot = "";
+  let customKeySlots = [];
+  let customKeySaving = null;
+  let customKeyRunningIndex = -1;
+
+  function customKeyName(entry, index) {
+    return String((entry && entry.name) || "").trim() || `自定义按键 ${index + 1}`;
   }
-  function paintMobileKey(cfg) {
-    const { key } = mobileKeyState(cfg);
-    const stat = $("mobileKeyStat");
-    if (mobileKeySelect) mobileKeySelect.value = key;
-    if (stat) stat.textContent = key ? `发送 ${mobileKeyLabel(key)}` : "未设置";
+  function freshCustomKey() {
+    return { name: "", key: "", action: CUSTOM_KEY_ACTIONS[0].id };
   }
-  let mobileKeySaving = null;
-  function saveMobileKey(patch) {
-    mobileKeySaving = (async () => {
-      try {
-        const cfg = await setBot(patch);
-        paintBotCfg(cfg);
-      } catch (e) {
-        botFail(e);
-        paintMobileKey(botCfgNow);
-      } finally {
-        mobileKeySaving = null;
-      }
-    })();
-    return mobileKeySaving;
+  function customKeysFromCfg(cfg) {
+    if (cfg && Array.isArray(cfg.custom_keys)) {
+      return cfg.custom_keys.map((item) => ({
+        name: String((item && item.name) || "").trim(),
+        key: String((item && item.key) || "").trim(),
+        action: String((item && item.action) || CUSTOM_KEY_ACTIONS[0].id).trim(),
+      }));
+    }
+    const legacyKey = String((cfg && cfg.mobile_key) || "").trim();
+    return legacyKey
+      ? [{ name: "", key: legacyKey, action: CUSTOM_KEY_ACTIONS[0].id }]
+      : [];
   }
-  if (mobileKeySelect) {
-    mobileKeySelect.addEventListener("change", () => {
-      saveMobileKey({ mobile_key: mobileKeySelect.value });
+  function releaseCustomKeySlots() {
+    if (rec && customKeySlots.includes(rec)) cancelSlotRecording();
+    customKeySlots.forEach((slot) => {
+      const index = ALL_SLOTS.indexOf(slot);
+      if (index >= 0) ALL_SLOTS.splice(index, 1);
     });
+    customKeySlots = [];
   }
-  async function sendMobileKey() {
-    if (mobileKeySaving) await mobileKeySaving;
-    if (mobileKeySending) return;
-    const { key } = mobileKeyState(botCfgNow);
-    if (!key) {
-      toast("请先选择要发送的快捷键", true);
-      if (mobileKeySelect) {
-        mobileKeySelect.scrollIntoView({ behavior: "smooth", block: "center" });
-        mobileKeySelect.focus();
-      }
+  function updateCustomKeyRunButton(index) {
+    if (!customKeyList) return;
+    const button = customKeyList.querySelector(
+      `.custom-key-card[data-index="${index}"] .custom-key-run`,
+    );
+    const entry = customKeysNow[index];
+    if (button) button.disabled = customKeyRunningIndex === index || !entry || !entry.key;
+  }
+  function paintCustomKeys(cfg = null) {
+    if (cfg) {
+      const next = customKeysFromCfg(cfg);
+      const nextSnapshot = JSON.stringify(next);
+      if (nextSnapshot === customKeySnapshot && customKeyList?.childElementCount) return;
+      if (document.activeElement?.classList?.contains("custom-key-name-input")) return;
+      customKeysNow = next;
+      customKeySnapshot = nextSnapshot;
+    }
+    if (!customKeyList) return;
+    releaseCustomKeySlots();
+    customKeyList.textContent = "";
+    if (!customKeysNow.length) {
+      const empty = document.createElement("div");
+      empty.className = "custom-key-empty";
+      empty.textContent = "还没有自定义按键，点下面的 ＋ 添加";
+      customKeyList.appendChild(empty);
       return;
     }
-    mobileKeySending = true;
-    const sendBtn = $("mobileKeySendBtn");
-    if (sendBtn) sendBtn.disabled = true;
-    try {
-      await botFetch("/api/bot/mobile-key", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
+    customKeysNow.forEach((entry, index) => {
+      const card = document.createElement("div");
+      card.className = "custom-key-card";
+      card.dataset.index = String(index);
+
+      const head = document.createElement("div");
+      head.className = "custom-key-card-head";
+      const ordinal = document.createElement("span");
+      ordinal.className = "custom-key-index";
+      ordinal.textContent = String(index + 1);
+      const nameInput = document.createElement("input");
+      nameInput.type = "text";
+      nameInput.className = "custom-key-name-input";
+      nameInput.maxLength = 24;
+      nameInput.value = entry.name || "";
+      nameInput.placeholder = `自定义按键 ${index + 1}`;
+      nameInput.setAttribute("aria-label", `自定义按键 ${index + 1} 的名称`);
+      const runButton = document.createElement("button");
+      runButton.type = "button";
+      runButton.className = "custom-key-run";
+      runButton.textContent = "执行";
+      runButton.disabled = customKeyRunningIndex === index || !entry.key;
+      runButton.title = `执行 ${customKeyName(entry, index)}`;
+      const deleteButton = document.createElement("button");
+      deleteButton.type = "button";
+      deleteButton.className = "custom-key-delete";
+      deleteButton.textContent = "删除";
+      deleteButton.title = `删除 ${customKeyName(entry, index)}`;
+      head.append(ordinal, nameInput, runButton, deleteButton);
+
+      const fields = document.createElement("div");
+      fields.className = "custom-key-fields";
+      const keyField = document.createElement("label");
+      keyField.className = "custom-key-field";
+      const keyCaption = document.createElement("span");
+      keyCaption.textContent = "键盘按键";
+      const slotButton = document.createElement("button");
+      slotButton.type = "button";
+      slotButton.className = "slot custom-key-slot";
+      slotButton.dataset.hint = "点击录入";
+      slotButton.setAttribute("aria-label", `${customKeyName(entry, index)}的键盘按键`);
+      keyField.append(keyCaption, slotButton);
+      const slotControl = makeSlot(
+        slotButton,
+        () => customKeysNow[index]?.key || "",
+        (value) => { if (customKeysNow[index]) customKeysNow[index].key = value; },
+        () => {
+          commitCustomKeys();
+          updateCustomKeyRunButton(index);
+        },
+      );
+      slotControl.paint();
+      customKeySlots.push(slotControl);
+
+      const actionField = document.createElement("label");
+      actionField.className = "custom-key-field";
+      const actionCaption = document.createElement("span");
+      actionCaption.textContent = "对应功能";
+      const actionSelect = document.createElement("select");
+      actionSelect.className = "custom-key-action";
+      actionSelect.setAttribute("aria-label", `${customKeyName(entry, index)}的对应功能`);
+      CUSTOM_KEY_ACTIONS.forEach((action) => {
+        const option = document.createElement("option");
+        option.value = action.id;
+        option.textContent = action.label;
+        actionSelect.appendChild(option);
       });
-      toast(`已发送 ${mobileKeyLabel(key)}`);
+      actionSelect.value = CUSTOM_KEY_ACTIONS.some((item) => item.id === entry.action)
+        ? entry.action
+        : CUSTOM_KEY_ACTIONS[0].id;
+      actionField.append(actionCaption, actionSelect);
+      fields.append(keyField, actionField);
+      card.append(head, fields);
+      customKeyList.appendChild(card);
+    });
+  }
+  function commitCustomKeys() {
+    const entries = customKeysNow.map((entry) => ({
+      name: entry.name || "",
+      key: entry.key || "",
+      action: entry.action || CUSTOM_KEY_ACTIONS[0].id,
+    }));
+    customKeySnapshot = JSON.stringify(entries);
+    const request = setBot({ custom_keys: entries })
+      .then((cfg) => paintBotCfg(cfg))
+      .catch((e) => {
+        botFail(e);
+        paintCustomKeys(botCfgNow);
+      });
+    customKeySaving = request;
+    request.finally(() => {
+      if (customKeySaving === request) customKeySaving = null;
+    });
+    return request;
+  }
+  async function executeCustomKey(index) {
+    if (customKeyRunningIndex >= 0) return;
+    const entry = customKeysNow[index];
+    if (!entry || !entry.key) {
+      toast("请先设置这个自定义按键的键盘按键", true);
+      return;
+    }
+    customKeyRunningIndex = index;
+    updateCustomKeyRunButton(index);
+    try {
+      if (customKeySaving) await customKeySaving;
+      await botFetch("/api/bot/custom-key", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ index }),
+      });
+      toast(`已执行 ${customKeyName(entry, index)}：${keyCodeLabel(entry.key)}`);
     } catch (e) {
-      toast("快捷按键发送失败：" + (e && e.message ? e.message : e), true);
+      toast("自定义按键执行失败：" + (e && e.message ? e.message : e), true);
     } finally {
-      mobileKeySending = false;
-      if (sendBtn) sendBtn.disabled = false;
+      customKeyRunningIndex = -1;
+      updateCustomKeyRunButton(index);
     }
   }
-  if ($("mobileKeySendBtn")) $("mobileKeySendBtn").addEventListener("click", sendMobileKey);
+  if (customKeyList) {
+    customKeyList.addEventListener("input", (event) => {
+      const input = event.target.closest(".custom-key-name-input");
+      if (!input) return;
+      const index = Number(input.closest(".custom-key-card")?.dataset.index);
+      if (customKeysNow[index]) customKeysNow[index].name = input.value;
+    });
+    customKeyList.addEventListener("change", (event) => {
+      const card = event.target.closest(".custom-key-card");
+      if (!card) return;
+      const index = Number(card.dataset.index);
+      const entry = customKeysNow[index];
+      if (!entry) return;
+      if (event.target.classList.contains("custom-key-name-input")) {
+        entry.name = event.target.value.trim();
+        event.target.value = entry.name;
+        commitCustomKeys();
+      } else if (event.target.classList.contains("custom-key-action")) {
+        entry.action = event.target.value;
+        commitCustomKeys();
+      }
+    });
+    customKeyList.addEventListener("click", (event) => {
+      const card = event.target.closest(".custom-key-card");
+      if (!card) return;
+      const index = Number(card.dataset.index);
+      if (event.target.closest(".custom-key-run")) {
+        executeCustomKey(index);
+      } else if (event.target.closest(".custom-key-delete")) {
+        const name = customKeyName(customKeysNow[index], index);
+        if (!window.confirm(`删除“${name}”？`)) return;
+        customKeysNow.splice(index, 1);
+        paintCustomKeys();
+        commitCustomKeys();
+      }
+    });
+  }
+  if ($("customKeyAddButton")) {
+    $("customKeyAddButton").addEventListener("click", () => {
+      const index = customKeysNow.length;
+      customKeysNow.push(freshCustomKey());
+      paintCustomKeys();
+      commitCustomKeys();
+      const input = customKeyList.querySelector(
+        `.custom-key-card[data-index="${index}"] .custom-key-name-input`,
+      );
+      if (input) input.focus();
+    });
+  }
 
   // 点到格子外面就取消录制，别让"录音机"一直开着（格子自己的 click 先建录制再冒泡到这里）
   document.addEventListener("click", (e) => {
@@ -8402,19 +9139,85 @@
     });
   }
   function paintSupplyToggle(cfg) {
-    const toggle = $("supplyToggle");
-    const wrap = $("supplyWrap");
     const locked = !!cfg.on;
-    toggle.checked = !!cfg.auto_supplies;
-    toggle.disabled = locked;
-    wrap.classList.toggle("disabled", locked);
-    wrap.title = locked
-      ? "挂机开启时自动补给会保持开启，不能关闭"
-      : "自动喝血药、自动喝蓝药和自动拾取；挂机关闭时可单独开关";
+    const legacy = cfg.auto_supplies !== undefined ? !!cfg.auto_supplies : locked;
+    [
+      ["hp", $("hpAutoToggle"), cfg.auto_hp !== undefined ? !!cfg.auto_hp : legacy],
+      ["mp", $("mpAutoToggle"), cfg.auto_mp !== undefined ? !!cfg.auto_mp : legacy],
+    ].forEach(([kind, button, saved]) => {
+      if (!button) return;
+      const on = locked || saved;
+      const label = kind.toUpperCase();
+      button.disabled = locked;
+      button.setAttribute("aria-pressed", String(on));
+      button.setAttribute("aria-label", `自动补 ${label}已${on ? "开启" : "关闭"}`);
+      button.title = locked
+        ? `挂机开启时自动补 ${label}会保持开启`
+        : `自动补 ${label}已${on ? "开启，点击关闭" : "关闭，点击开启"}`;
+    });
   }
 
+  function paintBotTileLabel(button) {
+    if (!button) return;
+    const on = button.classList.contains("bot-running");
+    const label = button.querySelector(".app-label");
+    if (label) label.textContent = on ? (button.matches(":hover") ? "点击停止" : "运行中") : "挂机";
+  }
   function paintBotToggle(cfg) {
-    $("botToggle").checked = !!cfg.on;
+    if (botToggleBusy) return;
+    const button = $("appBotButton");
+    if (!button) return;
+    const on = !!cfg.on;
+    button.classList.toggle("bot-running", on);
+    button.setAttribute("aria-pressed", String(on));
+    button.setAttribute("aria-label", on ? "挂机运行中，点击停止" : "挂机已停止，点击开始");
+    if (!button.classList.contains("navlocked")) {
+      button.title = on ? "当前正在挂机，点击停止" : "点击开始挂机";
+    }
+    paintBotTileLabel(button);
+  }
+  function playBotStartEffect(button) {
+    if (!button) return;
+    button.classList.remove("bot-starting");
+    void button.offsetWidth;
+    button.classList.add("bot-starting");
+    clearTimeout(button._botStartTimer);
+    button._botStartTimer = window.setTimeout(
+      () => button.classList.remove("bot-starting"), 380);
+  }
+  async function toggleBotFromButton(button) {
+    if (!button || button.disabled || botToggleBusy) return;
+    const desired = !button.classList.contains("bot-running");
+    botToggleBusy = true;
+    button.disabled = true;
+    button.classList.add("bot-busy");
+    button.setAttribute("aria-busy", "true");
+    try {
+      const r = await botFetch("/api/bot/toggle", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ on: desired }),
+      });
+      botToggleBusy = false;
+      paintBotCfg(r.cfg);
+      pollDetProg();
+      if (r.on) playBotStartEffect(button);
+      if (r.on && r.focus_ok === false) {
+        toast(`前置失败：${r.focus_msg || "请手动点一下游戏窗口"}；挂机已开启`
+              + "，切回游戏后会继续", true);
+      } else {
+        toast(r.on ? "挂机已开启：游戏已前置 · 自动补 HP/MP、拾取和 YOLO 识别同步开启"
+                   : "挂机已关闭；自动补 HP/MP 继续按开关运行，拾取和 YOLO 识别已停止");
+      }
+    } catch (e) {
+      botToggleBusy = false;
+      paintBotToggle(botCfgNow);
+      toast("切换失败：" + (e && e.message ? e.message : e));
+    } finally {
+      button.classList.remove("bot-busy");
+      button.removeAttribute("aria-busy");
+      button.disabled = button.classList.contains("navlocked");
+    }
   }
 
   function paintBotCfg(cfg) {
@@ -8429,12 +9232,19 @@
     paintSupplyToggle(cfg);
     paintBotToggle(cfg);
     paintPickDetect(cfg);
-    paintMobileKey(cfg);
+    paintMoveJump(cfg);
+    paintCustomKeys(cfg);
   }
 
   function paintPickDetect(cfg) {
     const toggle = $("pickDetectSwitch");
     if (toggle) toggle.checked = !!cfg.pick_detect;
+  }
+
+  function paintMoveJump(cfg) {
+    const toggle = $("moveJumpSwitch"), input = $("moveJumpMs");
+    if (toggle) toggle.checked = !!cfg.move_jump;
+    if (input) input.value = String(cfg.move_jump_ms ?? 900);
   }
 
   $("pickDetectSwitch").addEventListener("change", async (e) => {
@@ -8456,53 +9266,64 @@
     }
   });
 
-  $("supplyToggle").addEventListener("change", async (e) => {
+  $("moveJumpSwitch").addEventListener("change", async (e) => {
     const toggle = e.currentTarget;
     const desired = toggle.checked;
     toggle.disabled = true;
     try {
-      const r = await botFetch("/api/bot/auto-toggle", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ on: desired }),
-      });
-      botCfgNow = r.cfg;
-      paintSupplyToggle(r.cfg);
-      toast(r.cfg.auto_supplies ? "自动补给已开启：回血 · 回魔 · 拾取"
-                                : "自动补给已关闭（挂机不受影响）");
-    } catch (e) {
+      botCfgNow = await setBot({ move_jump: desired });
+      paintMoveJump(botCfgNow);
+      toast(desired
+        ? "已开启走动时连续跳跃：移动且没有攻击目标时边走边跳"
+        : "已关闭走动时连续跳跃");
+    } catch (err) {
       toggle.checked = !desired;
-      paintSupplyToggle(botCfgNow);
-      toast("切换失败：" + (e && e.message ? e.message : e));
-    }
-  });
-
-  $("botToggle").addEventListener("change", async (e) => {
-    const toggle = e.currentTarget;
-    const desired = toggle.checked;
-    toggle.disabled = true;
-    try {
-      const r = await botFetch("/api/bot/toggle", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ on: desired }),
-      });
-      paintBotCfg(r.cfg);
-      if (r.on && r.focus_ok === false) {
-        toast(`前置失败：${r.focus_msg || "请手动点一下游戏窗口"}；挂机已开启`
-              + "，切回游戏后会继续", true);
-      } else {
-        toast(r.on ? "挂机已开启：游戏已前置 · 自动补给同步开启"
-                   : "挂机已关闭；自动补给按当前开关继续运行");
-      }
-    } catch (e) {
-      toggle.checked = !desired;
-      paintBotToggle(botCfgNow);
-      toast("切换失败：" + (e && e.message ? e.message : e));
+      paintMoveJump(botCfgNow);
+      botFail(err);
     } finally {
       toggle.disabled = false;
     }
   });
+
+  $("moveJumpMs").addEventListener("change", async (e) => {
+    const input = e.currentTarget;
+    const raw = Number(input.value);
+    const ms = Number.isFinite(raw)
+      ? Math.min(3000, Math.max(400, Math.round(raw))) : 900;
+    input.value = String(ms);
+    try {
+      botCfgNow = await setBot({ move_jump_ms: ms });
+      paintMoveJump(botCfgNow);
+    } catch (err) {
+      paintMoveJump(botCfgNow);
+      botFail(err);
+    }
+  });
+
+  async function toggleAutoPotion(kind, button) {
+    if (!button || button.disabled || !botCfgNow) return;
+    const desired = button.getAttribute("aria-pressed") !== "true";
+    button.disabled = true;
+    try {
+      const r = await botFetch("/api/bot/auto-toggle", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind, on: desired }),
+      });
+      botCfgNow = r.cfg;
+      paintSupplyToggle(r.cfg);
+      toast(`自动补 ${kind.toUpperCase()}已${desired ? "开启" : "关闭"}`);
+    } catch (e) {
+      paintSupplyToggle(botCfgNow);
+      toast("切换失败：" + (e && e.message ? e.message : e));
+    }
+  }
+  if ($("hpAutoToggle")) {
+    $("hpAutoToggle").addEventListener("click", (e) => toggleAutoPotion("hp", e.currentTarget));
+  }
+  if ($("mpAutoToggle")) {
+    $("mpAutoToggle").addEventListener("click", (e) => toggleAutoPotion("mp", e.currentTarget));
+  }
 
   /* ================= 技能列表 =================
      键位分组整个换成了技能：每个技能一张卡（快捷键 / 群攻单体 / 方向 / 可跳放），
@@ -8983,6 +9804,7 @@
   const freshSkill = () => ({ ...SK_DFLT, ground: [...SK_DFLT.ground], jrect: [...SK_DFLT.jrect] });
   let skillDrag = null;
   let suppressSkillClick = false;
+  let activeSkillAnchor = null;
 
   function paintSkillDock() {
     if (!skillQuickList) return;
@@ -9037,22 +9859,37 @@
 
   function positionSkillPopup() {
     if (!skillModal.classList.contains("open")) return;
-    const dockRect = (skillDockTrigger || skillDock).getBoundingClientRect();
+    let anchor = activeSkillAnchor;
+    if (!anchor || !anchor.isConnected) {
+      anchor = activeSkillIndex >= 0
+        ? skillQuickList?.querySelector(`.skdock-btn[data-slot="${activeSkillIndex}"]`)
+        : null;
+      anchor = anchor || skillQuickList || skillDock;
+    }
+    const anchorRect = anchor.getBoundingClientRect();
+    const paneElement = $("appPanes");
+    const paneRect = paneElement && paneElement.classList.contains("open")
+      ? paneElement.getBoundingClientRect()
+      : anchorRect;
     const viewportWidth = window.innerWidth, viewportHeight = window.innerHeight;
     const popupWidth = Math.min(440, viewportWidth - 24);
     skillModal.style.width = `${popupWidth}px`;
-    const roomAbove = Math.max(160, dockRect.top - 18);
-    const popupMaxHeight = Math.max(160, Math.min(620, Math.round(viewportHeight * .72), roomAbove));
+    const popupMaxHeight = Math.max(160, Math.min(620, Math.round(viewportHeight * .72), viewportHeight - 16));
     skillModal.style.maxHeight = `${popupMaxHeight}px`;
     const popupHeight = skillModal.offsetHeight;
-    const left = Math.max(12, Math.min(viewportWidth - popupWidth - 12, dockRect.right - popupWidth));
-    let top = dockRect.top - popupHeight - 10;
-    if (top < 8) top = Math.min(dockRect.bottom + 10, viewportHeight - popupHeight - 8);
+    const leftOfAnchor = paneRect.left - popupWidth - 10;
+    const rightOfAnchor = paneRect.right + 10;
+    const left = leftOfAnchor >= 12
+      ? leftOfAnchor
+      : rightOfAnchor + popupWidth <= viewportWidth - 12
+        ? rightOfAnchor
+        : Math.max(12, Math.min(viewportWidth - popupWidth - 12, anchorRect.right - popupWidth));
+    const top = Math.max(8, Math.min(viewportHeight - popupHeight - 8, anchorRect.top - 8));
     skillModal.style.left = `${left}px`;
-    skillModal.style.top = `${Math.max(8, Math.min(top, viewportHeight - popupHeight - 8))}px`;
+    skillModal.style.top = `${top}px`;
   }
 
-  function openSkillConfig(slotIndex, name) {
+  function openSkillConfig(slotIndex, name, anchor = null) {
     if (!skillPanel || !skillModal || !Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex >= skillsNow.length) return;
     const missing = slotIndex + 1 - skillsNow.length;
     if (missing > 0) {
@@ -9060,6 +9897,7 @@
       commitSkills();
     }
     activeSkillIndex = slotIndex;
+    activeSkillAnchor = anchor;
     const displayName = name || `技能 ${slotIndex + 1}`;
     const titleEl = $("skillModalTitle");
     const hintEl = $("skillModalHint");
@@ -9076,6 +9914,7 @@
     if (!skillModal || !skillModal.classList.contains("open") || !skillPanel) return;
     skillModal.classList.remove("open");
     activeSkillIndex = -1;
+    activeSkillAnchor = null;
     const titleEl = $("skillModalTitle");
     const hintEl = $("skillModalHint");
     if (titleEl) titleEl.textContent = "技能配置";
@@ -9215,7 +10054,7 @@
       if (!button) return;
       if (suppressSkillClick) { event.preventDefault(); event.stopPropagation(); return; }
       closeBuffConfig();
-      openSkillConfig(Number(button.dataset.slot), button.dataset.name);
+      openSkillConfig(Number(button.dataset.slot), button.dataset.name, button);
     });
     skillQuickList.addEventListener("change", (event) => {
       const input = event.target.closest && event.target.closest(".skdock-enable");
@@ -9266,6 +10105,7 @@
   const buffQuickList = $("buffQuickList");
   const buffAddButton = $("buffAddButton");
   const buffModalHost = $("buffModalHost");
+  let activeBuffAnchor = null;
   const buffBtns = () => buffQuickList
     ? [...buffQuickList.querySelectorAll(".buff-btn")]
     : [];
@@ -9354,23 +10194,41 @@
 
   function positionBuffPopup() {
     if (!buffModal || !buffModal.classList.contains("open")) return;
-    const dockRect = (buffDockTrigger || buffDock).getBoundingClientRect();
+    let anchor = activeBuffAnchor;
+    if (!anchor || !anchor.isConnected) {
+      anchor = activeBuffIndex >= 0
+        ? buffQuickList?.querySelector(`.buff-btn[data-slot="${activeBuffIndex}"]`)
+        : null;
+      anchor = anchor || buffQuickList || buffDock;
+    }
+    const anchorRect = anchor.getBoundingClientRect();
+    const paneElement = $("appPanes");
+    const paneRect = paneElement && paneElement.classList.contains("open")
+      ? paneElement.getBoundingClientRect()
+      : anchorRect;
     const viewportWidth = window.innerWidth, viewportHeight = window.innerHeight;
     const popupWidth = Math.min(380, viewportWidth - 24);
     buffModal.style.width = `${popupWidth}px`;
-    const roomAbove = Math.max(160, dockRect.top - 18);
-    buffModal.style.maxHeight = `${Math.max(160, Math.min(620, roomAbove))}px`;
+    const popupMaxHeight = Math.max(160, Math.min(620, Math.round(viewportHeight * .72), viewportHeight - 16));
+    buffModal.style.maxHeight = `${popupMaxHeight}px`;
     const popupHeight = buffModal.offsetHeight;
-    const left = Math.max(12, Math.min(dockRect.right - popupWidth, viewportWidth - popupWidth - 12));
-    const top = Math.max(8, Math.min(dockRect.top - popupHeight - 8, viewportHeight - popupHeight - 8));
+    const leftOfAnchor = paneRect.left - popupWidth - 10;
+    const rightOfAnchor = paneRect.right + 10;
+    const left = leftOfAnchor >= 12
+      ? leftOfAnchor
+      : rightOfAnchor + popupWidth <= viewportWidth - 12
+        ? rightOfAnchor
+        : Math.max(12, Math.min(viewportWidth - popupWidth - 12, anchorRect.right - popupWidth));
+    const top = Math.max(8, Math.min(viewportHeight - popupHeight - 8, anchorRect.top - 8));
     buffModal.style.left = `${left}px`;
     buffModal.style.top = `${top}px`;
   }
 
-  function openBuffConfig(index) {
+  function openBuffConfig(index, anchor = null) {
     if (!buffModal || !Number.isInteger(index) || index < 0 || index >= buffsNow.length) return;
     if (skillModal && skillModal.classList.contains("open")) closeSkillConfig();
     activeBuffIndex = index;
+    activeBuffAnchor = anchor;
     const titleEl = $("buffModalTitle");
     if (titleEl) titleEl.textContent = `Buff ${index + 1} 配置`;
     renderBuffForm();
@@ -9415,6 +10273,7 @@
     if (commitChanges) commitBuffInputs();
     buffModal.classList.remove("open");
     activeBuffIndex = -1;
+    activeBuffAnchor = null;
     if (buffModalHost) buffModalHost.querySelectorAll(".buff-field, .buffdel").forEach((el) => el.remove());
   }
 
@@ -9499,7 +10358,7 @@
     buffQuickList.addEventListener("click", (event) => {
       const button = event.target.closest && event.target.closest(".buff-btn");
       if (!button) return;
-      openBuffConfig(Number(button.dataset.slot));
+      openBuffConfig(Number(button.dataset.slot), button);
     });
   }
   if (buffAddButton) buffAddButton.addEventListener("click", addBuff);
@@ -9531,8 +10390,13 @@
       const res = await fetch("/api/bot", { cache: "no-store" });
       if (!res.ok) {
         // 接口 404 = 服务进程还是旧代码（页面已经更新了，进程没重启）
-        $("botWrap").title = res.status === 404
+        const button = $("appBotButton");
+        const title = res.status === 404
           ? "服务在跑旧代码，重启后可用" : `接口 ${res.status}`;
+        if (button) {
+          button.dataset.title = title;
+          if (!button.classList.contains("navlocked")) button.title = title;
+        }
         return;
       }
       const r = await res.json();
@@ -9544,7 +10408,13 @@
       const warn = st.err
         || (r.detect_on ? "" : "识别没开，脚本看不到怪（只会范围往返）")
         || (r.cfg.on && !r.foreground ? "只有游戏窗口在前台时才能发按键：切回游戏就会自己继续" : "");
-      $("botWrap").title = (st.act ? `当前：${st.act}${st.target ? ` · ${st.target}` : ""}\n` : "") + warn;
+      const button = $("appBotButton");
+      if (button) {
+        const status = (st.act ? `当前：${st.act}${st.target ? ` · ${st.target}` : ""}\n` : "") + warn;
+        const title = status || (r.cfg.on ? "当前正在挂机，点击停止" : "点击开始挂机");
+        button.dataset.title = title;
+        if (!button.classList.contains("navlocked")) button.title = title;
+      }
 
     } catch (e) {
       /* 页面断开时保持上一次显示 */
@@ -10525,6 +11395,375 @@
   }
   watchVersion();
   setInterval(watchVersion, 1500);
+
+  /* ================= 手机横屏触控 -> CH9329F 鼠标 =================
+     单指滑动 = 鼠标跟随移动；单指轻点 = 左键；双指轻点 = 右键。
+     滑动走 WebSocket 低延迟通道，每帧只保留最新位置，不排队积压。 */
+  (() => {
+    const tile = $("tile");
+    if (!tile) return;
+    const TAP_TOL = 8;
+    const MAX_TAP_MS = 420;
+    const MOVE_INTERVAL_MS = 16;
+    let pending = null;
+    let socket = null;
+    let socketRetry = 0;
+    let lastMoveAt = 0;
+    let queuedMove = null;
+    let moveTimer = 0;
+
+    function ignoredTarget(target) {
+      return !!(target && target.closest
+        && target.closest("button, input, select, textarea, label, a, "
+          + ".preview-controls, #navHudMask, #mmLayer, #autoUnlockLayer, "
+          + ".cbox, #potKeyPicker"));
+    }
+    function active() {
+      return mobilePreview.matches && landscapePhone.matches;
+    }
+    function connectSocket() {
+      if (!active() || (socket && socket.readyState <= 1)) return;
+      clearTimeout(socketRetry);
+      const proto = location.protocol === "https:" ? "wss://" : "ws://";
+      try {
+        socket = new WebSocket(proto + location.host + "/ws/phone-control");
+      } catch (e) {
+        socket = null;
+        return;
+      }
+      socket.addEventListener("open", () => {
+        socketRetry = 0;
+        if (queuedMove && active()) flushMove();
+      });
+      socket.addEventListener("message", (event) => {
+        let data = null;
+        try { data = JSON.parse(event.data); } catch (e) { return; }
+        if (data && data.ok === false) {
+          toast("鼠标控制失败: " + (data.msg || "未知原因"), true);
+        }
+      });
+      socket.addEventListener("close", () => {
+        socket = null;
+        if (active()) socketRetry = setTimeout(connectSocket, 800);
+      });
+      socket.addEventListener("error", () => {});
+    }
+    function sendMessage(message) {
+      if (socket && socket.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify(message));
+        return true;
+      }
+      return false;
+    }
+    function fallbackPost(path, payload) {
+      fetch(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        cache: "no-store",
+      }).then((res) => res.json()).then((data) => {
+        if (data && data.ok === false) {
+          toast("鼠标控制失败: " + (data.msg || "未知原因"), true);
+        }
+      }).catch(() => toast("鼠标控制请求失败", true));
+    }
+    function sendTap(x, y, button) {
+      const p = toNorm({ clientX: x, clientY: y });
+      const payload = { type: "tap", x: p.x, y: p.y, button };
+      if (!sendMessage(payload)) fallbackPost("/api/phone-control/tap", payload);
+    }
+    function flushMove() {
+      moveTimer = 0;
+      const point = queuedMove;
+      queuedMove = null;
+      if (!point || !active()) return;
+      const p = toNorm({ clientX: point.x, clientY: point.y });
+      const payload = { type: "move", x: p.x, y: p.y };
+      lastMoveAt = performance.now();
+      if (!sendMessage(payload)) fallbackPost("/api/phone-control/move", payload);
+    }
+    function sendMove(x, y, immediate = false) {
+      queuedMove = { x, y };
+      const wait = MOVE_INTERVAL_MS - (performance.now() - lastMoveAt);
+      if (immediate || wait <= 0) {
+        if (moveTimer) clearTimeout(moveTimer);
+        flushMove();
+      } else if (!moveTimer) {
+        moveTimer = setTimeout(flushMove, wait);
+      }
+    }
+    function rememberTouch(t) {
+      if (!pending) return;
+      if (!pending.touches.some((item) => item.id === t.identifier)) {
+        pending.touches.push({ id: t.identifier, x: t.clientX, y: t.clientY });
+      }
+    }
+
+    tile.addEventListener("touchstart", (event) => {
+      if (!active() || ignoredTarget(event.target)) return;
+      event.preventDefault();
+      connectSocket();
+      if (event.touches.length > 2) { pending = null; return; }
+      if (pending && event.touches.length === 2 && pending.count === 1) {
+        pending.count = 2;
+        for (const t of event.touches) rememberTouch(t);
+        return;
+      }
+      pending = {
+        count: event.touches.length,
+        startedAt: Date.now(),
+        maxMoved: 0,
+        moved: false,
+        touches: [],
+      };
+      for (const t of event.touches) rememberTouch(t);
+      pending.firstX = event.touches[0].clientX;
+      pending.firstY = event.touches[0].clientY;
+      if (event.touches.length === 1) sendMove(pending.firstX, pending.firstY, true);
+    }, { passive: false });
+
+    tile.addEventListener("touchmove", (event) => {
+      if (!pending || !active()) return;
+      event.preventDefault();
+      for (const t of event.touches) {
+        const ref = pending.touches.find((item) => item.id === t.identifier);
+        if (!ref) continue;
+        pending.maxMoved = Math.max(
+          pending.maxMoved, Math.hypot(t.clientX - ref.x, t.clientY - ref.y));
+      }
+      if (pending.count === 1 && event.touches.length === 1) {
+        if (pending.maxMoved > TAP_TOL) pending.moved = true;
+        if (pending.moved) sendMove(event.touches[0].clientX, event.touches[0].clientY);
+      }
+    }, { passive: false });
+
+    tile.addEventListener("touchend", (event) => {
+      if (!pending || !active()) return;
+      event.preventDefault();
+      if (event.touches.length > 0) {
+        for (const t of event.touches) rememberTouch(t);
+        return;
+      }
+      const elapsed = Date.now() - pending.startedAt;
+      if (!pending.moved && elapsed <= MAX_TAP_MS && pending.maxMoved <= TAP_TOL) {
+        const button = pending.count === 2 ? "right" : "left";
+        sendTap(pending.firstX, pending.firstY, button);
+      }
+      pending = null;
+    }, { passive: false });
+
+    tile.addEventListener("touchcancel", () => { pending = null; });
+    landscapePhone.addEventListener("change", (event) => {
+      pending = null;
+      if (event.matches) connectSocket();
+      else {
+        clearTimeout(socketRetry);
+        if (socket) { try { socket.close(); } catch (e) { /* 忽略 */ } }
+        socket = null;
+      }
+    });
+    connectSocket();
+  })();
+
+  /* ================= App 图标式功能入口 =================
+     把两块区域里的功能拆成一个个图标，原来的详细设置只做搬家，ID 和事件
+     绑定全部保留；除挂机按钮直接启停外，点击图标才展开对应面板。 */
+  (() => {
+    const grid = $("appGrid"), panes = $("appPanes");
+    if (!grid || !panes) return;
+    const menu = $("appMenu");
+    const APP_PANE_WIDTHS = { profile: 280 };
+    const APPS = [
+      { id: "bot", label: "挂机", icon: "#ico-bot", direct: true },
+      { id: "profile", label: "角色", icon: "#ico-profile", blocks: ["profileDock"], status: "profileSelectedName" },
+      { id: "detect", label: "识别", icon: "#ico-scan", blocks: ["detDock"] },
+      { id: "lie", label: "测谎", icon: "#ico-lie", blocks: ["lieDock"], badges: ["lieDockBadges"] },
+      { id: "skill", label: "技能", icon: "#ico-skill", blocks: ["skillDock"], badges: ["skillDockCount"] },
+      { id: "buff", label: "Buff", icon: "#ico-buff", blocks: ["buffDock"], badges: ["buffDockCount"] },
+      { id: "keys", label: "快捷键", icon: "#ico-key", blocks: ["keyDock"] },
+      { id: "customKeys", label: "自定义按键", icon: "#ico-custom-key", blocks: ["customKeyDock"] },
+      { id: "party", label: "组队", icon: "#ico-party", blocks: ["partyRow"], status: "partyStat" },
+      { id: "friend", label: "好友", icon: "#ico-friend", blocks: ["friendRow"], status: "friendStat" },
+      { id: "reconnect", label: "重连", icon: "#ico-reconnect", blocks: ["reconnectRow"], status: "reconnectStat" },
+      { id: "channel", label: "频道", icon: "#ico-channel", blocks: ["channelSwitchRow"], status: "channelSwitchStat" },
+      { id: "shutdown", label: "定时", icon: "#ico-shutdown", blocks: ["gameShutdownRow"], status: "gameShutdownStat" },
+      { id: "quest", label: "委托", icon: "#ico-quest", blocks: ["questRow", "questTrace"], status: "questStat" },
+    ];
+    const paneById = {};
+    APPS.forEach((app) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "app-icon";
+      btn.dataset.app = app.id;
+      if (app.direct) {
+        btn.id = "appBotButton";
+        btn.setAttribute("aria-pressed", "false");
+        btn.setAttribute("aria-label", "挂机已停止，点击开始");
+      } else {
+        btn.setAttribute("aria-expanded", "false");
+      }
+      const botEffects = app.direct
+        ? '<span class="app-bot-ripple" aria-hidden="true"></span>'
+          + '<span class="app-bot-stop" aria-hidden="true"></span>'
+          + '<span class="app-bot-dot" aria-hidden="true"></span>'
+        : "";
+      btn.innerHTML = '<span class="app-tile"><svg viewBox="0 0 24 24" aria-hidden="true">'
+        + '<use href="' + app.icon + '"></use></svg>' + botEffects
+        + '<span class="app-badge"></span></span>'
+        + '<span class="app-label">' + app.label + '</span>'
+        + '<span class="app-sub"></span>';
+      grid.appendChild(btn);
+      if (app.direct) {
+        ["pointerenter", "pointerleave", "focus", "blur"].forEach((type) => {
+          btn.addEventListener(type, () => paintBotTileLabel(btn));
+        });
+      } else {
+        const pane = document.createElement("div");
+        pane.className = "app-pane";
+        pane.id = "appPane-" + app.id;
+        pane.dataset.app = app.id;
+        pane.hidden = true;
+        const head = document.createElement("div");
+        head.className = "app-pane-head";
+        const title = document.createElement("span");
+        title.textContent = app.label;
+        const close = document.createElement("button");
+        close.type = "button";
+        close.className = "app-pane-close";
+        close.textContent = "收起";
+        head.append(title, close);
+        pane.appendChild(head);
+        panes.appendChild(pane);
+        paneById[app.id] = pane;
+
+        app.blocks.forEach((id) => {
+          const el = $(id);
+          if (el) pane.appendChild(el);
+        });
+        if (app.id === "profile") profilePanel.setMenuAttached(true);
+        (app.badges || []).forEach((id) => {
+          const el = $(id), box = btn.querySelector(".app-tile .app-badge");
+          if (el && box) box.appendChild(el);
+        });
+      }
+    });
+
+    // 识别与测谎的详情面板由 .open/.pinned 控制显示；移进 App 面板后固定展开。
+    ["detDock", "lieDock"].forEach((id) => {
+      const dock = $(id);
+      if (dock) dock.classList.add("open", "pinned");
+    });
+
+    let activeApp = "";
+    function clampNumber(value, min, max) {
+      return Math.max(min, Math.min(value, Math.max(min, max)));
+    }
+    function positionAppPane(appId = activeApp) {
+      if (!menu || !appId) return;
+      const btn = grid.querySelector('[data-app="' + appId + '"]');
+      if (!btn) return;
+      const menuRect = menu.getBoundingClientRect();
+      const scale = menu.offsetWidth > 0 && menuRect.width > 0
+        ? menuRect.width / menu.offsetWidth
+        : 1;
+      const viewportWidth = window.innerWidth;
+      const viewportHeight = window.innerHeight;
+      const availableWidth = Math.max(220, (viewportWidth - 16) / scale);
+      panes.style.width = `${Math.min(APP_PANE_WIDTHS[appId] || 440, availableWidth)}px`;
+
+      const paneWidth = panes.offsetWidth;
+      const paneHeight = panes.offsetHeight;
+      const minLeft = (8 - menuRect.left) / scale;
+      const maxLeft = (viewportWidth - 8 - menuRect.left) / scale - paneWidth;
+      const minTop = (8 - menuRect.top) / scale;
+      const maxTop = (viewportHeight - 8 - menuRect.top) / scale - paneHeight;
+      const buttonCenter = btn.offsetLeft + btn.offsetWidth / 2;
+      let left = clampNumber(buttonCenter - paneWidth / 2, minLeft, maxLeft);
+      let top = btn.offsetTop - paneHeight - 8;
+
+      if (top < minTop) {
+        const leftOfButton = btn.offsetLeft - paneWidth - 10;
+        const rightOfButton = btn.offsetLeft + btn.offsetWidth + 10;
+        if (leftOfButton >= minLeft) {
+          left = leftOfButton;
+          top = btn.offsetTop + btn.offsetHeight / 2 - paneHeight / 2;
+        } else if (rightOfButton <= maxLeft) {
+          left = rightOfButton;
+          top = btn.offsetTop + btn.offsetHeight / 2 - paneHeight / 2;
+        } else {
+          top = btn.offsetTop + btn.offsetHeight + 8;
+        }
+      }
+
+      panes.style.left = `${clampNumber(left, minLeft, maxLeft)}px`;
+      panes.style.top = `${clampNumber(top, minTop, maxTop)}px`;
+    }
+    function openApp(id) {
+      const nextApp = activeApp === id ? "" : id;
+      if (activeApp === "skill" && nextApp !== "skill") closeSkillConfig();
+      if (activeApp === "buff" && nextApp !== "buff") closeBuffConfig();
+      activeApp = nextApp;
+      grid.querySelectorAll(".app-icon").forEach((btn) => {
+        const on = btn.dataset.app === activeApp;
+        const direct = btn.dataset.app === "bot";
+        btn.classList.toggle("active", on && !direct);
+        if (!direct) btn.setAttribute("aria-expanded", String(on));
+      });
+      Object.keys(paneById).forEach((key) => {
+        paneById[key].hidden = key !== activeApp;
+      });
+      panes.classList.toggle("open", !!activeApp);
+      if (activeApp) positionAppPane(activeApp);
+    }
+    document.addEventListener("pointerdown", (event) => {
+      if (!panes.classList.contains("open")) return;
+      if (event.target.closest?.(
+        ".app-panes, .app-icon, #skillModal, #buffModal, #profileConfirmBox"
+      )) return;
+      openApp("");
+    }, true);
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && panes.classList.contains("open")) {
+        openApp("");
+      }
+    });
+    grid.addEventListener("click", (event) => {
+      const btn = event.target.closest(".app-icon");
+      if (!btn) return;
+      if (btn.dataset.app === "bot") {
+        if (activeApp) openApp("");
+        toggleBotFromButton(btn);
+      } else {
+        openApp(btn.dataset.app);
+      }
+    });
+    panes.addEventListener("click", (event) => {
+      if (event.target.closest(".app-pane-close")) openApp("");
+    });
+    const repositionActivePane = () => {
+      if (activeApp) positionAppPane(activeApp);
+    };
+    window.addEventListener("resize", repositionActivePane);
+    window.addEventListener("scroll", repositionActivePane, { passive: true });
+    const paneResizeObserver = window.ResizeObserver
+      ? new window.ResizeObserver(repositionActivePane)
+      : null;
+    if (paneResizeObserver) paneResizeObserver.observe(panes);
+
+    const statusApps = APPS.filter((app) => app.status);
+    function syncAppStatus() {
+      statusApps.forEach((app) => {
+        const src = $(app.status);
+        const sub = grid.querySelector('[data-app="' + app.id + '"] .app-sub');
+        if (!src || !sub) return;
+        const raw = (src.textContent || "").trim();
+        sub.textContent = ["待机", "已关闭", "未设定", "选择角色"].includes(raw)
+          ? "" : raw.slice(0, 14);
+      });
+    }
+    syncAppStatus();
+    setInterval(syncAppStatus, 1000);
+  })();
 </script>
 <script>
 (() => {
@@ -10534,7 +11773,7 @@
   const close = document.getElementById("navClose");
   // 寻路面板本身是排查/刷新入口：定位尚未就绪时也要能打开，页面内的
   // 执行按钮由 setupGuard 单独禁用，不能用这里把入口一起锁死。
-  const lockIds = ["lieEnable", "botToggle", "supplyToggle"];
+  const lockIds = ["lieEnable", "appBotButton", "hpAutoToggle", "mpAutoToggle"];
   const hudMask = document.getElementById("navHudMask");
   const hudBox = hudMask.querySelector(".nh-box");
   const hudView = hudMask.querySelector(".nh-view");
@@ -10964,6 +12203,8 @@
   }
 
   tileWrap.addEventListener("pointerdown", (event) => {
+    // 手机横屏触控留给远程鼠标控制，不触发长按寻路。
+    if (mobilePreview.matches && landscapePhone.matches) return;
     const desktop = !mobilePreview.matches;
     const previewHold = desktop && event.button === 2;
     if ((event.button !== 0 && !previewHold) || navLongPressState) return;
@@ -10991,8 +12232,9 @@
     };
     navLongPressState = state;
     if (navLongPressEl) {
-      navLongPressEl.style.left = left + "px";
-      navLongPressEl.style.top = top + "px";
+      const z = uiZoom();
+      navLongPressEl.style.left = left / z + "px";
+      navLongPressEl.style.top = top / z + "px";
       navLongPressEl.classList.add("on");
       navLongPressEl.classList.toggle("preview", previewHold);
     }

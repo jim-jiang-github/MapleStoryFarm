@@ -25,8 +25,8 @@ USB 报文，没有任何注入痕迹。同一条线上还有一块 CH343 负责
 - 松开就是发一帧不包含那个键的；
 - 少发一次就会卡键（角色一直跑）。
 
-这块板子默认 9600 8N1，一帧 14 字节约 15ms。所以每帧都要"有用"，
-不能像 SendInput 那样无脑刷。
+这块板子默认 9600 8N1，一帧 14 字节约 15ms；支持到 115200 的板子可把
+一帧降到约 1.2ms。程序优先使用 115200，并兼容回退到未配置的 9600 板。
 """
 from __future__ import annotations
 
@@ -34,12 +34,15 @@ import threading
 import time
 
 FRAME_HEAD = b"\x57\xab"
+DEFAULT_BAUD = 115200
+FALLBACK_BAUD = 9600
 ADDR = 0x00
 CMD_INFO = 0x01
 CMD_KEYBOARD = 0x02
 CMD_MOUSE_ABS = 0x04
 CMD_MOUSE_REL = 0x05
 MOUSE_BTN_LEFT = 0x01
+MOUSE_BTN_RIGHT = 0x02
 
 # 键名与 bot.py 的 VK 表一一对应，这样后端可以直接当 sender 用
 MOD = {"attack": 0x01, "jump": 0x04}                    # Ctrl / Alt
@@ -82,7 +85,7 @@ _HID_NUMPAD.update({"Numpad0": 0x62, "NumpadAdd": 0x57,
                     "NumpadEnter": 0x58, "NumLock": 0x53})
 HID_CODE = {**_HID_DIGITS, **_HID_LETTERS, **_HID_FKEYS, **_HID_OTHER,
             **_HID_NUMPAD,
-            # 冒险岛默认快捷槽 1~8：Shift / Ctrl / Ins / Home / PgUp / End / Del / PgDn
+            # 游戏默认快捷槽 1~8：Shift / Ctrl / Ins / Home / PgUp / End / Del / PgDn
             "slot3": 0x49, "slot4": 0x4B, "slot5": 0x4D,
             "slot6": 0x4C, "slot7": 0x4A, "slot8": 0x4E}
 MOD_EXT.update({"slot1": 0x02, "slot2": 0x01})   # Shift / Ctrl
@@ -144,9 +147,11 @@ class HidKeyboard:
     用法上它就是一个 `sender(name, down)`，可以直接塞给 bot.Bot。
     """
 
-    def __init__(self, port, baud=9600, timeout=0.05):
+    def __init__(self, port, baud=None, timeout=0.05):
         self.port = str(port).upper()
-        self.baud = int(baud)
+        self._baud_candidates = ((int(baud),) if baud is not None
+                                 else (DEFAULT_BAUD, FALLBACK_BAUD))
+        self.baud = self._baud_candidates[0]
         self._down = set()
         self._lock = threading.Lock()
         self._ser = None
@@ -158,12 +163,17 @@ class HidKeyboard:
             import serial  # 延迟导入：没装 pyserial 时软件注入还能照常跑
         except ImportError as e:  # pragma: no cover
             raise HidUnavailable("没装 pyserial") from e
-        try:
-            self._ser = serial.Serial(self.port, self.baud, timeout=timeout,
-                                      write_timeout=0.15)
-            self._ser.reset_input_buffer()
-        except Exception as e:  # noqa: BLE001
-            raise HidUnavailable(f"{self.port} 打不开: {e}") from e
+        last_error = None
+        for baud in self._baud_candidates:
+            try:
+                self._ser = serial.Serial(self.port, int(baud), timeout=timeout,
+                                          write_timeout=0.15)
+                self._ser.reset_input_buffer()
+                self.baud = int(baud)
+                return
+            except Exception as e:  # noqa: BLE001
+                last_error = e
+        raise HidUnavailable(f"{self.port} 打不开: {last_error}") from last_error
 
     @property
     def alive(self):
@@ -259,9 +269,10 @@ class HidKeyboard:
                 dx -= step_x
                 dy -= step_y
 
-    def send_mouse_button(self, down=True):
-        """按下或松开硬件鼠标左键，不改变坐标。"""
-        buttons = MOUSE_BTN_LEFT if down else 0
+    def send_mouse_button(self, down=True, button="left"):
+        """按下或松开硬件鼠标键，不改变坐标；button 支持 left / right。"""
+        mask = MOUSE_BTN_RIGHT if button == "right" else MOUSE_BTN_LEFT
+        buttons = mask if down else 0
         with self._lock:
             self._write(relative_mouse_frame(buttons=buttons))
 
@@ -283,7 +294,7 @@ class HidKeyboard:
         return buf.hex(" ").upper()
 
 
-def probe(port, baud=9600, timeout=0.25, retries=3):
+def probe(port, baud=None, timeout=0.25, retries=3):
     """试一下这个口是不是 CH9329。只读不写键盘，安全。
 
     启动页与软件回退前会探测硬件。CH9329 在 USB/串口刚打开时偶尔来不及
@@ -293,23 +304,26 @@ def probe(port, baud=9600, timeout=0.25, retries=3):
         import serial
     except ImportError:  # pragma: no cover
         return False
-    for attempt in range(max(1, int(retries))):
-        try:
-            with serial.Serial(port, baud, timeout=timeout) as s:
-                s.reset_input_buffer()
-                s.write(_frame(CMD_INFO))
-                t0 = time.time()
-                buf = b""
-                while time.time() - t0 < timeout:
-                    buf += s.read(32)
-                    if len(buf) >= 6:
-                        break
-                if buf[:2] == FRAME_HEAD:
-                    return True
-        except Exception:  # noqa: BLE001
-            pass
-        if attempt + 1 < retries:
-            time.sleep(0.06)
+    candidates = ((int(baud),) if baud is not None
+                  else (DEFAULT_BAUD, FALLBACK_BAUD))
+    for rate in candidates:
+        for attempt in range(max(1, int(retries))):
+            try:
+                with serial.Serial(port, int(rate), timeout=timeout) as s:
+                    s.reset_input_buffer()
+                    s.write(_frame(CMD_INFO))
+                    t0 = time.time()
+                    buf = b""
+                    while time.time() - t0 < timeout:
+                        buf += s.read(32)
+                        if len(buf) >= 6:
+                            break
+                    if buf[:2] == FRAME_HEAD:
+                        return True
+            except Exception:  # noqa: BLE001
+                pass
+            if attempt + 1 < retries:
+                time.sleep(0.06)
     return False
 
 

@@ -10,7 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA_DIR = Path(tempfile.mkdtemp(prefix="msfarm-mapdata-camera-"))
-os.environ["MAPLE_MAPDATA_DIR"] = str(DATA_DIR)
+os.environ["TIMESAVER_MAPDATA_DIR"] = str(DATA_DIR)
 sys.path.insert(0, str(ROOT))
 
 from nav.mapdata import MapData  # noqa: E402

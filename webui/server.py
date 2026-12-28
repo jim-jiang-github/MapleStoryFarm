@@ -28,7 +28,7 @@ from pathlib import Path
 # 不做的话，150% 缩放下 GetClientRect 给的是缩放前的逻辑值（实测物理 2049x1152 的
 # 客户区被报成 1366x768），而 mss 按物理像素抓图，抓到的区域比窗口大一圈 → 画面混进
 # 别的窗口、人物框和屏蔽区全错位（表现就是「重启一下就好了」）。
-# 注意这两个数字是 1.5 倍关系，不是巧合：游戏 Maplestory_Classic.exe 自己是
+# 注意这两个数字是 1.5 倍关系，不是巧合：游戏 TimeSaver_Classic.exe 自己是
 # **DPI-unaware**，在 150% 下按 1366x768 渲染、再由 Windows 位图拉伸到 2049x1152。
 # 我们抓物理像素，所以名字牌的像素尺寸也跟着 ×1.5 —— 换 DPI / RDP 重连后模板尺度
 # 必须重标，这就是 char_state["calib_w"] 那套自愈存在的理由。
@@ -59,7 +59,7 @@ from infra import bootstrap  # noqa: E402
 from infra import launcher, resources, simulator_launcher, tray as service_tray  # noqa: E402
 from infra.lifecycle import ApplicationServices  # noqa: E402
 from runtime import (autounlock, botrun, channelswitch, loginflow,  # noqa: E402,F401
-                     friendrequest, gameshutdown, navbridge, partyinvite,
+                     friendrequest, gameshutdown, navbridge, partyinvite, phonecontrol,
                      reconnect, revive, uistate, upgrade)
 from runtime import lie  # noqa: E402,F401
 from vision import (charfinder, detector, explog, masks, minimap,  # noqa: E402,F401
@@ -80,6 +80,8 @@ from web.routes import lie as r_lie  # noqa: E402
 from web.routes import masks as r_masks  # noqa: E402
 from web.routes import onboarding as r_onboarding  # noqa: E402
 from web.routes import partyinvite as r_partyinvite  # noqa: E402
+from web.routes import phonecontrol as r_phonecontrol  # noqa: E402
+from web.routes import quest as r_quest  # noqa: E402
 from web.routes import upgrade as r_upgrade  # noqa: E402
 from web.routes import minimap as r_minimap  # noqa: E402
 from web.routes import pages as r_pages  # noqa: E402
@@ -158,6 +160,7 @@ def build_services(debug_frames=False):
         ("revive", revive.start, revive.stop),
         ("autounlock", autounlock.start, autounlock.stop),
         ("game-shutdown", gameshutdown.start, gameshutdown.stop),
+        ("phone-control", phonecontrol.start, phonecontrol.stop),
     ))
 
 
@@ -179,7 +182,8 @@ def create_app(services, *, auto_start=True):
         r_masks, r_char, r_stream, r_debug, r_lie, r_profiles, r_partyinvite,
         r_friendrequest, r_upgrade,
         r_channelswitch, r_onboarding,
-        r_resources, r_revive, r_autounlock, r_gameshutdown,
+        r_resources, r_revive, r_autounlock, r_gameshutdown, r_phonecontrol,
+        r_quest,
     ):
         app.include_router(module.router)
     return app
@@ -272,7 +276,7 @@ if __name__ == "__main__":
     # 启动模式选择页仍有控制台；只给接管后台的模式装托盘，避免模式切换时留下旧图标。
     if (
         sys.platform.startswith("win")
-        and not os.environ.get("MAPLE_HEADLESS")
+        and not os.environ.get("TIMESAVER_HEADLESS")
         and launcher.launch_mode_from_argv() != launcher.CHOOSER
     ):
         tray = service_tray.ServiceTray(local, quit_from_tray, log=bootstrap._log)

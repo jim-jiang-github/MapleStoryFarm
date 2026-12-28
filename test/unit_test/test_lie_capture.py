@@ -1,5 +1,6 @@
 """DPI-independent frame capture for lie-detector tracking."""
 import ast
+import gc
 import os
 import sys
 import tempfile
@@ -12,20 +13,22 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA_TMP = tempfile.TemporaryDirectory(prefix="msfarm-lie-capture-test-")
-os.environ.setdefault("MAPLE_DATA_DIR", DATA_TMP.name)
+os.environ.setdefault("TIMESAVER_DATA_DIR", DATA_TMP.name)
 sys.path.insert(0, str(ROOT / "webui"))
 
 from runtime import lie
+from runtime import lie_live_fusion
 from infra.profile_service import ProfileSwitchBusy
 
 
 class _FakeSender:
-    def __init__(self):
-        self.mode = "soft"
+    def __init__(self, route="soft"):
+        self.mode = route
+        self.route = route
         self.calls = []
 
     def active_route(self):
-        return "soft"
+        return self.route
 
     def mouse_move_abs(self, x, y, width, height):
         self.calls.append((x, y, width, height))
@@ -38,6 +41,16 @@ class _FakePoint:
 
 
 class LieCaptureTest(unittest.TestCase):
+    def test_gc_pause_decorator_restores_collection(self):
+        self.assertTrue(gc.isenabled())
+
+        @lie_live_fusion.pause_gc_collection
+        def collect_state():
+            return gc.isenabled()
+
+        self.assertFalse(collect_state())
+        self.assertTrue(gc.isenabled())
+
     def test_focus_for_lie_retries_once(self):
         with (
             patch.object(lie.window, "bring_to_front",
@@ -54,7 +67,7 @@ class LieCaptureTest(unittest.TestCase):
 
     def test_start_tracker_refuses_mouse_capture_when_focus_fails(self):
         with (
-            patch.dict(os.environ, {"MAPLE_HEADLESS": "0"}),
+            patch.dict(os.environ, {"TIMESAVER_HEADLESS": "0"}),
             patch.object(lie.apppaths, "PROFILE_SWITCHING", False),
             patch.dict(lie._state, {"running": False}),
             patch.object(lie, "_focus_game_for_lie",
@@ -145,6 +158,36 @@ class LieCaptureTest(unittest.TestCase):
         self.assertLessEqual(mover._rate_for_route("hid"), 60.0)
         self.assertGreaterEqual(mover._rate_for_route("hid"), 30.0)
         self.assertEqual(mover._rate_for_route("soft"), 150.0)
+
+    def test_hid_target_update_sends_latest_position_immediately(self):
+        sender = _FakeSender("hid")
+        thread = Mock()
+        thread.is_alive.return_value = False
+        with (
+            patch.object(lie, "_input_sender", return_value=sender),
+            patch.object(lie, "_hardware_mouse", return_value=None),
+            patch.object(lie, "_primary_screen_size", return_value=(1920, 1080)),
+            patch.object(lie._SmoothMouse, "_read_cursor",
+                         return_value=_FakePoint(0, 0)),
+            patch.object(lie, "_mouse_release_was_requested", return_value=False),
+            patch.object(lie, "_release_hotkey_pressed", return_value=False),
+            patch.object(lie, "_log"),
+            patch.object(lie.threading, "Thread", return_value=thread),
+            patch.object(lie, "_movers", set()),
+        ):
+            mover = lie._SmoothMouse(100, 50, 1.5, 1.5)
+            mover.set_target(200, 100)
+            self.assertTrue(mover._wake.is_set())
+            with patch.object(mover._stop, "is_set",
+                              side_effect=[False, False, True]):
+                mover._loop()
+            self.assertEqual(sender.calls[-1], (400, 200, 1920, 1080))
+            mover.set_target(200, 100)
+            with patch.object(mover._stop, "is_set",
+                              side_effect=[False, False, True]):
+                mover._loop()
+            self.assertEqual(len(sender.calls), 1)
+            mover.stop()
 
     def test_start_box_snaps_cursor_before_tracking(self):
         sender = _FakeSender()
@@ -311,7 +354,7 @@ class LieCaptureTest(unittest.TestCase):
         assignments = [
             node for node in ast.walk(loop)
             if isinstance(node, ast.Assign)
-            and any(isinstance(t, ast.Name) and t.id == "selector"
+            and any(isinstance(t, ast.Name) and t.id == "selected"
                     for t in node.targets)
         ]
         self.assertTrue(assignments)
@@ -319,6 +362,16 @@ class LieCaptureTest(unittest.TestCase):
             node for node in assignments
             if isinstance(node.value, ast.Constant) and node.value.value is None
         ])
+        fusion_updates = [
+            node for node in ast.walk(loop)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "update"
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == "fusion"
+        ]
+        self.assertTrue(fusion_updates)
+        self.assertEqual(len(fusion_updates[0].args), 2)
 
     def test_default_confirm_hits_keeps_no_argument_behavior(self):
         with patch.object(lie, "_start_detector", lambda frame: (0.9, [0, 0, 1, 1])):

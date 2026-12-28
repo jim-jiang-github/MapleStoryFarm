@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA_TMP = tempfile.TemporaryDirectory(prefix="msfarm-lie-escape-test-")
-os.environ.setdefault("MAPLE_DATA_DIR", DATA_TMP.name)
+os.environ.setdefault("TIMESAVER_DATA_DIR", DATA_TMP.name)
 sys.path.insert(0, str(ROOT / "webui"))
 
 from runtime import lie

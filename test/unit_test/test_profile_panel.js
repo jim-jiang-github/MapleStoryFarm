@@ -99,6 +99,18 @@ test("switching updates selection and refreshes character state", async () => {
   assert.equal(ui.element("profileBusy").classList.contains("show"), false);
 });
 
+test("embedded profile list stays visible while roles are switched", async () => {
+  const ui = setup(async (url) => response(url.endsWith("/select")
+    ? { ...profiles, selected: "other", active: "other", stopped: [] }
+    : profiles));
+  await flush();
+  ui.panel.setMenuAttached(true);
+  assert.equal(ui.element("profileMenu").hidden, false);
+  const other = ui.element("profileList").children[1].children[0].children[0];
+  await other.listeners.click();
+  assert.equal(ui.element("profileMenu").hidden, false);
+});
+
 test("avatar displays the selected name image and falls back when missing", async () => {
   const ui = setup(async () => response(profiles));
   await flush();

@@ -11,12 +11,12 @@ ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "tools" / "input_simulator.py"
 BUILD_SCRIPT = Path(__file__).resolve()
 DIST_ROOT = ROOT / "dist"
-DIST_DIR = DIST_ROOT / "MapleStoryFarmSimulator"
-EXE = DIST_DIR / "MapleStoryFarmSimulator.exe"
+DIST_DIR = DIST_ROOT / "TimeSaverSimulator"
+EXE = DIST_DIR / "TimeSaverSimulator.exe"
 WORK_DIR = ROOT / "build" / "simulator"
 SPEC_DIR = ROOT / "build" / "simulator-spec"
 BUILD_DIST = ROOT / "build" / "simulator-dist"
-BUILD_DIR = BUILD_DIST / "MapleStoryFarmSimulator"
+BUILD_DIR = BUILD_DIST / "TimeSaverSimulator"
 
 
 def source_mtime():
@@ -46,8 +46,8 @@ def build():
     print(f"Building simulator: {SOURCE}")
     PyInstaller.__main__.run([
         str(SOURCE),
-        "--name", "MapleStoryFarmSimulator",
-        "--icon", str(ROOT / "assets" / "maplestoryfarm.ico"),
+        "--name", "TimeSaverSimulator",
+        "--icon", str(ROOT / "assets" / "timesaver.ico"),
         "--onedir",
         "--windowed",
         "--noconfirm",
@@ -62,7 +62,7 @@ def build():
         "--collect-all", "ultralytics",
         "--collect-all", "torchvision",
     ])
-    built_exe = BUILD_DIR / "MapleStoryFarmSimulator.exe"
+    built_exe = BUILD_DIR / "TimeSaverSimulator.exe"
     if not built_exe.is_file():
         raise SystemExit(f"build finished but exe is missing: {EXE}")
 

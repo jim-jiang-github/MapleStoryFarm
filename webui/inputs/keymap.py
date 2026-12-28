@@ -8,7 +8,7 @@ from __future__ import annotations
 # ---------------- 键位 ----------------
 # 用户的设置：Ctrl 攻击、Alt 跳、方向键（只会用到左右）、8/9/0 喝药、Z 拾取。
 # 这里存虚拟键码（VK），扫描码运行时用 MapVirtualKeyW 换，免得手抄扫描码抄错。
-# 冒险岛默认快捷槽 1~8：Shift / Ctrl / Ins / Home / PgUp / End / Del / PgDn。
+# 游戏默认快捷槽 1~8：Shift / Ctrl / Ins / Home / PgUp / End / Del / PgDn。
 SLOT_VK = {
     "slot1": 0xA0, "slot2": 0xA2, "slot3": 0x2D, "slot4": 0x24,
     "slot5": 0x21, "slot6": 0x23, "slot7": 0x2E, "slot8": 0x22,

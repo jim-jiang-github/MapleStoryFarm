@@ -104,7 +104,7 @@ class ServiceTray:
         self._on_quit = on_quit
         self._log = log or (lambda msg: None)
         self._open_browser = open_browser or webbrowser.open
-        self._class_name = f"MapleStoryFarmTray{os.getpid()}"
+        self._class_name = f"TimeSaverTray{os.getpid()}"
         self._ready = threading.Event()
         self._thread = None
         self._error = None
@@ -212,7 +212,7 @@ class ServiceTray:
             raise ctypes.WinError(ctypes.get_last_error())
 
         self._hwnd = user32.CreateWindowExW(
-            0, self._class_name, "MapleStoryFarm 服务托盘", 0,
+            0, self._class_name, "Time Saver 服务托盘", 0,
             0, 0, 0, 0, HWND_MESSAGE, None, None, None,
         )
         if not self._hwnd:
@@ -225,7 +225,7 @@ class ServiceTray:
         self._nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP
         self._nid.uCallbackMessage = WM_TRAY
         self._nid.hIcon = user32.LoadIconW(None, IDI_APPLICATION)
-        self._nid.szTip = "MapleStoryFarm 服务 - 点击退出"
+        self._nid.szTip = "Time Saver - 点击退出"
         if not shell32.Shell_NotifyIconW(NIM_ADD, ctypes.byref(self._nid)):
             raise ctypes.WinError(ctypes.get_last_error())
         self._icon_added = True
@@ -295,7 +295,7 @@ def _icon_path():
         root = Path(getattr(sys, "_MEIPASS"))
     else:
         root = Path(__file__).resolve().parents[2]
-    return root / "assets" / "maplestoryfarm.png"
+    return root / "assets" / "timesaver.png"
 
 
 def start(url, request_exit):
@@ -319,9 +319,9 @@ def start(url, request_exit):
         image = source.convert("RGBA")
 
     icon = pystray.Icon(
-        "MapleStoryFarm",
+        "Time Saver",
         image,
-        "MapleStoryFarm",
+        "Time Saver",
         pystray.Menu(
             pystray.MenuItem("打开 WebUI", open_webui),
             pystray.MenuItem("退出", exit_application),

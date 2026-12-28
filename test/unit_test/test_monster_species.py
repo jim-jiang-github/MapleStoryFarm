@@ -15,7 +15,7 @@ import numpy as np
 def _isolated_data_dir_with_appdata_models():
     """Copy the externally managed AppData models into a temporary data root."""
     appdata = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
-    source = (Path(appdata) / "MapleStoryFarm" / "resources" / "models"
+    source = (Path(appdata) / "TimeSaver" / "resources" / "models"
               / "monster_species")
     if not source.is_dir():
         raise FileNotFoundError(f"AppData 模型目录不存在: {source}")
@@ -25,7 +25,7 @@ def _isolated_data_dir_with_appdata_models():
 
 
 TEST_DATA_ROOT = _isolated_data_dir_with_appdata_models()
-os.environ["MAPLE_DATA_DIR"] = str(TEST_DATA_ROOT)
+os.environ["TIMESAVER_DATA_DIR"] = str(TEST_DATA_ROOT)
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "webui"))
 

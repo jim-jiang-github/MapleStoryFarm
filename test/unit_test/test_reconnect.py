@@ -17,7 +17,7 @@ from unittest.mock import patch
 
 _ROOT = Path(__file__).resolve().parents[2]
 _TMP_DATA = tempfile.TemporaryDirectory(prefix="msfarm-reconnect-")
-os.environ.setdefault("MAPLE_DATA_DIR", _TMP_DATA.name)
+os.environ.setdefault("TIMESAVER_DATA_DIR", _TMP_DATA.name)
 sys.path.insert(0, str(_ROOT / "webui"))
 
 import cv2  # noqa: E402

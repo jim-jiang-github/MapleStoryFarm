@@ -1,6 +1,6 @@
-# MapleStoryFarm
+# Time Saver
 
-冒险岛怀旧服挂机 + 预览 WebUI（抓屏 → YOLO 检测 → 网页实时预览 / 血蓝经验条读数）。
+游戏怀旧服挂机 + 预览 WebUI（抓屏 → YOLO 检测 → 网页实时预览 / 血蓝经验条读数）。
 
 ## 本地预览
 
@@ -21,7 +21,7 @@ start.bat               # 双击启动 WebUI；或  python webui/server.py --ope
 
 在启动页选择「调试模式」不需要 PyInstaller，也不会强制打包模拟器。调试服务优先打开已有且最新的模拟器 exe，否则直接运行 `tools/input_simulator.py`；服务端会抓取这个窗体，WebUI 预览直接显示它的画面。把 mp4 / avi / mkv / mov / webm 等视频直接放在应用目录（或 `.tmp/videos` / `.tmp/sim_videos` 子目录）即可，播放器按文件名顺序循环播放，窗体客户区会自动变成视频原始尺寸。视频上叠加红色鼠标点和最近收到的按键名称；鼠标数据来自 `/api/input-test/events`，按键来自模拟窗体收到的键盘事件。播放器会自动连接调试服务，测试前请先停止挂机并让模拟窗体保持前台。选择「CH9329F 硬件输入」不会抓取这个模拟窗体。
 
-启动或打包时，会在当前 Windows 用户的 `%LOCALAPPDATA%\MapleStoryFarm\Environments\` 下检查此项目的虚拟环境；缺失时为该用户安装 Python 3.13.12 并创建环境，安装缺失的运行依赖。打包时还会安装 PyInstaller 等依赖。不同 Windows 账户轮流使用同一份项目时，各自安装运行环境，但共享项目内的角色和配置；各账户需要有权读写项目目录。首次安装需要网络和磁盘空间；已有用户环境损坏时脚本会报错，不会覆盖。旧的项目目录 `.venv` 和 `.python` 不会自动删除或使用。
+启动或打包时，会在当前 Windows 用户的 `%LOCALAPPDATA%\TimeSaver\Environments\` 下检查此项目的虚拟环境；缺失时为该用户安装 Python 3.13.12 并创建环境，安装缺失的运行依赖。打包时还会安装 PyInstaller 等依赖。不同 Windows 账户轮流使用同一份项目时，各自安装运行环境，但共享项目内的角色和配置；各账户需要有权读写项目目录。首次安装需要网络和磁盘空间；已有用户环境损坏时脚本会报错，不会覆盖。旧的项目目录 `.venv` 和 `.python` 不会自动删除或使用。
 
 每个角色的运行配置和相关资源集中在 `profiles\<角色ID>\` 文件夹；全局 `profiles.json` 只保存角色名称和当前选择。旧版默认角色根目录中的运行配置会在启动时迁移到 `profiles\default\`，冲突文件会保存在该目录的 `_legacy_root\` 下，不会覆盖。调试模式的截图放在当前角色文件夹的 `debug_frames\`：源码模式是 `webui\profiles\<角色ID>\debug_frames\`，打包版是 `data\profiles\<角色ID>\debug_frames\`。截图按文件名排序、每秒切换；目录为空时使用 1366×768 的黑色空白画面。
 
@@ -35,7 +35,7 @@ Web 服务通过应用生命周期启动抓屏、输入和识别线程，并在�
 
 ## 默认配置与本机配置
 
-`webui/defaults/` 中的 `bars.json`、`masks.json`、`botconf.json` 和 `detconf.json` 是受版本管理的默认模板。首次启动缺少对应本机文件时才复制，已有配置不会被覆盖。源码运行和打包后都在 `%APPDATA%/MapleStoryFarm/`，角色配置在 `profiles/<id>/`，测谎取证在 `debug/`；设置 `MAPLE_DATA_DIR` 可覆盖。这四个本机文件不再提交，也不会被打包进 exe。
+`webui/defaults/` 中的 `bars.json`、`masks.json`、`botconf.json` 和 `detconf.json` 是受版本管理的默认模板。首次启动缺少对应本机文件时才复制，已有配置不会被覆盖。源码运行和打包后都在 `%APPDATA%/TimeSaver/`，角色配置在 `profiles/<id>/`，测谎取证在 `debug/`；设置 `TIMESAVER_DATA_DIR` 可覆盖。这四个本机文件不再提交，也不会被打包进 exe。
 
 血条和屏蔽区的现有重置功能读取对应模板。挂机和检测配置若需重置，请先停止服务，再将模板复制到本机配置目录覆盖同名文件，重启服务生效。重置会丢失对应的本机设置，请先自行备份。挂机、血条和屏蔽区模板采用原代码中的默认值；检测模板沿用之前发布的配置。
 
@@ -296,16 +296,16 @@ scripts\build.bat --dry-run    # 只打印 PyInstaller 命令，不真的打包
 产物：
 
 ```
-dist/MapleStoryFarm/
-    MapleStoryFarm.exe          双击运行，浏览器开 http://127.0.0.1:8765
-    MapleStoryFarmSimulator/    调试模式用的独立输入模拟器
+dist/TimeSaver/
+    TimeSaver.exe          双击运行，浏览器开 http://127.0.0.1:8765
+    TimeSaverSimulator/    调试模式用的独立输入模拟器
     _internal/                  python、torch、openvino（不含模型和地图）
     data/                       第一次运行自动生成
 ```
 
 **要拷就整个文件夹拷**，只拿 exe 过去会缺 `_internal`。
-调试模式依赖 `MapleStoryFarmSimulator/`，目录版构建会将它放进应用文件夹。
-`--onefile` 构建时模拟器仍是独立的 `dist/MapleStoryFarmSimulator/` 目录，发布时需与 exe 一起分发。
+调试模式依赖 `TimeSaverSimulator/`，目录版构建会将它放进应用文件夹。
+`--onefile` 构建时模拟器仍是独立的 `dist/TimeSaverSimulator/` 目录，发布时需与 exe 一起分发。
 主程序和模拟器 exe 使用同一图标。主程序启动后会在系统托盘显示图标；右键可选择“打开 WebUI”或“退出”。
 
 框架包不带模型和 mapdata。单独生成资源包：
@@ -316,18 +316,18 @@ python scripts/packaging/build_resources.py
 
 产物分成两个可以独立导入的包：
 
-- `dist/MapleStoryFarm-resources-base.zip`：`models/monster_detector/`、`models/lie_detector/`、怪物种类资源，以及每张地图的 `minimap.png`、`minimap_mask.png` 和独立 `minimap.json`。
-- `dist/MapleStoryFarm-resources-navigation.zip`：每张地图的完整 `annotations.json` 和 `fullmap.png`（旧格式为 `fullmap_nobg.png`）。只有需要寻路、地形标注和大地图匹配时才导入这一份。
+- `dist/TimeSaver-resources-base.zip`：`models/monster_detector/`、`models/lie_detector/`、怪物种类资源，以及每张地图的 `minimap.png`、`minimap_mask.png` 和独立 `minimap.json`。
+- `dist/TimeSaver-resources-navigation.zip`：每张地图的完整 `annotations.json` 和 `fullmap.png`（旧格式为 `fullmap_nobg.png`）。只有需要寻路、地形标注和大地图匹配时才导入这一份。
 
-两个包都解压到 `%APPDATA%\MapleStoryFarm\resources\mapdata\<图号>\`，按原目录合并，因此不会互相覆盖。先导入基础包即可启动；基础资源就绪但还没有寻路数据时，启动方式选择页会提供可选的「导入寻路包」按钮。旧格式地图的 `minimap.json` 只在打包时生成到 ZIP 中，不修改开发源目录。框架包不带这些文件，运行时默认从 `%APPDATA%\MapleStoryFarm\resources` 读取（设置 `MAPLE_DATA_DIR` 时，以该数据目录下的 `resources/` 为准）。
+两个包都解压到 `%APPDATA%\TimeSaver\resources\mapdata\<图号>\`，按原目录合并，因此不会互相覆盖。先导入基础包即可启动；基础资源就绪但还没有寻路数据时，启动方式选择页会提供可选的「导入寻路包」按钮。旧格式地图的 `minimap.json` 只在打包时生成到 ZIP 中，不修改开发源目录。框架包不带这些文件，运行时默认从 `%APPDATA%\TimeSaver\resources` 读取（设置 `TIMESAVER_DATA_DIR` 时，以该数据目录下的 `resources/` 为准）。
 
 几个刻意这么设计的地方：
 
-- **`data/` 必须在 exe 旁边，不能打进包里。** onefile 的 `_MEIPASS` 是每次启动新建的临时目录，配置写进去一关就没了。`webui/infra/paths.py` 统一处理：内置资源从包里读，`detconf.json`/`masks.json`/`bars.json`/`charconf.json`/`chartpl.png`/`botconf.json` 第一次运行时复制到 `data/`，之后都读写那一份——**换新 exe 不会冲掉已经标定好的血条和屏蔽区**。`data/` 不可写（比如装在 Program Files）会自动退到 `%LOCALAPPDATA%\MapleStoryFarm`，启动时有一行提示。
-- **模型目录按数据根拼绝对路径。** 导入的权重放在 `%APPDATA%\MapleStoryFarm\resources\models`，地图放在同级的 `mapdata/`，源码运行时才用仓库根目录 `models/` 和 `mapdata/` 兜底。
+- **`data/` 必须在 exe 旁边，不能打进包里。** onefile 的 `_MEIPASS` 是每次启动新建的临时目录，配置写进去一关就没了。`webui/infra/paths.py` 统一处理：内置资源从包里读，`detconf.json`/`masks.json`/`bars.json`/`charconf.json`/`chartpl.png`/`botconf.json` 第一次运行时复制到 `data/`，之后都读写那一份——**换新 exe 不会冲掉已经标定好的血条和屏蔽区**。`data/` 不可写（比如装在 Program Files）会自动退到 `%LOCALAPPDATA%\TimeSaver`，启动时有一行提示。
+- **模型目录按数据根拼绝对路径。** 导入的权重放在 `%APPDATA%\TimeSaver\resources\models`，地图放在同级的 `mapdata/`，源码运行时才用仓库根目录 `models/` 和 `mapdata/` 兜底。
 - **必须 `--collect-all ultralytics` / `torchvision` / `openvino`。** 模型类和跟踪器是运行时按名字导入的，静态分析看不见；torchvision 0.29 把扩展改名成 `_C_stable.pyd`，PyInstaller 自带的 hook 还在找旧的 `tv._C`，漏收就是「exe 能启动、一点识别就 `RuntimeError: operator torchvision::nms does not exist`」。这个坑踩过一次，`/api/stats` 的 `detect_preload_error` 会直接写出来。
 - **保留控制台。** 端口、局域网手机地址、识别加载进度、报错都在里面，出问题能直接看。
-- **重复打包不删旧产物。** `dist/MapleStoryFarm-20261109-1732` 这种是上一次的备份（改名让路，不是删除）——几千个文件的批量删除容易被安全策略拦，改名还能留个回滚点。脚本只保留最近一个，更早的会尝试清掉，删不掉会提示你手动删。
+- **重复打包不删旧产物。** `dist/TimeSaver-20261109-1732` 这种是上一次的备份（改名让路，不是删除）——几千个文件的批量删除容易被安全策略拦，改名还能留个回滚点。脚本只保留最近一个，更早的会尝试清掉，删不掉会提示你手动删。
 - **剔掉用不到的依赖。** `polars` 的运行时是 161MB 的巨型 pyd，但只在 `Result.to_df/to_csv` 里 import；`onnxruntime`/`onnx` 只在 `model.export()` 里用；`matplotlib` 在 ultralytics 里没有顶层导入——全部 `--exclude-module`。openvino 的 `--collect-all` 没法只收一部分，打包后由 `prune_openvino()` 删掉 NPU 编译器/NPU/GPU 插件（固定 `device="cpu"`，这三样永远不会加载，省 152MB）。要再加白名单之外的依赖，先确认它在导入期（模块顶层）不会被用到。
 
 体积参考：实测目录版约 **800 MB**（不含模型和地图），构建约 6 分钟。构成仍以 `torch`、`cv2`、`openvino`、`scipy` 为主；压缩后拷贝约 300～400MB。
@@ -384,7 +384,7 @@ test/              自测脚本（unit_test/、manual/）
 
 - `mapdata/` 下没有任何带 `annotations.json` 的地图；
 - `nav` 包或它的依赖加载失败（新克隆 / 打包时没带上）；
-- 设了环境变量 `MAPLE_NAV=0`（手动关闭）。
+- 设了环境变量 `TIMESAVER_NAV=0`（手动关闭）。
 
 停用后：启动横幅打印一行原因，`/api/stats` 的 `nav` 段是 `{"available": false, "reason": ...}`，主页只收起寻路入口，保留基础小地图遮罩、右键「点选小地图位置」和范围线；`/api/navdbg/*`、`/api/maptool/*` 统一回 503。基础接口位于 `/api/mm/setup`、`/api/mm/detect_hud_box`、`/api/mm/hud_box` 和 `/api/mm/dot`。把寻路包放好后重启服务即恢复完整寻路。
 
@@ -396,5 +396,5 @@ pip install mss opencv-python fastapi uvicorn pywin32 numpy scipy ultralytics op
 
 CH9329F 小板还需要装 CH343 串口驱动（设备管理器里出现 `USB-Enhanced-SERIAL CH343` 就是好了）。挂机服务会把 COM 口占住，这时 `hidbot.exe` 用不了同一个口。
 
-权重统一放在 `%APPDATA%\MapleStoryFarm\resources\models` 下：怪物检测在 `monster_detector/`（`amd_gpu/`、`nvidia_gpu/`、`cpu/`、`cpu_fast/`、`intel_gpu/` 各自带模型文件），测谎在 `lie_detector/`（`amd_gpu/`、`nvidia_gpu/`、`cpu/`、`intel_gpu/` 各自带模型文件），怪物种类在 `monster_species/`。每个模式的 `model.json` 直接指向同目录的 `best.pt` 或 `best.xml`。源码运行时根目录 `models/` 仅作本机临时兜底，不入库。`mapdata/` 同样从 `resources/` 读取。面板「识别模式」按 AMD 显卡 / 英伟达显卡 / 纯 CPU / 英特尔 GPU 四类选择推理模式。
+权重统一放在 `%APPDATA%\TimeSaver\resources\models` 下：怪物检测在 `monster_detector/`（`amd_gpu/`、`nvidia_gpu/`、`cpu/`、`cpu_fast/`、`intel_gpu/` 各自带模型文件），测谎在 `lie_detector/`（`amd_gpu/`、`nvidia_gpu/`、`cpu/`、`intel_gpu/` 各自带模型文件），怪物种类在 `monster_species/`。每个模式的 `model.json` 直接指向同目录的 `best.pt` 或 `best.xml`。源码运行时根目录 `models/` 仅作本机临时兜底，不入库。`mapdata/` 同样从 `resources/` 读取。面板「识别模式」按 AMD 显卡 / 英伟达显卡 / 纯 CPU / 英特尔 GPU 四类选择推理模式。
 本地跑 YOLO 验证时，输出统一放到 `.tmp/yolo/detect`，CLI 里传 `project=.tmp/yolo/detect`。

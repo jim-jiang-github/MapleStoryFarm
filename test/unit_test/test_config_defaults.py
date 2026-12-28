@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 TEST_DATA = tempfile.TemporaryDirectory()
-os.environ["MAPLE_DATA_DIR"] = TEST_DATA.name
+os.environ["TIMESAVER_DATA_DIR"] = TEST_DATA.name
 sys.path.insert(0, str(ROOT / "webui"))
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts" / "packaging"))
@@ -108,6 +108,23 @@ class ConfigDefaultsTest(unittest.TestCase):
         for requested in (60, 130, 200, 500, 2000, "bad"):
             cfg = config.clamp_cfg({"pick_ms": requested})
             self.assertEqual(cfg["pick_ms"], 200)
+
+    def test_auto_hp_and_mp_can_switch_independently(self):
+        legacy = config.clamp_cfg({"auto_supplies": True})
+        self.assertTrue(legacy["auto_hp"])
+        self.assertTrue(legacy["auto_mp"])
+
+        hp_only = config.clamp_cfg({"auto_hp": True, "auto_mp": False})
+        self.assertTrue(hp_only["auto_supplies"])
+        self.assertTrue(hp_only["auto_hp"])
+        self.assertFalse(hp_only["auto_mp"])
+
+        disabled = config.clamp_cfg({
+            "auto_supplies": True, "auto_hp": False, "auto_mp": False,
+        })
+        self.assertFalse(disabled["auto_supplies"])
+        self.assertFalse(disabled["auto_hp"])
+        self.assertFalse(disabled["auto_mp"])
 
     def test_single_slow_is_a_skill_property_and_migrates_old_config(self):
         cfg = config.clamp_cfg({

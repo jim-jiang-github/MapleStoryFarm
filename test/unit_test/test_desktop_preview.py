@@ -13,7 +13,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 TEST_DATA = tempfile.TemporaryDirectory(prefix="msfarm-desktop-preview-")
-os.environ.setdefault("MAPLE_DATA_DIR", TEST_DATA.name)
+os.environ.setdefault("TIMESAVER_DATA_DIR", TEST_DATA.name)
 sys.path.insert(0, str(ROOT / "webui"))
 
 from capture import screen  # noqa: E402

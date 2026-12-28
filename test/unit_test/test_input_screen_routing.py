@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 _TMP_DATA = tempfile.TemporaryDirectory(prefix="msfarm-input-routing-")
-os.environ.setdefault("MAPLE_DATA_DIR", _TMP_DATA.name)
+os.environ.setdefault("TIMESAVER_DATA_DIR", _TMP_DATA.name)
 sys.path.insert(0, str(ROOT / "webui"))
 
 from inputs import hid as hid_mod            # noqa: E402

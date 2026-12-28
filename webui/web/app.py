@@ -17,7 +17,7 @@ def create_app(services, profile_service=None, *, auto_start=True):
         finally:
             services.stop()
 
-    app = FastAPI(title="Capture Preview", lifespan=lifespan)
+    app = FastAPI(title="Time Saver", lifespan=lifespan)
     app.state.services = services
     app.state.profile_service = profile_service or build_profile_service()
     app.add_middleware(

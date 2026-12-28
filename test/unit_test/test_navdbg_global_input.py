@@ -12,7 +12,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "webui"))
 _TMP = tempfile.TemporaryDirectory(prefix="msf-nav-input-")
-os.environ["MAPLE_DATA_DIR"] = _TMP.name
+os.environ["TIMESAVER_DATA_DIR"] = _TMP.name
 
 from navui import debugger as navdebug  # noqa: E402
 

@@ -192,6 +192,10 @@ class Sender:
             return "hid"
         return "soft"
 
+    def hardware_ready(self):
+        """CH9329 串口当前确实可用（不是仅配置成 hid 模式）。"""
+        return self.hid is not None and self._hid_alive(self.hid)
+
     def _drop_hid(self, error):
         k = self.hid
         with self._lock:
@@ -372,8 +376,10 @@ class Sender:
             self.err = ""
             return "soft"
 
-    def mouse_button(self, down, force=False):
-        """按下或抬起鼠标左键。"""
+    def mouse_button(self, down, force=False, button="left"):
+        """按下或抬起鼠标键；硬件路径支持 left / right，软件路径仅支持 left。"""
+        if button not in ("left", "right"):
+            raise ValueError("鼠标按键只支持 left / right")
         with self._exclusive_lock:
             if down and self._exclusive_owner and not force:
                 raise RuntimeError("自动鼠标已暂停：正在解锁屏幕")
@@ -388,13 +394,15 @@ class Sender:
                         raise RuntimeError(message)
                 else:
                     try:
-                        k.send_mouse_button(bool(down))
+                        k.send_mouse_button(bool(down), button)
                         self.err = ""
                         return "hid"
                     except Exception as e:  # noqa: BLE001
                         self._drop_hid(f"CH9329 鼠标按键失败: {e}")
                         if self.mode == "hid":
                             raise RuntimeError(self.err) from e
+            if button == "right":
+                raise RuntimeError("软件鼠标右键不可用，请改用 CH9329F 硬件输入")
             if sendinput.send_mouse_button(bool(down)) < 1:
                 action = "按下" if down else "抬起"
                 self.err = f"软件鼠标左键{action}失败：请改用 CH9329F 硬件输入，或选择「软件模拟键鼠」并确认 UAC"

@@ -120,7 +120,7 @@ def run_once(args):
     else:
         hwnd = wincap.find_window()
         if not hwnd:
-            raise RuntimeError("找不到游戏窗口（标题含「冒险岛」）")
+            raise RuntimeError("找不到游戏窗口（标题含「游戏」）")
         frame = wincap.grab_frame(hwnd)
         src = f"窗口 hwnd={hwnd}"
 
@@ -423,7 +423,7 @@ def run_live(args):
     # 1) 窗口（不需要管理员）
     hwnd = wincap.find_window()
     if not hwnd:
-        raise RuntimeError("找不到游戏窗口（标题含「冒险岛」）")
+        raise RuntimeError("找不到游戏窗口（标题含「游戏」）")
     ok, msg = wincap.bring_to_front(hwnd)
     print(f"[窗口] hwnd={hwnd} 前置: {msg}", flush=True)
     if not ok:

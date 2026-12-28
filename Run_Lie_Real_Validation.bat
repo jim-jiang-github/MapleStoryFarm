@@ -4,15 +4,17 @@ cd /d "%~dp0"
 set "PY=C:\Python312\python.exe"
 if not exist "%PY%" set "PY=python"
 
-echo MapleStoryFarm Lie Detector - Real Hardware Validation
-echo Pipeline: preloaded simulator, production YOLO, causal tracker, CH9329 mouse, GetCursorPos.
-echo Source: %%APPDATA%%\MapleStoryFarm\debug
-echo Only direct folders with manual_annotations.json are validated.
-echo debug\pass is skipped. Sessions above 95%% hit rate are moved into debug\pass.
+echo TimeSaver Lie Detector - Real Hardware Validation
+echo Pipeline: simulator, production 640 YOLO + shared causal temporal fusion, CH9329 mouse, GetCursorPos.
+echo Primary weight: %%APPDATA%%\TimeSaver\resources\models\lie_detector\cpu\best.pt
+echo Temporal weights: %%APPDATA%%\TimeSaver\resources\models\lie_detector\temporal\v2style.pt
+echo Source: %%APPDATA%%\TimeSaver\debug
+echo Only folders with manual_annotations.json are validated, including debug\pass.
+echo Sessions reaching the 99%% hit-rate threshold are moved into debug\pass.
 echo CH9329 hardware mouse will take control during the run.
 echo.
 
-"%PY%" tools\lie_real_validation.py %*
+"%PY%" tools\lie_real_validation.py --include-pass --pass-rate 0.99 %*
 set "RC=%ERRORLEVEL%"
 
 echo.

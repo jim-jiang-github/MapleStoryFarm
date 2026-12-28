@@ -1,9 +1,9 @@
 @echo off
 setlocal EnableExtensions
-title Migrate MapleStoryFarm mapdata to navdata
+title Migrate TimeSaver mapdata to navdata
 
 rem Defaults to the folder containing this batch file when it has mapdata,
-rem otherwise falls back to %APPDATA%\MapleStoryFarm\resources.
+rem otherwise falls back to %APPDATA%\TimeSaver\resources.
 rem Copy this file into the resources folder for double-click migration.
 rem Drag another extracted "resources" folder onto this file, or pass its path as arg 1.
 rem Optional arg 2: --dry-run
@@ -170,13 +170,13 @@ function Resolve-ResourceRoot {
     }
 
     $candidates = @()
-    if ($env:MAPLE_DATA_DIR) {
-        $base = [IO.Path]::GetFullPath($env:MAPLE_DATA_DIR)
+    if ($env:TIMESAVER_DATA_DIR) {
+        $base = [IO.Path]::GetFullPath($env:TIMESAVER_DATA_DIR)
         $candidates += (Join-Path $base 'resources')
         $candidates += $base
     }
     if ($env:APPDATA) {
-        $base = Join-Path $env:APPDATA 'MapleStoryFarm'
+        $base = Join-Path $env:APPDATA 'TimeSaver'
         $candidates += (Join-Path $base 'resources')
         $candidates += $base
     }
@@ -186,12 +186,12 @@ function Resolve-ResourceRoot {
         }
     }
     if ($env:APPDATA) {
-        $default = Join-Path $env:APPDATA 'MapleStoryFarm\resources'
+        $default = Join-Path $env:APPDATA 'TimeSaver\resources'
         if ([IO.Directory]::Exists($default)) {
             throw "mapdata folder not found under: $default"
         }
     }
-    throw 'MapleStoryFarm resources folder not found. Pass the extracted resources folder as the first argument.'
+    throw 'TimeSaver resources folder not found. Pass the extracted resources folder as the first argument.'
 }
 
 function Read-Annotations {

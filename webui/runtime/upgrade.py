@@ -223,7 +223,7 @@ def _loop():
 
 
 def start():
-    if os.environ.get("MAPLE_HEADLESS") == "1":
+    if os.environ.get("TIMESAVER_HEADLESS") == "1":
         return
     _worker.start(_loop)
 

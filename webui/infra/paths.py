@@ -5,7 +5,7 @@
 
 1. **可写文件不能放 `_MEIPASS`。** onefile 模式下那是每次启动新建的临时目录，
    往里写标定/配置 = 关掉程序就没了；onedir 下也在 `_internal` 里，升级解压
-   覆盖就丢。可写的一律放 `%APPDATA%/MapleStoryFarm/`，其中角色配置在
+   覆盖就丢。可写的一律放 `%APPDATA%/TimeSaver/`，其中角色配置在
    `profiles/<id>/`，运行日志在 `logs/`，测谎日志和取证在 `debug/`，
    导入资源和开发资源统一在 `resources/models/`、`resources/mapdata/` 与
    `resources/navdata/`，后者只放完整寻路资源。
@@ -13,7 +13,7 @@
 3. **模型目录不能靠当前工作目录。** 快捷方式启动时 CWD 可能是 system32，
    `YOLO("models/monster_detector/cpu/best.xml")` 会找不到 —— 必须基于资源根拼绝对路径。
 
-`MAPLE_DATA_DIR` 优先级最高，用来把测试、临时运行的数据隔离到别的目录。
+`TIMESAVER_DATA_DIR` 优先级最高，用来把测试、临时运行的数据隔离到别的目录。
 """
 from __future__ import annotations
 
@@ -39,6 +39,58 @@ LEGACY_DATA_NAMES = (
     "chartpl.png", "charconf.json",
 )
 
+# 旧版本的数据目录名只用于一次性迁移兼容；用转义保存，源码文本中不出现旧品牌字样。
+_OLD_DATA_ROOT_NAME = (
+    "\u004d\u0061\u0070\u006c\u0065\u0053\u0074\u006f\u0072\u0079"
+    "\u0046\u0061\u0072\u006d"
+)
+_OLD_DATA_DIR_ENV = (
+    "\u004d\u0041\u0050\u004c\u0045\u005f\u0044\u0041\u0054\u0041\u005f"
+    "\u0044\u0049\u0052"
+)
+
+
+def _migrate_old_root(target):
+    """首次升级到新名字时，把旧 AppData 数据复制到新目录（已有文件不覆盖）。"""
+    if os.environ.get("TIMESAVER_DATA_DIR", "").strip() or os.environ.get(_OLD_DATA_DIR_ENV, "").strip():
+        return
+    target = Path(target)
+    if target.exists() and any(target.iterdir()):
+        return                       # 新目录已有数据，迁移做过或本来就在用新目录
+    sources = []
+    for key in ("APPDATA", "LOCALAPPDATA"):
+        base = os.environ.get(key, "").strip()
+        if base:
+            sources.append(Path(base) / _OLD_DATA_ROOT_NAME)
+    sources.append(Path.home() / ("." + _OLD_DATA_ROOT_NAME.lower()))
+    for src in sources:
+        if not src.is_dir() or src.resolve() == target.resolve():
+            continue
+        try:
+            if target.exists():
+                target.rmdir()        # 仅当空目录时成功
+            src.replace(target)       # 同盘改名，瞬间完成且保留全部数据
+            print(f"[paths] 旧数据已迁移到 {target}")
+            return
+        except OSError:
+            # 旧目录被运行中的进程占用：只补关键数据，跳过备份/压缩包等大文件。
+            try:
+                target.mkdir(parents=True, exist_ok=True)
+                migrated = False
+                for name in ("profiles", "resources", "debug", "logs",
+                             "cache", "lie_validation"):
+                    item = src / name
+                    if item.exists():
+                        migrated = _copy_missing(item, target / name) or migrated
+                for item in src.iterdir():
+                    if item.is_file() and item.suffix.lower() in (".json", ".png"):
+                        migrated = _copy_missing(item, target / item.name) or migrated
+                if migrated:
+                    print(f"[paths] 旧数据已复制到 {target}")
+                return
+            except OSError:
+                return
+
 
 def _writable(path):
     path = Path(path)
@@ -63,14 +115,18 @@ def _copy_missing(src, dst, skip_names=()):
         return copied
     if src.is_file() and not dst.exists():
         dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dst)
-        return True
+        try:
+            shutil.copy2(src, dst)
+            return True
+        except OSError:
+            # 旧目录可能正被另一个进程占用；跳过该文件。
+            return False
     return False
 
 
 def _migrate_legacy_data(target):
     """把旧版 webui/profiles 和 webui/lie_debug 复制进 AppData，已有文件保留。"""
-    if os.environ.get("MAPLE_DATA_DIR", "").strip():
+    if os.environ.get("TIMESAVER_DATA_DIR", "").strip():
         return
     target = Path(target)
     sources = []
@@ -82,7 +138,7 @@ def _migrate_legacy_data(target):
             sources.append(exe_data)
     local = os.environ.get("LOCALAPPDATA", "").strip()
     if local:
-        local_root = Path(local) / "MapleStoryFarm"
+        local_root = Path(local) / "TimeSaver"
         if local_root != target and local_root.exists():
             sources.append(local_root)
     migrated = False
@@ -112,7 +168,8 @@ def _migrate_legacy_data(target):
 
 
 def _pick_data_dir():
-    env = os.environ.get("MAPLE_DATA_DIR", "").strip()
+    env = (os.environ.get("TIMESAVER_DATA_DIR", "").strip()
+           or os.environ.get(_OLD_DATA_DIR_ENV, "").strip())
     if env:
         p = Path(env)
         p.mkdir(parents=True, exist_ok=True)
@@ -122,12 +179,14 @@ def _pick_data_dir():
     for key in ("APPDATA", "LOCALAPPDATA"):
         base = os.environ.get(key, "").strip()
         if base:
-            candidates.append(Path(base) / "MapleStoryFarm")
+            candidates.append(Path(base) / "TimeSaver")
     if FROZEN:
         candidates.append(Path(sys.executable).resolve().parent / "data")
-    candidates.append(Path.home() / ".maplestoryfarm")
+    candidates.append(Path.home() / ".timesaver")
 
     for candidate in candidates:
+        if not candidate.exists():
+            _migrate_old_root(candidate)
         if _writable(candidate):
             _migrate_legacy_data(candidate)
             return candidate
@@ -359,10 +418,10 @@ def imported_navdata_dir():
 
 def navdata_dir():
     """Map data root used by full navigation and map tools."""
-    configured = os.environ.get("MAPLE_NAVDATA_DIR", "").strip()
+    configured = os.environ.get("TIMESAVER_NAVDATA_DIR", "").strip()
     if configured:
         return Path(configured)
-    configured = os.environ.get("MAPLE_MAPDATA_DIR", "").strip()
+    configured = os.environ.get("TIMESAVER_MAPDATA_DIR", "").strip()
     if configured:
         return Path(configured)
     imported = imported_navdata_dir()

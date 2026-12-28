@@ -14,7 +14,7 @@ import cv2
 
 ROOT = Path(__file__).resolve().parents[2]
 TEST_DATA = tempfile.TemporaryDirectory(prefix="msfarm-loginflow-")
-os.environ.setdefault("MAPLE_DATA_DIR", TEST_DATA.name)
+os.environ.setdefault("TIMESAVER_DATA_DIR", TEST_DATA.name)
 sys.path.insert(0, str(ROOT / "webui"))
 
 from capture import login_overlay, screen  # noqa: E402
@@ -330,7 +330,7 @@ class LoginFlowTest(unittest.TestCase):
 
     def test_worker_can_restart_without_game(self):
         with (
-            patch.dict(os.environ, {"MAPLE_HEADLESS": "0"}),
+            patch.dict(os.environ, {"TIMESAVER_HEADLESS": "0"}),
             patch.object(screen.grabber, "window_found", False),
         ):
             try:

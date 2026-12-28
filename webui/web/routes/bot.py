@@ -64,6 +64,40 @@ async def bot_mobile_key():
     return JSONResponse({"ok": True, "key": key, "route": route, "input": info})
 
 
+@router.post("/api/bot/custom-key")
+async def bot_custom_key(payload: dict | None = Body(default=None)):
+    """执行一条自定义按键配置；index 对应配置里的 custom_keys 顺序。"""
+    data = dict(payload or {})
+    try:
+        index = int(data.get("index"))
+    except (TypeError, ValueError):
+        return JSONResponse({"error": "缺少自定义按键序号"}, status_code=400)
+    cfg, _ = botrun.game_bot.snapshot()
+    entries = cfg.get("custom_keys") if isinstance(cfg.get("custom_keys"), list) else []
+    if index < 0 or index >= len(entries) or not isinstance(entries[index], dict):
+        return JSONResponse({"error": "自定义按键不存在"}, status_code=404)
+    entry = entries[index]
+    name = str(entry.get("name") or "").strip() or f"自定义按键 {index + 1}"
+    key = str(entry.get("key") or "").strip()
+    action = str(entry.get("action") or "").strip()
+    if not key or key not in keymap.CODE_VK:
+        return JSONResponse({"error": f"请先为自定义按键 {index + 1} 设置键盘按键"},
+                            status_code=400)
+    if action != "send_once":
+        return JSONResponse({"error": "这个自定义按键的功能暂不支持"}, status_code=400)
+    ok, route, err = await asyncio.to_thread(_send_mobile_key, key)
+    info = botrun.game_bot.input_info()
+    if route == "foreground":
+        return JSONResponse({"error": err, "input": info}, status_code=409)
+    if not ok:
+        return JSONResponse({"error": err or "按键发送失败", "input": info},
+                            status_code=502)
+    return JSONResponse({
+        "ok": True, "index": index, "name": name, "key": key, "action": action,
+        "route": route, "input": info,
+    })
+
+
 # ---------------- 挂机（自动打怪）接口 ----------------
 @router.get("/api/bot")
 async def bot_get():
@@ -113,14 +147,16 @@ async def bot_set(payload: dict = Body(...)):
         cfg["on"] = botrun.game_bot.set_on(on, source="api:set")
     if auto_supplies is not None:
         cfg["auto_supplies"] = botrun.game_bot.set_auto_supplies(auto_supplies)
-    if cfg.get("pick_detect"):
+    if cfg.get("on") and cfg.get("pick_detect"):
         detector.ensure_enabled()
         detector.set_detect_drop(True)
     else:
         detector.set_detect_drop(False)
         with detector.det_lock:
             detector.det_state["drops"] = []
-    # 挂机关闭时配置了 Buff 也需要决策线程持续计时。
+    if on is not None and not cfg.get("on"):
+        detector.disable()
+    # 挂机或自动补给运行时保持决策线程；Buff 只随挂机运行。
     botrun.game_bot.ensure_active()
     return JSONResponse({"cfg": cfg, "focus_ok": focus_ok, "focus_msg": focus_msg})
 
@@ -151,6 +187,7 @@ async def bot_toggle(payload: dict = Body(default=None)):
         _auto_enable_detector_on_bot_start(cfg["on"], desired, cfg)
     on = botrun.game_bot.set_on(desired, source="api:toggle")
     if not on:
+        detector.disable()
         botrun.game_bot.release_all()      # 关掉时把按住的键全部松开，别让角色一直跑
     cfg, st = botrun.game_bot.snapshot()
     return JSONResponse({"on": on, "cfg": cfg, "status": st,
@@ -159,16 +196,21 @@ async def bot_toggle(payload: dict = Body(default=None)):
 
 @router.post("/api/bot/auto-toggle")
 async def bot_auto_toggle(payload: dict = Body(default=None)):
-    """自动回血/回魔/拾取开关；挂机开启时会强制保持开启。"""
+    """自动补给开关；kind=hp/mp 时分别控制，缺省保持旧版总开关行为。"""
     cfg, _ = botrun.game_bot.snapshot()
     data = dict(payload or {})
-    if "on" in data:
-        desired = bool(data["on"])
+    kind = str(data.get("kind") or "").strip().lower()
+    if kind in ("hp", "mp"):
+        current = cfg.get(f"auto_{kind}")
+        if current is None:
+            current = cfg.get("auto_supplies", False)
+        desired = bool(data["on"]) if "on" in data else not bool(current)
+        on = botrun.game_bot.set_auto_potion(kind, desired)
     else:
-        desired = not cfg.get("auto_supplies", False)
-    on = botrun.game_bot.set_auto_supplies(desired)
+        desired = bool(data["on"]) if "on" in data else not cfg.get("auto_supplies", False)
+        on = botrun.game_bot.set_auto_supplies(desired)
     cfg, st = botrun.game_bot.snapshot()
-    return JSONResponse({"on": on, "cfg": cfg, "status": st})
+    return JSONResponse({"on": on, "kind": kind, "cfg": cfg, "status": st})
 
 
 # ---------------- 面板 UI 状态（哪张技能卡被选中） ----------------

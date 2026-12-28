@@ -990,8 +990,8 @@ def detect_loop():
 # 服务一起来就在后台把模型热好（不推理真画面，只把库导入、模型编译、引擎建起来）。
 # 这样用户点「识别」时不用先干等十几秒——等待被挪到了启动阶段，而那个阶段本来
 # 就在等窗口/等页面打开。失败没关系，点开时检测线程会再试一次并显示报错。
-# MAPLE_HEADLESS=1（无头自测）时跳过：测试会注入假 YOLO，不碰真模型。
-# MAPLE_NO_ADMIN=1（仅识别调试）同样跳过：不起 YOLO，也就不需要管理员。
+# TIMESAVER_HEADLESS=1（无头自测）时跳过：测试会注入假 YOLO，不碰真模型。
+# TIMESAVER_NO_ADMIN=1（仅识别调试）同样跳过：不起 YOLO，也就不需要管理员。
 def ensure_enabled() -> dict:
     """确保 YOLO 检测已开启。挂机启动时调用，避免服务重启后开关默认值导致看不到怪。"""
     det_state["enabled"] = True
@@ -1004,9 +1004,29 @@ def ensure_enabled() -> dict:
     return det_progress()
 
 
+def disable() -> None:
+    """暂停 YOLO 推理并清掉旧框；保留工作线程，重新开启时无需再次导入模型。"""
+    det_state["enabled"] = False
+    det_state["loading"] = False
+    with det_lock:
+        det_state["annotated"] = None
+        det_state["base"] = None
+        det_state["counts"] = {}
+        det_state["vis"] = []
+        det_state["raw"] = []
+        det_state["lock"] = None
+        det_state["lock_box"] = None
+        det_state["lock_ts"] = 0.0
+        det_state["shown"] = {}
+        det_state["drops"] = []
+        det_state["drop_shown"] = {}
+    tracker.reset()
+    drop_tracker.reset()
+
+
 def start():
-    if (os.environ.get("MAPLE_HEADLESS") != "1"
-            and os.environ.get("MAPLE_NO_ADMIN") != "1"):
+    if (os.environ.get("TIMESAVER_HEADLESS") != "1"
+            and os.environ.get("TIMESAVER_NO_ADMIN") != "1"):
         det_state["preload_started"] = True
         det_state["preload_done"] = False
         det_state["preload_t0"] = time.perf_counter()

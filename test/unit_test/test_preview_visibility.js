@@ -39,7 +39,7 @@ function indexContext() {
 test("main preview reconnects the MJPEG stream after returning from another app", () => {
   const source = indexHtml.slice(
     indexHtml.indexOf("  let refreshToken = 0;"),
-    indexHtml.indexOf('  narrowPreview.addEventListener("change", () => refresh(true));'),
+    indexHtml.indexOf('  narrowPreview.addEventListener("change", refreshOnWidthChange);'),
   );
   const { context, handlers, view } = indexContext();
   vm.runInContext(source, context);

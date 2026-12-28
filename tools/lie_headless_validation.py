@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-"""Headless validation with the production 640 detector and online tracker.
+"""Headless validation with the production detector and shared live fusion.
 
 The script replays manually annotated debug sessions without launching the
 simulator or touching CH9329.  It feeds every recorded frame in order through
-the same live candidate post-processing and ``StreamViterbiSelector`` used by
-real gameplay.  Detection output is cached by weight digest and image metadata,
-so changing the tracker can be evaluated in seconds without rerunning YOLO.
+the same candidate post-processing and ``LiveLieFusion`` used by real gameplay.
+The primary and temporal model outputs are cached by weight digests and image
+metadata, so tracker or fusion changes can be replayed without rerunning YOLO.
 """
 
 import argparse
@@ -24,9 +24,9 @@ WEBUI_ROOT = REPO_ROOT / "webui"
 if str(WEBUI_ROOT) not in sys.path:
     sys.path.insert(0, str(WEBUI_ROOT))
 
-from runtime import lie, lie_track_core  # noqa: E402
+from runtime import lie, lie_live_fusion, lie_track_core  # noqa: E402
 from runtime import lie_reticle  # noqa: E402
-from runtime.lie_viterbi import START, StreamViterbiSelector  # noqa: E402
+from runtime.lie_viterbi import START  # noqa: E402
 
 
 TRACK_W = int(lie.TRACK_W)
@@ -34,15 +34,15 @@ TRACK_H = int(lie.TRACK_H)
 DEFAULT_ROI = tuple(int(value) for value in lie.GAME_LIE_ROI)
 DEFAULT_DEBUG_ROOT = (
     Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
-    / "MapleStoryFarm" / "debug"
+    / "TimeSaver" / "debug"
 )
 DEFAULT_OUTPUT = REPO_ROOT / "test" / "manual" / "lie_headless_validation" / "results"
 DEFAULT_CACHE = (
     Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
-    / "MapleStoryFarm" / "cache" / "lie_headless"
+    / "TimeSaver" / "cache" / "lie_headless"
 )
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
-CACHE_SCHEMA = "maplestoryfarm.lie-headless-detections/2"
+CACHE_SCHEMA = "timesaver.lie-headless-detections/3"
 
 
 def _read_json(path):
@@ -176,10 +176,9 @@ def _detector_config():
     }
 
 
-def _cache_path(cache_dir, weights_digest):
+def _cache_path(cache_dir, model_identity):
     key = hashlib.sha256(
-        (weights_digest + "|" + json.dumps(_detector_config(), sort_keys=True))
-        .encode("utf-8")
+        json.dumps(model_identity, sort_keys=True).encode("utf-8")
     ).hexdigest()[:20]
     return Path(cache_dir) / f"detections_{key}.json"
 
@@ -258,6 +257,7 @@ class _Detector:
         return lie._merge_live_detections(groups)
 
 
+@lie_live_fusion.pause_gc_collection
 def evaluate_session(kind, folder, session_cache, detector_factory,
                      rebuild, hit_radius, pass_rate):
     records, manual = _session_frames(folder)
@@ -267,7 +267,7 @@ def evaluate_session(kind, folder, session_cache, detector_factory,
     if rebuild or session_cache.get("__first__") != list(first):
         session_cache.clear()
         session_cache["__first__"] = list(first)
-    selector = StreamViterbiSelector(
+    fusion = lie_live_fusion.LiveLieFusion(
         start=START, params=lie.LIVE_STREAM_PARAMS)
     detector = None
     inferred = 0
@@ -275,26 +275,47 @@ def evaluate_session(kind, folder, session_cache, detector_factory,
     hits = 0
     errors = []
     misses = []
+    def cached_match(cached, stamp):
+        return (
+            not rebuild
+            and isinstance(cached, dict)
+            and cached.get("mtime_ns") == stamp[0]
+            and cached.get("size") == stamp[1]
+            and isinstance(cached.get("dets"), list)
+            and isinstance(cached.get("v2style"), list)
+        )
+
+    complete_cache = all(
+        cached_match(session_cache.get(record["name"]),
+                     _frame_stamp(record["path"]))
+        for record in records
+    )
     for record in records:
-        dets = session_cache.get(record["name"])
+        cached = session_cache.get(record["name"])
         stamp = _frame_stamp(record["path"])
-        if (not rebuild and isinstance(dets, dict)
-                and dets.get("mtime_ns") == stamp[0]
-                and dets.get("size") == stamp[1]
-                and isinstance(dets.get("dets"), list)):
-            rows = dets["dets"]
+        cache_hit = cached_match(cached, stamp)
+        if cache_hit:
+            rows = cached["dets"]
+            v2style = cached["v2style"]
+            if not complete_cache:
+                # A mixed cache still needs the temporal builder to advance
+                # so a later missing frame sees the correct previous image.
+                frame = _load_track_frame(record["path"], record["meta"])
+                fusion.prepare_temporal(frame)
         else:
+            frame = _load_track_frame(record["path"], record["meta"])
+            detect_frame = lie_reticle.prepare_live_detection_frame(fusion, frame)
             if detector is None:
                 detector = detector_factory()
-            frame = _load_track_frame(record["path"], record["meta"])
-            frame = lie_reticle.prepare_live_detection_frame(selector, frame)
-            rows = detector.detect(frame)
+            rows, v2style = fusion.predict_primary_and_temporal(
+                frame, lambda: detector.detect(detect_frame))
             session_cache[record["name"]] = {
                 "mtime_ns": stamp[0], "size": stamp[1],
                 "dets": [list(det) for det in rows],
+                "v2style": [list(row) for row in v2style],
             }
             inferred += 1
-        selector.update(rows)
+        result = fusion.update(rows, v2style)
         if not record["annotated"]:
             continue
         manual_row = manual.get(record["name"])
@@ -303,8 +324,8 @@ def evaluate_session(kind, folder, session_cache, detector_factory,
         gt = _gt_for_frame(record, manual_row)
         if gt is None:
             continue
-        error = math.hypot(float(selector.target[0]) - gt[0],
-                           float(selector.target[1]) - gt[1])
+        error = math.hypot(float(result.target[0]) - gt[0],
+                           float(result.target[1]) - gt[1])
         errors.append(error)
         scored += 1
         if error <= hit_radius:
@@ -313,8 +334,8 @@ def evaluate_session(kind, folder, session_cache, detector_factory,
             misses.append({
                 "frame": record["name"],
                 "gt": [round(gt[0], 2), round(gt[1], 2)],
-                "pred": [round(float(selector.target[0]), 2),
-                         round(float(selector.target[1]), 2)],
+                "pred": [round(float(result.target[0]), 2),
+                         round(float(result.target[1]), 2)],
                 "error_px": round(error, 2),
             })
     rate = hits / scored if scored else 0.0
@@ -348,12 +369,25 @@ def run(args):
     if not weights.is_file():
         raise FileNotFoundError(f"生产权重不存在：{weights}")
     weights_digest = _weights_digest(weights)
-    cache_path = _cache_path(args.cache_dir, weights_digest)
+    auxiliary_weights = lie_live_fusion.weight_info()
+    model_identity = {
+        "schema": CACHE_SCHEMA,
+        "primary": {"path": str(weights), "sha256": weights_digest},
+        "auxiliary": auxiliary_weights,
+        "detector": _detector_config(),
+        "temporal_outputs": lie_live_fusion.model_config(),
+    }
+    print(f"使用权重：{weights}", flush=True)
+    for name, info in auxiliary_weights.items():
+        print(f"辅助时序权重（{name}）：{info['path']}", flush=True)
+    cache_path = _cache_path(args.cache_dir, model_identity)
     cache_path.parent.mkdir(parents=True, exist_ok=True)
     payload = _load_cache(cache_path)
     payload["schema"] = CACHE_SCHEMA
     payload["weights"] = str(weights)
     payload["weights_sha256"] = weights_digest
+    payload["auxiliary_weights"] = auxiliary_weights
+    payload["model_identity"] = model_identity
     payload["detector"] = _detector_config()
     detector_factory = lambda: _Detector(weights)
     rows = []
@@ -377,14 +411,20 @@ def run(args):
     hits = sum(row["hits"] for row in rows)
     passed = sum(bool(row["passed"]) for row in rows)
     report = {
-        "schema": "maplestoryfarm.lie-headless-validation/1",
+        "schema": "timesaver.lie-headless-validation/1",
         "created_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "method": (
             "production 640 detector + live same-class candidate post-processing "
-            "+ causal StreamViterbiSelector + mouse target output; no simulator/CH9329"
+            "+ shared causal v2style temporal fusion + recentered six-branch "
+            "beam + mouse target output; no simulator/CH9329"
         ),
         "weights": str(weights),
         "weights_sha256": weights_digest,
+        "weight_files": {
+            "primary": {"path": str(weights), "sha256": weights_digest},
+            **auxiliary_weights,
+        },
+        "fusion": lie_live_fusion.describe(),
         "hit_radius": float(args.hit_radius),
         "pass_rate": float(args.pass_rate),
         "stream_params": dict(lie.LIVE_STREAM_PARAMS),
@@ -427,7 +467,7 @@ def _parser():
                         help="all 同时包含 debug 根目录与 debug/pass")
     parser.add_argument("--weights", default="")
     parser.add_argument("--hit-radius", type=float, default=40.0)
-    parser.add_argument("--pass-rate", type=float, default=0.95)
+    parser.add_argument("--pass-rate", type=float, default=0.99)
     parser.add_argument("--output-dir", default=str(DEFAULT_OUTPUT))
     parser.add_argument("--cache-dir", default=str(DEFAULT_CACHE))
     parser.add_argument("--rebuild-detections", action="store_true")

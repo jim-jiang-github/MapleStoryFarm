@@ -450,7 +450,7 @@ def main():
     p.add_argument("session", nargs="?", default="",
                    help="取证目录名/路径；省略则选最新一局")
     p.add_argument("--root", default="",
-                   help="测谎取证目录，默认读 AppData/MapleStoryFarm/debug")
+                   help="测谎取证目录，默认读 AppData/TimeSaver/debug")
     p.add_argument("--fps", type=float, default=0.0,
                    help="固定回放 FPS；0=按保存的时间戳")
     p.add_argument("--use-frame-fps", action="store_true",

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""模拟冒险岛客户端：把视频铺满客户区，并叠加鼠标/按键接收数据。
+"""模拟游戏客户端：把视频铺满客户区，并叠加鼠标/按键接收数据。
 
 视频放在应用目录即可，按文件名顺序循环播放。也可以在命令行传视频路径。
 服务端启动调试模式时会自动打开这个窗体，标题固定为「mdxs」。
@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import statistics
 import sys
 import tempfile
 import threading
@@ -31,6 +30,11 @@ try:
 except ImportError:  # 源码环境没装时仍可用 O 选择文件
     DND_FILES = None
     TkinterDnD = None
+
+try:
+    from frame_timeline import build_frame_timeline
+except ImportError:
+    from tools.frame_timeline import build_frame_timeline
 
 
 TITLE = "mdxs"
@@ -197,61 +201,6 @@ def load_frame_folder_entries(directory):
     return [(p, {}) for p in images], session
 
 
-def build_frame_timeline(metas, fallback_fps):
-    """Derive frame start times and effective FPS from saved frame metadata."""
-    fallback = min(240.0, max(1.0, float(fallback_fps or 25.0)))
-    times = []
-    for index, (_, meta) in enumerate(metas):
-        value = meta.get("t")
-        if value is None:
-            value = meta.get("wall_ts")
-        try:
-            times.append(float(value))
-            continue
-        except (TypeError, ValueError):
-            pass
-        if times and meta.get("dt_ms"):
-            try:
-                times.append(times[-1] + float(meta["dt_ms"]) / 1000.0)
-                continue
-            except (TypeError, ValueError):
-                pass
-        if times:
-            times.append(times[-1] + 1.0 / fallback)
-        else:
-            times.append(0.0)
-
-    skipped_gaps = 0
-    if times:
-        base = times[0]
-        times = [max(0.0, value - base) for value in times]
-        normal_gaps = [times[i] - times[i - 1]
-                       for i in range(1, len(times))
-                       if 0 < times[i] - times[i - 1] <= 1.0]
-        typical_gap = (statistics.median(normal_gaps) if normal_gaps
-                       else 1.0 / fallback)
-        max_gap = max(0.25, typical_gap * 3.0)
-        for index in range(1, len(times)):
-            gap = times[index] - times[index - 1]
-            if gap <= 0:
-                gap = 0.001
-            elif gap > max_gap:
-                gap = typical_gap
-                skipped_gaps += 1
-            times[index] = times[index - 1] + gap
-        last_gap = max(0.001, 1.0 / fallback)
-        if len(times) >= 2:
-            last_gap = max(0.001, times[-1] - times[-2])
-        duration = times[-1] + last_gap
-    else:
-        duration = len(metas) / fallback
-
-    timeline_fps = 0.0
-    if len(times) >= 2 and times[-1] > times[0]:
-        timeline_fps = (len(times) - 1) / (times[-1] - times[0])
-    return times, duration, timeline_fps, skipped_gaps
-
-
 def _compose_frame_canvas(image, meta, default_size=DEFAULT_CLIENT_SIZE):
     """Place one evidence frame without changing frames that already show the game."""
     if image is None:
@@ -318,7 +267,7 @@ DET_COLORS = (
     (220, 80, 220, 255), (40, 220, 220, 255), (255, 100, 100, 255),
     (160, 160, 255, 255), (180, 255, 120, 255),
 )
-SIM_PID_FILE = Path(tempfile.gettempdir()) / "maplestoryfarm-simulator.pid"
+SIM_PID_FILE = Path(tempfile.gettempdir()) / "timesaver-simulator.pid"
 
 ACTION_KEYS = {
     "left": "Left", "right": "Right", "up": "Up", "down": "Down",
@@ -452,7 +401,7 @@ def _app_roots(extra_dirs=()):
     roots.extend([
         Path(__file__).resolve().parent.parent,  # 源码模式的仓库根目录
         Path(__file__).resolve().parent,
-        Path(__file__).resolve().parent.parent / "dist" / "MapleStoryFarmSimulator",
+        Path(__file__).resolve().parent.parent / "dist" / "TimeSaverSimulator",
         Path.cwd(),
     ])
     roots.extend(extra_dirs)
@@ -885,7 +834,7 @@ class VideoSimulator:
         if self.frame_paths and self.frame_index < len(self.frame_paths):
             frame_file = self.frame_paths[self.frame_index].name
         payload = {
-            "schema": "maplestoryfarm.simulator-status/1",
+            "schema": "timesaver.simulator-status/1",
             "pid": os.getpid(),
             "source_kind": self.source_kind,
             "source_path": self.source_path,

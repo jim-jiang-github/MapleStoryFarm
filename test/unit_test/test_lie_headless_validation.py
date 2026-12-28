@@ -6,6 +6,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import cv2
+import numpy as np
+
 
 ROOT = Path(__file__).resolve().parents[2]
 TOOLS = ROOT / "tools"
@@ -55,8 +58,9 @@ class LieHeadlessValidationTest(unittest.TestCase):
             folder = Path(tmp) / "20261220-cached"
             folder.mkdir()
             paths = [folder / "frame-000.jpg", folder / "frame-001.jpg"]
+            image = np.full((500, 750, 3), 96, dtype=np.uint8)
             for path in paths:
-                path.write_bytes(b"image placeholder")
+                cv2.imwrite(str(path), image)
             records = [
                 {"path": paths[0], "name": paths[0].name,
                  "meta": {"source_roi": [308, 116, 750, 500]},
@@ -75,6 +79,7 @@ class LieHeadlessValidationTest(unittest.TestCase):
                 cache[path.name] = {
                     "mtime_ns": stamp[0], "size": stamp[1],
                     "dets": [[x, 230.0, 8.0, 8.0, 0.9, 0, 0.0, 0.0, 0]],
+                    "v2style": [],
                 }
             original = headless._session_frames
             headless._session_frames = lambda _folder: (records, manual)

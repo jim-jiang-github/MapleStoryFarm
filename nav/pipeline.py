@@ -60,7 +60,7 @@ TELEPORT_JUMP_MIN = 400.0
 # 和当前相机相差过大，说明这帧黄点/钳制假设有误，硬改写反而会造成标注瞬
 # 间大幅错位。小幅误差才做最终校正。
 CLAMP_APPLY_MAX = 48.0
-# 相机竖直方向的离地闸门：冒险岛相机不跟跳跃/下落的瞬时 y，只跟落脚的
+# 相机竖直方向的离地闸门：游戏相机不跟跳跃/下落的瞬时 y，只跟落脚的
 # 地面高度。黄点 y 偏离最近落地面超过该值视为在空中，期间相机竖直分量
 # 不更新；回到地面附近才恢复跟随。
 MINI_Y_AIR = 10.0
@@ -75,7 +75,7 @@ VIEW_HOLD_SETTLE = 8      # 目标连续这么多帧稳在容差内 → 转入�
 VIEW_HOLD_BREAK = 4       # 保持中连续这么多帧越出容差 → 认为真的动了
 VIEW_HOLD_ALPHA = 0.05    # 保持中的低通系数：一格的来回跳只剩 <1px 纹波
 GAME_FPS = 60.0
-# MapleStory.cpp 固定时间步长 TIMESTEP = 8ms -> 相机以 125Hz 更新。
+# TimeSaver.cpp 固定时间步长 TIMESTEP = 8ms -> 相机以 125Hz 更新。
 CAMERA_UPDATE_HZ = 125.0
 
 class NavPipeline:

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-_FLAG = "_maple_openvino_xml_patched"
+_FLAG = "_timesaver_openvino_xml_patched"
 
 
 def is_openvino_xml(path):

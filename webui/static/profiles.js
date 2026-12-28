@@ -59,6 +59,7 @@ function createProfilePanel({ api, toast, refreshCharAfterProfile, openProfileTe
   window.addEventListener("wheel", blockProfileInput, { capture: true, passive: false });
 
   const select = $("profileSelect"), menu = $("profileMenu");
+  let menuAttached = false;
   const pendingThresholds = new Map();
   async function loadThreshold(id, input, value) {
     try {
@@ -100,17 +101,29 @@ function createProfilePanel({ api, toast, refreshCharAfterProfile, openProfileTe
     });
   }
   function closeMenu() {
+    if (menuAttached) return;
     menu.hidden = true;
     select.setAttribute("aria-expanded", "false");
+  }
+  function setMenuAttached(attached) {
+    menuAttached = !!attached;
+    if (menuAttached) {
+      menu.hidden = false;
+      select.setAttribute("aria-expanded", "true");
+    } else {
+      closeMenu();
+    }
   }
   select.addEventListener("click", () => {
     menu.hidden = !menu.hidden;
     select.setAttribute("aria-expanded", String(!menu.hidden));
   });
   document.addEventListener("pointerdown", (e) => {
+    if (menuAttached) return;
     if (!select.contains(e.target) && !menu.contains(e.target)) closeMenu();
   });
   document.addEventListener("keydown", (e) => {
+    if (menuAttached) return;
     if (e.key === "Escape" && !menu.hidden) {
       closeMenu();
       select.focus();
@@ -301,5 +314,9 @@ function createProfilePanel({ api, toast, refreshCharAfterProfile, openProfileTe
   refreshProfiles().catch(err => toast(err.message, true));
 
 
-  return { closeConfirm: closeProfileConfirm, refresh: refreshProfiles };
+  return {
+    closeConfirm: closeProfileConfirm,
+    refresh: refreshProfiles,
+    setMenuAttached,
+  };
 }

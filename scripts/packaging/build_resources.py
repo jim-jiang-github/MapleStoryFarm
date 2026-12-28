@@ -16,10 +16,11 @@ sys.path.insert(0, str(ROOT / "webui"))
 
 from infra import paths as apppaths
 
-OUTPUT = ROOT / "dist" / "MapleStoryFarm-resources-base.zip"
+OUTPUT = ROOT / "dist" / "TimeSaver-resources-base.zip"
 SOURCE_ROOT = None
 # 模型目录由 model.json 决定，打包时自动收集描述文件及其指向的权重。
 SKIP_NAMES = {"__pycache__", ".DS_Store", "Thumbs.db"}
+AUXILIARY_MODEL_ENTRIES = ("lie_detector/temporal",)
 
 
 def _skip(path: Path) -> bool:
@@ -71,6 +72,9 @@ def discover_model_entries(root):
     species = models_root / "monster_species"
     if species.is_dir():
         entries.add("monster_species")
+    for relative in AUXILIARY_MODEL_ENTRIES:
+        if (models_root / relative).is_dir():
+            entries.add(relative)
     return sorted(entries)
 
 
@@ -275,14 +279,14 @@ def _navigation_path(base):
 def build(output=None, root=None, navigation_output=None):
     root = source_root(root)
     base_output = Path(output) if output is not None else (
-        ROOT / "dist" / "MapleStoryFarm-resources-base.zip")
+        ROOT / "dist" / "TimeSaver-resources-base.zip")
     nav_output = (Path(navigation_output) if navigation_output is not None
                   else _navigation_path(base_output))
     basic_files = _collect_model_files(root) + _collect_basic_map_files(root)
     navigation_files = _collect_navigation_map_files(root)
     created = datetime.now(timezone.utc).isoformat()
     _write_pack(base_output, basic_files, {
-        "kind": "MapleStoryFarm basic resources",
+        "kind": "TimeSaver basic resources",
         "created_at": created,
         "models": discover_model_entries(root),
         "mapdata_files": sum(1 for _, name, _payload in basic_files
@@ -290,7 +294,7 @@ def build(output=None, root=None, navigation_output=None):
         "total_files": len(basic_files),
     })
     _write_pack(nav_output, navigation_files, {
-        "kind": "MapleStoryFarm navigation resources",
+        "kind": "TimeSaver navigation resources",
         "created_at": created,
         "navdata_files": len(navigation_files),
         "total_files": len(navigation_files),
@@ -299,9 +303,9 @@ def build(output=None, root=None, navigation_output=None):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Build MapleStoryFarm resource packs")
+    parser = argparse.ArgumentParser(description="Build TimeSaver resource packs")
     parser.add_argument("--output", default=None,
-                        help="basic pack zip path (default: dist/MapleStoryFarm-resources-base.zip)")
+                        help="basic pack zip path (default: dist/TimeSaver-resources-base.zip)")
     parser.add_argument("--navigation-output", default=None,
                         help="navigation pack zip path (default: derived from --output)")
     args = parser.parse_args()

@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 TEST_DATA = tempfile.TemporaryDirectory(prefix="msfarm-autounlock-")
-os.environ.setdefault("MAPLE_DATA_DIR", TEST_DATA.name)
+os.environ.setdefault("TIMESAVER_DATA_DIR", TEST_DATA.name)
 sys.path.insert(0, str(ROOT / "webui"))
 
 from fastapi import FastAPI  # noqa: E402

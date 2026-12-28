@@ -12,7 +12,7 @@ if not errorlevel 1 (
 )
 
 echo ============================================================
-echo  MapleStoryFarm - YOLO Model Builder
+echo  TimeSaver - YOLO Model Builder
 echo  Working directory: %~dp0
 echo  Put one .pt file in this folder, then run this BAT.
 echo ============================================================

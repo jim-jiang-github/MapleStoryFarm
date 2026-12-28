@@ -292,7 +292,7 @@ def _loop():
 
 
 def start():
-    if os.environ.get("MAPLE_HEADLESS") == "1" or not ENABLED:
+    if os.environ.get("TIMESAVER_HEADLESS") == "1" or not ENABLED:
         return
     saved = _load_saved_mode()
     with _lock:

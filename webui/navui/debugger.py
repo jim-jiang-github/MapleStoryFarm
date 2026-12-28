@@ -106,8 +106,8 @@ COLOR_REACHABLE = (60, 235, 95) # 亮绿：规划器确认可达的路线
 COLOR_REST = (0, 60, 255)       # 红：不可达区间 / 旧版后续线路
 COLOR_NODE = (200, 0, 200)      # 淡紫：后续步节点
 PAGE = _WEBUI / "navdbg.html"
-HEADLESS = os.environ.get("MAPLE_HEADLESS") == "1"
-NO_ADMIN = os.environ.get("MAPLE_NO_ADMIN") == "1"
+HEADLESS = os.environ.get("TIMESAVER_HEADLESS") == "1"
+NO_ADMIN = os.environ.get("TIMESAVER_NO_ADMIN") == "1"
 
 
 def _noise_vert_lim(lim, ddx, ddy, up_eff):

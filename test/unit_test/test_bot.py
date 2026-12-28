@@ -1225,7 +1225,7 @@ b.cfg["auto_supplies"] = True
 b._was_fg = True
 c = step(b, now=900.0, hp=30.0, mp=20.0, m=MONR)
 pressed = {n for n, d in c if d}
-check("挂机关闭仍按红药、蓝药和拾取", {"pot8", "pot9", PICK} <= pressed, c)
+check("挂机关闭仍按红药和蓝药，但不会拾取", {"pot8", "pot9"} <= pressed and PICK not in pressed, c)
 check("挂机关闭不会攻击或走位",
       not any(n in pressed for n in (ATK, JUMP, "left", "right")), c)
 check("状态显示自动补给中", b.snapshot()[1]["act"] == "自动补给中", b.snapshot()[1])
@@ -1251,8 +1251,8 @@ b.set_on(False, save=False)
 b.cfg["auto_supplies"] = False
 b.cfg["pick"] = False
 b.set_auto_supplies(True, save=False)
-check("可以在挂机关闭时单独打开自动补给并带上拾取",
-      not b.cfg["on"] and b.cfg["auto_supplies"] and b.cfg["pick"], b.cfg)
+check("可以在挂机关闭时单独打开自动补给，拾取不受影响",
+      not b.cfg["on"] and b.cfg["auto_supplies"] and not b.cfg["pick"], b.cfg)
 
 print("[启动下绳] 定点不按方向也不跳，范围保留下绳")
 b = make(mode="fixed")
@@ -1303,7 +1303,7 @@ b.cfg["auto_supplies"] = True
 b.cfg["buffs"] = [{"key": "KeyQ", "interval_ms": 1000,
                    "hp_min_pct": 0, "mp_min_pct": 0}]
 c = step(b, now=1.0, hp=100.0, mp=100.0)
-check("只开自动补给时也会释放 Buff", "KeyQ" in down_keys(c), c)
+check("挂机关闭时只开自动补给不释放 Buff", "KeyQ" not in down_keys(c), c)
 
 b = make(mode="fixed")
 b.cfg["on"] = False
@@ -1311,7 +1311,7 @@ b.cfg["auto_supplies"] = False
 b.cfg["buffs"] = [{"key": "KeyQ", "interval_ms": 1000,
                    "hp_min_pct": 0, "mp_min_pct": 0}]
 c = step(b, now=1.0, hp=100.0, mp=100.0)
-check("挂机关闭时配置 Buff 仍会释放", "KeyQ" in down_keys(c), c)
+check("挂机关闭时不释放 Buff", "KeyQ" not in down_keys(c), c)
 
 b = make()
 b.cfg["on"] = False
@@ -1321,10 +1321,10 @@ b.cfg["buffs"] = [{"key": "KeyQ", "interval_ms": 1000,
 started = []
 b._ensure_thread = lambda: started.append(True)
 b.ensure_active()
-check("配置 Buff 后启动决策线程", started == [True], started)
-b.cfg["buffs"] = []
+check("仅配置 Buff 不启动决策线程", started == [], started)
+b.cfg["on"] = True
 b.ensure_active()
-check("没有有效 Buff 时不重复启动", started == [True], started)
+check("挂机运行时启动决策线程", started == [True], started)
 
 print("[32b] Buff 配置钳位")
 bc = bot.clamp_cfg({"buffs": [

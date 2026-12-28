@@ -12,8 +12,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
-os.environ.setdefault("MAPLE_DATA_DIR", tempfile.mkdtemp(prefix="maple-pick-detect-"))
-os.environ.setdefault("MAPLE_HEADLESS", "1")
+os.environ.setdefault("TIMESAVER_DATA_DIR", tempfile.mkdtemp(prefix="timesaver-pick-detect-"))
+os.environ.setdefault("TIMESAVER_HEADLESS", "1")
 sys.path.insert(0, str(ROOT / "webui"))
 
 import bot  # noqa: E402
@@ -155,7 +155,7 @@ class PickDetectTest(unittest.TestCase):
             self.assertFalse(st["detect_on"])
             self.assertEqual(st["drops"], [])
 
-    def test_bot_set_drop_detect_enables_detector(self):
+    def test_bot_set_drop_detect_waits_for_bot_to_be_on(self):
         cfg = {"on": False}
         merged = {"on": False, "pick_detect": True}
         with patch.object(bot_routes.botrun.game_bot, "snapshot", return_value=(dict(cfg), {})), \
@@ -166,7 +166,7 @@ class PickDetectTest(unittest.TestCase):
              patch.object(bot_routes.detector, "set_detect_drop"):
             r = asyncio.run(bot_routes.bot_set(payload={"pick_detect": True}))
         self.assertEqual(json.loads(r.body)["cfg"]["pick_detect"], True)
-        ensure.assert_called_once_with()
+        ensure.assert_not_called()
 
     def test_detect_drop_route_toggles_and_ensures_detector(self):
         from runtime import botrun

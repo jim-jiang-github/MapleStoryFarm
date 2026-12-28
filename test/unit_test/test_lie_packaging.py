@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA_TMP = tempfile.TemporaryDirectory()
-os.environ["MAPLE_DATA_DIR"] = DATA_TMP.name
+os.environ["TIMESAVER_DATA_DIR"] = DATA_TMP.name
 sys.path.insert(0, str(ROOT / "webui"))
 sys.path.insert(0, str(ROOT / "scripts" / "packaging"))
 

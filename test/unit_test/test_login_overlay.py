@@ -11,7 +11,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 TEST_DATA = tempfile.TemporaryDirectory()
-os.environ["MAPLE_DATA_DIR"] = TEST_DATA.name
+os.environ["TIMESAVER_DATA_DIR"] = TEST_DATA.name
 sys.path.insert(0, str(ROOT / "webui"))
 
 from capture import login_overlay
@@ -283,7 +283,7 @@ class LoginOverlayTest(unittest.TestCase):
             self.assertTrue(login_overlay._is_login_process(7))
         with (
             patch.object(login_overlay.window, "_window_pid", return_value=124),
-            patch.object(login_overlay, "_process_path", return_value=r"C:\Games\Maplestory_Classic.exe"),
+            patch.object(login_overlay, "_process_path", return_value=r"C:\Games\TimeSaver_Classic.exe"),
         ):
             self.assertFalse(login_overlay._is_login_process(7))
 

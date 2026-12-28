@@ -42,7 +42,7 @@ def default_root() -> Path:
 
 def default_model() -> Path:
     appdata = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
-    return (Path(appdata) / "MapleStoryFarm" / "resources" / "models"
+    return (Path(appdata) / "TimeSaver" / "resources" / "models"
             / "lie_detector" / "cpu")
 
 

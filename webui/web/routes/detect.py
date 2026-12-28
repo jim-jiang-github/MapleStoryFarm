@@ -159,22 +159,9 @@ async def detect_species(on: int = -1):
 async def detect_toggle():
     was_enabled = detector.det_state["enabled"]
     if was_enabled:
-        detector.det_state["enabled"] = False
+        detector.disable()
     else:
         detector.ensure_enabled()
-    if not detector.det_state["enabled"]:
-        with detector.det_lock:
-            detector.det_state["annotated"] = None
-            detector.det_state["base"] = None
-            detector.det_state["counts"] = {}
-            detector.det_state["lock"] = None
-            detector.det_state["lock_box"] = None
-            detector.det_state["lock_ts"] = 0.0
-            detector.det_state["shown"] = {}
-            detector.det_state["drops"] = []
-            detector.det_state["drop_shown"] = {}
-        detector.tracker.reset()
-        detector.drop_tracker.reset()
     return JSONResponse({"enabled": detector.det_state["enabled"], "loading": detector.det_state["loading"],
                          **{k: v for k, v in detector.det_progress().items() if k != "waiting"}})
 

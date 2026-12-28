@@ -2,11 +2,13 @@
 """画面接口：快照、MJPEG 实时流、窗口前置。"""
 import asyncio
 import math
+import re
+import threading
 import time
 
 import cv2
 from fastapi.responses import StreamingResponse, Response, JSONResponse
-from fastapi import APIRouter
+from fastapi import APIRouter, Body
 
 from capture import screen
 from capture import window
@@ -19,6 +21,57 @@ from navui import feature as navfeature
 import settings
 
 router = APIRouter()
+
+PHONE_FAST_W = 960
+PHONE_FAST_Q = 80
+PHONE_FAST_FPS = 30
+_PHONE_PROFILE_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+_PHONE_PROFILE_LOCK = threading.Lock()
+_PHONE_PROFILES = {}
+_PHONE_PROFILE_TTL = 12 * 60 * 60
+
+
+def set_phone_preview_profile(client, fast):
+    """记录某个手机页面的画面档位；它只影响该页面自己的 /stream。"""
+    key = str(client or "")
+    if not _PHONE_PROFILE_RE.fullmatch(key):
+        raise ValueError("client 必须是 8~64 位字母、数字、下划线或连字符")
+    now = time.monotonic()
+    with _PHONE_PROFILE_LOCK:
+        stale = [name for name, (_flag, stamp) in _PHONE_PROFILES.items()
+                 if now - stamp > _PHONE_PROFILE_TTL]
+        for name in stale:
+            _PHONE_PROFILES.pop(name, None)
+        _PHONE_PROFILES[key] = (bool(fast), now)
+    return bool(fast)
+
+
+def _phone_preview_profile_fast(client):
+    key = str(client or "")
+    if not _PHONE_PROFILE_RE.fullmatch(key):
+        return False
+    now = time.monotonic()
+    with _PHONE_PROFILE_LOCK:
+        item = _PHONE_PROFILES.get(key)
+        if item is None:
+            return False
+        fast, stamp = item
+        if now - stamp > _PHONE_PROFILE_TTL:
+            _PHONE_PROFILES.pop(key, None)
+            return False
+        # 活跃页面每次读取都续期，关闭超过半天的条目下次写入时清理。
+        _PHONE_PROFILES[key] = (fast, now)
+        return fast
+
+
+@router.post("/api/stream/profile")
+async def phone_stream_profile(payload: dict = Body(...)):
+    data = payload or {}
+    try:
+        fast = set_phone_preview_profile(data.get("client"), data.get("fast"))
+    except ValueError as e:
+        return JSONResponse({"ok": False, "msg": str(e)}, status_code=400)
+    return JSONResponse({"ok": True, "fast": fast})
 
 
 def _parse_crop(raw):
@@ -110,7 +163,7 @@ async def stream_fps_limit(v: int = -1):
 @router.get("/stream")
 async def stream(bars: int = 0, w: int = 0, q: int = 0, nav: int = 0,
                 bg: int = 1, fps: int = 0, raw: int = 0, raw_bars: int = 0,
-                crop: str = ""):
+                crop: str = "", client: str = ""):
     """MJPEG 实时画面（本地 / 局域网用）。
 
     w / q 由前端按"实际显示尺寸"给：原始画面 1366x768 每帧 200KB 以上，
@@ -121,73 +174,102 @@ async def stream(bars: int = 0, w: int = 0, q: int = 0, nav: int = 0,
     raw=1：只给当前客户端发送原始画面，不影响识别或其他客户端。
     raw_bars=1：原始画面额外显示状态条标注，需同时传 bars=1。
     crop=x0,y0,x1,y1：按归一化坐标裁切并放大，手机端用来单独查看小地图。
+    client：手机页面标识；横屏档位由 /api/stream/profile 在现有长连接内切换。
     """
+    base_width = w if 320 <= w <= 4096 else None
+    base_fps = fps if 1 <= fps <= 120 else screen.grabber.stream_fps_limit
+    base_quality = q if 40 <= q <= 95 else settings.JPEG_STREAM_Q
+    crop_box = _parse_crop(crop)
+
     async def gen():
         count, t0 = 0, time.perf_counter()
-        width = w if 320 <= w <= 4096 else None
-        target_fps = fps if 1 <= fps <= 120 else screen.grabber.stream_fps_limit
-        quality = q if 40 <= q <= 95 else settings.JPEG_STREAM_Q
-        crop_box = _parse_crop(crop)
+        width = base_width
+        target_fps = base_fps
+        quality = base_quality
+        fast_profile = None
+        boost_token = None
         # 按目标时间戳排帧：以前是"编完再睡 1/30"，编码本身的 5~8ms 白搭进去，
         # 26fps 上不去。改成先算好下一帧该发的时刻，耗时就补差值，能稳在 30。
         nxt = time.perf_counter()
-        while True:
-            # 血条没识别到之前，画面上的识别结果都属于异常状态，一层都不画。
-            hp_on = statusbars.hp_active() and not screen.grabber.desktop_mode
-            if raw:
-                src = screen.grabber.snapshot()
-                if hp_on and raw_bars and bars:
-                    src = await asyncio.to_thread(statusbars.bars_overlay_frame, src)
-                if hp_on and nav:
-                    src = await asyncio.to_thread(navfeature.terrain_overlay, src)
-                if hp_on and crop_box is None:
-                    src = await asyncio.to_thread(login_overlay.overlay_frame, src)
-                if crop_box is not None:
-                    src = await asyncio.to_thread(
-                        _crop_and_scale, src, crop_box, width)
-                jpg = await asyncio.to_thread(render.encode, src, width, quality)
-            else:
-                ann = None
-                base = None
-                if hp_on:
-                    with detector.det_lock:
-                        ann = (detector.det_state["annotated"]
-                               if detector.det_state["enabled"] else None)
-                        base = detector.det_state["base"] if ann is not None else None
-                if ann is not None:
-                    src = ann.copy() if charfinder.char_state["box"] is not None else ann
-                else:
+        try:
+            while True:
+                want_fast = _phone_preview_profile_fast(client)
+                if want_fast != fast_profile:
+                    if want_fast:
+                        boost_token = screen.grabber.acquire_capture_boost(PHONE_FAST_FPS)
+                        width = min(base_width, PHONE_FAST_W) if base_width else PHONE_FAST_W
+                        quality = min(base_quality, PHONE_FAST_Q)
+                        target_fps = PHONE_FAST_FPS
+                    else:
+                        if boost_token is not None:
+                            screen.grabber.release_capture_boost(boost_token)
+                            boost_token = None
+                        width = base_width
+                        quality = base_quality
+                        target_fps = base_fps
+                    fast_profile = want_fast
+                    # 切档时重新对齐节奏，避免沿用旧档的下一帧时间。
+                    nxt = time.perf_counter()
+
+                # 血条没识别到之前，画面上的识别结果都属于异常状态，一层都不画。
+                hp_on = statusbars.hp_active() and not screen.grabber.desktop_mode
+                if raw:
                     src = screen.grabber.snapshot()
-                    base = src.copy() if not bg else None
-                if hp_on:
-                    src = render.overlay_char(src)
-                    if bars:
+                    if hp_on and raw_bars and bars:
                         src = await asyncio.to_thread(statusbars.bars_overlay_frame, src)
-                    if nav:
+                    if hp_on and nav:
                         src = await asyncio.to_thread(navfeature.terrain_overlay, src)
-                    if bg:
+                    if hp_on and crop_box is None:
                         src = await asyncio.to_thread(login_overlay.overlay_frame, src)
-                if crop_box is not None:
-                    src = await asyncio.to_thread(
-                        _crop_and_scale, src, crop_box, width)
-                if not bg and crop_box is None:
-                    jpg = await asyncio.to_thread(render.encode_annotations_only,
-                                                  src, base, width, quality)
-                else:
+                    if crop_box is not None:
+                        src = await asyncio.to_thread(
+                            _crop_and_scale, src, crop_box, width)
                     jpg = await asyncio.to_thread(render.encode, src, width, quality)
-            yield (b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
-                   + str(len(jpg)).encode() + b"\r\n\r\n" + jpg + b"\r\n")
-            screen.grabber.note_sent()
-            count += 1
-            dt = time.perf_counter() - t0
-            if dt >= 1.0:
-                screen.grabber.stream_fps, count, t0 = count / dt, 0, time.perf_counter()
-            nxt += 1.0 / target_fps
-            delay = nxt - time.perf_counter()
-            if delay > 0:
-                await asyncio.sleep(delay)
-            else:
-                nxt = time.perf_counter()      # 落后了就别补帧，重新对齐
+                else:
+                    ann = None
+                    base = None
+                    if hp_on:
+                        with detector.det_lock:
+                            ann = (detector.det_state["annotated"]
+                                   if detector.det_state["enabled"] else None)
+                            base = detector.det_state["base"] if ann is not None else None
+                    if ann is not None:
+                        src = ann.copy() if charfinder.char_state["box"] is not None else ann
+                    else:
+                        src = screen.grabber.snapshot()
+                        base = src.copy() if not bg else None
+                    if hp_on:
+                        src = render.overlay_char(src)
+                        if bars:
+                            src = await asyncio.to_thread(statusbars.bars_overlay_frame, src)
+                        if nav:
+                            src = await asyncio.to_thread(navfeature.terrain_overlay, src)
+                        if bg:
+                            src = await asyncio.to_thread(login_overlay.overlay_frame, src)
+                    if crop_box is not None:
+                        src = await asyncio.to_thread(
+                            _crop_and_scale, src, crop_box, width)
+                    if not bg and crop_box is None:
+                        jpg = await asyncio.to_thread(render.encode_annotations_only,
+                                                      src, base, width, quality)
+                    else:
+                        jpg = await asyncio.to_thread(render.encode, src, width, quality)
+                yield (b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
+                       + str(len(jpg)).encode() + b"\r\n\r\n" + jpg + b"\r\n")
+                screen.grabber.note_sent()
+                count += 1
+                dt = time.perf_counter() - t0
+                if dt >= 1.0:
+                    screen.grabber.stream_fps, count, t0 = count / dt, 0, time.perf_counter()
+                nxt += 1.0 / target_fps
+                delay = nxt - time.perf_counter()
+                if delay > 0:
+                    await asyncio.sleep(delay)
+                else:
+                    nxt = time.perf_counter()      # 落后了就别补帧，重新对齐
+        finally:
+            if boost_token is not None:
+                screen.grabber.release_capture_boost(boost_token)
 
     return StreamingResponse(gen(), media_type="multipart/x-mixed-replace; boundary=frame",
                              headers={"Cache-Control": "no-cache",

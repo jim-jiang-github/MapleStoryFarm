@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 _TMP_DATA = tempfile.TemporaryDirectory(prefix="msfarm-auto-click-")
-os.environ.setdefault("MAPLE_DATA_DIR", _TMP_DATA.name)
+os.environ.setdefault("TIMESAVER_DATA_DIR", _TMP_DATA.name)
 sys.path.insert(0, str(ROOT / "webui"))
 
 from inputs import sender as sender_mod  # noqa: E402
@@ -118,6 +118,10 @@ class AutoClickSafetyTest(unittest.TestCase):
         sender = FakeSender()
         with (
             patch.object(partyinvite, "_input_sender", return_value=sender),
+            patch.object(
+                partyinvite, "_human_move_to",
+                side_effect=lambda s, t, w, h: s.mouse_move_abs(
+                    t[0], t[1], w, h)),
             patch.object(partyinvite, "_primary_screen_size",
                          return_value=(1920, 1080)),
             patch.object(partyinvite, "virtual_screen",
@@ -133,6 +137,63 @@ class AutoClickSafetyTest(unittest.TestCase):
             (689, 326, 1920, 1080),
         ])
 
+    def test_human_move_sends_every_curve_sample_in_order(self):
+        class FakeSender:
+            def __init__(self):
+                self.calls = []
+
+            def active_route(self):
+                return "hid"
+
+            def mouse_move_abs(self, x, y, width, height):
+                self.calls.append((x, y))
+                return "hid"
+
+        sender = FakeSender()
+        planned = [
+            SimpleNamespace(x=11.2, y=21.8, delay_s=0.02),
+            SimpleNamespace(x=24.7, y=32.1, delay_s=0.03),
+            SimpleNamespace(x=60.0, y=80.0, delay_s=0.04),
+        ]
+        with (
+            patch.object(partyinvite, "cursor_pos", return_value=(10, 20)),
+            patch.object(partyinvite, "monitor_rect_for_point",
+                         return_value=(0, 0, 1920, 1080)),
+            patch.object(partyinvite, "plan_human_move",
+                         return_value=planned) as plan,
+            patch.object(partyinvite.time, "sleep"),
+        ):
+            route = partyinvite._human_move_to(sender, (60, 80), 1920, 1080)
+
+        self.assertEqual(route, "hid")
+        self.assertEqual(plan.call_args.kwargs["bounds"], (0, 0, 1920, 1080))
+        self.assertEqual(sender.calls, [(11, 22), (25, 32), (60, 80)])
+
+    def test_first_direct_move_skips_the_human_path(self):
+        class FakeSender:
+            def __init__(self):
+                self.calls = []
+
+            def mouse_move_abs(self, x, y, width, height):
+                self.calls.append((x, y, width, height))
+                return "hid"
+
+        sender = FakeSender()
+        with (
+            patch.object(partyinvite, "_input_sender", return_value=sender),
+            patch.object(partyinvite, "_primary_screen_size",
+                         return_value=(1920, 1080)),
+            patch.object(partyinvite, "virtual_screen",
+                         return_value=(0, 0, 1920, 1080)),
+            patch.object(partyinvite, "_wait_cursor", return_value=(783, 329)),
+            patch.object(partyinvite, "_human_move_to") as human,
+        ):
+            route = partyinvite._move_cursor((783, 329), direct=True)
+
+        self.assertEqual(route, "hid")
+        human.assert_not_called()
+        self.assertEqual(sender.calls, [(783, 329, 1920, 1080)])
+
     def test_hid_absolute_move_corrects_observed_scale_error(self):
         class FakeSender:
             def __init__(self):
@@ -145,6 +206,10 @@ class AutoClickSafetyTest(unittest.TestCase):
         sender = FakeSender()
         with (
             patch.object(partyinvite, "_input_sender", return_value=sender),
+            patch.object(
+                partyinvite, "_human_move_to",
+                side_effect=lambda s, t, w, h: s.mouse_move_abs(
+                    t[0], t[1], w, h)),
             patch.object(partyinvite, "_primary_screen_size",
                          return_value=(1920, 1080)),
             patch.object(partyinvite, "virtual_screen",

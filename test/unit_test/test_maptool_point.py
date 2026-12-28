@@ -68,25 +68,25 @@ class DetectHudBoxTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
-        cls.old_maple_data_dir = os.environ.get("MAPLE_DATA_DIR")
-        cls.old_mapdata_dir = os.environ.get("MAPLE_MAPDATA_DIR")
+        cls.old_timesaver_data_dir = os.environ.get("TIMESAVER_DATA_DIR")
+        cls.old_mapdata_dir = os.environ.get("TIMESAVER_MAPDATA_DIR")
         mapdata_dir = Path(cls.tmp.name) / "mapdata"
         mapdata_dir.mkdir()
-        os.environ["MAPLE_DATA_DIR"] = cls.tmp.name
-        os.environ["MAPLE_MAPDATA_DIR"] = str(mapdata_dir)
+        os.environ["TIMESAVER_DATA_DIR"] = cls.tmp.name
+        os.environ["TIMESAVER_MAPDATA_DIR"] = str(mapdata_dir)
         from webui.navui import maptool
         cls.maptool = maptool
 
     @classmethod
     def tearDownClass(cls):
-        if cls.old_maple_data_dir is None:
-            os.environ.pop("MAPLE_DATA_DIR", None)
+        if cls.old_timesaver_data_dir is None:
+            os.environ.pop("TIMESAVER_DATA_DIR", None)
         else:
-            os.environ["MAPLE_DATA_DIR"] = cls.old_maple_data_dir
+            os.environ["TIMESAVER_DATA_DIR"] = cls.old_timesaver_data_dir
         if cls.old_mapdata_dir is None:
-            os.environ.pop("MAPLE_MAPDATA_DIR", None)
+            os.environ.pop("TIMESAVER_MAPDATA_DIR", None)
         else:
-            os.environ["MAPLE_MAPDATA_DIR"] = cls.old_mapdata_dir
+            os.environ["TIMESAVER_MAPDATA_DIR"] = cls.old_mapdata_dir
         cls.tmp.cleanup()
 
     def setUp(self):

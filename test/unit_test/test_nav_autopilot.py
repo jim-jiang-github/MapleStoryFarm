@@ -415,7 +415,7 @@ except Exception as e:                                   # noqa: BLE001
 # --once --shot：用真实截图验证 抓屏(替身)->定位->规划->叠图 全链路，不发键
 shot = ROOT / ".tmp/image" / "nav" / "shot.jpg"
 if shot.exists():
-    with tempfile.TemporaryDirectory(prefix="maple-nav-once-") as td:
+    with tempfile.TemporaryDirectory(prefix="timesaver-nav-once-") as td:
         out = str(Path(td) / "once.png")
         p2 = subprocess.run([sys.executable, script, "--once", "--shot", str(shot),
                              "--overlay-out", out],
@@ -598,7 +598,7 @@ try:
     import numpy as np
     from tools import nav_autorun as na
 
-    with tempfile.TemporaryDirectory(prefix="maple-nav-rec-") as td:
+    with tempfile.TemporaryDirectory(prefix="timesaver-nav-rec-") as td:
         a = argparse.Namespace(no_record=False, record_dir=td, record_every=3,
                                input="hid")
         rec = na._make_recorder(a, None, None, (2109.0, -536.0))

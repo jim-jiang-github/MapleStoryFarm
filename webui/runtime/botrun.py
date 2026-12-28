@@ -63,6 +63,11 @@ def _game_foreground():
     return False
 
 
+def game_foreground():
+    """供其他运行时模块复用的前台安全闸。"""
+    return _game_foreground()
+
+
 def _bot_state():
     with charfinder.char_lock:
         cbox = charfinder.char_state["box"]
@@ -103,7 +108,9 @@ def _bot_state():
 game_bot = botmod.Bot(_bot_state, defer_sender=True)
 # 上次关着/开着都不自动续跑：重启服务器就自己开始按键盘太吓人了。
 # 参数（血线、距离…）照旧从 botconf.json 读，只有开关强制回关。
-game_bot.update_cfg({"on": False, "auto_supplies": False}, save=False, source="startup")
+game_bot.update_cfg({
+    "on": False, "auto_supplies": False, "auto_hp": False, "auto_mp": False,
+}, save=False, source="startup")
 minimap.set_config_source(lambda: game_bot.snapshot()[0])
 minimap.set_frame_source(lambda: screen.grabber.snapshot())
 
@@ -145,4 +152,6 @@ def reload_profile():
     cfg = config.load_cfg()
     cfg["on"] = False
     cfg["auto_supplies"] = False
+    cfg["auto_hp"] = False
+    cfg["auto_mp"] = False
     game_bot.update_cfg(cfg, save=False, source="profile-reload")

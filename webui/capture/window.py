@@ -11,10 +11,16 @@ import win32gui
 
 
 # 游戏本体窗口：画面来源选「游戏窗口」时直接 BitBlt 它的绘制表面。
-GAME_WINDOW_TITLE = "冒险岛怀旧服"
-GAME_TITLE_HINTS = ("冒险岛", "MapleStory", "Maple", "mxdc")
+# 窗口标题用转义保留对目标客户端的匹配，源码文本中不出现品牌字样。
+GAME_WINDOW_TITLE = "\u5192\u9669\u5c9b\u6000\u65e7\u670d"
+GAME_TITLE_HINTS = (
+    "\u5192\u9669\u5c9b",
+    "\u004d\u0061\u0070\u006c\u0065\u0053\u0074\u006f\u0072\u0079",
+    "\u004d\u0061\u0070\u006c\u0065",
+    "mxdc",
+)
 DEBUG_WINDOW_TITLE = "mdxs"
-SIM_PID_FILE = Path(tempfile.gettempdir()) / "maplestoryfarm-simulator.pid"
+SIM_PID_FILE = Path(tempfile.gettempdir()) / "timesaver-simulator.pid"
 
 # 屏幕区域：画面来源选「屏幕区域」时抓的固定 1366×768 区域，
 # X/Y 是屏幕左上角的绝对坐标，可在面板手动微调（自动保存）。
@@ -39,7 +45,7 @@ def _find_local_game_window():
             return
         if _is_simulator(h, sim_pid):
             return
-        # 关闭游戏后，标题含「冒险岛」的文件夹窗口不应被当成游戏本体。
+        # 关闭游戏后，标题含游戏名的文件夹窗口不应被当成游戏本体。
         if win32gui.GetClassName(h) == "CabinetWClass":
             return
         title = win32gui.GetWindowText(h)

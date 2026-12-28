@@ -10,7 +10,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 DATA_TMP = tempfile.TemporaryDirectory()
 import os
-os.environ.setdefault("MAPLE_DATA_DIR", DATA_TMP.name)
+os.environ.setdefault("TIMESAVER_DATA_DIR", DATA_TMP.name)
 sys.path.insert(0, str(ROOT / "webui"))
 sys.path.insert(0, str(ROOT / "scripts" / "packaging"))
 
@@ -54,7 +54,7 @@ class PackagingGuardTest(unittest.TestCase):
             patch.object(Path, "exists", return_value=True),
             patch.object(
                 build_exe, "_running_processes_under",
-                return_value=[(42428, "MapleStoryFarm.exe", "MapleStoryFarm.exe --open")],
+                return_value=[(42428, "TimeSaver.exe", "TimeSaver.exe --open")],
             ),
         ):
             with self.assertRaises(SystemExit) as error:

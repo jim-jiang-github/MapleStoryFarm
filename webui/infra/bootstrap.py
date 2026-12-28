@@ -18,16 +18,16 @@ def need_elevation(argv=None, env=None):
     软件注入(SendInput) 要发给管理员权限的游戏窗口，低完整性进程会被
     Windows UIPI 静默丢弃，所以服务本身必须是管理员。以下情况不提权：
       * 已经是提权后的子进程（argv 带 ``--elevated``）；
-      * ``MAPLE_HEADLESS=1``（无头自测 / 被别处 import 后嵌入运行）；
+      * ``TIMESAVER_HEADLESS=1``（无头自测 / 被别处 import 后嵌入运行）；
       * 非 Windows，或当前进程本来就是管理员。
     """
     argv = sys.argv if argv is None else argv
     env = os.environ if env is None else env
     if "--elevated" in argv:
         return False
-    if env.get("MAPLE_HEADLESS") == "1":
+    if env.get("TIMESAVER_HEADLESS") == "1":
         return False
-    if env.get("MAPLE_NO_ADMIN") == "1":
+    if env.get("TIMESAVER_NO_ADMIN") == "1":
         return False
     if not sys.platform.startswith("win"):
         return False

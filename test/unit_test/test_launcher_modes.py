@@ -397,7 +397,7 @@ class LauncherModeTests(unittest.TestCase):
         launcher.activate_mode(
             "debug",
             frozen=True,
-            executable=Path("MapleStoryFarm.exe"),
+            executable=Path("TimeSaver.exe"),
             popen=fake_popen,
             platform_name="win32",
             handoff_path=handoff_path,
@@ -406,7 +406,7 @@ class LauncherModeTests(unittest.TestCase):
         self.assertEqual(
             calls["command"],
             [
-                "MapleStoryFarm.exe",
+                "TimeSaver.exe",
                 "--launch-mode=debug",
                 "--debug-frames",
                 "--retire-parent-pid=" + str(os.getpid()),

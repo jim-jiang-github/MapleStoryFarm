@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 TEST_DATA = tempfile.TemporaryDirectory()
-os.environ["MAPLE_DATA_DIR"] = TEST_DATA.name
+os.environ["TIMESAVER_DATA_DIR"] = TEST_DATA.name
 sys.path.insert(0, str(ROOT / "webui"))
 
 from fastapi.testclient import TestClient
@@ -34,7 +34,7 @@ assert not server.botrun.game_bot.sender._started
 assert not [t for t in threading.enumerate() if t.ident not in before]
 """
         with tempfile.TemporaryDirectory() as tmp:
-            env = dict(os.environ, MAPLE_DATA_DIR=tmp, MAPLE_HEADLESS="1")
+            env = dict(os.environ, TIMESAVER_DATA_DIR=tmp, TIMESAVER_HEADLESS="1")
             subprocess.run(
                 [sys.executable, "-c", code, str(ROOT / "webui")],
                 env=env,
@@ -116,7 +116,7 @@ assert not [t for t in threading.enumerate() if t.ident not in before]
                 time.sleep(0.01)
 
         with (
-            patch.dict(os.environ, {"MAPLE_HEADLESS": "1"}),
+            patch.dict(os.environ, {"TIMESAVER_HEADLESS": "1"}),
             patch.object(server.screen.grabber, "run", fake_capture),
             patch.object(server.botrun.game_bot.sender, "start"),
             patch.object(server.botrun.game_bot.sender, "close"),
@@ -137,7 +137,7 @@ assert not [t for t in threading.enumerate() if t.ident not in before]
         from capture import screen
 
         with (
-            patch.dict(os.environ, {"MAPLE_HEADLESS": "0"}),
+            patch.dict(os.environ, {"TIMESAVER_HEADLESS": "0"}),
             patch.object(screen.grabber, "window_found", False),
         ):
             for worker in (partyinvite, upgrade):
@@ -163,7 +163,7 @@ assert not [t for t in threading.enumerate() if t.ident not in before]
             return 0
 
         with (
-            patch.dict(os.environ, {"MAPLE_HEADLESS": "1"}),
+            patch.dict(os.environ, {"TIMESAVER_HEADLESS": "1"}),
             patch.object(server.screen.grabber, "run", fake_capture),
             patch.object(server.screen.grabber, "enable_debug_frames", enable_debug),
             patch.object(server.botrun.game_bot.sender, "start"),
@@ -189,7 +189,7 @@ assert not [t for t in threading.enumerate() if t.ident not in before]
                 time.sleep(0.01)
 
         with (
-            patch.dict(os.environ, {"MAPLE_HEADLESS": "1"}),
+            patch.dict(os.environ, {"TIMESAVER_HEADLESS": "1"}),
             patch.object(server.screen.grabber, "run", fake_capture),
             patch.object(server.botrun.game_bot.sender, "start"),
             patch.object(server.botrun.game_bot.sender, "close"),

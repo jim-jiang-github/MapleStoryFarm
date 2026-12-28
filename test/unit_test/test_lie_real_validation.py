@@ -9,7 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 TEST_DATA = tempfile.mkdtemp(prefix="lie-real-validation-test-")
-os.environ["MAPLE_DATA_DIR"] = TEST_DATA
+os.environ["TIMESAVER_DATA_DIR"] = TEST_DATA
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "webui"))
 
@@ -85,7 +85,7 @@ class LieRealValidationTest(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 _resolve_session(str(passed), root)
 
-    def test_hit_rate_must_strictly_exceed_threshold_and_capture_all_frames(self):
+    def test_hit_rate_must_reach_threshold_and_capture_all_frames(self):
         from lie_real_validation import _result_qualifies
 
         row = {
@@ -97,7 +97,7 @@ class LieRealValidationTest(unittest.TestCase):
             "hits": 96,
         }
         self.assertTrue(_result_qualifies(row, 0.95))
-        self.assertFalse(_result_qualifies({**row, "hits": 95}, 0.95))
+        self.assertTrue(_result_qualifies({**row, "hits": 95}, 0.95))
         self.assertFalse(_result_qualifies({**row, "frames_missed": 1}, 0.95))
         self.assertFalse(_result_qualifies({**row, "frames_sampled": 99}, 0.95))
         self.assertFalse(_result_qualifies({**row, "capture_verified": 99}, 0.95))

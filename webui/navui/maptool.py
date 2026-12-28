@@ -36,7 +36,7 @@ from nav.minilocator import (HUD_REF_SIZE, hud_automatic_seed_box,   # noqa: E40
 PAGE = _WEBUI / "maptool.html"
 CFG_FILE = apppaths.DATA_DIR / "navdbg.json"
 router = APIRouter()
-app = FastAPI(title="MapleStory Farm Map Tool", docs_url=None, redoc_url=None)
+app = FastAPI(title="Time Saver Map Tool", docs_url=None, redoc_url=None)
 _mapid = None
 
 

@@ -29,9 +29,10 @@ from infra import jsonstore
 from infra import model_catalog, yolo_compat
 from infra import paths as apppaths
 from runtime import botrun
+from runtime import lie_live_fusion
 from runtime import lie_reticle
 from runtime.lie_mouse import HumanMouseController, TargetInterpolator
-from runtime.lie_viterbi import START as VITERBI_START, StreamViterbiSelector
+from runtime.lie_viterbi import START as VITERBI_START
 from vision import detector
 
 
@@ -91,7 +92,7 @@ LIVE_DET_CONF = 0.005            # 实时多候选推理与验证视频保持一
 # standalone detection recall is also worse on hard sessions.
 LIVE_MULTI_SCALES = ()
 LIVE_STREAM_PARAMS = {
-    "beam": 128,
+    "beam": 80,
     "alpha": 0.65,
     "gain": 0.20,
     "beta": 0.85,
@@ -113,6 +114,13 @@ LIVE_STREAM_PARAMS = {
     "coast": 1.6,
     "cross": 0.7,
     "w_jump": 0.0075,
+    "jump_conf_bg_cap": 6.0,
+    "jump_conf_bg_thr": 0.4,
+    "jump_conf_bg_min": 60.0,
+    # Reject weak detections that would teleport the committed trajectory.
+    "low_conf_thr": 0.08,
+    "low_conf_radius": 35.0,
+    "low_conf_move": 35.0,
     "jump_free": 3.0,
     "commit_gate": 100.0,
     "commit_gate_max": 101.0,
@@ -144,7 +152,10 @@ LIVE_STREAM_PARAMS = {
     "tentative_early_margin": 0.1,
     "tentative_urgent_conf_sum": 2.5,
     "tentative_urgent_mean_conf": 0.6,
-    "tentative_urgent_min_bg": 80.0,
+    "tentative_urgent_min_bg": 100.0,
+    # Let a fresh, better-scoring state replace a coasting committed track.
+    "commit_release_age": 1,
+    "commit_release_gap": 1.0,
     "tentative_fast_hits": 2,
     "tentative_fast_conf_sum": 1.0,
     "tentative_fast_mean_conf": 0.55,
@@ -360,7 +371,7 @@ def _alarm_beep_loop():
 def play_alarm():
     """自动检测到测谎后循环播放报警音，直到 stop_alarm()。"""
     global _alarm_beep_thread, _alarm_on
-    if os.environ.get("MAPLE_HEADLESS") == "1":
+    if os.environ.get("TIMESAVER_HEADLESS") == "1":
         _log("报警音未启动：无头模式")
         return
     if not bool(_state.get("alarm", True)):
@@ -1301,6 +1312,7 @@ class _SmoothMouse:
         self._mapping_lock = threading.Lock()
         self._status_lock = threading.Lock()
         self._send_lock = threading.Lock()
+        self._target_lock = threading.Lock()
         self._base_hz = max(1.0, float(hz))
         self.sender = _input_sender()
         if self.sender is None or not hasattr(self.sender, "mouse_move_abs"):
@@ -1354,6 +1366,7 @@ class _SmoothMouse:
         self._set_calls = 0
         self._set_ok = 0
         self._resume_count = 0
+        self._last_set_at = 0.0
         self._status = {
             "route": self.route,
             "state": "starting" if self.enabled else "paused",
@@ -1366,8 +1379,11 @@ class _SmoothMouse:
             "resume_count": 0,
             "moved_pixels": 0.0,
             "last_error": "",
+            "last_set_at": 0.0,
         }
         self._stop = threading.Event()
+        self._wake = threading.Event()
+        self._hid_snap = False
         self._reported_start = False
         self._reported_fail = False
         self._thread = threading.Thread(target=self._loop, daemon=True, name="lie-mouse")
@@ -1429,38 +1445,53 @@ class _SmoothMouse:
             return dict(self._status)
 
     def set_target(self, x, y):
-        self.tx, self.ty = float(x), float(y)
+        target_x, target_y = float(x), float(y)
+        with self._target_lock:
+            self.tx, self.ty = target_x, target_y
         if self.route != "hid":
-            self._target.update(self.tx, self.ty)
+            self._target.update(target_x, target_y)
+            return
+        if not self.enabled or _mouse_release_was_requested():
+            return
+        if self.sender.active_route() != "hid":
+            return
+        with self._target_lock:
+            self._hid_snap = True
+        self._wake.set()
 
     def snap_to(self, x, y):
         """Immediately move to the first acquired target on the selected input route."""
         if not self.enabled or _mouse_release_was_requested():
             return False
-        self.tx = max(0.0, min(float(TRACK_W), float(x)))
-        self.ty = max(0.0, min(float(TRACK_H), float(y)))
-        with self._mapping_lock:
-            ox, oy, sx, sy = self.ox, self.oy, self.sx, self.sy
-        snap_x = int(round(ox + self.tx * sx))
-        snap_y = int(round(oy + self.ty * sy))
-        active_route = self.sender.active_route()
-        if active_route != self.route:
-            self._switch_route(active_route)
-            self._set_status(route=active_route)
-        try:
-            with self._send_lock:
+        target_x = max(0.0, min(float(TRACK_W), float(x)))
+        target_y = max(0.0, min(float(TRACK_H), float(y)))
+        route_switched = None
+        with self._send_lock:
+            with self._target_lock:
+                self.tx, self.ty = target_x, target_y
+            active_route = self.sender.active_route()
+            if active_route != self.route:
+                self._switch_route(active_route)
+                route_switched = active_route
+            with self._mapping_lock:
+                ox, oy, sx, sy = self.ox, self.oy, self.sx, self.sy
+            snap_x = int(round(ox + target_x * sx))
+            snap_y = int(round(oy + target_y * sy))
+            try:
                 self.sender.mouse_move_abs(
                     snap_x, snap_y, self._screen_w, self._screen_h)
-        except Exception as e:  # noqa: BLE001
-            _log("第一帧目标瞬间落点失败：" + type(e).__name__ + ": " + str(e)
-                 + "；改为平滑移动到目标 " + _mouse_output_log(self.route))
-            return False
-        self.x, self.y = self.tx, self.ty
-        self._target = TargetInterpolator(self.tx, self.ty)
-        self._mouse.snap_to(self.tx, self.ty)
-        self.last_set = (snap_x, snap_y)
-        self._set_calls += 1
-        self._set_ok += 1
+            except Exception as e:  # noqa: BLE001
+                _log("第一帧目标瞬间落点失败：" + type(e).__name__ + ": " + str(e)
+                     + "；改为平滑移动到目标 " + _mouse_output_log(self.route))
+                return False
+            self.x, self.y = target_x, target_y
+            self._target = TargetInterpolator(target_x, target_y)
+            self._mouse.snap_to(target_x, target_y)
+            self.last_set = (snap_x, snap_y)
+            self._set_calls += 1
+            self._set_ok += 1
+        if route_switched is not None:
+            self._set_status(route=route_switched)
         moved = math.hypot(snap_x - self.start_pos[0],
                            snap_y - self.start_pos[1])
         self._set_status(state="controlled", enabled=True,
@@ -1468,7 +1499,7 @@ class _SmoothMouse:
                          last_set=(snap_x, snap_y),
                          set_calls=self._set_calls, set_ok=self._set_ok,
                          moved_pixels=round(moved, 1), last_error="")
-        _log("第一帧目标瞬间落点 target=" + str((round(self.tx, 1), round(self.ty, 1)))
+        _log("第一帧目标瞬间落点 target=" + str((round(target_x, 1), round(target_y, 1)))
              + " screen=" + str((snap_x, snap_y))
              + " " + _mouse_output_log(self.route))
         return True
@@ -1488,6 +1519,7 @@ class _SmoothMouse:
 
     def _loop(self):
         while not self._stop.is_set():
+            self._wake.clear()
             loop_started = time.perf_counter()
             pt = self._read_cursor()
             actual = (pt.x, pt.y) if pt is not None else self.last_set
@@ -1505,40 +1537,58 @@ class _SmoothMouse:
                 self._stop.wait(max(0.0, self.dt - elapsed))
                 continue
 
-            target_x, target_y = self._target.value()
-            if self.route == "hid":
-                with self._status_lock:
-                    target_x, target_y = self.tx, self.ty
-            self.x, self.y = self._mouse.step(target_x, target_y)
-            with self._mapping_lock:
-                ox, oy, sx, sy = self.ox, self.oy, self.sx, self.sy
-            if self._stop.is_set():
-                break
-            active_route = self.sender.active_route()
-            if active_route != self.route:
-                self._switch_route(active_route)
-                self._set_status(route=active_route)
-                _log("测谎鼠标出口已切换 " + _mouse_output_log(active_route))
-            target = (int(round(ox + self.x * sx)),
-                      int(round(oy + self.y * sy)))
             message = ""
-            self._set_calls += 1
-            try:
-                with self._send_lock:
-                    self.sender.mouse_move_abs(
-                        target[0], target[1], self._screen_w, self._screen_h)
-                moved = True
-            except Exception as e:  # noqa: BLE001
-                moved = False
-                message = type(e).__name__ + ": " + str(e)
+            route_switched = None
+            target = None
+            moved = False
+            with self._send_lock:
+                target_x, target_y = self._target.value()
+                snap_requested = False
+                if self.route == "hid":
+                    with self._target_lock:
+                        target_x, target_y = self.tx, self.ty
+                        snap_requested = self._hid_snap
+                        self._hid_snap = False
+                if snap_requested:
+                    target_x = max(0.0, min(float(TRACK_W), target_x))
+                    target_y = max(0.0, min(float(TRACK_H), target_y))
+                    self._mouse.snap_to(target_x, target_y)
+                    self.x, self.y = target_x, target_y
+                else:
+                    self.x, self.y = self._mouse.step(target_x, target_y)
+                with self._mapping_lock:
+                    ox, oy, sx, sy = self.ox, self.oy, self.sx, self.sy
+                if self._stop.is_set():
+                    break
+                active_route = self.sender.active_route()
+                if active_route != self.route:
+                    self._switch_route(active_route)
+                    route_switched = active_route
+                target = (int(round(ox + self.x * sx)),
+                          int(round(oy + self.y * sy)))
+                if self.route == "hid" and target == self.last_set:
+                    moved = True
+                else:
+                    self._set_calls += 1
+                    try:
+                        self.sender.mouse_move_abs(
+                            target[0], target[1], self._screen_w, self._screen_h)
+                        moved = True
+                        self._last_set_at = time.perf_counter()
+                        self._set_ok += 1
+                        self.last_set = target
+                    except Exception as e:  # noqa: BLE001
+                        message = type(e).__name__ + ": " + str(e)
+            if route_switched is not None:
+                self._set_status(route=route_switched)
+                _log("测谎鼠标出口已切换 " + _mouse_output_log(route_switched))
             if moved:
-                self._set_ok += 1
-                self.last_set = target
                 moved = math.hypot(actual[0] - self.start_pos[0],
                                    actual[1] - self.start_pos[1])
                 self._set_status(state="controlled", enabled=True, actual=actual,
                                  target=target, last_set=target,
                                  set_calls=self._set_calls, set_ok=self._set_ok,
+                                 last_set_at=self._last_set_at,
                                  moved_pixels=round(moved, 1), last_error="")
                 if not self._reported_start:
                     self._reported_start = True
@@ -1559,10 +1609,13 @@ class _SmoothMouse:
                          + " target=" + str(target) + " err=" + message
                          + " " + _mouse_output_log(self.route))
             elapsed = time.perf_counter() - loop_started
-            self._stop.wait(max(0.0, self.dt - elapsed))
+            self._wake.wait(max(0.0, self.dt - elapsed))
 
     def stop(self):
         self._stop.set()
+        wake = getattr(self, "_wake", None)
+        if wake is not None:
+            wake.set()
         # 必须真的等线程退出；daemon 线程 join 超时后还会继续改鼠标。
         deadline = time.monotonic() + 2.0
         while self._thread.is_alive() and time.monotonic() < deadline:
@@ -2232,6 +2285,15 @@ def _predict_lie(core, frame, conf):
                          device=resolve_model_device())[0]
 
 
+def _predict_live_primary(core, frame, conf):
+    """Return the raw result plus live selector candidates for one frame."""
+    result = _predict_lie(core, frame, conf)
+    detections = core.detections_from_result(result)
+    selector_detections = _live_selector_detections(
+        core, frame, conf, detections)
+    return result, detections, selector_detections
+
+
 def _merge_live_detections(groups, radius=10.0):
     """Merge same-class live detections from multiple model scales."""
     merged = []
@@ -2738,6 +2800,7 @@ def _end_dialog_click_points(hit, roi, frame_roi):
     return screen_point, frame_point
 
 
+@lie_live_fusion.pause_gc_collection
 def _track_loop(abs_box, force=False, skip_start_wait=False,
                 wait_for_shape=False, start_box=None):
     mover = None
@@ -2793,6 +2856,9 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
         core = _load_track_core()
         model = _load_model()
         _log("测谎模型已加载 " + WEIGHTS.name)
+        lie_live_fusion.preload_models()
+        lie_live_fusion.warm_up_models()
+        _log("测谎在线融合模型已加载并预热")
 
         if force or skip_start_wait:
             # 跳过 start.png 等待，直接进入测谎跟踪/逐帧取证。
@@ -2870,10 +2936,12 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
         # 推理循环的帧率由实际耗时估计，不拿预览抓屏帧率当推理帧率。
         fps = max(1.0, float(core.TRACK_FPS))
         trk = core.YoloTracker(fps=fps)
-        selector = StreamViterbiSelector(start=initial_target or VITERBI_START,
-                                         params=LIVE_STREAM_PARAMS)
+        fusion = lie_live_fusion.LiveLieFusion(
+            start=initial_target or VITERBI_START,
+            params=LIVE_STREAM_PARAMS,
+        )
         contour_lock = _MaskContourLock()
-        _log("实时测谎目标选择：背景网格辅助的在线 beam 连续轨迹")
+        _log("实时测谎目标选择：主检测 + v2style 时序、六路因果 beam 与双框回正融合")
         _set_debug_session_info(track_fps=fps, preview_fps=preview_fps)
         with _state_lock:
             _state["stage"] = "tracking"
@@ -2983,13 +3051,13 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
                 else:
                     end_hits = 0
             detect_frame = lie_reticle.prepare_live_detection_frame(
-                selector, frame)
-            res = _predict_lie(core, detect_frame, LIVE_DET_CONF)
-            dets = core.detections_from_result(res)
-            selector_frame_dets = _live_selector_detections(
-                core, detect_frame, LIVE_DET_CONF, dets)
-            background_dets = [det for det in selector_frame_dets
-                               if int(det[5]) == 2]
+                fusion, frame)
+            primary_output, v2style = fusion.predict_primary_and_temporal(
+                frame,
+                lambda: _predict_live_primary(
+                    core, detect_frame, LIVE_DET_CONF),
+            )
+            res, dets, selector_frame_dets = primary_output
             if (contour_lock.locked and contour_lock.frames >= 8
                     and live_pos is not None):
                 predicted = (live_pos[0] + live_vel[0],
@@ -2997,15 +3065,13 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
                 matched = contour_lock.match_candidate(
                     res, dets, predicted, detect_frame)
                 tracker_dets = [matched] if matched is not None else []
-                selector_main = list(tracker_dets)
             else:
                 tracker_dets = [det for det in dets
                                 if int(det[5]) in (0, 1)]
-                selector_main = [det for det in selector_frame_dets
-                                 if int(det[5]) in (0, 1)]
-            # 背景类别只参与轨迹评分，不进入 YoloTracker 的旋转/掩码记忆。
-            selector_dets = selector_main + background_dets
-            selected = selector.update(selector_dets)
+            # 生产跟踪与两个验证入口共用同一套六路在线融合；轮廓锁只影响
+            # YoloTracker 的旋转/掩码辅助元数据，不改变融合输入。
+            fusion_result = fusion.update(selector_frame_dets, v2style)
+            selected = fusion_result.selected
             trk.update(tracker_dets)
             if contour_lock.locked:
                 contour_lock.frames += 1
@@ -3013,8 +3079,7 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
                 contour_lock.capture(res, dets, live_pos)
             _publish_locked_contour(contour_lock, live_pos, trk.angle,
                                     frame_roi, source_shape)
-            new_pos = (float(selector.target[0]),
-                       float(selector.target[1]))
+            new_pos = fusion_result.target
             if selected is not None:
                 last_select = time.monotonic()
                 st = "track"
@@ -3201,7 +3266,7 @@ def start_tracker(reason="手动启动", abs_box=None, force=False,
     with _start_lock:
         if apppaths.PROFILE_SWITCHING:
             return {"ok": False, "msg": "正在切换角色，请稍后再试"}
-        if os.environ.get("MAPLE_HEADLESS") == "1":
+        if os.environ.get("TIMESAVER_HEADLESS") == "1":
             return {"ok": False, "msg": "无头自测不接管鼠标"}
         with _state_lock:
             if _state.get("bench_running"):
@@ -3370,7 +3435,7 @@ def _watch_loop():
 
 def start():
     global _escape_watch_thread
-    if os.environ.get("MAPLE_HEADLESS") == "1":
+    if os.environ.get("TIMESAVER_HEADLESS") == "1":
         return
     if not (_escape_watch_thread and _escape_watch_thread.is_alive()):
         _escape_watch_stop.clear()

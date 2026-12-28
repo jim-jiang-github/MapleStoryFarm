@@ -16,7 +16,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "webui"))
 _TMP_DATA = tempfile.TemporaryDirectory(prefix="msf-nav-startup-")
-os.environ.setdefault("MAPLE_DATA_DIR", _TMP_DATA.name)
+os.environ.setdefault("TIMESAVER_DATA_DIR", _TMP_DATA.name)
 
 from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402

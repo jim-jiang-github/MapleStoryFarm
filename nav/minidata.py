@@ -37,19 +37,19 @@ def _unique_roots(roots):
 def _roots_for(subdir):
     """Return candidate roots for one resource subdirectory.
 
-    MAPLE_MAPDATA_DIR stays authoritative for legacy combined packs.
-    MAPLE_NAVDATA_DIR can point a standalone tool at a dedicated navigation
+    TIMESAVER_MAPDATA_DIR stays authoritative for legacy combined packs.
+    TIMESAVER_NAVDATA_DIR can point a standalone tool at a dedicated navigation
     pack without changing the basic minimap root.
     """
     if subdir == "navdata":
-        configured = os.environ.get("MAPLE_NAVDATA_DIR", "").strip()
+        configured = os.environ.get("TIMESAVER_NAVDATA_DIR", "").strip()
         if configured:
             return [Path(configured)]
-    configured = os.environ.get("MAPLE_MAPDATA_DIR", "").strip()
+    configured = os.environ.get("TIMESAVER_MAPDATA_DIR", "").strip()
     if configured:
         return [Path(configured)]
     roots = []
-    data_dir = os.environ.get("MAPLE_DATA_DIR", "").strip()
+    data_dir = os.environ.get("TIMESAVER_DATA_DIR", "").strip()
     if data_dir:
         roots.extend((Path(data_dir) / "resources" / subdir,
                       Path(data_dir) / subdir))
@@ -58,8 +58,8 @@ def _roots_for(subdir):
         for key in ("APPDATA", "LOCALAPPDATA"):
             base = os.environ.get(key, "").strip()
             if base:
-                roots.extend((Path(base) / "MapleStoryFarm" / "resources" / subdir,
-                              Path(base) / "MapleStoryFarm" / subdir))
+                roots.extend((Path(base) / "TimeSaver" / "resources" / subdir,
+                              Path(base) / "TimeSaver" / subdir))
         roots.append(ROOT / subdir)
     return _unique_roots(roots)
 
@@ -71,8 +71,8 @@ def _mapdata_roots():
 def _navdata_roots():
     """Dedicated navigation roots first, then legacy combined mapdata roots."""
     roots = _roots_for("navdata")
-    explicit = (os.environ.get("MAPLE_NAVDATA_DIR", "").strip()
-                or os.environ.get("MAPLE_MAPDATA_DIR", "").strip())
+    explicit = (os.environ.get("TIMESAVER_NAVDATA_DIR", "").strip()
+                or os.environ.get("TIMESAVER_MAPDATA_DIR", "").strip())
     if explicit:
         return roots
     return _unique_roots(roots + _mapdata_roots())
@@ -117,13 +117,13 @@ def minimap_root():
     """Return the root carrying standalone or legacy minimap resources."""
     return _active_root(
         _has_minimap_marker, _mapdata_roots(), ROOT / "mapdata",
-        explicit=bool(os.environ.get("MAPLE_MAPDATA_DIR", "").strip()))
+        explicit=bool(os.environ.get("TIMESAVER_MAPDATA_DIR", "").strip()))
 
 
 def navigation_root():
     """Return dedicated navdata first, with legacy mapdata as fallback."""
-    explicit = bool(os.environ.get("MAPLE_NAVDATA_DIR", "").strip()
-                    or os.environ.get("MAPLE_MAPDATA_DIR", "").strip())
+    explicit = bool(os.environ.get("TIMESAVER_NAVDATA_DIR", "").strip()
+                    or os.environ.get("TIMESAVER_MAPDATA_DIR", "").strip())
     return _active_root(
         _has_navigation_marker, _navdata_roots(), ROOT / "mapdata",
         explicit=explicit)
@@ -131,14 +131,14 @@ def navigation_root():
 
 def mapdata_root():
     """Backward-compatible root containing either resource kind."""
-    explicit_map = bool(os.environ.get("MAPLE_MAPDATA_DIR", "").strip())
+    explicit_map = bool(os.environ.get("TIMESAVER_MAPDATA_DIR", "").strip())
     parts = ((_mapdata_roots(), _navdata_roots()) if explicit_map
              else (_navdata_roots(), _mapdata_roots()))
     roots = _unique_roots(parts[0] + parts[1])
     return _active_root(
         lambda root: _has_minimap_marker(root) or _has_navigation_marker(root),
         roots, ROOT / "mapdata",
-        explicit=explicit_map or bool(os.environ.get("MAPLE_NAVDATA_DIR", "").strip()))
+        explicit=explicit_map or bool(os.environ.get("TIMESAVER_NAVDATA_DIR", "").strip()))
 
 
 def _read_json(path):

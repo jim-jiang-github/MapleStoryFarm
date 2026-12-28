@@ -60,7 +60,7 @@ class SimulatorLauncherTest(unittest.TestCase):
 
     def test_frozen_service_prefers_sibling_simulator(self):
         with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp) / "dist" / "MapleStoryFarm"
+            root = Path(temp) / "dist" / "TimeSaver"
             root.mkdir(parents=True)
             exe = root / simulator_launcher.SIMULATOR_EXE
             exe.write_bytes(b"")

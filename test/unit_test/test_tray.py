@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 TRAY_SOURCE = ROOT / "webui" / "infra" / "tray.py"
-SPEC = importlib.util.spec_from_file_location("maplestoryfarm_tray", TRAY_SOURCE)
+SPEC = importlib.util.spec_from_file_location("timesaver_tray", TRAY_SOURCE)
 tray = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(tray)
 

@@ -14,6 +14,7 @@ import win32gui
 
 from capture import window
 from capture.debugframes import DebugFrameSequence
+from inputs.screen_geometry import primary_monitor_rect
 from infra import jsonstore
 from infra import paths as apppaths
 from settings import DEFAULT_FPS as STREAM_FPS_DEFAULT
@@ -30,6 +31,24 @@ def placeholder(msg=b"NO WINDOW"):
     cv2.putText(img, msg.decode(), (40, 190), cv2.FONT_HERSHEY_DUPLEX,
                 1.0, (120, 120, 120), 1, cv2.LINE_AA)
     return img
+
+
+def _primary_monitor(sct):
+    """双屏时也只取 Windows 主显示器，和手机端触控坐标映射保持一致。"""
+    monitors = getattr(sct, "monitors", None) or []
+    rect = primary_monitor_rect()
+    if rect:
+        left, top, right, bottom = rect
+        want = (left, top, max(1, right - left), max(1, bottom - top))
+        for monitor in monitors:
+            got = (monitor["left"], monitor["top"],
+                   monitor["width"], monitor["height"])
+            if got == want:
+                return monitor
+    if len(monitors) > 1:
+        return monitors[1]
+    return monitors[0] if monitors else {"left": 0, "top": 0,
+                                         "width": 1920, "height": 1080}
 
 
 # ---------------- 抓屏：优先读游戏窗口的绘制表面（原生像素） ----------------
@@ -279,7 +298,10 @@ class Grabber:
     def __init__(self, target_fps=15):
         self._thread = None
         self._thread_lock = threading.Lock()
-        self.interval = 1.0 / target_fps
+        self._capture_rate_lock = threading.Lock()
+        self._capture_boosts = {}
+        self._base_interval = 1.0 / float(target_fps)
+        self.interval = self._base_interval
         self.lock = threading.Lock()
         self.frame = placeholder()
         self.window_found = False
@@ -356,20 +378,51 @@ class Grabber:
         self._save_conf()
         return {"offset_x": x, "offset_y": y}
 
-    def set_capture_fps(self, value):
-        """限制游戏画面录制线程每秒最多抓多少帧，立即生效并自动保存。"""
+    def _apply_interval_locked(self):
+        interval = self._base_interval
+        for boost_fps in self._capture_boosts.values():
+            interval = min(interval, 1.0 / float(boost_fps))
+        self.interval = interval
+
+    def set_capture_fps(self, value, persist=True):
+        """设置抓屏基准帧率；手机横屏预览的临时加速不会改动这个值。"""
         try:
             val = int(value)
         except (TypeError, ValueError):
             raise ValueError("游戏画面录制帧率必须是 1~120 的整数")
         if not 1 <= val <= 120:
             raise ValueError("游戏画面录制帧率必须是 1~120 的整数")
-        self.target_fps = val
-        self.interval = 1.0 / val
+        with self._capture_rate_lock:
+            self.target_fps = val
+            self._base_interval = 1.0 / val
+            self._apply_interval_locked()
         # WebUI 渲染帧率是输出，不能比录制输入还高；降低输入时同步收紧。
         self.stream_fps_limit = min(self.stream_fps_limit, val)
-        self._save_conf()
+        if persist:
+            self._save_conf()
         return {"capture_fps_limit": val, "stream_fps_limit": self.stream_fps_limit}
+
+    def acquire_capture_boost(self, fps=30):
+        """临时提高抓屏帧率，供低延迟预览租用；返回用于释放的令牌。"""
+        try:
+            val = int(fps)
+        except (TypeError, ValueError):
+            raise ValueError("抓屏加速帧率必须是 1~120 的整数") from None
+        if not 1 <= val <= 120:
+            raise ValueError("抓屏加速帧率必须是 1~120 的整数")
+        token = object()
+        with self._capture_rate_lock:
+            self._capture_boosts[token] = val
+            self._apply_interval_locked()
+        return token
+
+    def release_capture_boost(self, token):
+        """释放临时抓屏加速；多个预览同时存在时按最高需求取有效帧率。"""
+        if token is None:
+            return
+        with self._capture_rate_lock:
+            if self._capture_boosts.pop(token, None) is not None:
+                self._apply_interval_locked()
 
     def set_stream_fps(self, value):
         """限制 WebUI 渲染每秒最多推送多少帧 MJPEG，立即生效并自动保存。"""
@@ -496,14 +549,7 @@ class Grabber:
                 lock_capture_error() or "无法抓取锁屏安全桌面画面")
             self.error = f"锁屏画面抓取失败：{self.locked_capture_error}"
         try:
-            monitors = getattr(sct, "monitors", None) or []
-            if len(monitors) > 1:
-                monitor = monitors[1]
-            elif monitors:
-                monitor = monitors[0]
-            else:
-                monitor = {"left": 0, "top": 0, "width": 1920, "height": 1080}
-            raw = sct.grab(monitor)
+            raw = sct.grab(_primary_monitor(sct))
             frame = np.asarray(raw)[:, :, :3].copy()
             return frame, "locked" if locked else "desktop"
         except Exception as e:  # noqa: BLE001
@@ -668,8 +714,7 @@ def _load_capture_conf():
     try:
         cap_fps = int(raw.get("capture_fps", grabber.target_fps))
         if 1 <= cap_fps <= 120:
-            grabber.target_fps = cap_fps
-            grabber.interval = 1.0 / cap_fps
+            grabber.set_capture_fps(cap_fps, persist=False)
     except Exception:
         pass
     try:

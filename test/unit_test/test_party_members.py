@@ -15,7 +15,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[2]
 ASSETS = Path(__file__).resolve().parent / "assets" / "party"
 TEST_DATA = tempfile.TemporaryDirectory(prefix="msfarm-party-members-")
-os.environ.setdefault("MAPLE_DATA_DIR", TEST_DATA.name)
+os.environ.setdefault("TIMESAVER_DATA_DIR", TEST_DATA.name)
 sys.path.insert(0, str(ROOT / "webui"))
 
 from runtime import partyinvite  # noqa: E402
@@ -160,7 +160,10 @@ class PartyMembersTest(unittest.TestCase):
         self.assertIn("partyCount.textContent", html)
         self.assertIn('id="partyLeaveBelow"', html)
         self.assertIn('id="partyLeaveMinutes"', html)
-        self.assertIn('value="2"', html)
+        self.assertRegex(
+            html,
+            r'id="partyLeaveMinutes"[^>]*value="2"',
+        )
         self.assertIn('min="1"', html)
         self.assertIn("有效人数小于等于", html)
         self.assertIn("分钟自动退队", html)
@@ -181,13 +184,13 @@ class PartyMembersTest(unittest.TestCase):
         self.assertEqual(
             botconfig.clamp_cfg({"party_leave_below": -2})["party_leave_below"], 1)
 
-    def test_leave_minutes_defaults_to_three_and_clamps(self):
-        self.assertEqual(botconfig.DEFAULTS["party_leave_minutes"], 3)
+    def test_leave_minutes_defaults_to_two_and_clamps(self):
+        self.assertEqual(botconfig.DEFAULTS["party_leave_minutes"], 2)
         template = json.loads((ROOT / "webui" / "defaults" / "botconf.json")
                               .read_text(encoding="utf-8"))
-        self.assertEqual(template["party_leave_minutes"], 3)
-        self.assertEqual(botconfig.clamp_cfg({})["party_leave_minutes"], 3)
-        self.assertEqual(partyinvite.DEFAULT_LEAVE_MINUTES, 3)
+        self.assertEqual(template["party_leave_minutes"], 2)
+        self.assertEqual(botconfig.clamp_cfg({})["party_leave_minutes"], 2)
+        self.assertEqual(partyinvite.DEFAULT_LEAVE_MINUTES, 2)
         self.assertEqual(
             botconfig.clamp_cfg({"party_leave_minutes": 0})["party_leave_minutes"], 1)
         self.assertEqual(
@@ -234,7 +237,7 @@ class PartyMembersTest(unittest.TestCase):
         started = []
         worker = SimpleNamespace(start=lambda target: started.append(target))
         with (
-            patch.dict(os.environ, {"MAPLE_HEADLESS": "0"}),
+            patch.dict(os.environ, {"TIMESAVER_HEADLESS": "0"}),
             patch.object(partyinvite, "_worker", worker),
             patch.object(partyinvite, "_load_saved_leave_below", return_value=5),
             patch.object(partyinvite, "_load_saved_leave_minutes", return_value=8),
@@ -316,13 +319,13 @@ class PartyMembersTest(unittest.TestCase):
     def test_status_exposes_auto_leave_countdown_progress(self):
         now = 1000.0
         with partyinvite._lock:
-            partyinvite._state["auto_leave_low_since"] = now - 120.0
+            partyinvite._state["auto_leave_low_since"] = now - 60.0
         with patch.object(partyinvite.time, "monotonic", return_value=now):
             data = partyinvite.status()
         self.assertTrue(data["auto_leave_counting"])
-        self.assertEqual(data["auto_leave_elapsed_s"], 120.0)
+        self.assertEqual(data["auto_leave_elapsed_s"], 60.0)
         self.assertEqual(data["auto_leave_remaining_s"], 60.0)
-        self.assertEqual(data["auto_leave_wait_s"], 180.0)
+        self.assertEqual(data["auto_leave_wait_s"], 120.0)
 
         with partyinvite._lock:
             partyinvite._state["auto_leave_low_since"] = None
@@ -330,7 +333,7 @@ class PartyMembersTest(unittest.TestCase):
                           side_effect=AssertionError("无需计时")):
             data = partyinvite.status()
         self.assertFalse(data["auto_leave_counting"])
-        self.assertEqual(data["auto_leave_remaining_s"], 180.0)
+        self.assertEqual(data["auto_leave_remaining_s"], 120.0)
 
     def test_auto_leaves_when_active_equals_threshold(self):
         with partyinvite._lock:
