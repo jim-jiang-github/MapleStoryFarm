@@ -199,6 +199,27 @@ def encode(frame, width=None, quality=settings.JPEG_QUALITY):
     return buf.tobytes() if ok else b""
 
 
+def overlay_cursor(img, nx, ny):
+    """在预览帧上画一个白底黑边的鼠标指针，位置使用归一化坐标。"""
+    if not hasattr(img, "shape") or len(img.shape) < 2:
+        return img
+    h, w = img.shape[:2]
+    x = int(round(max(0.0, min(1.0, float(nx))) * max(0, w - 1)))
+    y = int(round(max(0.0, min(1.0, float(ny))) * max(0, h - 1)))
+    scale = max(0.8, min(1.6, w / 900.0))
+    shape = np.array([
+        [0, 0], [0, 18], [4.5, 13.5], [8.2, 21],
+        [11.4, 19.5], [7.8, 12.2], [13.5, 11.8],
+    ], dtype=np.float32)
+    pts = np.rint(shape * scale + (x, y)).astype(np.int32)
+    pts[:, 0] = np.clip(pts[:, 0], 0, max(0, w - 1))
+    pts[:, 1] = np.clip(pts[:, 1], 0, max(0, h - 1))
+    thickness = max(2, int(round(4 * scale)))
+    cv2.polylines(img, [pts], True, (0, 0, 0), thickness, cv2.LINE_AA)
+    cv2.fillPoly(img, [pts], (255, 255, 255), cv2.LINE_AA)
+    return img
+
+
 def encode_annotations_only(drawn, base, width=None, quality=settings.JPEG_QUALITY):
     """先按推流宽度缩图，再做标注差分，避免每帧对 1366×768 全图做逐像素比较。"""
     if width and drawn.shape[1] > width:

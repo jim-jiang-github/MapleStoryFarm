@@ -76,8 +76,10 @@ def _click_account(panel, rect, account):
     """点击账号列表第 account 行；序号从顶部开始，1~5。"""
     if account not in reconnect.ACCOUNT_NUMBERS:
         raise ValueError("登录账号序号必须是 1~5 的整数")
-    cx = ACCOUNT_ROW_X
-    cy = ACCOUNT_ROW_Y + (account - 1) * ACCOUNT_ROW_STEP
+    # 模板坐标基于 442x404 的 100% DPI 登录框；150% / 200% 系统缩放时，
+    # 窗口截图会等比例放大，不能直接拿模板像素值当截图坐标。
+    cx = ACCOUNT_ROW_X * panel.shape[1] / 442.0
+    cy = (ACCOUNT_ROW_Y + (account - 1) * ACCOUNT_ROW_STEP) * panel.shape[0] / 404.0
     point = _panel_point(panel, rect, cx, cy)
     route = partyinvite.click_point(
         point, "login-account", frame_point=(cx, cy), frame=panel, focus=False)
@@ -143,17 +145,26 @@ def _record_miss():
         _state["last_box"] = None
 
 
+def is_detecting():
+    """自动登录检测条件：重连启用、血条缺失进入异常模式且不处于重试等待。"""
+    return (reconnect.is_enabled() and reconnect.is_abnormal()
+            and not reconnect.is_retrying())
+
+
 def _loop():
     next_check = 0.0
     while not _worker.stopping.is_set():
         if apppaths.PROFILE_SWITCHING:
             time.sleep(0.05)
             continue
-        if (not reconnect.is_enabled() or not reconnect.is_abnormal()
-                or reconnect.is_retrying()):
+        if not is_detecting():
+            if login_overlay.clear_preview_frame("auto"):
+                login_overlay._stop_window_capture()
             time.sleep(0.15)
             continue
         if not screen.grabber.window_found or _lie_running():
+            if login_overlay.clear_preview_frame("auto"):
+                login_overlay._stop_window_capture()
             time.sleep(0.15)
             continue
         now = time.monotonic()
@@ -164,10 +175,12 @@ def _loop():
             frame = screen.grabber.snapshot()
             if not login_overlay.is_login_background(frame):
                 login_overlay._stop_window_capture()
+                login_overlay.clear_preview_frame("auto")
                 _record_miss()
             else:
                 hwnd = login_overlay.login_hwnd()
                 if not hwnd:
+                    login_overlay.clear_preview_frame("auto")
                     _report_step("account_login", "running",
                                  "已识别账号登录背景，等待 sdologin.exe 登录窗口")
                     _record_miss()
@@ -179,45 +192,50 @@ def _loop():
                     match = (login_overlay.match_connect_button(panel)
                              if panel_ok else None)
                     if not panel_ok:
+                        login_overlay.clear_preview_frame("auto")
                         _report_step("account_login", "failed",
                                      "登录木牌模板不匹配")
                         _record_miss()
-                    elif match is None:
-                        _report_step("account_login", "failed",
-                                     "未识别到“连接”按钮")
-                        _record_miss()
                     else:
-                        with _lock:
-                            _state["last_score"] = round(match[0], 3)
-                            _state["last_box"] = [
-                                match[1], match[2], match[3], match[4]]
-                            last_click = _state["last_click"]
-                        if not last_click or time.time() - last_click >= CLICK_COOLDOWN_S:
-                            if partyinvite._uipi_would_block_click():
-                                message = partyinvite._uipi_error_message()
-                                _report_step("account_login", "failed", message)
-                                with _lock:
-                                    _state["error"] = message
-                            else:
-                                account = reconnect.selected_account()
-                                _report_step(
-                                    "account_login", "running",
-                                    f"已识别“连接”按钮 score={match[0]:.3f}；"
-                                    f"正在选择第 {account} 个账号并点击连接")
-                                _focus_login(hwnd)
-                                _click_account(panel, rect, account)
-                                time.sleep(ACCOUNT_CLICK_DELAY_S)
-                                _point, route = _click_connect(panel, rect, match)
-                                ok, detail = _verify_login_to_server(hwnd)
-                                if ok:
-                                    _report_step(
-                                        "account_login", "success",
-                                        f"已选择第 {account} 个账号并点击连接 / "
-                                        f"{route}；{detail}")
-                                else:
-                                    _report_step("account_login", "failed", detail)
+                        login_overlay.remember_preview_frame(
+                            hwnd, panel, rect, source="auto")
+                        if match is None:
+                            _report_step("account_login", "failed",
+                                         "未识别到“连接”按钮")
+                            _record_miss()
+                        else:
+                            with _lock:
+                                _state["last_score"] = round(match[0], 3)
+                                _state["last_box"] = [
+                                    match[1], match[2], match[3], match[4]]
+                                last_click = _state["last_click"]
+                            if not last_click or time.time() - last_click >= CLICK_COOLDOWN_S:
+                                if partyinvite._uipi_would_block_click():
+                                    message = partyinvite._uipi_error_message()
+                                    _report_step("account_login", "failed", message)
                                     with _lock:
-                                        _state["error"] = detail
+                                        _state["error"] = message
+                                else:
+                                    account = reconnect.selected_account()
+                                    _report_step(
+                                        "account_login", "running",
+                                        f"已识别“连接”按钮 score={match[0]:.3f}；"
+                                        f"正在选择第 {account} 个账号并点击连接")
+                                    _focus_login(hwnd)
+                                    _click_account(panel, rect, account)
+                                    time.sleep(ACCOUNT_CLICK_DELAY_S)
+                                    _point, route = _click_connect(panel, rect, match)
+                                    ok, detail = _verify_login_to_server(hwnd)
+                                    if ok:
+                                        login_overlay.clear_preview_frame("auto")
+                                        _report_step(
+                                            "account_login", "success",
+                                            f"已选择第 {account} 个账号并点击连接 / "
+                                            f"{route}；{detail}")
+                                    else:
+                                        _report_step("account_login", "failed", detail)
+                                        with _lock:
+                                            _state["error"] = detail
         except Exception as e:  # noqa: BLE001
             message = f"{type(e).__name__}: {e}"
             with _lock:

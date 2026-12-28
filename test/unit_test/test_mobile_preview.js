@@ -284,10 +284,15 @@ test("compact desktop widths keep the settings beside the status panel", () => {
   assert.match(html, /landscapePhone\.addEventListener\("change", syncPhoneStreamProfile\)/);
   assert.match(html, /手机横屏触控 -> CH9329F 鼠标/);
   assert.match(html, /\/ws\/phone-control/);
-  assert.match(html, /const MOVE_INTERVAL_MS = 16;/);
-  assert.match(html, /const payload = \{ type: "tap", x: p\.x, y: p\.y, button \};/);
-  assert.match(html, /const payload = \{ type: "move", x: p\.x, y: p\.y \};/);
-  assert.match(html, /fallbackPost\("\/api\/phone-control\/move", payload\)/);
+  assert.match(html, /const MOVE_INTERVAL_MS = 8;/);
+  assert.match(html, /id="phoneRemoteCursor"/);
+  assert.match(html, /#phoneRemoteCursor\.blocked path \{ fill: #f59e0b; \}/);
+  assert.match(html, /remote_cursor=0/);
+  assert.match(html, /type: "cursor_sync"/);
+  assert.match(html, /function predictRemoteCursor\(dx, dy\)/);
+  assert.match(html, /const payload = \{ type: "tap", button \};/);
+  assert.match(html, /const payload = \{ type: "move_rel", dx: delta\.dx, dy: delta\.dy \};/);
+  assert.match(html, /fallbackPost\("\/api\/phone-control\/move-rel", payload\)/);
   assert.match(html, /fallbackPost\("\/api\/phone-control\/tap", payload\)/);
   assert.match(html, /const button = pending\.count === 2 \? "right" : "left";/);
   assert.match(html, /if \(mobilePreview\.matches && landscapePhone\.matches\) return;/);
@@ -295,6 +300,39 @@ test("compact desktop widths keep the settings beside the status panel", () => {
   assert.match(html, /@media \(orientation: landscape\) \{\s*body\.phone-preview #exportBtn \{ display: none !important; \}/);
   assert.match(html, /body\.phone-preview #lieMobileHud \{ display: none !important; \}/);
   assert.match(html, /body\.mobile-layout\.phone-preview #tile \{\s*touch-action: none;/);
+});
+
+test("mobile layout and popups stay inside phone notch safe areas", () => {
+  assert.match(html, /--safe-top: env\(safe-area-inset-top, 0px\)/);
+  assert.match(html, /padding-top: calc\(8px \+ var\(--safe-top\)\)/);
+  assert.match(html,
+    /body\.mobile-layout \.wrap \{[\s\S]*?width: 100%; max-width: none; height: 100%;/);
+  assert.match(html,
+    /body\.mobile-layout \{[\s\S]*?padding: 0; background: #000;/);
+  assert.match(html,
+    /body\.mobile-layout\.phone-preview \.preview-controls \{[\s\S]*?right: calc\(8px \+ var\(--safe-right\)\)/);
+  assert.match(html,
+    /body\.mobile-layout\.phone-preview #mobileNavHint \{[\s\S]*?left: calc\(8px \+ var\(--safe-left\)\);\s*bottom: calc\(8px \+ var\(--safe-bottom\)\);/);
+  assert.match(html, /const frame = safeViewportFrame\(12\);/);
+  assert.match(html, /const frame = safeViewportFrame\(8\);/);
+
+  const start = html.indexOf("  function safeAreaInsets()");
+  const end = html.indexOf("  /* 桌面按 960px", start);
+  assert.ok(start >= 0 && end > start);
+  const values = {
+    "--safe-top": "0px", "--safe-right": "44px",
+    "--safe-bottom": "21px", "--safe-left": "44px",
+  };
+  const context = {
+    window: { innerWidth: 844, innerHeight: 390 },
+    document: { documentElement: {} },
+    getComputedStyle: () => ({ getPropertyValue: (name) => values[name] || "" }),
+  };
+  vm.createContext(context);
+  vm.runInContext(html.slice(start, end), context);
+  assert.deepEqual(JSON.parse(JSON.stringify(context.safeViewportFrame(8))), {
+    left: 52, top: 8, right: 792, bottom: 361, width: 740, height: 353,
+  });
 });
 
 test("phone landscape switches to the fast stream profile without reconnecting MJPEG", async () => {
@@ -863,11 +901,20 @@ test("phone landscape touch input streams moves and keeps tap gestures distinct"
     html.indexOf("  /* ================= App 图标式功能入口"),
   );
 
-  function makeHarness(active = true) {
+  function makeHarness(active = true, withCursor = false) {
     const handlers = {};
     const tile = {
+      clientWidth: 160,
+      clientHeight: 90,
       addEventListener(type, fn) { handlers[type] = fn; },
       dispatch(type, event) { handlers[type](event); },
+    };
+    const cursorClasses = new Set();
+    const cursor = {
+      style: {},
+      classList: {
+        toggle(name, on) { if (on) cursorClasses.add(name); else cursorClasses.delete(name); },
+      },
     };
     const sockets = [];
     class FakeSocket {
@@ -897,7 +944,8 @@ test("phone landscape touch input streams moves and keeps tap gestures distinct"
       addEventListener(type, fn) { this.change = fn; },
     };
     const context = {
-      $: (id) => id === "tile" ? tile : null,
+      $: (id) => id === "tile" ? tile
+        : (id === "phoneRemoteCursor" && withCursor ? cursor : null),
       mobilePreview,
       landscapePhone,
       WebSocket: FakeSocket,
@@ -908,6 +956,10 @@ test("phone landscape touch input streams moves and keeps tap gestures distinct"
       fetch: async () => { throw new Error("测试不应走 HTTP 回退"); },
       toast: () => {},
       toNorm: (event) => ({ x: event.clientX / 100, y: event.clientY / 100 }),
+      uiZoom: () => 1,
+      L: { w: 100, h: 100 },
+      lastNW: 160,
+      lastNH: 90,
     };
     vm.createContext(context);
     vm.runInContext(touchSource, context);
@@ -915,7 +967,7 @@ test("phone landscape touch input streams moves and keeps tap gestures distinct"
       sockets[0].readyState = FakeSocket.OPEN;
       sockets[0].emit("open");
     }
-    return { tile, sockets };
+    return { tile, sockets, cursor, cursorClasses };
   }
 
   const target = { closest: () => null };
@@ -931,17 +983,17 @@ test("phone landscape touch input streams moves and keeps tap gestures distinct"
   assert.equal(sockets[0].url, "ws://phone.test/ws/phone-control");
 
   tile.dispatch("touchstart", touchEvent([touch(1, 10, 10)]));
-  assert.deepEqual(sockets[0].sent.at(-1), { type: "move", x: 0.1, y: 0.1 });
+  assert.equal(sockets[0].sent.length, 0);
   tile.dispatch("touchmove", touchEvent([touch(1, 30, 50)]));
   await new Promise((resolve) => setTimeout(resolve, 25));
-  assert.deepEqual(sockets[0].sent.at(-1), { type: "move", x: 0.3, y: 0.5 });
+  assert.deepEqual(sockets[0].sent.at(-1), { type: "move_rel", dx: 0.2, dy: 0.4 });
   tile.dispatch("touchend", touchEvent([]));
   assert.equal(sockets[0].sent.some((message) => message.type === "tap"), false);
 
   tile.dispatch("touchstart", touchEvent([touch(2, 40, 60)]));
   tile.dispatch("touchend", touchEvent([]));
   assert.deepEqual(sockets[0].sent.at(-1), {
-    type: "tap", x: 0.4, y: 0.6, button: "left",
+    type: "tap", button: "left",
   });
 
   tile.dispatch("touchstart", touchEvent([touch(3, 50, 55)]));
@@ -951,8 +1003,38 @@ test("phone landscape touch input streams moves and keeps tap gestures distinct"
   tile.dispatch("touchend", touchEvent([touch(4, 70, 75)]));
   tile.dispatch("touchend", touchEvent([]));
   assert.deepEqual(sockets[0].sent.at(-1), {
-    type: "tap", x: 0.5, y: 0.55, button: "right",
+    type: "tap", button: "right",
   });
+
+  const local = makeHarness(true, true);
+  assert.deepEqual(local.sockets[0].sent[0], { type: "cursor_sync" });
+  local.sockets[0].emit("message", {
+    data: JSON.stringify({ type: "cursor", x: 0.25, y: 0.5 }),
+  });
+  assert.equal(local.cursor.style.left, "40px");
+  assert.equal(local.cursor.style.top, "45px");
+  local.sockets[0].emit("message", {
+    data: JSON.stringify({
+      type: "cursor", x: 0.25, y: 0.5, controllable: false,
+    }),
+  });
+  assert.equal(local.cursorClasses.has("blocked"), true);
+  local.sockets[0].emit("message", {
+    data: JSON.stringify({
+      type: "cursor", x: 0.25, y: 0.5, controllable: true,
+    }),
+  });
+  assert.equal(local.cursorClasses.has("blocked"), false);
+  local.tile.dispatch("touchstart", touchEvent([touch(5, 10, 10)]));
+  local.tile.dispatch("touchmove", touchEvent([touch(5, 30, 50)]));
+  assert.equal(local.cursor.style.left, "72px");
+  assert.equal(local.cursor.style.top, "81px");
+  local.tile.dispatch("touchend", touchEvent([]));
+  local.sockets[0].emit("message", {
+    data: JSON.stringify({ type: "cursor", x: 0.4, y: 0.6 }),
+  });
+  assert.equal(local.cursor.style.left, "64px");
+  assert.equal(local.cursor.style.top, "54px");
 
   const portrait = makeHarness(false);
   assert.equal(portrait.sockets.length, 0);

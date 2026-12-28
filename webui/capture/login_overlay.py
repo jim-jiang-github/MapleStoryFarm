@@ -23,18 +23,21 @@ LOGIN_PROCESS = "sdologin.exe"
 SCAN_TTL = 0.25
 PROCESS_TTL = 2.0
 CAPTURE_WAIT = 1.5
+LIVE_PREVIEW_TTL = 0.5
 BACKGROUND_FILE = apppaths.RES_DIR.parent / "assets" / "login_background.png"
 PANEL_FILE = apppaths.RES_DIR.parent / "assets" / "login_panel.png"
 CONNECT_TEMPLATE_FILE = apppaths.RES_DIR.parent / "assets" / "login_connect.png"
 BG_SAMPLE_SIZE = (342, 192)
 BG_COMPARE_ROWS = 168
-# 17% 的画面被登录木牌覆盖时平均差约 11.6；断线弹窗等其它画面在 18 以上。
-BG_MAX_MEAN_DIFF = 13.0
+# 实际客户端抓到的登录背景因 JPEG/色彩输出可到约 13.2；断线弹窗等其它画面在 18 以上。
+# 15.5 留有兼容余量，同时继续拒绝其它页面。
+BG_MAX_MEAN_DIFF = 15.5
 # “连接”按钮模板：先用透明 PNG 挖掉账号区，再在这张木牌图上定位固定按钮。
 CONNECT_MATCH_DIFF_THRESH = 0.08
-CONNECT_SCALES = (0.90, 0.95, 1.00, 1.05, 1.10)
+CONNECT_SCALES = (0.80, 0.90, 0.95, 1.00, 1.05, 1.10,
+                  1.25, 1.40, 1.50, 1.60, 1.75)
 PANEL_MATCH_DIFF_THRESH = 0.08
-PANEL_SCALES = (0.90, 0.95, 1.00)
+PANEL_SCALES = (0.80, 0.90, 1.00, 1.10, 1.25, 1.40, 1.50, 1.60, 1.75)
 # 木牌模板比对约 20ms，没必要每帧做；窗口句柄不变时沿用最近一次结果。
 PANEL_MATCH_TTL = 2.0
 
@@ -98,6 +101,7 @@ _KERNEL32.QueryFullProcessImageNameW.restype = wintypes.BOOL
 _STATE_LOCK = threading.Lock()
 _PROCESS_LOCK = threading.Lock()
 _SESSION_LOCK = threading.Lock()
+_LIVE_PREVIEW_LOCK = threading.Lock()
 _STATE = {"checked": 0.0, "hwnd": 0, "background": False, "background_diff": None}
 _PROCESS_CACHE = {}
 _WINDOW_CAPTURE = None
@@ -107,6 +111,8 @@ _CONNECT_MASK = None
 _PANEL_TEMPLATE = None
 _PANEL_MASK = None
 _PANEL_MATCH = {"hwnd": 0, "checked": 0.0, "matched": False}
+_PREVIEW_FRAME = {"hwnd": 0, "bgra": None, "rect": None, "source": ""}
+_LIVE_PREVIEW = {"checked": 0.0}
 _LAST_ERROR = ""
 
 
@@ -219,6 +225,8 @@ def reset_state():
         _PROCESS_CACHE.clear()
     with _STATE_LOCK:
         _PANEL_MATCH.update(hwnd=0, checked=0.0, matched=False)
+        _PREVIEW_FRAME.update(hwnd=0, bgra=None, rect=None, source="")
+        _LIVE_PREVIEW["checked"] = 0.0
 
 
 def status():
@@ -344,8 +352,13 @@ def match_login_panel(panel):
     image = panel[:, :, :3] if panel.ndim == 3 and panel.shape[2] >= 3 else panel
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 else image
     template, mask = _load_panel_template()
-    return _match_template_masked(
+    matched = _match_template_masked(
         gray, template, mask, PANEL_SCALES, PANEL_MATCH_DIFF_THRESH)
+    if matched is not None:
+        return matched
+    # 高 DPI、渲染缩放或系统主题会让木牌整体像素差不稳定；连接按钮是
+    # 同一登录窗口上的强特征，可在木牌整框像素比对失败时独立确认。
+    return match_connect_button(panel)
 
 
 def login_panel_matched(hwnd, panel, now=None):
@@ -373,6 +386,109 @@ def hide_account_area(panel):
     out = panel.copy()
     out[mask == 0] = 0
     return out
+
+
+def remember_preview_frame(hwnd, panel, rect, source="auto"):
+    """缓存已确认并脱敏的登录窗口，供手机预览直接合成。"""
+    if not isinstance(panel, np.ndarray) or panel.ndim != 3 or panel.shape[2] != 4:
+        return
+    safe_panel = hide_account_area(panel).copy()
+    safe_rect = {key: int(rect[key]) for key in ("left", "top", "width", "height")}
+    with _STATE_LOCK:
+        _PREVIEW_FRAME.update(
+            hwnd=int(hwnd), bgra=safe_panel, rect=safe_rect, source=str(source))
+
+
+def clear_preview_frame(source=None):
+    with _STATE_LOCK:
+        if source is not None and _PREVIEW_FRAME["source"] != source:
+            return False
+        had_frame = _PREVIEW_FRAME["bgra"] is not None
+        _PREVIEW_FRAME.update(hwnd=0, bgra=None, rect=None, source="")
+    return had_frame
+
+
+def preview_hwnd():
+    with _STATE_LOCK:
+        return int(_PREVIEW_FRAME["hwnd"])
+
+
+def overlay_cached_frame(frame):
+    """只合成自动登录流程刚刚确认的登录框；这里不扫描也不抓取窗口。"""
+    if not isinstance(frame, np.ndarray):
+        return frame
+    with _STATE_LOCK:
+        panel = _PREVIEW_FRAME["bgra"]
+        rect = dict(_PREVIEW_FRAME["rect"] or {})
+    if panel is None or not rect:
+        return frame
+    try:
+        if not is_login_background(frame):
+            return frame
+        client = window.game_client_region()
+        if not client:
+            return frame
+        return composite(frame, panel, rect, client)
+    except Exception as exc:  # noqa: BLE001 预览失败不能影响推流
+        with _STATE_LOCK:
+            _LAST_ERROR = f"{type(exc).__name__}: {exc}"
+        return frame
+
+
+def overlay_live_frame(frame, now=None):
+    """手机横屏远控的无血条按需登录预览，不依赖断线重连开关。
+
+    只有客户端正在推流且当前没有有效血条时才会调用。窗口扫描和抓取最多每
+    LIVE_PREVIEW_TTL 秒执行一次，确认后复用脱敏缓存。
+    """
+    if not isinstance(frame, np.ndarray):
+        return frame
+    now = time.monotonic() if now is None else float(now)
+    with _LIVE_PREVIEW_LOCK:
+        with _STATE_LOCK:
+            panel = _PREVIEW_FRAME["bgra"]
+            rect = dict(_PREVIEW_FRAME["rect"] or {})
+            due = now - float(_LIVE_PREVIEW["checked"]) >= LIVE_PREVIEW_TTL
+            if due:
+                _LIVE_PREVIEW["checked"] = now
+
+        if panel is not None and rect:
+            try:
+                if is_login_background(frame):
+                    client = window.game_client_region()
+                    return composite(frame, panel, rect, client) if client else frame
+                clear_preview_frame("live")
+                _stop_window_capture()
+                with _STATE_LOCK:
+                    _STATE.update(checked=0.0, hwnd=0)
+            except Exception as exc:  # noqa: BLE001
+                with _STATE_LOCK:
+                    _LAST_ERROR = f"{type(exc).__name__}: {exc}"
+            return frame
+
+        if not due:
+            return frame
+        try:
+            if not is_login_background(frame):
+                return frame
+            hwnd = login_hwnd(now)
+            if not hwnd:
+                _stop_window_capture()
+                return frame
+            client = window.game_client_region()
+            if not client:
+                return frame
+            captured, captured_rect = capture_login(hwnd)
+            if not login_panel_matched(hwnd, captured):
+                _stop_window_capture()
+                return frame
+            safe_panel = hide_account_area(captured)
+            remember_preview_frame(hwnd, safe_panel, captured_rect, source="live")
+            return composite(frame, safe_panel, captured_rect, client)
+        except Exception as exc:  # noqa: BLE001 预览失败不能影响推流
+            with _STATE_LOCK:
+                _LAST_ERROR = f"{type(exc).__name__}: {exc}"
+            return frame
 
 
 def match_connect_button(panel):

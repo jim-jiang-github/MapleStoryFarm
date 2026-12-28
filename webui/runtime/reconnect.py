@@ -5,8 +5,9 @@
 都必须确认上一个界面消失、下一个界面出现才算成功；前两步由本模块和 loginflow
 自动点击，后三步按配置选择服务器、频道并点击开始游戏。
 
-正常运行时只读取血条识别状态，不抓帧也不做模板匹配；HP 连续缺失 10 秒才进入
-异常模式检查上述页面。血条重新识别到作为真正回到游戏的最终证据。
+正常运行时只读取血条识别状态，不抓帧也不做模板匹配。启动后从未识别到血条时
+直接进入异常模式；已正常识别过血条、运行中再次丢失时等待 10 秒才进入异常模式
+检查上述页面。血条重新识别到作为真正回到游戏的最终证据。
 """
 import math
 import os
@@ -54,7 +55,7 @@ FLOW_POLL_S = 1.0
 RETRY_POLL_S = 0.25
 # 任一步骤失败后等 10 秒，再把流程清空从头识别，失败可无限重试。
 FAILURE_RETRY_S = 10.0
-# 正常时只读血条状态；HP 连续缺失这么久才进入异常模式，开始抓帧查各页面。
+# 正常时只读血条状态；曾识别到 HP、运行中再连续缺失这么久才进入异常模式。
 HP_LOST_ENTER_ABNORMAL_S = 10.0
 HP_STATE_FRESH_S = 2.0
 CLICK_COOLDOWN_S = FAILURE_RETRY_S
@@ -1089,8 +1090,8 @@ def _hp_valid():
     return time.time() - updated <= HP_STATE_FRESH_S
 
 
-def _enter_abnormal():
-    """HP 连续缺失达到阈值，开始抓帧检查登录相关页面。"""
+def _enter_abnormal(initial_missing=False):
+    """开始抓帧检查登录相关页面；启动时从未见过血条则无需等待。"""
     with _lock:
         if _state.get("abnormal"):
             return
@@ -1108,8 +1109,11 @@ def _enter_abnormal():
         _state["last_focus"] = None
         _state["focus_ok"] = False
         _state["focus_msg"] = ""
-    print(f"[reconnect] 血条连续 {HP_LOST_ENTER_ABNORMAL_S:g} 秒未识别，"
-          f"进入异常检测模式", flush=True)
+    if initial_missing:
+        print("[reconnect] 启动后未识别到血条，直接进入异常检测模式", flush=True)
+    else:
+        print(f"[reconnect] 血条连续 {HP_LOST_ENTER_ABNORMAL_S:g} 秒未识别，"
+              f"进入异常检测模式", flush=True)
 
 
 def _leave_abnormal():
@@ -1138,6 +1142,8 @@ def _leave_abnormal():
 def _loop():
     next_check = 0.0
     hp_missing_since = None
+    # 只有本轮真正读到过血条，后续丢失才属于“运行中掉线”，需要等待阈值。
+    hp_seen = False
     while not _worker.stopping.is_set():
         if apppaths.PROFILE_SWITCHING:
             time.sleep(0.05)
@@ -1153,28 +1159,35 @@ def _loop():
 
         hp_valid = _hp_valid()
         abnormal = is_abnormal()
-        # 没开挂机时不做任何断线/血条缺失判断，避免刚启动或调试模式误报异常。
-        # 已进入异常流程时继续跑完（流程里会先停挂机，_bot_on 会变 False）。
-        if not abnormal and not _bot_on():
-            hp_missing_since = None
-            _set_hp_missing_since(None)
-            time.sleep(NORMAL_POLL_S)
-            continue
+        if hp_valid:
+            hp_seen = True
         if not abnormal:
             if hp_valid:
                 hp_missing_since = None
                 _set_hp_missing_since(None)
                 time.sleep(NORMAL_POLL_S)
                 continue
-            now = time.monotonic()
-            if hp_missing_since is None:
-                hp_missing_since = now
-                _set_hp_missing_since(now)
-            if now - hp_missing_since < HP_LOST_ENTER_ABNORMAL_S:
+            if not hp_seen:
+                # 启动时就在登录页/选服页：没有“正常游戏后掉线”的阶段，
+                # 不等待 10 秒，也不要求挂机先运行。
+                hp_missing_since = None
+                _enter_abnormal(initial_missing=True)
+            elif not _bot_on():
+                # 已正常读到过血条；关闭挂机时不把普通画面变化当作断线。
+                hp_missing_since = None
+                _set_hp_missing_since(None)
                 time.sleep(NORMAL_POLL_S)
                 continue
-            _enter_abnormal()
-            hp_missing_since = None
+            else:
+                now = time.monotonic()
+                if hp_missing_since is None:
+                    hp_missing_since = now
+                    _set_hp_missing_since(now)
+                if now - hp_missing_since < HP_LOST_ENTER_ABNORMAL_S:
+                    time.sleep(NORMAL_POLL_S)
+                    continue
+                _enter_abnormal()
+                hp_missing_since = None
         elif hp_valid:
             _leave_abnormal()
             hp_missing_since = None

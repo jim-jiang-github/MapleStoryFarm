@@ -8,7 +8,7 @@ import time
 
 import cv2
 from fastapi.responses import StreamingResponse, Response, JSONResponse
-from fastapi import APIRouter, Body
+from fastapi import APIRouter, Body, Request
 
 from capture import screen
 from capture import window
@@ -18,6 +18,7 @@ from vision import detector
 from vision import render
 from vision import statusbars
 from navui import feature as navfeature
+from runtime import loginflow, phonecontrol
 import settings
 
 router = APIRouter()
@@ -109,6 +110,19 @@ def _crop_and_scale(frame, crop, width=None):
     return cropped
 
 
+def _overlay_remote_cursor(src, enabled):
+    """手机横屏远控时把真实系统光标叠加进预览，失败不能影响推流。"""
+    if not enabled or not hasattr(src, "shape"):
+        return src
+    try:
+        point = phonecontrol.cursor_position()
+        if point:
+            return render.overlay_cursor(src, point["x"], point["y"])
+    except Exception:  # noqa: BLE001
+        pass
+    return src
+
+
 @router.get("/api/window/focus")
 async def window_focus():
     """把游戏窗口抬到前台（前端按钮 / 脚本截图前调用）。"""
@@ -137,7 +151,7 @@ async def snapshot(focus: int = 0, fresh: int = 1, bars: int = 0,
         frame = await asyncio.to_thread(statusbars.bars_overlay_frame, frame)
     if hp_on:
         frame = render.overlay_char(frame)
-        frame = await asyncio.to_thread(login_overlay.overlay_frame, frame)
+        frame = await asyncio.to_thread(login_overlay.overlay_cached_frame, frame)
     jpg = render.encode(frame, width=(w or None), quality=(q or 92))
     # 响应头只能是 latin-1，所以这里放英文状态；中文说明走 /api/window/focus 的 JSON
     state = "skip" if not focus else ("ok" if focus_ok else "fail")
@@ -161,9 +175,9 @@ async def stream_fps_limit(v: int = -1):
 
 
 @router.get("/stream")
-async def stream(bars: int = 0, w: int = 0, q: int = 0, nav: int = 0,
+async def stream(request: Request, bars: int = 0, w: int = 0, q: int = 0, nav: int = 0,
                 bg: int = 1, fps: int = 0, raw: int = 0, raw_bars: int = 0,
-                crop: str = "", client: str = ""):
+                crop: str = "", client: str = "", remote_cursor: int = 1):
     """MJPEG 实时画面（本地 / 局域网用）。
 
     w / q 由前端按"实际显示尺寸"给：原始画面 1366x768 每帧 200KB 以上，
@@ -175,6 +189,7 @@ async def stream(bars: int = 0, w: int = 0, q: int = 0, nav: int = 0,
     raw_bars=1：原始画面额外显示状态条标注，需同时传 bars=1。
     crop=x0,y0,x1,y1：按归一化坐标裁切并放大，手机端用来单独查看小地图。
     client：手机页面标识；横屏档位由 /api/stream/profile 在现有长连接内切换。
+    remote_cursor=0：手机已在本地绘制预测光标，服务端不再重复画进 JPEG。
     """
     base_width = w if 320 <= w <= 4096 else None
     base_fps = fps if 1 <= fps <= 120 else screen.grabber.stream_fps_limit
@@ -193,6 +208,10 @@ async def stream(bars: int = 0, w: int = 0, q: int = 0, nav: int = 0,
         nxt = time.perf_counter()
         try:
             while True:
+                # MJPEG 编码完全由客户端连接按需驱动。浏览器切后台、关闭或断开后，
+                # 在采帧和 JPEG 编码之前退出，不能继续白算下一帧。
+                if await request.is_disconnected():
+                    break
                 want_fast = _phone_preview_profile_fast(client)
                 if want_fast != fast_profile:
                     if want_fast:
@@ -213,14 +232,24 @@ async def stream(bars: int = 0, w: int = 0, q: int = 0, nav: int = 0,
 
                 # 血条没识别到之前，画面上的识别结果都属于异常状态，一层都不画。
                 hp_on = statusbars.hp_active() and not screen.grabber.desktop_mode
+                login_watch = loginflow.is_detecting()
                 if raw:
                     src = screen.grabber.snapshot()
                     if hp_on and raw_bars and bars:
                         src = await asyncio.to_thread(statusbars.bars_overlay_frame, src)
                     if hp_on and nav:
                         src = await asyncio.to_thread(navfeature.terrain_overlay, src)
-                    if hp_on and crop_box is None:
-                        src = await asyncio.to_thread(login_overlay.overlay_frame, src)
+                    # 手机横屏且当前没有有效血条时，独立按需抓取登录窗口供手动操作。
+                    # 自动登录异常模式已经负责识别时只读取其缓存，避免重复抓取。
+                    if crop_box is None and want_fast:
+                        if login_watch:
+                            src = await asyncio.to_thread(
+                                login_overlay.overlay_cached_frame, src)
+                        elif not hp_on:
+                            src = await asyncio.to_thread(
+                                login_overlay.overlay_live_frame, src)
+                    src = _overlay_remote_cursor(
+                        src, bool(want_fast) and bool(remote_cursor))
                     if crop_box is not None:
                         src = await asyncio.to_thread(
                             _crop_and_scale, src, crop_box, width)
@@ -234,7 +263,9 @@ async def stream(bars: int = 0, w: int = 0, q: int = 0, nav: int = 0,
                                    if detector.det_state["enabled"] else None)
                             base = detector.det_state["base"] if ann is not None else None
                     if ann is not None:
-                        src = ann.copy() if charfinder.char_state["box"] is not None else ann
+                        # 手机远控会写入光标，不能改识别线程缓存的那张 annotated 帧。
+                        src = (ann.copy() if (charfinder.char_state["box"] is not None
+                                              or want_fast) else ann)
                     else:
                         src = screen.grabber.snapshot()
                         base = src.copy() if not bg else None
@@ -244,8 +275,15 @@ async def stream(bars: int = 0, w: int = 0, q: int = 0, nav: int = 0,
                             src = await asyncio.to_thread(statusbars.bars_overlay_frame, src)
                         if nav:
                             src = await asyncio.to_thread(navfeature.terrain_overlay, src)
-                        if bg:
-                            src = await asyncio.to_thread(login_overlay.overlay_frame, src)
+                    if bg and crop_box is None and want_fast:
+                        if login_watch:
+                            src = await asyncio.to_thread(
+                                login_overlay.overlay_cached_frame, src)
+                        elif not hp_on:
+                            src = await asyncio.to_thread(
+                                login_overlay.overlay_live_frame, src)
+                    src = _overlay_remote_cursor(
+                        src, bool(want_fast) and bool(remote_cursor))
                     if crop_box is not None:
                         src = await asyncio.to_thread(
                             _crop_and_scale, src, crop_box, width)

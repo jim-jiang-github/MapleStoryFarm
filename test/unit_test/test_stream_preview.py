@@ -16,9 +16,55 @@ os.environ["TIMESAVER_DATA_DIR"] = TEST_DATA.name
 sys.path.insert(0, str(ROOT / "webui"))
 
 from web.routes import stream as stream_route
+from vision import render
+
+
+class ConnectedRequest:
+    async def is_disconnected(self):
+        return False
+
+
+CONNECTED_REQUEST = ConnectedRequest()
 
 
 class StreamPreviewTest(unittest.TestCase):
+    def test_disconnected_client_stops_before_capture_and_jpeg_encoding(self):
+        class Disconnected:
+            async def is_disconnected(self):
+                return True
+
+        async def run():
+            with (
+                patch.object(stream_route.screen.grabber, "snapshot") as snapshot,
+                patch.object(stream_route.render, "encode") as encode,
+            ):
+                response = await stream_route.stream(request=Disconnected())
+                with self.assertRaises(StopAsyncIteration):
+                    await response.body_iterator.__anext__()
+            snapshot.assert_not_called()
+            encode.assert_not_called()
+
+        asyncio.run(run())
+
+    def test_remote_cursor_overlay_uses_phone_control_mapping(self):
+        source = np.zeros((100, 200, 3), np.uint8)
+        with patch.object(
+                stream_route.phonecontrol, "cursor_position",
+                return_value={"x": 0.25, "y": 0.75}) as cursor, \
+             patch.object(stream_route.render, "overlay_cursor",
+                          return_value="with-cursor") as overlay:
+            result = stream_route._overlay_remote_cursor(source, True)
+        self.assertEqual(result, "with-cursor")
+        cursor.assert_called_once_with()
+        overlay.assert_called_once_with(source, 0.25, 0.75)
+        self.assertIs(stream_route._overlay_remote_cursor(source, False), source)
+
+    def test_cursor_pointer_is_drawn_inside_frame(self):
+        frame = np.zeros((100, 200, 3), np.uint8)
+        result = render.overlay_cursor(frame, 0.5, 0.5)
+        self.assertIs(result, frame)
+        self.assertGreater(int(np.count_nonzero(frame)), 50)
+
     def test_crop_preview_encodes_only_minimap_region_at_target_width(self):
         async def run():
             source = np.zeros((100, 200, 3), np.uint8)
@@ -31,7 +77,7 @@ class StreamPreviewTest(unittest.TestCase):
                 patch.object(stream_route.render, "encode", return_value=b"image") as encode,
             ):
                 response = await stream_route.stream(
-                    raw=1, w=320, crop="0.1,0.2,0.5,0.8")
+                    CONNECTED_REQUEST, raw=1, w=320, crop="0.1,0.2,0.5,0.8")
                 frame = await response.body_iterator.__anext__()
                 await response.body_iterator.aclose()
             self.assertIn(b"image", frame)
@@ -49,17 +95,19 @@ class StreamPreviewTest(unittest.TestCase):
                 patch.object(stream_route.screen.grabber, "note_sent"),
                 patch.object(stream_route.render, "overlay_char", side_effect=AssertionError("overlay")),
                 patch.object(stream_route.navfeature, "terrain_overlay", return_value="nav") as nav,
-                patch.object(stream_route.login_overlay, "overlay_frame", return_value="login-raw") as login,
+                patch.object(stream_route.login_overlay, "overlay_cached_frame",
+                             side_effect=AssertionError("login overlay")) as login,
                 patch.object(stream_route.render, "encode", return_value=b"image") as encode,
             ):
-                response = await stream_route.stream(raw=1, bg=0, bars=1, nav=1)
+                response = await stream_route.stream(
+                    CONNECTED_REQUEST, raw=1, bg=0, bars=1, nav=1)
                 frame = await response.body_iterator.__anext__()
                 await response.body_iterator.aclose()
                 self.assertIn(b"image", frame)
                 snapshot.assert_called_once()
                 nav.assert_called_once_with("raw")
-                login.assert_called_once_with("nav")
-                encode.assert_called_once_with("login-raw", None, stream_route.settings.JPEG_STREAM_Q)
+                login.assert_not_called()
+                encode.assert_called_once_with("nav", None, stream_route.settings.JPEG_STREAM_Q)
 
         asyncio.run(run())
 
@@ -71,15 +119,16 @@ class StreamPreviewTest(unittest.TestCase):
                 patch.object(stream_route.screen.grabber, "snapshot", return_value="raw"),
                 patch.object(stream_route.screen.grabber, "note_sent"),
                 patch.object(stream_route.render, "overlay_char", return_value="annotated") as overlay,
-                patch.object(stream_route.login_overlay, "overlay_frame", return_value="login") as login,
+                patch.object(stream_route.login_overlay, "overlay_cached_frame",
+                             side_effect=AssertionError("login overlay")) as login,
                 patch.object(stream_route.render, "encode", return_value=b"image") as encode,
             ):
-                response = await stream_route.stream()
+                response = await stream_route.stream(CONNECTED_REQUEST)
                 await response.body_iterator.__anext__()
                 await response.body_iterator.aclose()
                 overlay.assert_called_once_with("raw")
-                login.assert_called_once_with("annotated")
-                encode.assert_called_once_with("login", None, stream_route.settings.JPEG_STREAM_Q)
+                login.assert_not_called()
+                encode.assert_called_once_with("annotated", None, stream_route.settings.JPEG_STREAM_Q)
 
         asyncio.run(run())
 
@@ -93,15 +142,17 @@ class StreamPreviewTest(unittest.TestCase):
                 patch.object(stream_route.statusbars, "bars_overlay_frame", return_value="bars") as overlay,
                 patch.object(stream_route.navfeature, "terrain_overlay",
                              side_effect=AssertionError("nav overlay")),
-                patch.object(stream_route.login_overlay, "overlay_frame", return_value="login-bars") as login,
+                patch.object(stream_route.login_overlay, "overlay_cached_frame",
+                             side_effect=AssertionError("login overlay")) as login,
                 patch.object(stream_route.render, "encode", return_value=b"image") as encode,
             ):
-                response = await stream_route.stream(raw=1, raw_bars=1, bars=1)
+                response = await stream_route.stream(
+                    CONNECTED_REQUEST, raw=1, raw_bars=1, bars=1)
                 await response.body_iterator.__anext__()
                 await response.body_iterator.aclose()
                 overlay.assert_called_once_with("raw")
-                login.assert_called_once_with("bars")
-                encode.assert_called_once_with("login-bars", None, stream_route.settings.JPEG_STREAM_Q)
+                login.assert_not_called()
+                encode.assert_called_once_with("bars", None, stream_route.settings.JPEG_STREAM_Q)
 
         asyncio.run(run())
 
@@ -116,10 +167,12 @@ class StreamPreviewTest(unittest.TestCase):
                 patch.object(stream_route.screen.grabber, "note_sent"),
                 patch.object(stream_route.render, "overlay_char", return_value=frame),
                 patch.object(stream_route.statusbars, "bars_overlay_frame", return_value="bars") as overlay,
-                patch.object(stream_route.login_overlay, "overlay_frame", side_effect=AssertionError("login overlay")),
+                patch.object(stream_route.login_overlay, "overlay_cached_frame",
+                             side_effect=AssertionError("login overlay")),
                 patch.object(stream_route.render, "encode_annotations_only", return_value=b"image") as encode,
             ):
-                response = await stream_route.stream(bg=0, bars=1)
+                response = await stream_route.stream(
+                    CONNECTED_REQUEST, bg=0, bars=1)
                 await response.body_iterator.__anext__()
                 await response.body_iterator.aclose()
                 overlay.assert_called_once_with(frame)
@@ -133,7 +186,8 @@ class StreamPreviewTest(unittest.TestCase):
                 patch.object(stream_route.statusbars, "hp_active", return_value=True),
                 patch.object(stream_route.screen.grabber, "snapshot", return_value="raw"),
                 patch.object(stream_route.render, "overlay_char", return_value="annotated"),
-                patch.object(stream_route.login_overlay, "overlay_frame", return_value="login") as overlay,
+                patch.object(stream_route.login_overlay, "overlay_cached_frame",
+                             return_value="login") as overlay,
                 patch.object(stream_route.render, "encode", return_value=b"image") as encode,
             ):
                 response = await stream_route.snapshot()
@@ -160,12 +214,13 @@ class HiddenDataPreviewTest(unittest.TestCase):
                              side_effect=AssertionError("bars overlay")),
                 patch.object(stream_route.navfeature, "terrain_overlay",
                              side_effect=AssertionError("nav overlay")),
-                patch.object(stream_route.login_overlay, "overlay_frame",
+                patch.object(stream_route.login_overlay, "overlay_cached_frame",
                              side_effect=AssertionError("login overlay")),
                 patch.object(stream_route.render, "encode",
                              return_value=b"image") as encode,
             ):
-                response = await stream_route.stream(bars=1, nav=1)
+                response = await stream_route.stream(
+                    CONNECTED_REQUEST, bars=1, nav=1)
                 await response.body_iterator.__anext__()
                 await response.body_iterator.aclose()
                 encode.assert_called_once_with(
@@ -183,7 +238,7 @@ class HiddenDataPreviewTest(unittest.TestCase):
                              side_effect=AssertionError("character overlay")),
                 patch.object(stream_route.statusbars, "bars_overlay_frame",
                              side_effect=AssertionError("bars overlay")),
-                patch.object(stream_route.login_overlay, "overlay_frame",
+                patch.object(stream_route.login_overlay, "overlay_cached_frame",
                              side_effect=AssertionError("login overlay")),
                 patch.object(stream_route.render, "encode",
                              return_value=b"image") as encode,
@@ -217,6 +272,84 @@ class PhoneFastPreviewTest(unittest.TestCase):
         grabber.release_capture_boost(low)
         self.assertAlmostEqual(grabber.interval, 1 / 20)
 
+    def test_fast_phone_preview_shows_login_overlay_without_hp(self):
+        async def run():
+            stream_route.set_phone_preview_profile(self.CLIENT, True)
+            with (
+                patch.object(stream_route.statusbars, "hp_active", return_value=False),
+                patch.object(stream_route.screen.grabber, "snapshot", return_value="raw"),
+                patch.object(stream_route.screen.grabber, "note_sent"),
+                patch.object(stream_route.screen.grabber, "acquire_capture_boost",
+                             return_value=object()),
+                patch.object(stream_route.screen.grabber, "release_capture_boost"),
+                patch.object(stream_route.loginflow, "is_detecting", return_value=True),
+                patch.object(stream_route.login_overlay, "overlay_cached_frame",
+                             return_value="with-login") as login,
+                patch.object(stream_route, "_overlay_remote_cursor",
+                             return_value="with-cursor") as cursor,
+                patch.object(stream_route.render, "encode", return_value=b"image") as encode,
+            ):
+                response = await stream_route.stream(
+                    CONNECTED_REQUEST, raw=1, client=self.CLIENT)
+                await response.body_iterator.__anext__()
+                await response.body_iterator.aclose()
+            login.assert_called_once_with("raw")
+            cursor.assert_called_once_with("with-login", True)
+            encode.assert_called_once_with(
+                "with-cursor", stream_route.PHONE_FAST_W, stream_route.PHONE_FAST_Q)
+
+        asyncio.run(run())
+
+    def test_fast_phone_preview_uses_live_login_preview_without_reconnect_mode(self):
+        async def run():
+            stream_route.set_phone_preview_profile(self.CLIENT, True)
+            with (
+                patch.object(stream_route.statusbars, "hp_active", return_value=False),
+                patch.object(stream_route.screen.grabber, "snapshot", return_value="raw"),
+                patch.object(stream_route.screen.grabber, "note_sent"),
+                patch.object(stream_route.screen.grabber, "acquire_capture_boost",
+                             return_value=object()),
+                patch.object(stream_route.screen.grabber, "release_capture_boost"),
+                patch.object(stream_route.loginflow, "is_detecting", return_value=False),
+                patch.object(stream_route.login_overlay, "overlay_cached_frame",
+                             side_effect=AssertionError("login cache used outside error mode")) as login,
+                patch.object(stream_route.login_overlay, "overlay_live_frame",
+                             return_value="manual-login") as live,
+                patch.object(stream_route.render, "encode", return_value=b"image") as encode,
+            ):
+                response = await stream_route.stream(
+                    CONNECTED_REQUEST, raw=1, client=self.CLIENT)
+                await response.body_iterator.__anext__()
+                await response.body_iterator.aclose()
+            login.assert_not_called()
+            live.assert_called_once_with("raw")
+            encode.assert_called_once_with(
+                "manual-login", stream_route.PHONE_FAST_W, stream_route.PHONE_FAST_Q)
+
+        asyncio.run(run())
+
+    def test_phone_preview_can_disable_server_drawn_cursor(self):
+        async def run():
+            stream_route.set_phone_preview_profile(self.CLIENT, True)
+            with (
+                patch.object(stream_route.statusbars, "hp_active", return_value=False),
+                patch.object(stream_route.screen.grabber, "snapshot", return_value="raw"),
+                patch.object(stream_route.screen.grabber, "note_sent"),
+                patch.object(stream_route.screen.grabber, "acquire_capture_boost",
+                             return_value=object()),
+                patch.object(stream_route.screen.grabber, "release_capture_boost"),
+                patch.object(stream_route, "_overlay_remote_cursor",
+                             return_value="raw") as cursor,
+                patch.object(stream_route.render, "encode", return_value=b"image"),
+            ):
+                response = await stream_route.stream(
+                    CONNECTED_REQUEST, raw=1, client=self.CLIENT, remote_cursor=0)
+                await response.body_iterator.__anext__()
+                await response.body_iterator.aclose()
+            cursor.assert_called_once_with("raw", False)
+
+        asyncio.run(run())
+
     def test_fast_phone_profile_uses_low_bandwidth_stream_and_releases_boost(self):
         async def run():
             stream_route.set_phone_preview_profile(self.CLIENT, True)
@@ -231,7 +364,7 @@ class PhoneFastPreviewTest(unittest.TestCase):
                 patch.object(stream_route.render, "encode", return_value=b"image") as encode,
             ):
                 response = await stream_route.stream(
-                    raw=1, w=1366, q=90, client=self.CLIENT)
+                    CONNECTED_REQUEST, raw=1, w=1366, q=90, client=self.CLIENT)
                 await response.body_iterator.__anext__()
                 await response.body_iterator.aclose()
             acquire.assert_called_once_with(stream_route.PHONE_FAST_FPS)
@@ -261,7 +394,7 @@ class PhoneFastPreviewTest(unittest.TestCase):
                 ]) as encode,
             ):
                 response = await stream_route.stream(
-                    raw=1, w=1366, q=90, client=self.CLIENT)
+                    CONNECTED_REQUEST, raw=1, w=1366, q=90, client=self.CLIENT)
                 iterator = response.body_iterator
                 await iterator.__anext__()
                 self.assertEqual(encode.call_args.args[1:], (1366, 90))

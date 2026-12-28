@@ -482,13 +482,13 @@ class ReconnectTest(unittest.TestCase):
         snapshot.assert_not_called()
         match.assert_not_called()
 
-    def test_disabling_clears_retry_timer(self):
+    def test_running_hp_loss_with_bot_off_does_not_enter_abnormal(self):
         reconnect._state["abnormal"] = False
-        worker = _fake_worker(False, False, True, True, True, True, True, True, True, True, True, True)
+        worker = _fake_worker(False, False, True)
         with (
             patch.object(reconnect, "_worker", worker),
             patch.object(reconnect, "_bot_on", return_value=False),
-            patch.object(reconnect, "_hp_valid", return_value=False),
+            patch.object(reconnect, "_hp_valid", side_effect=[True, False]),
             patch.object(reconnect.screen.grabber, "window_found", True),
             patch.object(reconnect, "_lie_running", return_value=False),
             patch.object(reconnect, "_enter_abnormal") as enter,
@@ -950,17 +950,38 @@ class ReconnectTest(unittest.TestCase):
         self.assertEqual(events, ["stop", "click"])
         self.assertEqual(reconnect._state["steps"][0]["state"], "success")
 
+    def test_initial_missing_hp_enters_abnormal_without_waiting_or_bot(self):
+        worker = _fake_worker(False, True)
+        with (
+            patch.object(reconnect, "_worker", worker),
+            patch.object(reconnect.screen.grabber, "window_found", True),
+            patch.object(reconnect, "_lie_running", return_value=False),
+            patch.object(reconnect, "_bot_on", return_value=False),
+            patch.object(reconnect, "_hp_valid", return_value=False),
+            patch.object(reconnect.screen.grabber, "snapshot", return_value=object()) as snapshot,
+            patch.object(reconnect, "match_disconnect", return_value=None),
+            patch.object(reconnect, "_track_pages"),
+            patch.object(reconnect.time, "sleep"),
+        ):
+            reconnect._loop()
+        self.assertTrue(reconnect.is_abnormal())
+        snapshot.assert_called_once()
+
     def test_loop_waits_ten_seconds_of_missing_hp_before_abnormal(self):
-        worker = _fake_worker(False, False, False, True)
+        worker = _fake_worker(False, False, False, False, True)
         snapshots = []
+        clock = [100.0, 105.0, 110.0]
+
+        def monotonic():
+            return clock.pop(0) if clock else 110.0
+
         with (
             patch.object(reconnect, "_worker", worker),
             patch.object(reconnect.screen.grabber, "window_found", True),
             patch.object(reconnect, "_lie_running", return_value=False),
             patch.object(reconnect, "_bot_on", return_value=True),
-            patch.object(reconnect, "_hp_valid", return_value=False),
-            patch.object(reconnect.time, "monotonic",
-                         side_effect=[100.0, 105.0, 110.0, 110.0, 110.0]),
+            patch.object(reconnect, "_hp_valid", side_effect=[True, False, False, False]),
+            patch.object(reconnect.time, "monotonic", side_effect=monotonic),
             patch.object(reconnect.screen.grabber, "snapshot",
                          side_effect=lambda: snapshots.append(1) or object()),
             patch.object(reconnect, "match_disconnect", return_value=None),
@@ -994,7 +1015,7 @@ class ReconnectTest(unittest.TestCase):
             patch.object(reconnect.screen.grabber, "window_found", True),
             patch.object(reconnect, "_lie_running", return_value=False),
             patch.object(reconnect, "_bot_on", return_value=True),
-            patch.object(reconnect, "_hp_valid", return_value=False),
+            patch.object(reconnect, "_hp_valid", side_effect=[True, False]),
             patch.object(reconnect.time, "monotonic", return_value=100.0),
             patch.object(reconnect.screen.grabber, "snapshot") as snapshot,
             patch.object(reconnect.time, "sleep"),
@@ -1078,7 +1099,5 @@ class ReconnectFocusTest(unittest.TestCase):
         self.assertFalse(ok)
         self.assertEqual(msg, "前置被拒绝")
         self.assertIn("前置被拒绝", reconnect.status()["error"])
-
-
 if __name__ == "__main__":
     unittest.main()

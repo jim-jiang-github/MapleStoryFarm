@@ -5,19 +5,23 @@
 映射到主显示器整屏，用于手机远程控制电脑。硬件优先复用挂机已打开的
 CH9329 连接，没有时保持一个常驻的纯 hid 出口，避免每次移动重新开串口。
 """
+import math
 import threading
 import time
 
 import win32gui
 
-from capture import screen, window
+from capture import login_overlay, screen, window
 from inputs import sender as input_sender
-from inputs.screen_geometry import primary_monitor_rect
+from inputs.screen_geometry import cursor_pos, primary_monitor_rect
 from runtime import botrun
 
 
 _lock = threading.RLock()
 _owned_sender = None
+_move_remainder = (0.0, 0.0)
+_move_region = None
+_last_focus_attempt = 0.0
 
 
 def start():
@@ -26,9 +30,12 @@ def start():
 
 def stop():
     """服务关闭时释放手机控制持有的串口。"""
-    global _owned_sender
+    global _owned_sender, _move_remainder, _move_region, _last_focus_attempt
     with _lock:
         mouse, _owned_sender = _owned_sender, None
+        _move_remainder = (0.0, 0.0)
+        _move_region = None
+        _last_focus_attempt = 0.0
     if mouse is not None:
         try:
             mouse.close()
@@ -51,6 +58,49 @@ def _active_target():
     return hwnd
 
 
+def _login_foreground():
+    """登录窗口位于前台时，预览仍显示游戏客户区及其上叠加的登录窗口。"""
+    try:
+        foreground = int(win32gui.GetForegroundWindow())
+        # 只认预览流程当前确认并脱敏的窗口，鼠标控制路径不自行扫描。
+        hwnd = int(login_overlay.preview_hwnd())
+        if not foreground or not hwnd:
+            return False
+        foreground_root = int(win32gui.GetAncestor(foreground, 2)) or foreground
+        login_root = int(win32gui.GetAncestor(hwnd, 2)) or hwnd
+        return foreground_root == login_root
+    except Exception:  # noqa: BLE001 查询失败不能放开其他窗口
+        return False
+
+
+def _activate_phone_target():
+    """手机开始操作时把游戏或已确认的登录窗口切到前台，并再次校验。"""
+    global _last_focus_attempt
+    if _active_target() or _login_foreground():
+        return True
+    now = time.monotonic()
+    if now - _last_focus_attempt < 1.0:
+        return False
+    _last_focus_attempt = now
+
+    login_hwnd = login_overlay.preview_hwnd()
+    if login_hwnd:
+        try:
+            if win32gui.IsIconic(login_hwnd):
+                win32gui.ShowWindow(login_hwnd, 9)  # SW_RESTORE
+            win32gui.SetForegroundWindow(login_hwnd)
+            if _login_foreground():
+                return True
+        except Exception:  # noqa: BLE001 前置失败后仍可尝试游戏主窗口
+            pass
+
+    if window.find_game_window():
+        ok, _message = window.bring_to_front()
+        if ok and _active_target():
+            return True
+    return False
+
+
 def _primary_monitor_region():
     rect = primary_monitor_rect()
     if not rect:
@@ -64,7 +114,7 @@ def _primary_monitor_region():
     }
 
 
-def _resolve_region():
+def _resolve_region(allow_focus=False):
     """按当前抓屏来源决定触控映射区域，返回 (region, target, ignored)。"""
     mode = getattr(screen.grabber, "mode", "")
     if mode == "desktop":
@@ -74,12 +124,19 @@ def _resolve_region():
     if mode == "screen":
         return window.screen_region(), "screen", False
     if mode in ("game_shot", "window"):
-        if not _active_target():
-            # 抓屏仍保留游戏帧，但游戏不在前台：静默忽略，避免点在别的窗口上。
+        active = bool(_active_target() or _login_foreground())
+        if not active and allow_focus:
+            active = _activate_phone_target()
+        if not active:
+            # 抓屏仍保留游戏帧，但游戏和登录窗口都不在前台：静默忽略，
+            # 避免点在别的窗口上。
             return None, "game", True
         return window.game_client_region(), "game", False
     # 服务刚启动尚未抓到第一帧：有前台游戏就按游戏，否则按主屏桌面。
-    if _active_target():
+    active = bool(_active_target() or _login_foreground())
+    if not active and allow_focus:
+        active = _activate_phone_target()
+    if active:
         return window.game_client_region(), "game", False
     return _primary_monitor_region(), "desktop", False
 
@@ -93,6 +150,24 @@ def _validate_point(nx, ny):
     if not (0.0 <= nx <= 1.0 and 0.0 <= ny <= 1.0):
         raise ValueError("触控坐标必须在 0~1 之间")
     return nx, ny
+
+
+def _validate_delta(dx, dy):
+    try:
+        dx = float(dx)
+        dy = float(dy)
+    except (TypeError, ValueError):
+        raise ValueError("滑动位移必须是数字") from None
+    if not (math.isfinite(dx) and math.isfinite(dy)):
+        raise ValueError("滑动位移必须是有效数字")
+    # 单次事件最多跨一屏，避免异常触摸坐标让鼠标飞出屏幕。
+    return max(-1.0, min(1.0, dx)), max(-1.0, min(1.0, dy))
+
+
+def _validate_button(button):
+    if button not in ("left", "right"):
+        raise ValueError("button 只支持 left / right")
+    return button
 
 
 def _mouse_sender():
@@ -123,7 +198,7 @@ def _mouse_sender():
 
 def _locate(nx, ny):
     nx, ny = _validate_point(nx, ny)
-    region, target, ignored = _resolve_region()
+    region, target, ignored = _resolve_region(allow_focus=True)
     if ignored or not region:
         return None, target, True
     x = int(round(region["left"] + nx * region["width"]))
@@ -131,39 +206,130 @@ def _locate(nx, ny):
     return (x, y, region["width"], region["height"]), target, False
 
 
+def cursor_position():
+    """返回系统鼠标在远程控制区域内的归一化位置，供预览叠加光标。"""
+    region, target, ignored = _resolve_region(allow_focus=False)
+    controllable = not ignored
+    if ignored and target == "game":
+        # 输入仍保持安全忽略，但预览需要继续显示真实光标位置。
+        region = window.game_client_region()
+    point = cursor_pos()
+    if not region or point is None:
+        return None
+    x, y = point
+    left, top = int(region["left"]), int(region["top"])
+    width, height = max(1, int(region["width"])), max(1, int(region["height"]))
+    if not (left <= x < left + width and top <= y < top + height):
+        if target != "game":
+            return None
+        # 游戏抓屏一直在显示时，即使真实光标暂时在窗口外，也在游戏画面
+        # 最近边缘显示橙色光标，让手机端知道需要继续滑动把它移回游戏。
+        x = min(max(x, left), left + width - 1)
+        y = min(max(y, top), top + height - 1)
+        controllable = False
+    return {
+        "x": (x - left) / width,
+        "y": (y - top) / height,
+        "target": target,
+        "controllable": controllable,
+    }
+
+
 def move(nx, ny):
     """把手机触控位置映射为鼠标移动（不按键），用于滑动光标。"""
+    global _move_remainder, _move_region
     with _lock:
         located, target, ignored = _locate(nx, ny)
         if ignored:
             return {"ok": True, "ignored": True, "target": target}
         x, y, width, height = located
+        _move_remainder = (0.0, 0.0)
+        _move_region = None
         try:
             mouse = _mouse_sender()
-            mouse.mouse_move_abs(x, y, width, height)
+            mouse.mouse_move_abs(x, y, width, height, strict_hid=True)
             return {"ok": True, "x": x, "y": y, "route": "hid", "target": target}
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "msg": str(e)}
 
 
+def move_relative(dx, dy):
+    """按归一化手指位移相对移动鼠标，并累计不足 1 像素的余量。"""
+    global _move_remainder, _move_region
+    dx, dy = _validate_delta(dx, dy)
+    with _lock:
+        region, target, ignored = _resolve_region(allow_focus=True)
+        if ignored or not region:
+            return {"ok": True, "ignored": True, "target": target}
+        region_key = (target, int(region["left"]), int(region["top"]),
+                      int(region["width"]), int(region["height"]))
+        if region_key != _move_region:
+            _move_region = region_key
+            _move_remainder = (0.0, 0.0)
+        exact_x = dx * region["width"] + _move_remainder[0]
+        exact_y = dy * region["height"] + _move_remainder[1]
+        px = int(round(exact_x))
+        py = int(round(exact_y))
+        _move_remainder = (exact_x - px, exact_y - py)
+        if not px and not py:
+            return {"ok": True, "dx": 0, "dy": 0, "route": "hid", "target": target}
+        try:
+            mouse = _mouse_sender()
+            mouse.mouse_move_rel(px, py, strict_hid=True)
+            return {"ok": True, "dx": px, "dy": py, "route": "hid", "target": target}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "msg": str(e)}
+
+
+def click(button="left"):
+    """在当前光标位置点击，不把鼠标移动到手机触点。"""
+    button = _validate_button(button)
+    with _lock:
+        region, target, ignored = _resolve_region(allow_focus=True)
+        if ignored or not region:
+            return {"ok": True, "ignored": True, "target": target}
+        mouse = None
+        pressed = False
+        try:
+            mouse = _mouse_sender()
+            pressed = True
+            mouse.mouse_button(True, button=button, strict_hid=True)
+            time.sleep(0.02)
+            mouse.mouse_button(False, force=True, button=button, strict_hid=True)
+            pressed = False
+            return {
+                "ok": True, "button": button, "route": "hid", "target": target,
+            }
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "msg": str(e)}
+        finally:
+            if mouse is not None and pressed:
+                try:
+                    mouse.mouse_button(False, force=True, button=button, strict_hid=True)
+                except Exception:  # noqa: BLE001
+                    pass
+
+
 def tap(nx, ny, button="left"):
     """在预览画面相对坐标 (nx, ny) 处点击一次鼠标左键或右键。"""
-    if button not in ("left", "right"):
-        raise ValueError("button 只支持 left / right")
+    global _move_remainder, _move_region
+    button = _validate_button(button)
     with _lock:
         located, target, ignored = _locate(nx, ny)
         if ignored:
             return {"ok": True, "ignored": True, "target": target}
         x, y, width, height = located
+        _move_remainder = (0.0, 0.0)
+        _move_region = None
         mouse = None
         pressed = False
         try:
             mouse = _mouse_sender()
-            mouse.mouse_move_abs(x, y, width, height)
+            mouse.mouse_move_abs(x, y, width, height, strict_hid=True)
             pressed = True
-            mouse.mouse_button(True, button=button)
+            mouse.mouse_button(True, button=button, strict_hid=True)
             time.sleep(0.02)
-            mouse.mouse_button(False, force=True, button=button)
+            mouse.mouse_button(False, force=True, button=button, strict_hid=True)
             pressed = False
             return {
                 "ok": True, "button": button, "x": x, "y": y,
@@ -174,6 +340,6 @@ def tap(nx, ny, button="left"):
         finally:
             if mouse is not None and pressed:
                 try:
-                    mouse.mouse_button(False, force=True, button=button)
+                    mouse.mouse_button(False, force=True, button=button, strict_hid=True)
                 except Exception:  # noqa: BLE001
                     pass

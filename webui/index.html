@@ -23,6 +23,11 @@
     --desktop-base: 960px;
     --desktop-scale: 1;
     --card-pad: 16px;
+    /* 刘海、挖孔、圆角和底部手势条占用的不可绘制区域。 */
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-right: env(safe-area-inset-right, 0px);
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
+    --safe-left: env(safe-area-inset-left, 0px);
   }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
@@ -67,6 +72,14 @@
     position: relative;
   }
   .tile img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  #phoneRemoteCursor {
+    display: none; position: absolute; z-index: 58; width: 24px; height: 28px;
+    pointer-events: none; transform: translate(-2px, -2px);
+    filter: drop-shadow(0 2px 2px rgba(0,0,0,.72));
+  }
+  #phoneRemoteCursor.visible { display: block; }
+  #phoneRemoteCursor.blocked path { fill: #f59e0b; }
+  #phoneRemoteCursor svg { display: block; width: 100%; height: 100%; }
   /* 地形标注由 /stream 的 nav=1 直接画进 YOLO 图层，不再用独立标注帧盖预览 */
   .masklay {
     position: absolute; left: 0; top: 0;
@@ -173,6 +186,10 @@
   body.phone-preview #tile #mmLayer, body.phone-preview #tile .hudstats,
   body.phone-preview #tileWrap #maskLayer, body.phone-preview #rangeGuide,
   body.phone-preview .pot-add, body.phone-preview .chip-remove { display: none; }
+  /* 范围挂机时手机预览也要保留范围标注；它只负责显示，不能挡住远程触控。 */
+  body.phone-preview.bot-area-mode:not(.mobile-range-editing):not(.mm-zoom-on) #tileWrap #maskLayer {
+    display: block; pointer-events: none;
+  }
   body.phone-preview #fpsBadge { z-index: 60; pointer-events: auto; cursor: pointer; border-radius: 6px; }
   body.phone-preview #fpsBadge.collapsed .fps-stats { display: none; }
   body.phone-preview #fpsBadge.collapsed .fps-icon { display: block; font-size: 14px; }
@@ -1469,8 +1486,11 @@
     stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round;
   }
   .app-label { font-size: 10px; font-weight: 700; line-height: 1.2; white-space: nowrap; }
-  .app-sub { font-size: 8.5px; color: var(--hint); max-width: 64px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .app-sub:empty { display: none; }
+  /* 固定占一行，避免角色名等状态文字只撑高某一行，导致 App 网格行距不一致。 */
+  .app-sub {
+    height: 12px; line-height: 12px; font-size: 8.5px; color: var(--hint);
+    max-width: 64px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
   .app-badge {
     position: absolute; top: -4px; right: -4px; z-index: 2;
     display: flex; gap: 2px;
@@ -1698,6 +1718,12 @@
   body.mobile-layout .panel { flex: 1 1 auto; width: 100%; }
   body.mobile-layout .bars { flex: 0 0 auto; width: 100%; }
   body.mobile-layout { padding: 8px 10px 16px; align-items: flex-start; }
+  body.mobile-layout {
+    padding-top: calc(8px + var(--safe-top));
+    padding-right: calc(10px + var(--safe-right));
+    padding-bottom: calc(16px + var(--safe-bottom));
+    padding-left: calc(10px + var(--safe-left));
+  }
   body.mobile-layout .wrap { --card-pad: 12px; }
   body.mobile-layout .gauge { flex-direction: column; gap: 8px; }
   body.mobile-layout .rows {
@@ -1708,13 +1734,15 @@
      为后续横屏远程控制预留，PC 端不受影响。 */
   @media (max-width: 932px) and (max-height: 520px) and (orientation: landscape) {
     body.mobile-layout {
-      position: fixed; inset: 0; padding: 0; margin: 0;
+      position: fixed; inset: 0; margin: 0;
+      /* 预览本身铺满屏幕；只把可操作控件避到刘海和手势条内。 */
+      padding: 0; background: #000;
       overflow: hidden; overscroll-behavior: none; touch-action: none;
       -webkit-user-select: none; user-select: none;
       -webkit-touch-callout: none;
     }
     body.mobile-layout .wrap {
-      width: 100%; max-width: none; height: 100vh; height: 100dvh;
+      width: 100%; max-width: none; height: 100%;
       --card-pad: 0; margin: 0;
     }
     body.mobile-layout .card {
@@ -1731,9 +1759,16 @@
       touch-action: none;
       -webkit-user-select: none; user-select: none;
     }
+    body.mobile-layout.phone-preview .preview-controls {
+      right: calc(8px + var(--safe-right));
+    }
+    body.mobile-layout.phone-preview #mobileNavHint {
+      left: calc(8px + var(--safe-left));
+      bottom: calc(8px + var(--safe-bottom));
+    }
     body.mobile-layout:fullscreen,
     body.mobile-layout:-webkit-full-screen {
-      width: 100vw; height: 100dvh; inset: 0;
+      width: 100vw; height: 100dvh; inset: 0; background: #000;
     }
     body.mobile-layout .low,
     body.mobile-layout .note,
@@ -2328,12 +2363,21 @@
   }
   #startupLoading {
     position:fixed; inset:0; z-index:10000;
-    display:grid; place-items:center; padding:24px;
+    display:grid; place-items:center;
+    padding: calc(24px + var(--safe-top)) calc(24px + var(--safe-right))
+      calc(24px + var(--safe-bottom)) calc(24px + var(--safe-left));
     background:
       radial-gradient(circle at 50% 18%, rgba(22,163,74,.09), transparent 34%),
       #f7f7f6;
     color:#1c1917;
     transition:opacity .32s ease, visibility .32s ease;
+  }
+  body.mobile-layout .cbox,
+  body.mobile-layout .pastebox,
+  body.mobile-layout .dropz,
+  body.mobile-layout #mapMatchBox {
+    padding: calc(12px + var(--safe-top)) calc(12px + var(--safe-right))
+      calc(12px + var(--safe-bottom)) calc(12px + var(--safe-left));
   }
   #startupLoading.done { opacity:0; visibility:hidden; pointer-events:none; }
   .startup-card {
@@ -3782,6 +3826,9 @@
     <div class="tileWrap" id="tileWrap">
       <div class="tile" id="tile">
         <img id="view" alt="游戏画面预览" draggable="false" />
+        <div id="phoneRemoteCursor" aria-hidden="true">
+          <svg viewBox="0 0 24 28"><path d="M3 2v20l5.2-5 3.8 8 4.2-2-3.8-7.7H19L3 2Z" fill="#fff" stroke="#111" stroke-width="2" stroke-linejoin="round"/></svg>
+        </div>
         <div class="badge"><span class="dot" id="dot"></span><span id="badge">等待画面</span></div>
         <div class="preview-controls">
           <button id="bgBtn" type="button" aria-label="显示游戏画面" aria-pressed="false" title="切换游戏画面；关闭时只显示标注，不影响识别和挂机">
@@ -4099,7 +4146,7 @@
           <span id="friendStat">待机</span>
         </div>
         <div class="lierow" id="reconnectRow">
-          <label class="check" title="血条连续 10 秒未识别才进入异常检测；流程为服务器错误 → 账号登录 → 选择服务器 → 选择频道 → 开始游戏，血条重新识别到即确认进入游戏"><input id="reconnectAuto" type="checkbox">断线重连</label>
+          <label class="check" title="启动后未识别到血条会直接进入异常检测；曾识别到血条后运行中丢失则等待 10 秒。流程为服务器错误 → 账号登录 → 选择服务器 → 选择频道 → 开始游戏，血条重新识别到即确认进入游戏"><input id="reconnectAuto" type="checkbox">断线重连</label>
           <label class="reconnect-server" title="断线重连后自动选择的服务器，设置会保存">重连服务器
             <select id="reconnectServer" aria-label="断线重连默认服务器">
               <option value="蓝蜗牛">蓝蜗牛</option>
@@ -4134,7 +4181,7 @@
             </select>
           </label>
           <div id="reconnectSteps" class="reconnect-steps" aria-label="断线重连步骤"></div>
-          <span id="reconnectHpTimer" class="reconnect-hp-timer" aria-live="polite" title="血条连续 10 秒未识别后才会进入断线检测"><span id="reconnectHpTimerText">血条未识别</span><span class="hp-track"><i id="reconnectHpTimerFill"></i></span></span>
+          <span id="reconnectHpTimer" class="reconnect-hp-timer" aria-live="polite" title="启动时没有血条会直接检测；正常读到过血条后再次丢失才等待 10 秒"><span id="reconnectHpTimerText">血条未识别</span><span class="hp-track"><i id="reconnectHpTimerFill"></i></span></span>
           <span id="reconnectStat">待机</span>
         </div>
         <div class="lierow" id="channelSwitchRow">
@@ -4365,6 +4412,30 @@
   };
   document.body.classList.toggle("phone-preview", isPhone);
 
+  function safeAreaInsets() {
+    const none = { top: 0, right: 0, bottom: 0, left: 0 };
+    if (typeof getComputedStyle !== "function" || typeof document === "undefined") {
+      return none;
+    }
+    const style = getComputedStyle(document.documentElement);
+    const read = (name) => Number.parseFloat(style.getPropertyValue(name)) || 0;
+    return {
+      top: read("--safe-top"), right: read("--safe-right"),
+      bottom: read("--safe-bottom"), left: read("--safe-left"),
+    };
+  }
+
+  function safeViewportFrame(margin = 8) {
+    const inset = safeAreaInsets();
+    const width = Number(window.innerWidth) || 0;
+    const height = Number(window.innerHeight) || 0;
+    const left = Math.max(margin, inset.left + margin);
+    const right = Math.max(left, width - Math.max(margin, inset.right + margin));
+    const top = Math.max(margin, inset.top + margin);
+    const bottom = Math.max(top, height - Math.max(margin, inset.bottom + margin));
+    return { left, top, right, bottom, width: right - left, height: bottom - top };
+  }
+
   /* 桌面按 960px 基准布局整体等比缩放：宽度变化只改缩放比，不跳断点。
      手机（phone-preview / 触屏窄视口）走独立布局，不受这里影响。 */
   const DESKTOP_BASE_W = 960, DESKTOP_MAX_W = 1400;
@@ -4506,10 +4577,12 @@
       : (unlockLive || (mobilePreview.matches && !hidden) ? "&raw=1&raw_bars=1" : "");
     const clientQ = mobilePreview.matches && window.streamClientId
       ? "&client=" + encodeURIComponent(window.streamClientId) : "";
+    // 手机本地绘制预测光标，避免服务端光标随 JPEG 回传造成明显拖影。
+    const cursorQ = mobilePreview.matches ? "&remote_cursor=0" : "";
     return "/stream?w=" + curStreamW + "&q=" + quality
       + "&bg=" + (hidden ? 0 : 1)
       + rawQ + "&t=" + Date.now()
-      + (!zoomOn && overlayOn ? "&bars=1" : "") + navQ + clientQ;
+      + (!zoomOn && overlayOn ? "&bars=1" : "") + navQ + clientQ + cursorQ;
   }
 
   function syncPhoneStreamProfile() {
@@ -4659,6 +4732,11 @@
     const token = ++refreshToken;
     const url = streamURL();
     lastStreamKey = url.replace(/&t=\d+/, "");
+    if (document.hidden) {
+      previewWasHidden = true;
+      view.removeAttribute("src");
+      return;
+    }
     if (resumeSnapshotPending) {
       resumeSnapshotPending = false;
       const showStream = () => {
@@ -4679,16 +4757,17 @@
       if (token === refreshToken) view.src = url;
     });
   }
-  // 手机切到别的 App 再回来时，浏览器会挂起 MJPEG 长连接；旧连接回来后经常只剩黑帧。
-  // 回到前台时强制换 src 重连，桌面标签页切回来也同样恢复。
+  // 切到后台立即断开 MJPEG，让服务端停止逐帧 JPEG 编码；回到前台再重新连接。
+  // 手机切 App 后旧长连接也经常只剩黑帧，重连同时解决这个恢复问题。
   let previewWasHidden = false;
   function resumePreviewAfterForeground() {
     previewWasHidden = false;
-    refresh(true);
+    refresh(false);
   }
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
       previewWasHidden = true;
+      view.removeAttribute("src");
       return;
     }
     if (previewWasHidden) resumePreviewAfterForeground();
@@ -4750,6 +4829,7 @@
   let mmCal = null;               // 小地图限位编辑中："zone" / "box" / null
   let mobileRangeEditing = false; // 手机端正在预览画面里拖动两条蓝色范围线
   let mobileRangeDraft = null;    // 手机端尚未保存的小地图范围 [x1,y1,x2,y2]
+  let mmZoneLocal = null;         // 保存中的本地区间：防止 1Hz 轮询用旧值把蓝线弹回去
   let selId = null;               // 当前选中的区域
   let drag = null;                // {mode:"new"|"move"|"resize", ...}
   let addArmed = false;           // 右键"添加"后置位：下一次拖拽强制画新框
@@ -4796,6 +4876,11 @@
   // 把遮罩层对齐到 object-fit:contain 之后的真实画面区域（去掉黑边）
   // 画面真实尺寸：MJPEG 每帧都会更新 naturalWidth/Height
   function frameSize() {
+    const server = window.lastClientSize;
+    if (window.mmZoomOn !== true && Array.isArray(server)
+        && Number(server[0]) > 0 && Number(server[1]) > 0) {
+      return [Number(server[0]), Number(server[1])];
+    }
     return [view.naturalWidth || 0, view.naturalHeight || 0];
   }
 
@@ -5007,21 +5092,36 @@
         ? window.lastMiniViewNorm
         : (mmCfgNow && mmCfgNow.view));
     if (!Array.isArray(z) || z.length !== 4 || !Array.isArray(view) || view.length < 4) return null;
-    const span = Number(view[2]) - Number(view[0]);
+    const viewLeft = Number(view[0]);
+    const viewRight = Number(view[2]);
+    const span = viewRight - viewLeft;
     if (!Number.isFinite(span) || span <= 0) return null;
-    const box = window.navHudBoxNorm;
+    // 缩放流和 mm_zone 使用同一个运行中的小地图框，不能只用配置缓存框。
+    const box = (typeof mmMapBox === "function" && mmMapBox()) || window.navHudBoxNorm;
     const hasHud = Array.isArray(box) && box.length === 4 && Number(box[2]) > Number(box[0]);
     const hx0 = hasHud ? Number(box[0]) : 0;
     const hw = hasHud ? Number(box[2]) - Number(box[0]) : 1;
     const frameX = (u) => hx0 + Number(u) * hw;
-    const screenX = (u) => {
+    const viewNorm = (u) => {
       const fx = frameX(u);
-      const n = (fx - Number(view[0])) / span;
-      return Number.isFinite(n) && n >= 0 && n <= 1 ? X(n) : null;
+      const n = (fx - viewLeft) / span;
+      return Number.isFinite(n) ? n : null;
     };
-    const xs = [screenX(z[0]), screenX(z[2])].filter((x) => x !== null);
-    if (!xs.length) return null;
-    return { xs, y1: Y(0), y2: Y(1) };
+    const bounds = [viewNorm(z[0]), viewNorm(z[2])].filter((n) => n !== null).sort((a, b) => a - b);
+    if (bounds.length !== 2) return null;
+    const fillLo = Math.max(0, bounds[0]);
+    const fillHi = Math.min(1, bounds[1]);
+    if (fillHi <= fillLo) return null;       // 当前画面完全在范围外，交给越界提示
+    const xs = bounds
+      .filter((n) => n >= 0 && n <= 1)
+      .map((n) => X(n));
+    return {
+      xs,
+      fillX1: X(fillLo),
+      fillX2: X(fillHi),
+      y1: Y(0),
+      y2: Y(1),
+    };
   }
 
   function mmRangeHit(e) {
@@ -5066,16 +5166,27 @@
       drawMasks();
       return;
     }
-    postJSON("/api/mm/zone", { zone: z.slice() })
+    const submitted = z.slice();
+    mmZoneLocal = { zone: submitted.slice(), until: Date.now() + 5000 };
+    mmCfgNow = Object.assign({}, mmCfgNow || {}, { zone: submitted.slice() });
+    drawMasks();
+    postJSON("/api/mm/zone", { zone: submitted })
       .then((res) => {
         if (!res || !res.ok) throw new Error((res && res.msg) || "保存失败");
         const saved = Array.isArray(res.zone) && res.zone.length === 4
-          ? res.zone.slice() : z.slice();
+          ? res.zone.slice() : submitted.slice();
+        if (mmZoneLocal && mmZonesMatch(mmZoneLocal.zone, submitted)) {
+          // 已确认的区间继续短暂保护，挡住保存前已经发出的旧 /api/stats 响应。
+          mmZoneLocal = { zone: saved.slice(), until: Date.now() + 3000 };
+        }
         mmCfgNow = Object.assign({}, mmCfgNow || {}, { zone: saved });
         drawMasks();
         toast("范围已更新");
       })
-      .catch((e) => toast((e && e.message) || "范围保存失败", true));
+      .catch((e) => {
+        if (mmZoneLocal && mmZonesMatch(mmZoneLocal.zone, submitted)) mmZoneLocal = null;
+        toast((e && e.message) || "范围保存失败", true);
+      });
   }
 
   function drawMmZoneLine() {
@@ -5145,9 +5256,10 @@
     const g = mmPreviewBars();
     if (!g) return;
     mctx.save();
-    if (g.xs.length === 2) {
-      const lo = Math.min(g.xs[0], g.xs[1]);
-      const hi = Math.max(g.xs[0], g.xs[1]);
+    if (Number.isFinite(g.fillX1) && Number.isFinite(g.fillX2)
+        && g.fillX2 > g.fillX1) {
+      const lo = g.fillX1;
+      const hi = g.fillX2;
       mctx.fillStyle = "rgba(56,189,248,.06)";
       mctx.fillRect(lo, g.y1, hi - lo, g.y2 - g.y1);
     }
@@ -5394,13 +5506,31 @@
 
   /* ---------- 与后端交互 ---------- */
   async function postJSON(url, body) {
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body || {}),
-      cache: "no-store"
-    });
-    const data = await res.json().catch(() => ({}));
+    let res;
+    try {
+      res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body || {}),
+        cache: "no-store"
+      });
+    } catch (e) {
+      const detail = String(e?.message || "");
+      if (e?.name === "AbortError" || /Failed to fetch|NetworkError/i.test(detail)) {
+        throw new Error("与服务连接已断开，请稍后重试");
+      }
+      throw e;
+    }
+    let data = {};
+    let responseReadable = true;
+    try {
+      data = await res.json();
+    } catch (e) {
+      responseReadable = false;
+    }
+    if (res.ok && !responseReadable) {
+      throw new Error("服务响应已中断，请稍后确认状态");
+    }
     if (Array.isArray(data.masks)) masks = data.masks;
     // 有些状态接口会在正常响应里带历史 error 字段（比如测谎的上次失败原因），
     // 那不是本次请求失败。明确 ok:true 的响应用 ok 字段判定。
@@ -6105,8 +6235,9 @@
       : `<button data-act="${it.act}"${it.danger ? ' class="danger"' : ""}>${it.label}</button>`).join("");
     ctxMenu.classList.add("open");
     const r = ctxMenu.getBoundingClientRect();
-    ctxMenu.style.left = Math.max(6, Math.min(x, innerWidth - r.width - 8)) + "px";
-    ctxMenu.style.top = Math.max(6, Math.min(y, innerHeight - r.height - 8)) + "px";
+    const frame = safeViewportFrame(6);
+    ctxMenu.style.left = Math.max(frame.left, Math.min(x, frame.right - r.width)) + "px";
+    ctxMenu.style.top = Math.max(frame.top, Math.min(y, frame.bottom - r.height)) + "px";
   }
 
   ctxMenu.addEventListener("click", async (e) => {
@@ -7991,12 +8122,15 @@
     try {
       const res = await fetch("/api/autounlock/status", { cache: "no-store" });
       if (!res.ok) throw new Error("HTTP " + res.status);
-      paintAutoUnlock(await res.json());
+      const s = await res.json();
+      paintAutoUnlock(s);
+      return s;
     } catch (e) {
       if (lockUnlockState) {
         lockUnlockState.hidden = false;
         lockUnlockState.textContent = "服务断开";
       }
+      return null;
     }
   }
   if (autoUnlockPassword) autoUnlockPassword.addEventListener("input", () => {
@@ -8016,7 +8150,16 @@
       await pollAutoUnlock();
       toast(r.ok ? "解锁成功" : ("解锁失败: " + (r.msg || "未知原因")), !r.ok);
     } catch (e) {
-      toast("解锁失败: " + e.message, true);
+      const status = await pollAutoUnlock();
+      const disconnected = e?.name === "AbortError"
+        || /Failed to fetch|NetworkError|连接已断开|响应已中断/i.test(String(e?.message || ""));
+      if (status && status.last_result === "success") {
+        toast("已解锁（返回连接已断开，状态已确认）");
+      } else if (disconnected) {
+        toast("连接已断开，请查看桌面是否已解锁或稍后重试", true);
+      } else {
+        toast("解锁失败: " + e.message, true);
+      }
     } finally {
       autoUnlockNow.disabled = false;
       autoUnlockNow.textContent = "立即解锁";
@@ -9871,20 +10014,23 @@
     const paneRect = paneElement && paneElement.classList.contains("open")
       ? paneElement.getBoundingClientRect()
       : anchorRect;
-    const viewportWidth = window.innerWidth, viewportHeight = window.innerHeight;
-    const popupWidth = Math.min(440, viewportWidth - 24);
+    const frame = safeViewportFrame(12);
+    const popupWidth = Math.min(440, Math.max(160, frame.width));
     skillModal.style.width = `${popupWidth}px`;
-    const popupMaxHeight = Math.max(160, Math.min(620, Math.round(viewportHeight * .72), viewportHeight - 16));
+    const popupMaxHeight = Math.max(160,
+      Math.min(620, Math.round(frame.height * .72), frame.height));
     skillModal.style.maxHeight = `${popupMaxHeight}px`;
     const popupHeight = skillModal.offsetHeight;
     const leftOfAnchor = paneRect.left - popupWidth - 10;
     const rightOfAnchor = paneRect.right + 10;
-    const left = leftOfAnchor >= 12
+    const left = leftOfAnchor >= frame.left
       ? leftOfAnchor
-      : rightOfAnchor + popupWidth <= viewportWidth - 12
+      : rightOfAnchor + popupWidth <= frame.right
         ? rightOfAnchor
-        : Math.max(12, Math.min(viewportWidth - popupWidth - 12, anchorRect.right - popupWidth));
-    const top = Math.max(8, Math.min(viewportHeight - popupHeight - 8, anchorRect.top - 8));
+        : Math.max(frame.left,
+          Math.min(frame.right - popupWidth, anchorRect.right - popupWidth));
+    const top = Math.max(frame.top,
+      Math.min(frame.bottom - popupHeight, anchorRect.top - 8));
     skillModal.style.left = `${left}px`;
     skillModal.style.top = `${top}px`;
   }
@@ -10206,20 +10352,23 @@
     const paneRect = paneElement && paneElement.classList.contains("open")
       ? paneElement.getBoundingClientRect()
       : anchorRect;
-    const viewportWidth = window.innerWidth, viewportHeight = window.innerHeight;
-    const popupWidth = Math.min(380, viewportWidth - 24);
+    const frame = safeViewportFrame(12);
+    const popupWidth = Math.min(380, Math.max(160, frame.width));
     buffModal.style.width = `${popupWidth}px`;
-    const popupMaxHeight = Math.max(160, Math.min(620, Math.round(viewportHeight * .72), viewportHeight - 16));
+    const popupMaxHeight = Math.max(160,
+      Math.min(620, Math.round(frame.height * .72), frame.height));
     buffModal.style.maxHeight = `${popupMaxHeight}px`;
     const popupHeight = buffModal.offsetHeight;
     const leftOfAnchor = paneRect.left - popupWidth - 10;
     const rightOfAnchor = paneRect.right + 10;
-    const left = leftOfAnchor >= 12
+    const left = leftOfAnchor >= frame.left
       ? leftOfAnchor
-      : rightOfAnchor + popupWidth <= viewportWidth - 12
+      : rightOfAnchor + popupWidth <= frame.right
         ? rightOfAnchor
-        : Math.max(12, Math.min(viewportWidth - popupWidth - 12, anchorRect.right - popupWidth));
-    const top = Math.max(8, Math.min(viewportHeight - popupHeight - 8, anchorRect.top - 8));
+        : Math.max(frame.left,
+          Math.min(frame.right - popupWidth, anchorRect.right - popupWidth));
+    const top = Math.max(frame.top,
+      Math.min(frame.bottom - popupHeight, anchorRect.top - 8));
     buffModal.style.left = `${left}px`;
     buffModal.style.top = `${top}px`;
   }
@@ -10642,9 +10791,20 @@
         lastFrameW = s.client_size[0];
         lastFrameH = s.client_size[1];
         const prevClientSize = window.lastClientSize || [];
-        if (prevClientSize[0] !== lastFrameW || prevClientSize[1] !== lastFrameH) {
+        const sizeChanged = prevClientSize[0] !== lastFrameW
+          || prevClientSize[1] !== lastFrameH;
+        if (sizeChanged) {
           window.lastClientSize = [lastFrameW, lastFrameH];
           window.dispatchEvent(new Event("nav-frame-size"));
+          // 游戏画面和桌面画面的宽高可能不同。MJPEG 长连接中途换尺寸时，
+          // 部分浏览器会继续沿用旧画布，表现为桌面只显示一部分；这里主动重连一次。
+          const natW = view.naturalWidth || 0;
+          const natH = view.naturalHeight || 0;
+          const ratioDiff = natW && natH && lastFrameH && lastFrameW
+            && Math.abs(natW / natH - lastFrameW / lastFrameH) > 0.01;
+          if (window.mmZoomOn !== true && (prevClientSize[0] || ratioDiff)) {
+            refresh(true);
+          }
         }
       }
       // 轮询回填：后端记录的模型和当前选中不一致（另一端改过/存盘值）时同步回来
@@ -10695,11 +10855,25 @@
   let mmRectNorm = null;          // 编辑中的框（整帧归一化 [x1,y1,x2,y2]）
   let mmDragFrom = null;
 
+  function mmZonesMatch(a, b) {
+    return Array.isArray(a) && Array.isArray(b) && a.length === 4 && b.length === 4
+      && a.every((v, i) => Math.abs(Number(v) - Number(b[i])) < 5e-4);
+  }
+
   function paintMm(m) {
     if (m) {
-      // 拖动竖线时，轮询回来的旧范围不能把界面上的临时位置覆盖掉。
-      if (mmRangeDrag && !mobileRangeEditing && mmCfgNow && mmCfgNow.zone) {
+      // 拖动竖线及保存请求完成前，轮询回来的旧范围都不能覆盖本地位置。
+      const localActive = mmZoneLocal && Date.now() < mmZoneLocal.until;
+      if (mmRangeDrag && mmCfgNow && Array.isArray(mmCfgNow.zone)) {
         m.zone = mmCfgNow.zone.slice();
+      } else if (localActive) {
+        if (mmZonesMatch(m.zone, mmZoneLocal.zone)) {
+          mmZoneLocal = null;          // 服务端已追上本地值，恢复正常同步
+        } else {
+          m.zone = mmZoneLocal.zone.slice();
+        }
+      } else if (mmZoneLocal) {
+        mmZoneLocal = null;            // 超时后让服务端最终值接管
       }
       mmCfgNow = m;
     }
@@ -10709,6 +10883,17 @@
 
   // zone 是导航小地图 HUD 内的归一化 X ↔ 整帧归一化矩形（Y 固定成小地图高度）
   function mmMapBox() {
+    const runtime = mmCfgNow && mmCfgNow.hud;
+    const size = mmCfgNow && mmCfgNow.frame_size;
+    if (Array.isArray(runtime) && runtime.length === 4
+        && Array.isArray(size) && size.length === 2
+        && Number(size[0]) > 0 && Number(size[1]) > 0
+        && runtime.every((v) => Number.isFinite(Number(v)))) {
+      const fw = Number(size[0]);
+      const fh = Number(size[1]);
+      const box = runtime.map((v, i) => Number(v) / (i % 2 ? fh : fw));
+      if (box[2] > box[0] && box[3] > box[1]) return box;
+    }
     const b = window.navHudBoxNorm;
     return Array.isArray(b) && b.length === 4 && b[2] > b[0] && b[3] > b[1]
       ? b : null;
@@ -10820,6 +11005,10 @@
     const holeHeight = holeBottom - holeTop;
     const visible = holeWidth >= 2 && holeHeight >= 2;
     const margin = 12;
+    const frame = typeof safeViewportFrame === "function"
+      ? safeViewportFrame(margin)
+      : { left: margin, top: margin, right: vw - margin,
+          bottom: vh - margin, width: vw - margin * 2, height: vh - margin * 2 };
 
     if (!visible) {
       rangeGuideHole.style.display = "none";
@@ -10828,8 +11017,10 @@
       rangeGuideShades.left.style.cssText = "left:0;top:0;width:0;height:0";
       rangeGuideShades.right.style.cssText = "left:0;top:0;width:0;height:0";
       rangeGuideCard.dataset.placement = "center";
-      rangeGuideCard.style.left = Math.max(margin, (vw - 340) / 2) + "px";
-      rangeGuideCard.style.top = Math.max(margin, (vh - 170) / 2) + "px";
+      rangeGuideCard.style.left = rangeGuideClamp(
+        (vw - 340) / 2, frame.left, Math.max(frame.left, frame.right - 340)) + "px";
+      rangeGuideCard.style.top = rangeGuideClamp(
+        (vh - 170) / 2, frame.top, Math.max(frame.top, frame.bottom - 170)) + "px";
       return;
     }
 
@@ -10843,11 +11034,11 @@
     rangeGuideShades.left.style.cssText = `left:0;top:${holeTop}px;width:${holeLeft}px;height:${holeHeight}px`;
     rangeGuideShades.right.style.cssText = `left:${holeRight}px;top:${holeTop}px;width:${vw - holeRight}px;height:${holeHeight}px`;
 
-    const cardWidth = rangeGuideCard.offsetWidth || Math.min(340, vw - margin * 2);
+    const cardWidth = rangeGuideCard.offsetWidth || Math.min(340, frame.width);
     const cardHeight = rangeGuideCard.offsetHeight || 170;
     const gap = 18;
-    const maxLeft = Math.max(margin, vw - cardWidth - margin);
-    const maxTop = Math.max(margin, vh - cardHeight - margin);
+    const maxLeft = Math.max(frame.left, frame.right - cardWidth);
+    const maxTop = Math.max(frame.top, frame.bottom - cardHeight);
     const holeMidX = holeLeft + holeWidth / 2;
     const holeMidY = holeTop + holeHeight / 2;
     let placement;
@@ -10856,30 +11047,30 @@
     let arrowX = 24;
     let arrowY = 24;
 
-    if (vw - holeRight >= cardWidth + gap + margin) {
+    if (frame.right - holeRight >= cardWidth + gap + margin) {
       placement = "right";
       cardLeft = holeRight + gap;
-      cardTop = rangeGuideClamp(holeMidY - cardHeight / 2, margin, maxTop);
+      cardTop = rangeGuideClamp(holeMidY - cardHeight / 2, frame.top, maxTop);
       arrowY = rangeGuideClamp(holeMidY - cardTop, 16, Math.max(16, cardHeight - 16));
-    } else if (holeLeft >= cardWidth + gap + margin) {
+    } else if (holeLeft - frame.left >= cardWidth + gap + margin) {
       placement = "left";
       cardLeft = holeLeft - gap - cardWidth;
-      cardTop = rangeGuideClamp(holeMidY - cardHeight / 2, margin, maxTop);
+      cardTop = rangeGuideClamp(holeMidY - cardHeight / 2, frame.top, maxTop);
       arrowY = rangeGuideClamp(holeMidY - cardTop, 16, Math.max(16, cardHeight - 16));
-    } else if (vh - holeBottom >= cardHeight + gap + margin) {
+    } else if (frame.bottom - holeBottom >= cardHeight + gap + margin) {
       placement = "bottom";
-      cardLeft = rangeGuideClamp(holeMidX - cardWidth / 2, margin, maxLeft);
+      cardLeft = rangeGuideClamp(holeMidX - cardWidth / 2, frame.left, maxLeft);
       cardTop = holeBottom + gap;
       arrowX = rangeGuideClamp(holeMidX - cardLeft, 16, Math.max(16, cardWidth - 16));
-    } else if (holeTop >= cardHeight + gap + margin) {
+    } else if (holeTop - frame.top >= cardHeight + gap + margin) {
       placement = "top";
-      cardLeft = rangeGuideClamp(holeMidX - cardWidth / 2, margin, maxLeft);
+      cardLeft = rangeGuideClamp(holeMidX - cardWidth / 2, frame.left, maxLeft);
       cardTop = holeTop - gap - cardHeight;
       arrowX = rangeGuideClamp(holeMidX - cardLeft, 16, Math.max(16, cardWidth - 16));
     } else {
       placement = "center";
-      cardLeft = rangeGuideClamp(holeMidX - cardWidth / 2, margin, maxLeft);
-      cardTop = rangeGuideClamp(holeMidY - cardHeight / 2, margin, maxTop);
+      cardLeft = rangeGuideClamp(holeMidX - cardWidth / 2, frame.left, maxLeft);
+      cardTop = rangeGuideClamp(holeMidY - cardHeight / 2, frame.top, maxTop);
     }
 
     rangeGuideCard.dataset.placement = placement;
@@ -11397,20 +11588,60 @@
   setInterval(watchVersion, 1500);
 
   /* ================= 手机横屏触控 -> CH9329F 鼠标 =================
-     单指滑动 = 鼠标跟随移动；单指轻点 = 左键；双指轻点 = 右键。
-     滑动走 WebSocket 低延迟通道，每帧只保留最新位置，不排队积压。 */
+     单指滑动 = 按手指位移相对移动鼠标，不跟随手指坐标；单指轻点 = 左键；双指轻点 = 右键。
+     滑动走 WebSocket 低延迟通道，按 8ms 窗口汇总；服务端累计位移，不排队积压。 */
   (() => {
     const tile = $("tile");
     if (!tile) return;
+    const cursorEl = $("phoneRemoteCursor");
     const TAP_TOL = 8;
     const MAX_TAP_MS = 420;
-    const MOVE_INTERVAL_MS = 16;
+    const MOVE_INTERVAL_MS = 8;
     let pending = null;
     let socket = null;
     let socketRetry = 0;
     let lastMoveAt = 0;
-    let queuedMove = null;
+    let queuedDelta = null;
     let moveTimer = 0;
+    let cursor = null;
+    let cursorControllable = true;
+
+    function clamp01(value) {
+      return value < 0 ? 0 : value > 1 ? 1 : value;
+    }
+
+    function paintRemoteCursor() {
+      if (!cursorEl) return;
+      const bw = Number(tile.clientWidth) || 0;
+      const bh = Number(tile.clientHeight) || 0;
+      const frameW = (typeof lastNW !== "undefined" && Number(lastNW)) || 16;
+      const frameH = (typeof lastNH !== "undefined" && Number(lastNH)) || 9;
+      const visible = !!(active() && cursor && bw > 0 && bh > 0);
+      cursorEl.classList.toggle("visible", visible);
+      cursorEl.classList.toggle("blocked", !cursorControllable);
+      if (!visible) return;
+      const scale = Math.min(bw / frameW, bh / frameH);
+      const contentW = frameW * scale;
+      const contentH = frameH * scale;
+      const contentLeft = (bw - contentW) / 2;
+      const contentTop = (bh - contentH) / 2;
+      cursorEl.style.left = (contentLeft + cursor.x * contentW) + "px";
+      cursorEl.style.top = (contentTop + cursor.y * contentH) + "px";
+    }
+
+    function setRemoteCursor(x, y, controllable) {
+      x = Number(x);
+      y = Number(y);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+      if (typeof controllable === "boolean") cursorControllable = controllable;
+      cursor = { x: clamp01(x), y: clamp01(y) };
+      paintRemoteCursor();
+    }
+
+    function predictRemoteCursor(dx, dy) {
+      if (!cursor) return;
+      setRemoteCursor(cursor.x + dx, cursor.y + dy);
+    }
 
     function ignoredTarget(target) {
       return !!(target && target.closest
@@ -11433,11 +11664,19 @@
       }
       socket.addEventListener("open", () => {
         socketRetry = 0;
-        if (queuedMove && active()) flushMove();
+        if (queuedDelta && active()) flushMove();
+        if (cursorEl) sendMessage({ type: "cursor_sync" });
       });
       socket.addEventListener("message", (event) => {
         let data = null;
         try { data = JSON.parse(event.data); } catch (e) { return; }
+        if (data && data.type === "cursor") {
+          // 手指仍按着时继续使用本地预测；停顿后的校正用于消除触边偏移。
+          if (!pending) {
+            setRemoteCursor(data.x, data.y, data.controllable !== false);
+          }
+          return;
+        }
         if (data && data.ok === false) {
           toast("鼠标控制失败: " + (data.msg || "未知原因"), true);
         }
@@ -11467,23 +11706,23 @@
         }
       }).catch(() => toast("鼠标控制请求失败", true));
     }
-    function sendTap(x, y, button) {
-      const p = toNorm({ clientX: x, clientY: y });
-      const payload = { type: "tap", x: p.x, y: p.y, button };
+    function sendTap(button) {
+      const payload = { type: "tap", button };
       if (!sendMessage(payload)) fallbackPost("/api/phone-control/tap", payload);
     }
     function flushMove() {
       moveTimer = 0;
-      const point = queuedMove;
-      queuedMove = null;
-      if (!point || !active()) return;
-      const p = toNorm({ clientX: point.x, clientY: point.y });
-      const payload = { type: "move", x: p.x, y: p.y };
+      const delta = queuedDelta;
+      queuedDelta = null;
+      if (!delta || !active() || (!delta.dx && !delta.dy)) return;
+      const payload = { type: "move_rel", dx: delta.dx, dy: delta.dy };
       lastMoveAt = performance.now();
-      if (!sendMessage(payload)) fallbackPost("/api/phone-control/move", payload);
+      if (!sendMessage(payload)) fallbackPost("/api/phone-control/move-rel", payload);
     }
-    function sendMove(x, y, immediate = false) {
-      queuedMove = { x, y };
+    function sendDelta(dx, dy, immediate = false) {
+      if (!queuedDelta) queuedDelta = { dx: 0, dy: 0 };
+      queuedDelta.dx += dx;
+      queuedDelta.dy += dy;
       const wait = MOVE_INTERVAL_MS - (performance.now() - lastMoveAt);
       if (immediate || wait <= 0) {
         if (moveTimer) clearTimeout(moveTimer);
@@ -11495,7 +11734,10 @@
     function rememberTouch(t) {
       if (!pending) return;
       if (!pending.touches.some((item) => item.id === t.identifier)) {
-        pending.touches.push({ id: t.identifier, x: t.clientX, y: t.clientY });
+        pending.touches.push({
+          id: t.identifier, x: t.clientX, y: t.clientY,
+          lastX: t.clientX, lastY: t.clientY,
+        });
       }
     }
 
@@ -11516,24 +11758,39 @@
         moved: false,
         touches: [],
       };
+      queuedDelta = null;
+      if (moveTimer) { clearTimeout(moveTimer); moveTimer = 0; }
       for (const t of event.touches) rememberTouch(t);
       pending.firstX = event.touches[0].clientX;
       pending.firstY = event.touches[0].clientY;
-      if (event.touches.length === 1) sendMove(pending.firstX, pending.firstY, true);
     }, { passive: false });
 
     tile.addEventListener("touchmove", (event) => {
       if (!pending || !active()) return;
       event.preventDefault();
+      let singleStep = null;
       for (const t of event.touches) {
         const ref = pending.touches.find((item) => item.id === t.identifier);
         if (!ref) continue;
+        const stepX = t.clientX - ref.lastX;
+        const stepY = t.clientY - ref.lastY;
+        ref.lastX = t.clientX;
+        ref.lastY = t.clientY;
         pending.maxMoved = Math.max(
           pending.maxMoved, Math.hypot(t.clientX - ref.x, t.clientY - ref.y));
+        if (pending.count === 1 && event.touches.length === 1) {
+          singleStep = { dx: stepX, dy: stepY };
+        }
       }
       if (pending.count === 1 && event.touches.length === 1) {
         if (pending.maxMoved > TAP_TOL) pending.moved = true;
-        if (pending.moved) sendMove(event.touches[0].clientX, event.touches[0].clientY);
+        if (pending.moved && singleStep) {
+          const z = uiZoom();
+          const dx = singleStep.dx / z / Math.max(1, L.w);
+          const dy = singleStep.dy / z / Math.max(1, L.h);
+          predictRemoteCursor(dx, dy);
+          sendDelta(dx, dy);
+        }
       }
     }, { passive: false });
 
@@ -11547,16 +11804,30 @@
       const elapsed = Date.now() - pending.startedAt;
       if (!pending.moved && elapsed <= MAX_TAP_MS && pending.maxMoved <= TAP_TOL) {
         const button = pending.count === 2 ? "right" : "left";
-        sendTap(pending.firstX, pending.firstY, button);
+        sendTap(button);
+      }
+      if (queuedDelta) {
+        if (moveTimer) clearTimeout(moveTimer);
+        flushMove();
       }
       pending = null;
     }, { passive: false });
 
-    tile.addEventListener("touchcancel", () => { pending = null; });
+    tile.addEventListener("touchcancel", () => {
+      if (queuedDelta) {
+        if (moveTimer) clearTimeout(moveTimer);
+        flushMove();
+      }
+      pending = null;
+    });
     landscapePhone.addEventListener("change", (event) => {
       pending = null;
-      if (event.matches) connectSocket();
+      if (event.matches) {
+        paintRemoteCursor();
+        connectSocket();
+      }
       else {
+        paintRemoteCursor();
         clearTimeout(socketRetry);
         if (socket) { try { socket.close(); } catch (e) { /* 忽略 */ } }
         socket = null;
@@ -11666,17 +11937,16 @@
       const scale = menu.offsetWidth > 0 && menuRect.width > 0
         ? menuRect.width / menu.offsetWidth
         : 1;
-      const viewportWidth = window.innerWidth;
-      const viewportHeight = window.innerHeight;
-      const availableWidth = Math.max(220, (viewportWidth - 16) / scale);
+      const frame = safeViewportFrame(8);
+      const availableWidth = Math.max(220, frame.width / scale);
       panes.style.width = `${Math.min(APP_PANE_WIDTHS[appId] || 440, availableWidth)}px`;
 
       const paneWidth = panes.offsetWidth;
       const paneHeight = panes.offsetHeight;
-      const minLeft = (8 - menuRect.left) / scale;
-      const maxLeft = (viewportWidth - 8 - menuRect.left) / scale - paneWidth;
-      const minTop = (8 - menuRect.top) / scale;
-      const maxTop = (viewportHeight - 8 - menuRect.top) / scale - paneHeight;
+      const minLeft = (frame.left - menuRect.left) / scale;
+      const maxLeft = (frame.right - menuRect.left) / scale - paneWidth;
+      const minTop = (frame.top - menuRect.top) / scale;
+      const maxTop = (frame.bottom - menuRect.top) / scale - paneHeight;
       const buttonCenter = btn.offsetLeft + btn.offsetWidth / 2;
       let left = clampNumber(buttonCenter - paneWidth / 2, minLeft, maxLeft);
       let top = btn.offsetTop - paneHeight - 8;
@@ -11786,7 +12056,7 @@
   const zoomMapName = document.getElementById("mmZoomMapName");
   hudBox.addEventListener("click", (event) => {
     if (typeof window.setMmZoom !== "function") return;
-    const box = window.navHudBoxNorm;
+    const box = mmMapBox() || window.navHudBoxNorm;
     if (!Array.isArray(box) || box.length !== 4) return;
     event.preventDefault();
     event.stopPropagation();
@@ -11945,7 +12215,10 @@
       zoomMapName.textContent = cfg.map_id ? "地图：" + mapName : "地图：未识别";
     }
     window.navHudBoxNorm = [x0, y0, x1, y1];
-    if (window.mmZoomOn) window.setMmZoom?.(true, window.navHudBoxNorm);
+    if (window.mmZoomOn) {
+      // 放大预览打开后保持裁切口径不变，避免定位框每次轻微抖动就重连码流。
+      window.setMmZoom?.(true, window.mmZoomBox || mmMapBox() || window.navHudBoxNorm);
+    }
     hudMask.classList.add("ng-on");
     if (mmCal === "zone") paintRangeGuide();
     paintMiniView(lastMiniView || info?.mini_view_norm);
@@ -12331,7 +12604,12 @@
       const d = await postJSON(detectUrl, {});
       if (!d || !Array.isArray(d.box)) throw new Error("没有返回小地图区域");
       if (window.navAvailable !== false && window.mmAutoMatch) {
-        await window.mmAutoMatch(silent);
+        const prematch = d.match && d.match.map_id ? {
+          map_id: d.match.map_id,
+          name: d.match.name,
+          conf: d.match.score ?? d.match.conf,
+        } : null;
+        await window.mmAutoMatch(silent, prematch);
       }
       await refreshSetup();
       if (!silent && window.toast) window.toast(window.navAvailable === false
@@ -12530,25 +12808,28 @@
   }
 
   let mmAutoMatching = false;
-  window.mmAutoMatch = async (silent = false) => {
+  window.mmAutoMatch = async (silent = false, prematched = null) => {
     if (mmAutoMatching) return;
     mmAutoMatching = true;
     if (!silent && window.toast) window.toast("正在匹配大地图…");
     try {
       await loadState();
       if (!hudBox) throw new Error("小地图区域丢失");
-      await loadFrame();
-      const r = await fetch("/api/maptool/match", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ box: hudBox })
-      });
-      const d = await r.json();
-      useRefinedBox(d);
-      if (!r.ok || !d.ok) throw new Error(d.msg || d.result?.msg || "匹配失败");
-      const cs = (d.result?.candidates || []).slice()
-        .sort((a, b) => (b.conf || 0) - (a.conf || 0));
-      if (!cs.length) throw new Error("没有匹配到候选地图，请重新刷新小地图区域");
-      const best = cs[0];
+      let best = prematched;
+      if (!best || !best.map_id) {
+        await loadFrame();
+        const r = await fetch("/api/maptool/match", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ box: hudBox })
+        });
+        const d = await r.json();
+        useRefinedBox(d);
+        if (!r.ok || !d.ok) throw new Error(d.msg || d.result?.msg || "匹配失败");
+        const cs = (d.result?.candidates || []).slice()
+          .sort((a, b) => (b.conf || 0) - (a.conf || 0));
+        if (!cs.length) throw new Error("没有匹配到候选地图，请重新刷新小地图区域");
+        best = cs[0];
+      }
       await apply(best);
       if (!silent && window.toast) {
         window.toast(`已自动匹配：${best.name || best.map_id}`);

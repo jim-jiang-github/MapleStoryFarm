@@ -25,6 +25,7 @@ class FakeMouse:
         self._route = route
         self.fail_on_click = fail_on_click
         self.calls = []
+        self.strict_hid_calls = []
         self.closed = False
 
     def active_route(self):
@@ -33,12 +34,19 @@ class FakeMouse:
     def hardware_ready(self):
         return self._route == "hid"
 
-    def mouse_move_abs(self, x, y, width, height, force=False):
+    def mouse_move_abs(self, x, y, width, height, force=False, strict_hid=False):
         self.calls.append(("move", x, y, width, height, force))
+        self.strict_hid_calls.append(("move", strict_hid))
         return self._route
 
-    def mouse_button(self, down, force=False, button="left"):
+    def mouse_move_rel(self, dx, dy, force=False, strict_hid=False):
+        self.calls.append(("move_rel", dx, dy, force))
+        self.strict_hid_calls.append(("move_rel", strict_hid))
+        return self._route
+
+    def mouse_button(self, down, force=False, button="left", strict_hid=False):
         self.calls.append(("button", down, force, button))
+        self.strict_hid_calls.append(("button", strict_hid))
         if self.fail_on_click and down:
             raise RuntimeError("CH9329 鼠标按键失败")
         return self._route
@@ -60,6 +68,8 @@ class PhoneControlTest(unittest.TestCase):
         with patch.object(phonecontrol.screen.grabber, "mode", mode), \
              patch.object(phonecontrol, "_active_target",
                           return_value=123 if foreground else None), \
+             patch.object(phonecontrol, "_login_foreground", return_value=False), \
+             patch.object(phonecontrol, "_activate_phone_target", return_value=False), \
              patch.object(phonecontrol.window, "game_client_region",
                           return_value={"left": 100, "top": 50, "width": 1000, "height": 600}), \
              patch.object(phonecontrol, "primary_monitor_rect",
@@ -87,6 +97,23 @@ class PhoneControlTest(unittest.TestCase):
         self.assertEqual(mouse.calls[1][3], "right")
         self.assertEqual(mouse.calls[-1], ("button", False, True, "right"))
 
+    def test_click_uses_current_cursor_without_moving(self):
+        mouse = FakeMouse()
+        fake_bot = type("Bot", (), {"sender": mouse})()
+        with patch.object(phonecontrol.screen.grabber, "mode", "game_shot"), \
+             patch.object(phonecontrol, "_active_target", return_value=123), \
+             patch.object(phonecontrol.window, "game_client_region",
+                          return_value={"left": 100, "top": 50, "width": 1000, "height": 600}), \
+             patch.object(phonecontrol.botrun, "game_bot", fake_bot), \
+             patch.object(phonecontrol.time, "sleep"):
+            result = phonecontrol.click("left")
+        self.assertTrue(result["ok"])
+        self.assertNotIn("x", result)
+        self.assertEqual(mouse.calls, [
+            ("button", True, False, "left"),
+            ("button", False, True, "left"),
+        ])
+
     def test_move_maps_coordinate_without_clicking(self):
         mouse = FakeMouse()
         fake_bot = type("Bot", (), {"sender": mouse})()
@@ -101,6 +128,117 @@ class PhoneControlTest(unittest.TestCase):
         self.assertEqual(mouse.calls, [
             ("move", 350, 500, 1000, 600, False),
         ])
+
+    def test_cursor_position_maps_to_current_remote_control_region(self):
+        with patch.object(phonecontrol.screen.grabber, "mode", "desktop"), \
+             patch.object(phonecontrol, "primary_monitor_rect",
+                          return_value=(0, 0, 1920, 1080)), \
+             patch.object(phonecontrol, "cursor_pos", return_value=(960, 270)):
+            result = phonecontrol.cursor_position()
+        self.assertAlmostEqual(result["x"], 0.5)
+        self.assertAlmostEqual(result["y"], 0.25)
+        self.assertEqual(result["target"], "desktop")
+
+    def test_cursor_position_hides_cursor_outside_capture_region(self):
+        with patch.object(phonecontrol.screen.grabber, "mode", "desktop"), \
+             patch.object(phonecontrol, "primary_monitor_rect",
+                          return_value=(0, 0, 1920, 1080)), \
+             patch.object(phonecontrol, "cursor_pos", return_value=(2200, 270)):
+            self.assertIsNone(phonecontrol.cursor_position())
+
+    def test_cursor_position_is_visible_but_blocked_when_game_window_is_background(self):
+        with patch.object(phonecontrol.screen.grabber, "mode", "game_shot"), \
+             patch.object(phonecontrol, "_active_target", return_value=None), \
+             patch.object(phonecontrol, "_login_foreground", return_value=False), \
+             patch.object(phonecontrol.window, "game_client_region",
+                          return_value={"left": 100, "top": 50, "width": 1000, "height": 600}), \
+             patch.object(phonecontrol, "cursor_pos", return_value=(600, 200)):
+            result = phonecontrol.cursor_position()
+        self.assertAlmostEqual(result["x"], 0.5)
+        self.assertAlmostEqual(result["y"], 0.25)
+        self.assertFalse(result["controllable"])
+
+    def test_game_cursor_outside_window_is_clamped_to_visible_edge(self):
+        with patch.object(phonecontrol.screen.grabber, "mode", "game_shot"), \
+             patch.object(phonecontrol, "_active_target", return_value=None), \
+             patch.object(phonecontrol, "_login_foreground", return_value=False), \
+             patch.object(phonecontrol.window, "game_client_region",
+                          return_value={"left": 100, "top": 50, "width": 1000, "height": 600}), \
+             patch.object(phonecontrol, "cursor_pos", return_value=(50, 20)):
+            result = phonecontrol.cursor_position()
+        self.assertEqual((result["x"], result["y"]), (0.0, 0.0))
+        self.assertFalse(result["controllable"])
+
+    def test_first_phone_move_focuses_game_then_uses_ch9329(self):
+        mouse = FakeMouse(route="hid")
+        fake_bot = type("Bot", (), {"sender": mouse})()
+        with patch.object(phonecontrol.screen.grabber, "mode", "game_shot"), \
+             patch.object(phonecontrol, "_active_target",
+                          side_effect=[None, None, 123]), \
+             patch.object(phonecontrol, "_login_foreground", return_value=False), \
+             patch.object(phonecontrol.login_overlay, "preview_hwnd", return_value=0), \
+             patch.object(phonecontrol.window, "find_game_window", return_value=123), \
+             patch.object(phonecontrol.window, "bring_to_front",
+                          return_value=(True, "已前置")) as focus, \
+             patch.object(phonecontrol.window, "game_client_region",
+                          return_value={"left": 100, "top": 50, "width": 1000, "height": 600}), \
+             patch.object(phonecontrol.botrun, "game_bot", fake_bot):
+            result = phonecontrol.move_relative(0.1, -0.25)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["route"], "hid")
+        focus.assert_called_once_with()
+        self.assertEqual(mouse._route, "hid")
+        self.assertEqual(mouse.calls, [("move_rel", 100, -150, False)])
+        self.assertEqual(mouse.strict_hid_calls, [("move_rel", True)])
+
+    def test_strict_hid_mouse_never_falls_back_to_software(self):
+        sender = phonecontrol.input_sender.Sender(mode="soft", defer_start=True)
+        with patch.object(phonecontrol.input_sender.sendinput,
+                          "move_mouse_rel") as soft:
+            with self.assertRaisesRegex(RuntimeError, "CH9329"):
+                sender.mouse_move_rel(10, 20, strict_hid=True)
+        soft.assert_not_called()
+
+    def test_move_relative_scales_delta_to_region(self):
+        mouse = FakeMouse()
+        fake_bot = type("Bot", (), {"sender": mouse})()
+        with patch.object(phonecontrol.screen.grabber, "mode", "game_shot"), \
+             patch.object(phonecontrol, "_active_target", return_value=123), \
+             patch.object(phonecontrol.window, "game_client_region",
+                          return_value={"left": 100, "top": 50, "width": 1000, "height": 600}), \
+             patch.object(phonecontrol.botrun, "game_bot", fake_bot):
+            result = phonecontrol.move_relative(0.1, -0.25)
+        self.assertTrue(result["ok"])
+        self.assertEqual((result["dx"], result["dy"]), (100, -150))
+        self.assertEqual(mouse.calls, [("move_rel", 100, -150, False)])
+
+    def test_subpixel_relative_movement_is_carried_to_later_updates(self):
+        mouse = FakeMouse()
+        fake_bot = type("Bot", (), {"sender": mouse})()
+        with patch.object(phonecontrol.screen.grabber, "mode", "game_shot"), \
+             patch.object(phonecontrol, "_active_target", return_value=123), \
+             patch.object(phonecontrol.window, "game_client_region",
+                          return_value={"left": 100, "top": 50, "width": 1000, "height": 600}), \
+             patch.object(phonecontrol.botrun, "game_bot", fake_bot):
+            sent = [phonecontrol.move_relative(0.0004, 0) for _ in range(5)]
+        self.assertEqual(sum(item["dx"] for item in sent), 2)
+        self.assertEqual(sum(call[1] for call in mouse.calls), 2)
+
+    def test_move_relative_ignores_locked_desktop(self):
+        mouse = FakeMouse()
+        fake_bot = type("Bot", (), {"sender": mouse})()
+        with patch.object(phonecontrol.screen.grabber, "mode", "locked"), \
+             patch.object(phonecontrol.botrun, "game_bot", fake_bot):
+            result = phonecontrol.move_relative(0.1, 0.2)
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["ignored"])
+        self.assertEqual(mouse.calls, [])
+
+    def test_invalid_relative_delta_rejected(self):
+        with self.assertRaises(ValueError):
+            phonecontrol.move_relative(None, 0.1)
+        with self.assertRaises(ValueError):
+            phonecontrol.move_relative(0.1, float("nan"))
 
     def test_desktop_mode_controls_primary_monitor_when_game_closed(self):
         mouse = FakeMouse()
@@ -129,6 +267,26 @@ class PhoneControlTest(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertTrue(result["ignored"])
         self.assertEqual(mouse.calls, [])
+
+    def test_login_window_in_foreground_controls_game_client_region(self):
+        mouse = FakeMouse()
+        fake_bot = type("Bot", (), {"sender": mouse})()
+        with patch.object(phonecontrol.screen.grabber, "mode", "game_shot"), \
+             patch.object(phonecontrol, "_active_target", return_value=None), \
+             patch.object(phonecontrol, "_login_foreground", return_value=True), \
+             patch.object(phonecontrol.window, "game_client_region",
+                          return_value={"left": 100, "top": 50, "width": 1000, "height": 600}), \
+             patch.object(phonecontrol.botrun, "game_bot", fake_bot), \
+             patch.object(phonecontrol.time, "sleep"):
+            result = phonecontrol.tap(0.5, 0.25, "left")
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["target"], "game")
+        self.assertEqual((result["x"], result["y"]), (600, 200))
+        self.assertEqual(mouse.calls, [
+            ("move", 600, 200, 1000, 600, False),
+            ("button", True, False, "left"),
+            ("button", False, True, "left"),
+        ])
 
     def test_locked_desktop_is_silently_ignored(self):
         mouse = FakeMouse()
@@ -194,12 +352,25 @@ class PhoneControlTest(unittest.TestCase):
         with TestClient(app) as client:
             bad = client.post("/api/phone-control/tap", json={"x": 2, "y": 0.5})
             self.assertEqual(bad.status_code, 400)
+            bad_rel = client.post("/api/phone-control/move-rel", json={"dx": "bad", "dy": 0.1})
+            self.assertEqual(bad_rel.status_code, 400)
             with patch.object(route.phonecontrol, "tap",
                               return_value={"ok": True, "button": "right"}) as tap:
                 good = client.post("/api/phone-control/tap",
                                    json={"x": 0.25, "y": 0.75, "button": "right"})
             self.assertEqual(good.status_code, 200)
             tap.assert_called_once_with(0.25, 0.75, "right")
+            with patch.object(route.phonecontrol, "click",
+                              return_value={"ok": True, "button": "left"}) as click:
+                current = client.post("/api/phone-control/tap", json={"button": "left"})
+            self.assertEqual(current.status_code, 200)
+            click.assert_called_once_with("left")
+            with patch.object(route.phonecontrol, "move_relative",
+                              return_value={"ok": True, "dx": 100, "dy": -50}) as move_rel:
+                good_rel = client.post("/api/phone-control/move-rel",
+                                       json={"dx": 0.1, "dy": -0.05})
+            self.assertEqual(good_rel.status_code, 200)
+            move_rel.assert_called_once_with(0.1, -0.05)
 
     def test_websocket_moves_then_clicks_on_the_same_connection(self):
         app = FastAPI()
@@ -207,19 +378,59 @@ class PhoneControlTest(unittest.TestCase):
         with TestClient(app) as client, \
              patch.object(route.phonecontrol, "move",
                           return_value={"ok": False, "msg": "离线"}) as move, \
+             patch.object(route.phonecontrol, "move_relative",
+                          return_value={"ok": False, "msg": "相对移动离线"}) as move_rel, \
              patch.object(route.phonecontrol, "tap",
-                          return_value={"ok": True, "button": "right"}) as tap:
+                          return_value={"ok": True, "button": "right"}) as tap, \
+             patch.object(route.phonecontrol, "click",
+                          return_value={"ok": True, "button": "left"}) as click:
             with client.websocket_connect("/ws/phone-control") as websocket:
                 websocket.send_json({"type": "move", "x": 0.2, "y": 0.3})
                 move_response = websocket.receive_json()
+                websocket.send_json({"type": "move_rel", "dx": 0.05, "dy": -0.1})
+                move_rel_response = websocket.receive_json()
                 websocket.send_json({
                     "type": "tap", "x": 0.4, "y": 0.5, "button": "right",
                 })
                 response = websocket.receive_json()
+                websocket.send_json({"type": "tap", "button": "left"})
+                click_response = websocket.receive_json()
         self.assertEqual(move_response, {"ok": False, "msg": "离线"})
+        self.assertEqual(move_rel_response, {"ok": False, "msg": "相对移动离线"})
         self.assertEqual(response, {"ok": True, "button": "right"})
+        self.assertEqual(click_response, {"ok": True, "button": "left"})
         move.assert_called_once_with(0.2, 0.3)
+        move_rel.assert_called_once_with(0.05, -0.1)
         tap.assert_called_once_with(0.4, 0.5, "right")
+        click.assert_called_once_with("left")
+
+    def test_websocket_sends_authoritative_cursor_for_phone_prediction(self):
+        app = FastAPI()
+        app.include_router(route.router)
+        with TestClient(app) as client, \
+             patch.object(route.phonecontrol, "move_relative",
+                          return_value={"ok": True, "dx": 10, "dy": 5}) as move_rel, \
+             patch.object(route.phonecontrol, "cursor_position",
+                          return_value={"x": 0.4, "y": 0.6, "target": "game"}) as cursor:
+            with client.websocket_connect("/ws/phone-control") as websocket:
+                websocket.send_json({"type": "cursor_sync"})
+                initial = websocket.receive_json()
+                websocket.send_json({"type": "move_rel", "dx": 0.05, "dy": 0.1})
+                corrected = websocket.receive_json()
+        self.assertEqual(initial, {
+            "type": "cursor", "x": 0.4, "y": 0.6,
+            "target": "game", "controllable": True,
+        })
+        self.assertEqual(corrected, initial)
+        move_rel.assert_called_once_with(0.05, 0.1)
+        self.assertGreaterEqual(cursor.call_count, 2)
+
+    def test_relative_moves_accumulate_while_hid_sender_is_busy(self):
+        pending = route._merge_relative_move(None, 0.1, -0.2)
+        pending = route._merge_relative_move(pending, 0.25, 0.05)
+        pending = route._merge_relative_move(pending, -0.05, 0.3)
+        self.assertAlmostEqual(pending[0], 0.3)
+        self.assertAlmostEqual(pending[1], 0.15)
 
     def test_hid_frame_sets_right_button_bit(self):
         frame = hid.relative_mouse_frame(buttons=hid.MOUSE_BTN_RIGHT)
@@ -239,6 +450,17 @@ class PhoneControlTest(unittest.TestCase):
         self.assertEqual((chosen["left"], chosen["top"],
                           chosen["width"], chosen["height"]),
                          (0, 0, 1920, 1080))
+
+    def test_desktop_capture_uses_primary_rect_when_mss_sizes_differ(self):
+        sct = type("FakeSct", (), {"monitors": [
+            {"left": 0, "top": 0, "width": 3840, "height": 1080},
+            {"left": 1920, "top": 0, "width": 1920, "height": 1080},
+        ]})()
+        with patch.object(capture_screen, "primary_monitor_rect",
+                          return_value=(0, 0, 2560, 1600)):
+            chosen = capture_screen._primary_monitor(sct)
+        self.assertEqual(chosen, {"left": 0, "top": 0,
+                                  "width": 2560, "height": 1600})
 
 
 if __name__ == "__main__":

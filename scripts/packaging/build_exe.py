@@ -407,6 +407,7 @@ def build(onefile, clean, dry_run=False):
         # WGC：登录卫士是独立的高完整性分层窗口，窗口 DC 抓不到画面
         "--collect-all", "windows_capture",
         "--collect-all", "multipart",
+        "--collect-submodules", "websockets",
         "--hidden-import", "pystray._win32",
         # uvicorn 的协议实现是字符串动态加载的，静态分析抓不到
         "--hidden-import", "uvicorn.logging",

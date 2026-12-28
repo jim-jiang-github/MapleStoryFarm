@@ -337,7 +337,7 @@ class Sender:
                 return self._hid_key(name, down)
             return self._soft_key(name, down)
 
-    def mouse_move_abs(self, x, y, width, height, force=False):
+    def mouse_move_abs(self, x, y, width, height, force=False, strict_hid=False):
         """把光标移到屏幕绝对坐标。"""
         with self._exclusive_lock:
             if self._exclusive_owner and not force:
@@ -349,7 +349,7 @@ class Sender:
                     message = self.err or "CH9329 鼠标不可用，请检查串口和硬件连接"
                     if k is not None:
                         self._drop_hid(message)
-                    if self.mode == "hid":
+                    if self.mode == "hid" or strict_hid:
                         raise RuntimeError(message)
                 else:
                     try:
@@ -368,15 +368,49 @@ class Sender:
                         return "hid"
                     except Exception as e:  # noqa: BLE001
                         self._drop_hid(f"CH9329 鼠标移动失败: {e}")
-                        if self.mode == "hid":
+                        if self.mode == "hid" or strict_hid:
                             raise RuntimeError(self.err) from e
+            if strict_hid:
+                raise RuntimeError(self.err or "CH9329 鼠标不可用")
             if sendinput.move_mouse_abs(int(x), int(y)) < 1:
                 self.err = "软件鼠标移动被系统拦下：请改用 CH9329F 硬件输入，或选择「软件模拟键鼠」并确认 UAC"
                 raise RuntimeError(self.err)
             self.err = ""
             return "soft"
 
-    def mouse_button(self, down, force=False, button="left"):
+    def mouse_move_rel(self, dx, dy, force=False, strict_hid=False):
+        """按相对位移移动光标，可跨越显示器边界。"""
+        dx, dy = int(dx), int(dy)
+        with self._exclusive_lock:
+            if self._exclusive_owner and not force:
+                raise RuntimeError("自动鼠标已暂停：正在解锁屏幕")
+            route = self.active_route()
+            if route == "hid":
+                k = self.hid
+                if k is None or not self._hid_alive(k):
+                    message = self.err or "CH9329 鼠标不可用，请检查串口和硬件连接"
+                    if k is not None:
+                        self._drop_hid(message)
+                    if self.mode == "hid" or strict_hid:
+                        raise RuntimeError(message)
+                else:
+                    try:
+                        k.move_mouse_rel(dx, dy)
+                        self.err = ""
+                        return "hid"
+                    except Exception as e:  # noqa: BLE001
+                        self._drop_hid(f"CH9329 鼠标移动失败: {e}")
+                        if self.mode == "hid" or strict_hid:
+                            raise RuntimeError(self.err) from e
+            if strict_hid:
+                raise RuntimeError(self.err or "CH9329 鼠标不可用")
+            if sendinput.move_mouse_rel(dx, dy) < 1:
+                self.err = "软件鼠标移动被系统拦下：请改用 CH9329F 硬件输入，或选择「软件模拟键鼠」并确认 UAC"
+                raise RuntimeError(self.err)
+            self.err = ""
+            return "soft"
+
+    def mouse_button(self, down, force=False, button="left", strict_hid=False):
         """按下或抬起鼠标键；硬件路径支持 left / right，软件路径仅支持 left。"""
         if button not in ("left", "right"):
             raise ValueError("鼠标按键只支持 left / right")
@@ -390,7 +424,7 @@ class Sender:
                     message = self.err or "CH9329 鼠标不可用，请检查串口和硬件连接"
                     if k is not None:
                         self._drop_hid(message)
-                    if self.mode == "hid":
+                    if self.mode == "hid" or strict_hid:
                         raise RuntimeError(message)
                 else:
                     try:
@@ -399,8 +433,10 @@ class Sender:
                         return "hid"
                     except Exception as e:  # noqa: BLE001
                         self._drop_hid(f"CH9329 鼠标按键失败: {e}")
-                        if self.mode == "hid":
+                        if self.mode == "hid" or strict_hid:
                             raise RuntimeError(self.err) from e
+            if strict_hid:
+                raise RuntimeError(self.err or "CH9329 鼠标不可用")
             if button == "right":
                 raise RuntimeError("软件鼠标右键不可用，请改用 CH9329F 硬件输入")
             if sendinput.send_mouse_button(bool(down)) < 1:

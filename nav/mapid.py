@@ -13,7 +13,8 @@ from concurrent.futures import ThreadPoolExecutor
 import cv2
 import numpy as np
 
-from .minidata import iter_minimap_dirs, load_minimap, load_minimap_meta  # noqa: E402
+from .minidata import (iter_minimap_dirs, load_minimap, load_minimap_meta,  # noqa: E402
+                       minimap_dir)
 THUMB_PX = 64
 CLS_BG = 63
 VIEWPORTS = 3
@@ -34,6 +35,7 @@ class MapIdentifier:
         self.thumbs = np.zeros((0, VIEWPORTS, THUMB_PX, THUMB_PX), np.float32)
         self._load_lock = threading.Lock()
         self._loaded = False
+        self._subset_cache = {}
         self.current = None
 
     @staticmethod
@@ -63,6 +65,20 @@ class MapIdentifier:
             if not self._loaded:
                 self._build_entries()
 
+    @staticmethod
+    def _build_entry(directory, minimap):
+        bgr, alpha = load_minimap(directory, minimap)
+        if bgr is None:
+            return None
+        bgr = bgr.copy()
+        bgr[alpha < 128] = CLS_BG
+        gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+        cw = max(1, round(minimap["w"] / minimap["sx"]))
+        ch = max(1, round(minimap["h"] / minimap["sy"]))
+        canvas = cv2.resize(gray, (cw, ch), interpolation=cv2.INTER_AREA)
+        return {"map_id": directory.name, "name": minimap.get("name", ""),
+                "canvas": canvas, "cw": cw, "ch": ch}
+
     def _build_entries(self):
         entries = []
         thumbs = []
@@ -70,19 +86,11 @@ class MapIdentifier:
             minimap = load_minimap_meta(directory)
             if minimap is None:
                 continue
-            bgr, alpha = load_minimap(directory, minimap)
-            if bgr is None:
+            entry = self._build_entry(directory, minimap)
+            if entry is None:
                 continue
-            bgr = bgr.copy()
-            bgr[alpha < 128] = CLS_BG
-            gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
-            cw = max(1, round(minimap["w"] / minimap["sx"]))
-            ch = max(1, round(minimap["h"] / minimap["sy"]))
-            canvas = cv2.resize(gray, (cw, ch), interpolation=cv2.INTER_AREA)
-            entry = {"map_id": directory.name, "name": minimap.get("name", ""),
-                     "canvas": canvas, "cw": cw, "ch": ch}
             entries.append(entry)
-            thumbs.append(self._thumbs(canvas))
+            thumbs.append(self._thumbs(entry["canvas"]))
         self.entries = entries
         self.mids = [entry["map_id"] for entry in entries]
         self.names = [entry["name"] for entry in entries]
@@ -90,6 +98,28 @@ class MapIdentifier:
         self.thumbs = np.stack(thumbs) if thumbs else np.zeros(
             (0, VIEWPORTS, THUMB_PX, THUMB_PX), np.float32)
         self._loaded = True
+
+    def _subset_entries(self, map_ids):
+        """Load only the requested maps without triggering a full library scan."""
+        entries = []
+        for mid in dict.fromkeys(str(v or "").strip() for v in map_ids):
+            if not mid:
+                continue
+            cached = self._subset_cache.get(mid)
+            if cached is not None:
+                entries.append(cached)
+                continue
+            directory = minimap_dir(mid)
+            minimap = load_minimap_meta(directory, map_id=mid) if directory.is_dir() else None
+            if minimap is None:
+                continue
+            entry = self._build_entry(directory, minimap)
+            if entry is None:
+                continue
+            entry["thumb"] = self._thumbs(entry["canvas"])
+            self._subset_cache[mid] = entry
+            entries.append(entry)
+        return entries
 
     def hud_crop(self, frame, box=None, normalize=True):
         """Return (crop, box) from a manual HUD box or the default window."""
@@ -277,6 +307,63 @@ class MapIdentifier:
         for score, mid in refined[:top_k]:
             idx = index_by_mid[mid]
             out["candidates"].append({"map_id": mid, "name": self.names[idx],
+                                      "conf": round(float(score), 3)})
+        out["maps"] = [item["map_id"] for item in out["candidates"]]
+        out["ok"] = bool(out["candidates"])
+        out["ms"] = round((time.perf_counter() - t0) * 1000, 1)
+        return out
+
+    def identify_fast(self, hud, map_ids, top_k=3, stop_at=0.88):
+        """Match against a small candidate set without loading all maps."""
+        t0 = time.perf_counter()
+        entries = self._subset_entries(map_ids or [])
+        out = {"ok": False, "maps": [], "candidates": [], "ms": 0.0, "fast": True}
+        if hud is None or not entries:
+            out["ms"] = round((time.perf_counter() - t0) * 1000, 1)
+            return out
+        gray, query = self._preprocess(hud)
+        crops = self._qcrops(gray, query)
+        query_sigs = np.stack([self._norm64(crop).reshape(-1) for crop in crops])
+        if float(np.abs(query_sigs[0]).max()) < 1e-3:
+            out["msg"] = "截图几乎是纯色（没有可识别的地形）"
+            out["ms"] = round((time.perf_counter() - t0) * 1000, 1)
+            return out
+        thumbs = np.stack([entry["thumb"] for entry in entries])
+        mat = np.max([thumbs[:, view_idx].reshape(len(entries), -1) @ query_sigs.T
+                      for view_idx in range(VIEWPORTS)], axis=0)
+        coarse = mat.max(axis=1)
+        best_maps = np.argsort(coarse)[::-1][:min(6, len(entries))]
+        crop_indices = {
+            int(idx): [int(pos) for pos in np.argsort(mat[idx])[::-1][:2]]
+            for idx in best_maps
+        }
+
+        def rough(idx):
+            idx = int(idx)
+            crop = crops[crop_indices[idx][0]]
+            score = self._score_one(crop, entries[idx]["canvas"], SCALES_COARSE)
+            return None if score is None else (score, idx)
+
+        rough_results = [item for item in (rough(idx) for idx in best_maps) if item]
+        rough_results.sort(reverse=True)
+        refined = []
+        for score, idx in rough_results[:3]:
+            best = score
+            for crop_idx in crop_indices[idx][:2]:
+                fine = self._score_one(crops[crop_idx], entries[idx]["canvas"], SCALES_FINE)
+                if fine is not None and fine > best:
+                    best = fine
+            refined.append((best, idx))
+            if best >= stop_at:
+                break
+        for item in rough_results[3:]:
+            if item[1] not in {idx for _, idx in refined}:
+                refined.append(item)
+        refined.sort(reverse=True)
+        for score, idx in refined[:top_k]:
+            entry = entries[int(idx)]
+            out["candidates"].append({"map_id": entry["map_id"],
+                                      "name": entry["name"],
                                       "conf": round(float(score), 3)})
         out["maps"] = [item["map_id"] for item in out["candidates"]]
         out["ok"] = bool(out["candidates"])

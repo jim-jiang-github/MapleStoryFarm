@@ -471,7 +471,7 @@ test("map matching runs automatically after the app is ready", () => {
   assert.equal(html.includes("capture.window_found || !capture.frame_ready"), true);
   assert.equal(html.includes("const matched = await window.refreshHudArea(true);"), true);
   assert.equal(html.includes("async function refreshHudArea(silent = false)"), true);
-  assert.equal(html.includes("window.mmAutoMatch = async (silent = false)"), true);
+  assert.equal(html.includes("window.mmAutoMatch = async (silent = false, prematched = null)"), true);
   assert.equal(html.includes("setInterval(tryStartupMapMatch, 2500)"), true);
 });
 

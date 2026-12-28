@@ -46,7 +46,8 @@ test("main preview reconnects the MJPEG stream after returning from another app"
 
   context.document.hidden = true;
   handlers.document.visibilitychange();
-  assert.equal(view.removed, 0);
+  assert.equal(view.removed, 1);
+  assert.equal(view.src, "");
 
   context.document.hidden = false;
   handlers.document.visibilitychange();

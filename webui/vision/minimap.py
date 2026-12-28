@@ -35,8 +35,10 @@ mm_state = {
     "source": None,
     "frame_size": None,
 }
-# dot = [u, v]：小地图匹配框内的归一化坐标；px = 全画面像素坐标。
-# view = 当前游戏视野在匹配框内的归一化框；hud = 小地图内容区原帧像素框。
+# dot = [u, v]：完整小地图 HUD 内的归一化坐标；px = 全画面像素坐标。
+# view = 当前游戏视野的整帧归一化框；hud = 完整小地图 HUD 的原帧像素框。
+# 范围线、黄点和怪物投影都必须使用同一套 HUD 坐标，不能拿模板匹配时
+# 临时裁出来的 match_hud 当坐标基准。
 
 _cfg_source = [lambda: {}]
 _frame_source = [lambda: None]
@@ -166,28 +168,44 @@ def _get_locator(map_id, hud_box):
 
 
 def _locator_dot(frame, locator, mini):
-    """Convert the locator's template-pixel dot back to HUD norm and screen px."""
+    """Convert the locator dot to the full visible HUD and full-frame pixels.
+
+    ``match_hud`` may be smaller than the configured HUD because template
+    matching trims padding or aligns the minimap canvas.  ``mm_zone`` is
+    stored in the full HUD coordinate system (the same box used by monster
+    projection and drawn by the UI), so normalize against ``hud`` here.
+    """
     match_hud = _as_box(mini.get("match_hud"))
+    hud_box = _as_box(mini.get("hud")) or match_hud
     dot = mini.get("dot")
-    if not match_hud or not isinstance(dot, (list, tuple)) or len(dot) < 2:
+    if (not match_hud or not hud_box
+            or not isinstance(dot, (list, tuple)) or len(dot) < 2):
         return None, None
     h, w = frame.shape[:2]
-    x0, y0, x1, y1 = match_hud
-    x0, y0 = max(0, x0), max(0, y0)
-    x1, y1 = min(w, x1), min(h, y1)
-    if x1 - x0 < 20 or y1 - y0 < 20:
+    mx0, my0, mx1, my1 = match_hud
+    mx0, my0 = max(0, mx0), max(0, my0)
+    mx1, my1 = min(w, mx1), min(h, my1)
+    if mx1 - mx0 < 20 or my1 - my0 < 20:
         return None, None
-    crop = frame[y0:y1, x0:x1]
+    crop = frame[my0:my1, mx0:mx1]
     try:
         target_w, target_h = locator._target_size(crop)
-        u = float(dot[0]) / float(target_w)
-        v = float(dot[1]) / float(target_h)
+        match_u = float(dot[0]) / float(target_w)
+        match_v = float(dot[1]) / float(target_h)
     except (AttributeError, TypeError, ValueError, ZeroDivisionError):
         return None, None
-    if not (0.0 <= u <= 1.0 and 0.0 <= v <= 1.0):
+    if not (0.0 <= match_u <= 1.0 and 0.0 <= match_v <= 1.0):
         return None, None
-    px = [x0 + u * (x1 - x0), y0 + v * (y1 - y0)]
-    return [u, v], px
+    abs_x = mx0 + match_u * (mx1 - mx0)
+    abs_y = my0 + match_v * (my1 - my0)
+    hx0, hy0, hx1, hy1 = hud_box
+    hx0, hy0 = max(0, hx0), max(0, hy0)
+    hx1, hy1 = min(w, hx1), min(h, hy1)
+    if hx1 <= hx0 or hy1 <= hy0:
+        return None, None
+    u = (abs_x - hx0) / float(hx1 - hx0)
+    v = (abs_y - hy0) / float(hy1 - hy0)
+    return [u, v], [abs_x, abs_y]
 
 
 def _detect_independent(frame):
@@ -267,12 +285,15 @@ def _nav_mini():
             view = ([float(v) for v in info["mini_view_norm"]]
                     if info.get("mini_view_norm") else None)
             dot = None
-            if mini.get("ok") and match_hud and px and len(match_hud) >= 4:
-                w = float(match_hud[2]) - float(match_hud[0])
-                h = float(match_hud[3]) - float(match_hud[1])
+            # 对外仍以完整小地图 HUD 为范围坐标基准；match_hud 只用于
+            # 旧定位结果的内部兼容，不能改变 mm_zone 的单位。
+            coord_hud = hud or match_hud
+            if mini.get("ok") and coord_hud and px and len(coord_hud) >= 4:
+                w = float(coord_hud[2]) - float(coord_hud[0])
+                h = float(coord_hud[3]) - float(coord_hud[1])
                 if w > 0 and h > 0:
-                    dot = [(px[0] - float(match_hud[0])) / w,
-                           (px[1] - float(match_hud[1])) / h]
+                    dot = [(px[0] - float(coord_hud[0])) / w,
+                           (px[1] - float(coord_hud[1])) / h]
             return {"dot": dot, "hud": hud, "px": px, "view": view}
     except Exception:
         return {"dot": None, "hud": None, "px": None, "view": None}

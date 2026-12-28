@@ -82,6 +82,11 @@ def move_mouse_abs(x, y):
     return _send_mouse(nx, ny, flags)
 
 
+def move_mouse_rel(dx, dy):
+    """Move the cursor by a relative delta with SendInput."""
+    return _send_mouse(int(dx), int(dy), MOUSEEVENTF_MOVE)
+
+
 def send_mouse_button(down):
     flags = MOUSEEVENTF_LEFTDOWN if down else MOUSEEVENTF_LEFTUP
     return _send_mouse(0, 0, flags)

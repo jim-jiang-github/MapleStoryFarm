@@ -107,6 +107,15 @@ class HidMouseRoutingTest(unittest.TestCase):
             hid_mod.relative_mouse_frame(46, 0),
         ])
 
+    def test_sender_mouse_move_rel_delegates_to_hid(self):
+        fake_hid = FakeHid()
+        sender = self._sender(fake_hid)
+
+        route = sender.mouse_move_rel(-80, 35)
+
+        self.assertEqual(route, "hid")
+        self.assertEqual(fake_hid.relative, [(-80, 35)])
+
 
 class SoftwareMouseRoutingTest(unittest.TestCase):
     def test_absolute_move_uses_virtual_desktop_coordinates(self):

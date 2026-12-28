@@ -88,6 +88,11 @@ class LoginOverlayTest(unittest.TestCase):
         self.assertTrue(login_overlay.is_login_background(background))
         self.assertTrue(login_overlay.status()["background"])
 
+        # 实际游戏客户端经过渲染/JPEG 后会有轻微亮度差；纯背景仍应识别。
+        brighter = np.clip(background.astype(np.int16) + 15, 0, 255).astype(np.uint8)
+        self.assertLess(login_overlay.background_diff(brighter), 15.0)
+        self.assertTrue(login_overlay.is_login_background(brighter))
+
         for name in ("error.png", "server.png"):
             other = cv2.imread(str(login_overlay.BACKGROUND_FILE.parent / name))
             self.assertIsNotNone(other)
@@ -147,6 +152,14 @@ class LoginOverlayTest(unittest.TestCase):
         self.assertLessEqual(width, panel.shape[1])
         self.assertLessEqual(height, panel.shape[0])
 
+    def test_login_panel_matches_at_150_percent_windows_scaling(self):
+        panel = cv2.imread(str(login_overlay.PANEL_FILE), cv2.IMREAD_UNCHANGED)
+        scaled = cv2.resize(panel, (663, 606), interpolation=cv2.INTER_LINEAR)
+        match = login_overlay.match_login_panel(scaled)
+        self.assertIsNotNone(match)
+        self.assertGreater(match[0], 0.90)
+        self.assertEqual(match[5], 1.5)
+
     def test_panel_match_is_cached_per_window(self):
         panel = cv2.imread(str(login_overlay.PANEL_FILE), cv2.IMREAD_UNCHANGED)
         match = (1.0, 0, 0, panel.shape[1], panel.shape[0], 1.0)
@@ -166,6 +179,79 @@ class LoginOverlayTest(unittest.TestCase):
         self.assertEqual(int(hidden[55:181, 41:391].max()), 0)
         self.assertTrue(np.array_equal(hidden[0, 0], filled[0, 0]))
         self.assertTrue(np.array_equal(hidden[220, 220], filled[220, 220]))
+
+    def test_cached_preview_overlays_without_scanning_login_window(self):
+        frame = cv2.imread(str(login_overlay.BACKGROUND_FILE), cv2.IMREAD_COLOR)
+        panel = cv2.imread(str(login_overlay.PANEL_FILE), cv2.IMREAD_UNCHANGED)
+        rect = {"left": 766, "top": 376, "width": 442, "height": 404}
+        login_overlay.remember_preview_frame(77, panel, rect)
+        with (
+            patch.object(login_overlay, "login_hwnd",
+                         side_effect=AssertionError("preview must not scan windows")),
+            patch.object(login_overlay, "capture_login",
+                         side_effect=AssertionError("preview must not capture windows")),
+            patch.object(login_overlay.window, "game_client_region",
+                         return_value={"left": 123, "top": 192,
+                                       "width": 1366, "height": 768}),
+        ):
+            out = login_overlay.overlay_cached_frame(frame)
+        self.assertIsNot(out, frame)
+        self.assertFalse(np.array_equal(out, frame))
+        self.assertEqual(login_overlay.preview_hwnd(), 77)
+        self.assertTrue(login_overlay.clear_preview_frame())
+        self.assertEqual(login_overlay.preview_hwnd(), 0)
+
+    def test_live_preview_scans_once_then_reuses_sanitized_cache(self):
+        frame = cv2.imread(str(login_overlay.BACKGROUND_FILE), cv2.IMREAD_COLOR)
+        panel = cv2.imread(str(login_overlay.PANEL_FILE), cv2.IMREAD_UNCHANGED)
+        rect = {"left": 766, "top": 376, "width": 442, "height": 404}
+        client = {"left": 123, "top": 192, "width": 1366, "height": 768}
+        with (
+            patch.object(login_overlay, "is_login_background", return_value=True),
+            patch.object(login_overlay, "login_hwnd", return_value=77) as scan,
+            patch.object(login_overlay, "capture_login", return_value=(panel, rect)) as capture,
+            patch.object(login_overlay, "login_panel_matched", return_value=True),
+            patch.object(login_overlay.window, "game_client_region", return_value=client),
+        ):
+            first = login_overlay.overlay_live_frame(frame, now=10.0)
+        self.assertIsNot(first, frame)
+        self.assertFalse(np.array_equal(first, frame))
+        scan.assert_called_once_with(10.0)
+        capture.assert_called_once_with(77)
+        self.assertEqual(login_overlay.preview_hwnd(), 77)
+
+        with (
+            patch.object(login_overlay, "is_login_background", return_value=True),
+            patch.object(login_overlay, "login_hwnd",
+                         side_effect=AssertionError("cached preview rescanned")),
+            patch.object(login_overlay.window, "game_client_region", return_value=client),
+        ):
+            second = login_overlay.overlay_live_frame(frame, now=10.2)
+        self.assertFalse(np.array_equal(second, frame))
+
+    def test_live_preview_clears_cache_after_leaving_login_background(self):
+        frame = cv2.imread(str(login_overlay.BACKGROUND_FILE), cv2.IMREAD_COLOR)
+        panel = cv2.imread(str(login_overlay.PANEL_FILE), cv2.IMREAD_UNCHANGED)
+        login_overlay.remember_preview_frame(
+            77, panel, {"left": 766, "top": 376, "width": 442, "height": 404},
+            source="live")
+        with (
+            patch.object(login_overlay, "is_login_background", return_value=False),
+            patch.object(login_overlay, "_stop_window_capture") as stop,
+        ):
+            out = login_overlay.overlay_live_frame(frame, now=20.0)
+        self.assertIs(out, frame)
+        self.assertEqual(login_overlay.preview_hwnd(), 0)
+        stop.assert_called_once_with()
+
+    def test_auto_login_cleanup_does_not_clear_mobile_preview_cache(self):
+        panel = cv2.imread(str(login_overlay.PANEL_FILE), cv2.IMREAD_UNCHANGED)
+        rect = {"left": 766, "top": 376, "width": 442, "height": 404}
+        login_overlay.remember_preview_frame(77, panel, rect, source="live")
+        self.assertFalse(login_overlay.clear_preview_frame("auto"))
+        self.assertEqual(login_overlay.preview_hwnd(), 77)
+        self.assertTrue(login_overlay.clear_preview_frame("live"))
+        self.assertEqual(login_overlay.preview_hwnd(), 0)
 
     def test_capture_login_prefers_wgc_frame(self):
         frame = np.full((20, 40, 4), (30, 40, 50, 255), np.uint8)

@@ -68,6 +68,8 @@ class StartupDependencyTest(unittest.TestCase):
         self.assertIn("UploadFile", route_sources)
         self.assertIn("multipart = 'python-multipart'", script)
         self.assertIn('"--collect-all", "multipart"', build_source)
+        self.assertIn("websockets = 'websockets'", script)
+        self.assertIn('"--collect-submodules", "websockets"', build_source)
 
     def test_simulator_drag_drop_dependency_is_installed_and_bundled(self):
         install_script = INSTALL_SCRIPT.read_text(encoding="utf-8")

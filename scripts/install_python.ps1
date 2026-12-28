@@ -123,6 +123,7 @@ try {
         fastapi = 'fastapi'
         multipart = 'python-multipart'
         uvicorn = 'uvicorn'
+        websockets = 'websockets'
         win32gui = 'pywin32'
         windows_capture = 'windows-capture'
         numpy = 'numpy'

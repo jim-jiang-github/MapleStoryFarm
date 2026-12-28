@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT / "webui"))
 from fastapi.testclient import TestClient
 from infra.lifecycle import ApplicationServices
 from web.app import create_app
+from web import app as webapp
 
 
 class LifecycleTest(unittest.TestCase):
@@ -57,6 +58,25 @@ assert not [t for t in threading.enumerate() if t.ident not in before]
             with TestClient(app):
                 self.assertEqual(events[-2:], ["capture+", "worker+"])
             self.assertEqual(events[-2:], ["worker-", "capture-"])
+
+    def test_client_disconnect_callback_is_ignored(self):
+        class _Callback:
+            __qualname__ = "_ProactorBasePipeTransport._call_connection_lost"
+
+        class _Handle:
+            _callback = _Callback()
+
+        loop = type("Loop", (), {"default_exception_handler": lambda self, c: None})()
+        forwarded = []
+        previous = lambda current, context: forwarded.append(context)
+        reset = ConnectionResetError(10054, "An existing connection was forcibly closed")
+        benign = {"exception": reset, "handle": _Handle(), "message": "Exception in callback"}
+        webapp._loop_exception_handler(loop, benign, previous)
+        self.assertEqual(forwarded, [])
+
+        other = {"exception": RuntimeError("boom"), "handle": _Handle(), "message": ""}
+        webapp._loop_exception_handler(loop, other, previous)
+        self.assertEqual(forwarded, [other])
 
     def test_startup_failure_cleans_partially_started_resources(self):
         events = []

@@ -298,3 +298,55 @@ test("minimap range is projected onto the game preview", () => {
   assert.ok(lineTos.some(([x, y]) => Math.abs(x - 725) < 1e-6 && y === 500));
   assert.match(html, /drawPreviewZoneLine\(\);\s*\r?\n\s*drawMmZoneLine\(\);/);
 });
+
+test("preview range stays visible when both boundary lines are outside the current view", () => {
+  const barsFn = html.slice(html.indexOf("  function mmPreviewBars()"), html.indexOf("  function mmRangeHit("));
+  const drawFn = html.slice(html.indexOf("  function drawPreviewZoneLine()"), html.indexOf("  function drawMasks("));
+  const calls = [];
+  const mctx = new Proxy({}, {
+    get(target, prop) {
+      if (prop in target) return target[prop];
+      return (...args) => calls.push([prop, ...args]);
+    },
+  });
+  const context = {
+    botCfgNow: { bot_mode: "area" },
+    mmCfgNow: { zone: [0.2, 0, 0.8, 1], view: [0.4, 0, 0.6, 1] },
+    window: { navHudBoxNorm: [0, 0, 1, 1] },
+    X: (n) => n * 1000,
+    Y: (n) => n * 500,
+    mctx,
+  };
+  vm.createContext(context);
+  vm.runInContext(barsFn + "\n" + drawFn, context);
+  context.drawPreviewZoneLine();
+  const fills = calls.filter((call) => call[0] === "fillRect");
+  assert.equal(fills.length, 1);
+  assert.equal(fills[0][1], 0);
+  assert.equal(fills[0][3], 1000);
+  assert.equal(calls.filter((call) => call[0] === "lineTo").length, 0);
+});
+
+test("range saves keep an optimistic local interval until fresh server state catches up", () => {
+  const paintFn = html.slice(html.indexOf("  function mmZonesMatch("), html.indexOf("  // zone 是导航小地图"));
+  const finishFn = html.slice(html.indexOf("  function finishMmRangeDrag("), html.indexOf("  function drawMmZoneLine("));
+  assert.match(paintFn, /const localActive = mmZoneLocal && Date\.now\(\) < mmZoneLocal\.until/);
+  assert.match(paintFn, /m\.zone = mmZoneLocal\.zone\.slice\(\)/);
+  assert.match(finishFn, /mmZoneLocal = \{ zone: submitted\.slice\(\), until: Date\.now\(\) \+ 5000 \}/);
+  assert.match(finishFn, /until: Date\.now\(\) \+ 3000/);
+  assert.match(html, /body\.phone-preview\.bot-area-mode:not\(\.mobile-range-editing\):not\(\.mm-zoom-on\) #tileWrap #maskLayer \{\s*display: block; pointer-events: none;/);
+});
+
+test("range projection prefers the minimap frame used by the active detector", () => {
+  const source = html.slice(
+    html.indexOf("  function mmMapBox()"),
+    html.indexOf("  function mmZoneOfFrame(r)"),
+  );
+  const context = {
+    mmCfgNow: { hud: [100, 20, 300, 120], frame_size: [400, 200] },
+    window: { navHudBoxNorm: [0, 0, 0.5, 0.5] },
+  };
+  vm.createContext(context);
+  vm.runInContext(source, context);
+  assert.deepEqual(Array.from(context.mmMapBox()), [0.25, 0.1, 0.75, 0.6]);
+});

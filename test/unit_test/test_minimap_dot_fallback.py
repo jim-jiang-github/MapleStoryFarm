@@ -49,6 +49,24 @@ class MinimapDotFallbackTest(unittest.TestCase):
                "px": [20, 20], "view": [0, 0, 1, 1]}
         self.assertIs(minimap._resolve_nav(nav), nav)
 
+    def test_template_dot_is_normalized_to_full_hud_not_the_inset_match_box(self):
+        frame = np.zeros((100, 200, 3), dtype=np.uint8)
+        full_hud = [10, 20, 110, 70]
+        match_hud = [14, 24, 104, 64]
+
+        class Locator:
+            @staticmethod
+            def _target_size(_crop):
+                return 90, 40
+
+        dot, px = minimap._locator_dot(
+            frame, Locator(),
+            {"hud": full_hud, "match_hud": match_hud, "dot": [45, 20]},
+        )
+        self.assertEqual(px, [59.0, 44.0])
+        self.assertAlmostEqual(dot[0], 49 / 100, places=6)
+        self.assertAlmostEqual(dot[1], 24 / 50, places=6)
+
     def test_failed_detection_clears_previous_dot_immediately(self):
         old_state = dict(minimap.mm_state)
         try:

@@ -45,6 +45,10 @@ def _primary_monitor(sct):
                    monitor["width"], monitor["height"])
             if got == want:
                 return monitor
+        # mss 的 monitors 条目可能因 DPI 或桌面会话报告成逻辑尺寸。
+        # 这时直接按 Windows 返回的主屏物理矩形抓，别退回第一块副屏。
+        return {"left": want[0], "top": want[1],
+                "width": want[2], "height": want[3]}
     if len(monitors) > 1:
         return monitors[1]
     return monitors[0] if monitors else {"left": 0, "top": 0,

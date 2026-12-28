@@ -96,6 +96,7 @@ class LoginFlowTest(unittest.TestCase):
     def test_loop_skips_window_scan_outside_login_background(self):
         with (
             patch.object(loginflow, "_worker", _fake_worker(False, True)),
+            patch.object(reconnect, "is_enabled", return_value=True),
             patch.object(reconnect, "is_abnormal", return_value=True),
             patch.object(reconnect, "is_retrying", return_value=False),
             patch.object(loginflow.screen.grabber, "window_found", True),
@@ -162,6 +163,7 @@ class LoginFlowTest(unittest.TestCase):
     def test_loop_clicks_connect_and_reports_step_success_after_transition(self):
         with (
             patch.object(loginflow, "_worker", _fake_worker(False, True)),
+            patch.object(reconnect, "is_enabled", return_value=True),
             patch.object(reconnect, "is_abnormal", return_value=True),
             patch.object(reconnect, "is_retrying", return_value=False),
             patch.object(loginflow.screen.grabber, "window_found", True),
@@ -198,6 +200,7 @@ class LoginFlowTest(unittest.TestCase):
     def test_loop_uses_configured_account_index_before_connect(self):
         with (
             patch.object(loginflow, "_worker", _fake_worker(False, True)),
+            patch.object(reconnect, "is_enabled", return_value=True),
             patch.object(reconnect, "is_abnormal", return_value=True),
             patch.object(reconnect, "is_retrying", return_value=False),
             patch.object(reconnect, "selected_account", return_value=3),
@@ -232,6 +235,7 @@ class LoginFlowTest(unittest.TestCase):
     def test_loop_marks_account_login_failed_when_server_page_missing(self):
         with (
             patch.object(loginflow, "_worker", _fake_worker(False, True)),
+            patch.object(reconnect, "is_enabled", return_value=True),
             patch.object(reconnect, "is_abnormal", return_value=True),
             patch.object(reconnect, "is_retrying", return_value=False),
             patch.object(loginflow.screen.grabber, "window_found", True),
@@ -263,6 +267,7 @@ class LoginFlowTest(unittest.TestCase):
         loginflow._state["last_click"] = time.time()
         with (
             patch.object(loginflow, "_worker", _fake_worker(False, True)),
+            patch.object(reconnect, "is_enabled", return_value=True),
             patch.object(reconnect, "is_abnormal", return_value=True),
             patch.object(reconnect, "is_retrying", return_value=False),
             patch.object(loginflow.screen.grabber, "window_found", True),
@@ -285,6 +290,7 @@ class LoginFlowTest(unittest.TestCase):
     def test_uipi_block_records_error_without_clicking(self):
         with (
             patch.object(loginflow, "_worker", _fake_worker(False, True)),
+            patch.object(reconnect, "is_enabled", return_value=True),
             patch.object(reconnect, "is_abnormal", return_value=True),
             patch.object(reconnect, "is_retrying", return_value=False),
             patch.object(loginflow.screen.grabber, "window_found", True),
@@ -309,6 +315,7 @@ class LoginFlowTest(unittest.TestCase):
     def test_loop_does_not_click_when_panel_template_does_not_match(self):
         with (
             patch.object(loginflow, "_worker", _fake_worker(False, True)),
+            patch.object(reconnect, "is_enabled", return_value=True),
             patch.object(reconnect, "is_abnormal", return_value=True),
             patch.object(reconnect, "is_retrying", return_value=False),
             patch.object(loginflow.screen.grabber, "window_found", True),
