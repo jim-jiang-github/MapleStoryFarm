@@ -1,0 +1,914 @@
+{
+  "schema": "timesaver.lie-headless-validation/1",
+  "created_at": "2026-12-28T05:55:29",
+  "method": "production 640 detector + live same-class candidate post-processing + shared causal v2style temporal fusion + recentered six-branch beam + mouse target output; no simulator/CH9329",
+  "weights": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\resources\\models\\lie_detector\\cpu\\best.pt",
+  "weights_sha256": "d079748e9768cd7df4c6d4c8732c5770f3abf16adaf6d4bd91f6d9a2f7881617",
+  "weight_files": {
+    "primary": {
+      "path": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\resources\\models\\lie_detector\\cpu\\best.pt",
+      "sha256": "d079748e9768cd7df4c6d4c8732c5770f3abf16adaf6d4bd91f6d9a2f7881617"
+    },
+    "v2style": {
+      "path": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\resources\\models\\lie_detector\\temporal\\v2style.pt",
+      "sha256": "4adbee8647db53f2664b0ffb80ede39a485f57859ad98c335f7cb4b3edfcb353",
+      "size": 20111781
+    }
+  },
+  "fusion": {
+    "branch_order": [
+      "area_fast",
+      "area_wide",
+      "area_deep",
+      "primary",
+      "area_inject4",
+      "area_inject8"
+    ],
+    "fusion_weights": [
+      0.25,
+      0.15,
+      0.1,
+      0.25,
+      0.2,
+      0.05
+    ],
+    "recenter": {
+      "cmin": 0.15,
+      "smin": 30.0,
+      "smax": 55.0,
+      "ratio": 0.5,
+      "arad": 30.0,
+      "lam": 0.3,
+      "max_candidates": 12
+    },
+    "area_fast": {
+      "params": {
+        "w_clf": 8.0,
+        "bgdiff_cls0_scale": 0.0
+      },
+      "sigma": 10.0,
+      "min_proposal_conf": 0.05
+    },
+    "area_wide": {
+      "params": {
+        "w_clf": 20.0,
+        "bgdiff_cls0_scale": 0.0
+      },
+      "sigma": 20.0,
+      "min_proposal_conf": 0.05
+    },
+    "area_deep": {
+      "params": {
+        "w_clf": 40.0,
+        "bgdiff_cls0_scale": 0.0
+      },
+      "sigma": 20.0,
+      "min_proposal_conf": 0.05
+    },
+    "area_inject4": {
+      "params": {
+        "w_clf": 4.0,
+        "bgdiff_cls0_scale": 0.0
+      },
+      "sigma": 20.0,
+      "min_proposal_conf": 0.05,
+      "radius": 80.0,
+      "max_inject": 1
+    },
+    "area_inject8": {
+      "params": {
+        "w_clf": 8.0,
+        "bgdiff_cls0_scale": 0.0
+      },
+      "sigma": 20.0,
+      "min_proposal_conf": 0.05,
+      "radius": 80.0,
+      "max_inject": 1
+    },
+    "primary": {
+      "recenter_passes": 1
+    },
+    "cpu_threads_per_model": 3,
+    "temporal_model": {
+      "imgsz": 384,
+      "conf": 0.005,
+      "iou": 0.5,
+      "max_det": 40,
+      "device": "cpu",
+      "retina_masks": true
+    }
+  },
+  "hit_radius": 40.0,
+  "pass_rate": 0.99,
+  "stream_params": {
+    "beam": 80,
+    "alpha": 0.65,
+    "gain": 0.2,
+    "beta": 0.85,
+    "gate": 70.0,
+    "maxjump": 60.0,
+    "limit": 24,
+    "dedup": 10.0,
+    "min_conf": 0.005,
+    "wc": 2.0,
+    "wp": 0.005,
+    "ws": 0.02,
+    "wv": 0.05,
+    "wbg": 8.0,
+    "bg_sigma": 10.0,
+    "bg_thr": 0.5,
+    "cluster_radius": 16.0,
+    "regap": 0.92,
+    "quant": 8.0,
+    "coast": 1.6,
+    "cross": 0.7,
+    "w_jump": 0.0075,
+    "jump_conf_bg_cap": 6.0,
+    "jump_conf_bg_thr": 0.4,
+    "jump_conf_bg_min": 60.0,
+    "low_conf_thr": 0.08,
+    "low_conf_radius": 35.0,
+    "low_conf_move": 35.0,
+    "jump_free": 3.0,
+    "commit_gate": 100.0,
+    "commit_gate_max": 101.0,
+    "tentative_min_hits": 3,
+    "tentative_max_misses": 3,
+    "tentative_max_age": 14,
+    "tentative_gate": 45.0,
+    "tentative_sep": 30.0,
+    "tentative_conf": 0.005,
+    "tentative_min_conf_sum": 0.0,
+    "tentative_min_bg": 85.0,
+    "tentative_max_mean_resid": 30.0,
+    "tentative_bonus": 5.0,
+    "tentative_pool": 24,
+    "tentative_main_radius": 24.0,
+    "tentative_clear_conf": 0.5,
+    "tentative_weak_support_conf": 0.15,
+    "tentative_unsupported_frames": 5,
+    "tentative_unsupported_max": 12,
+    "tentative_strong_unsupported_frames": 3,
+    "tentative_strong_conf_sum": 2.0,
+    "tentative_strong_mean_conf": 0.52,
+    "tentative_strong_min_bg": 60.0,
+    "tentative_early_conf_sum": 3.5,
+    "tentative_early_mean_conf": 0.6,
+    "tentative_early_min_bg": 60.0,
+    "tentative_early_margin": 0.1,
+    "tentative_urgent_conf_sum": 2.5,
+    "tentative_urgent_mean_conf": 0.6,
+    "tentative_urgent_min_bg": 100.0,
+    "commit_release_age": 1,
+    "commit_release_gap": 1.0,
+    "tentative_fast_hits": 2,
+    "tentative_fast_conf_sum": 1.0,
+    "tentative_fast_mean_conf": 0.55,
+    "tentative_fast_min_bg": 30.0,
+    "tentative_fast_top_age": 2,
+    "tentative_fast_support_conf": 0.6,
+    "tentative_fast_support_bg": 20.0,
+    "tentative_fast_bg_gap": 15.0,
+    "tentative_reset_commit": true
+  },
+  "multi_scales": [],
+  "sessions_total": 43,
+  "sessions_passed": 43,
+  "all_passed": true,
+  "frames_total": 10724,
+  "hits_total": 10714,
+  "hit_rate_total": 0.9990675121223425,
+  "elapsed_s": 43.40625140001066,
+  "detection_cache": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\cache\\lie_headless\\detections_006243560bd108a5230f.json",
+  "sessions": [
+    {
+      "scope": "root",
+      "name": "20261218-105422-526",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\debug\\20261218-105422-526",
+      "frames": 261,
+      "hits": 261,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 6.500678825504895,
+      "max_error_px": 27.83102630792141,
+      "inferred_frames": 0,
+      "missed_frames": []
+    },
+    {
+      "scope": "root",
+      "name": "20261218-132624-178",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\debug\\20261218-132624-178",
+      "frames": 273,
+      "hits": 273,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 8.476245095126204,
+      "max_error_px": 34.030452213481354,
+      "inferred_frames": 0,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261209-235246-906",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\debug\\pass\\20261209-235246-906",
+      "frames": 264,
+      "hits": 264,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 7.906682199248379,
+      "max_error_px": 26.65748806345208,
+      "inferred_frames": 0,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261210-002244-022",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\debug\\pass\\20261210-002244-022",
+      "frames": 252,
+      "hits": 250,
+      "misses": 2,
+      "hit_rate": 0.9920634920634921,
+      "passed": true,
+      "mean_error_px": 7.64147460544307,
+      "max_error_px": 59.63786935030458,
+      "inferred_frames": 0,
+      "missed_frames": [
+        {
+          "frame": "frame-000165.jpg",
+          "gt": [
+            511.6,
+            46.4
+          ],
+          "pred": [
+            466.93,
+            85.92
+          ],
+          "error_px": 59.64
+        },
+        {
+          "frame": "frame-000170.jpg",
+          "gt": [
+            524.8,
+            44.7
+          ],
+          "pred": [
+            494.99,
+            76.33
+          ],
+          "error_px": 43.46
+        }
+      ]
+    },
+    {
+      "scope": "pass",
+      "name": "20261210-005510-222",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\debug\\pass\\20261210-005510-222",
+      "frames": 204,
+      "hits": 204,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 9.429898598323243,
+      "max_error_px": 36.592680364424794,
+      "inferred_frames": 0,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261212-113558-786",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\debug\\pass\\20261212-113558-786",
+      "frames": 257,
+      "hits": 256,
+      "misses": 1,
+      "hit_rate": 0.9961089494163424,
+      "passed": true,
+      "mean_error_px": 10.350134801503296,
+      "max_error_px": 40.81573790684559,
+      "inferred_frames": 0,
+      "missed_frames": [
+        {
+          "frame": "frame-000206.jpg",
+          "gt": [
+            75.4,
+            157.8
+          ],
+          "pred": [
+            35.53,
+            166.53
+          ],
+          "error_px": 40.82
+        }
+      ]
+    },
+    {
+      "scope": "pass",
+      "name": "20261212-160900-095",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\debug\\pass\\20261212-160900-095",
+      "frames": 297,
+      "hits": 297,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 5.846868989916205,
+      "max_error_px": 17.746312063308498,
+      "inferred_frames": 0,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261212-165959-266",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\debug\\pass\\20261212-165959-266",
+      "frames": 249,
+      "hits": 249,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 8.359288887103999,
+      "max_error_px": 35.57945178102585,
+      "inferred_frames": 0,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261213-005602-365",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\debug\\pass\\20261213-005602-365",
+      "frames": 251,
+      "hits": 251,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 8.115257712916419,
+      "max_error_px": 26.749030616323026,
+      "inferred_frames": 0,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261213-155206-649",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\debug\\pass\\20261213-155206-649",
+      "frames": 253,
+      "hits": 253,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 10.544884333187065,
+      "max_error_px": 31.433116100327478,
+      "inferred_frames": 0,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261213-170807-220",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\debug\\pass\\20261213-170807-220",
+      "frames": 262,
+      "hits": 262,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 9.985291606474917,
+      "max_error_px": 36.98295283862692,
+      "inferred_frames": 0,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261213-192207-709",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\debug\\pass\\20261213-192207-709",
+      "frames": 264,
+      "hits": 264,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 7.386400917252313,
+      "max_error_px": 29.12907944509386,
+      "inferred_frames": 0,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261213-200507-620",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\debug\\pass\\20261213-200507-620",
+      "frames": 212,
+      "hits": 211,
+      "misses": 1,
+      "hit_rate": 0.9952830188679245,
+      "passed": true,
+      "mean_error_px": 12.525691550887311,
+      "max_error_px": 41.68973541974866,
+      "inferred_frames": 0,
+      "missed_frames": [
+        {
+          "frame": "frame-000141.jpg",
+          "gt": [
+            663.0,
+            119.4
+          ],
+          "pred": [
+            649.21,
+            158.74
+          ],
+          "error_px": 41.69
+        }
+      ]
+    },
+    {
+      "scope": "pass",
+      "name": "20261213-204907-577",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\debug\\pass\\20261213-204907-577",
+      "frames": 210,
+      "hits": 210,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 9.070446313685753,
+      "max_error_px": 29.27205705984408,
+      "inferred_frames": 0,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261215-115717-927",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\debug\\pass\\20261215-115717-927",
+      "frames": 218,
+      "hits": 216,
+      "misses": 2,
+      "hit_rate": 0.9908256880733946,
+      "passed": true,
+      "mean_error_px": 11.079413853449651,
+      "max_error_px": 42.91750311731608,
+      "inferred_frames": 0,
+      "missed_frames": [
+        {
+          "frame": "frame-000126.jpg",
+          "gt": [
+            537.0,
+            15.7
+          ],
+          "pred": [
+            533.52,
+            56.81
+          ],
+          "error_px": 41.26
+        },
+        {
+          "frame": "frame-000127.jpg",
+          "gt": [
+            545.6,
+            12.0
+          ],
+          "pred": [
+            531.44,
+            52.51
+          ],
+          "error_px": 42.92
+        }
+      ]
+    },
+    {
+      "scope": "pass",
+      "name": "20261215-124718-011",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\debug\\pass\\20261215-124718-011",
+      "frames": 220,
+      "hits": 220,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 10.059035975754721,
+      "max_error_px": 30.816845319595828,
+      "inferred_frames": 0,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261215-170719-105",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\debug\\pass\\20261215-170719-105",
+      "frames": 264,
+      "hits": 264,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 6.436394808734781,
+      "max_error_px": 17.255695872239624,
+      "inferred_frames": 0,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261215-203219-393",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\debug\\pass\\20261215-203219-393",
+      "frames": 273,
+      "hits": 273,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 6.909325761574811,
+      "max_error_px": 16.55036852125927,
+      "inferred_frames": 0,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261216-182725-151",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\debug\\pass\\20261216-182725-151",
+      "frames": 248,
+      "hits": 247,
+      "misses": 1,
+      "hit_rate": 0.9959677419354839,
+      "passed": true,
+      "mean_error_px": 11.58361168198381,
+      "max_error_px": 41.06398810241472,
+      "inferred_frames": 0,
+      "missed_frames": [
+        {
+          "frame": "frame-000205.jpg",
+          "gt": [
+            719.3,
+            434.2
+          ],
+          "pred": [
+            678.28,
+            432.28
+          ],
+          "error_px": 41.06
+        }
+      ]
+    },
+    {
+      "scope": "pass",
+      "name": "20261216-220226-293",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\debug\\pass\\20261216-220226-293",
+      "frames": 270,
+      "hits": 270,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 8.288628216237042,
+      "max_error_px": 30.531685030703795,
+      "inferred_frames": 0,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261216-225426-248",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\debug\\pass\\20261216-225426-248",
+      "frames": 228,
+      "hits": 226,
+      "misses": 2,
+      "hit_rate": 0.9912280701754386,
+      "passed": true,
+      "mean_error_px": 13.02961789774616,
+      "max_error_px": 44.60118134076051,
+      "inferred_frames": 0,
+      "missed_frames": [
+        {
+          "frame": "frame-000125.jpg",
+          "gt": [
+            445.8,
+            429.2
+          ],
+          "pred": [
+            403.83,
+            421.01
+          ],
+          "error_px": 42.76
+        },
+        {
+          "frame": "frame-000225.jpg",
+          "gt": [
+            438.4,
+            232.3
+          ],
+          "pred": [
+            421.34,
+            191.09
+          ],
+          "error_px": 44.6
+        }
+      ]
+    },
+    {
+      "scope": "pass",
+      "name": "20261216-233826-410",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\debug\\pass\\20261216-233826-410",
+      "frames": 225,
+      "hits": 225,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 10.514185819503627,
+      "max_error_px": 26.295526516497965,
+      "inferred_frames": 0,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261217-011626-788",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\debug\\pass\\20261217-011626-788",
+      "frames": 222,
+      "hits": 222,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 11.27508033419951,
+      "max_error_px": 39.76393022629543,
+      "inferred_frames": 0,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261217-015626-850",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\debug\\pass\\20261217-015626-850",
+      "frames": 222,
+      "hits": 222,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 11.543817290278612,
+      "max_error_px": 34.16651636199494,
+      "inferred_frames": 0,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261217-025527-105",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\debug\\pass\\20261217-025527-105",
+      "frames": 262,
+      "hits": 262,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 10.10066339177064,
+      "max_error_px": 38.577792867853105,
+      "inferred_frames": 0,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261217-033527-413",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\debug\\pass\\20261217-033527-413",
+      "frames": 219,
+      "hits": 218,
+      "misses": 1,
+      "hit_rate": 0.9954337899543378,
+      "passed": true,
+      "mean_error_px": 12.734465071113966,
+      "max_error_px": 40.982394481662006,
+      "inferred_frames": 0,
+      "missed_frames": [
+        {
+          "frame": "frame-000098.jpg",
+          "gt": [
+            420.0,
+            164.6
+          ],
+          "pred": [
+            434.09,
+            126.11
+          ],
+          "error_px": 40.98
+        }
+      ]
+    },
+    {
+      "scope": "pass",
+      "name": "20261217-153617-667",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\debug\\pass\\20261217-153617-667",
+      "frames": 234,
+      "hits": 234,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 10.124183207215886,
+      "max_error_px": 37.311221029676055,
+      "inferred_frames": 0,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261217-160617-866",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\debug\\pass\\20261217-160617-866",
+      "frames": 236,
+      "hits": 236,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 11.13748481199345,
+      "max_error_px": 30.85034858767911,
+      "inferred_frames": 0,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261217-171518-151",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\debug\\pass\\20261217-171518-151",
+      "frames": 276,
+      "hits": 276,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 7.440944032398481,
+      "max_error_px": 27.64087016853012,
+      "inferred_frames": 0,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261217-202418-623",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\debug\\pass\\20261217-202418-623",
+      "frames": 256,
+      "hits": 256,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 6.995370620489904,
+      "max_error_px": 32.423676740818046,
+      "inferred_frames": 0,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261217-205419-310",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\debug\\pass\\20261217-205419-310",
+      "frames": 243,
+      "hits": 243,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 13.625676960754125,
+      "max_error_px": 38.2682360815706,
+      "inferred_frames": 0,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261218-210927-338",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\debug\\pass\\20261218-210927-338",
+      "frames": 208,
+      "hits": 208,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 9.42551515781623,
+      "max_error_px": 23.914245190693094,
+      "inferred_frames": 0,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261221-123241-272",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\debug\\pass\\20261221-123241-272",
+      "frames": 251,
+      "hits": 251,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 10.569603483024983,
+      "max_error_px": 26.32241930235632,
+      "inferred_frames": 0,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261221-204343-585",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\debug\\pass\\20261221-204343-585",
+      "frames": 223,
+      "hits": 223,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 8.923656842618762,
+      "max_error_px": 38.17926061945689,
+      "inferred_frames": 0,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261221-215143-258",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\debug\\pass\\20261221-215143-258",
+      "frames": 308,
+      "hits": 308,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 12.239731645106737,
+      "max_error_px": 36.905255209594316,
+      "inferred_frames": 0,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261221-221343-915",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\debug\\pass\\20261221-221343-915",
+      "frames": 309,
+      "hits": 309,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 12.740793674485847,
+      "max_error_px": 31.51184028838187,
+      "inferred_frames": 0,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261222-213639-485",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\debug\\pass\\20261222-213639-485",
+      "frames": 290,
+      "hits": 290,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 8.54252476484787,
+      "max_error_px": 27.605747188742985,
+      "inferred_frames": 0,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261226-104002-759",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\debug\\pass\\20261226-104002-759",
+      "frames": 256,
+      "hits": 256,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 5.884233373208332,
+      "max_error_px": 20.738599071955765,
+      "inferred_frames": 0,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261226-105112-597",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\debug\\pass\\20261226-105112-597",
+      "frames": 259,
+      "hits": 259,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 6.970130265568462,
+      "max_error_px": 20.246392998394107,
+      "inferred_frames": 0,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261226-124213-062",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\debug\\pass\\20261226-124213-062",
+      "frames": 244,
+      "hits": 244,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 11.38840389289649,
+      "max_error_px": 27.2218087317387,
+      "inferred_frames": 0,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261226-130223-091",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\debug\\pass\\20261226-130223-091",
+      "frames": 247,
+      "hits": 247,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 7.673867557715792,
+      "max_error_px": 18.838605688288446,
+      "inferred_frames": 0,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261226-134813-146",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\debug\\pass\\20261226-134813-146",
+      "frames": 244,
+      "hits": 244,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 6.311628373145901,
+      "max_error_px": 32.5672217066566,
+      "inferred_frames": 0,
+      "missed_frames": []
+    },
+    {
+      "scope": "pass",
+      "name": "20261226-163614-062",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\debug\\pass\\20261226-163614-062",
+      "frames": 260,
+      "hits": 260,
+      "misses": 0,
+      "hit_rate": 1.0,
+      "passed": true,
+      "mean_error_px": 7.824945685901763,
+      "max_error_px": 24.742058591075683,
+      "inferred_frames": 0,
+      "missed_frames": []
+    }
+  ]
+}

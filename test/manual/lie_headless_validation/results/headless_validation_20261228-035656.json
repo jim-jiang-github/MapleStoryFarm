@@ -1,0 +1,202 @@
+{
+  "schema": "timesaver.lie-headless-validation/1",
+  "created_at": "2026-12-28T03:56:56",
+  "method": "production 640 detector + live same-class candidate post-processing + shared causal v2style/v3 temporal fusion + recentered four-branch beam + mouse target output; no simulator/CH9329",
+  "weights": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\resources\\models\\lie_detector\\cpu\\best.pt",
+  "weights_sha256": "d079748e9768cd7df4c6d4c8732c5770f3abf16adaf6d4bd91f6d9a2f7881617",
+  "weight_files": {
+    "primary": {
+      "path": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\resources\\models\\lie_detector\\cpu\\best.pt",
+      "sha256": "d079748e9768cd7df4c6d4c8732c5770f3abf16adaf6d4bd91f6d9a2f7881617"
+    },
+    "v2style": {
+      "path": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\resources\\models\\lie_detector\\temporal\\v2style.pt",
+      "sha256": "4adbee8647db53f2664b0ffb80ede39a485f57859ad98c335f7cb4b3edfcb353",
+      "size": 20111781
+    },
+    "v3": {
+      "path": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\resources\\models\\lie_detector\\temporal\\v3.pt",
+      "sha256": "6fd14deeaa6789f2d3ed677c8a43da966822882cc94aab6fa92537b48e3ef883",
+      "size": 5992548
+    }
+  },
+  "fusion": {
+    "branch_order": [
+      "area_standard",
+      "area_inject",
+      "primary_recenter",
+      "v3"
+    ],
+    "fusion_weights": [
+      0.2,
+      0.2,
+      0.25,
+      0.35
+    ],
+    "recenter": {
+      "cmin": 0.15,
+      "smin": 30.0,
+      "smax": 55.0,
+      "ratio": 0.5,
+      "arad": 30.0,
+      "lam": 0.3,
+      "max_candidates": 12
+    },
+    "area_standard": {
+      "params": {
+        "w_clf": 40.0,
+        "bgdiff_cls0_scale": 0.0
+      },
+      "sigma": 10.0,
+      "min_proposal_conf": 0.05
+    },
+    "area_inject": {
+      "params": {
+        "w_clf": 4.0,
+        "bgdiff_cls0_scale": 0.0
+      },
+      "sigma": 20.0,
+      "min_proposal_conf": 0.05,
+      "radius": 80.0,
+      "max_inject": 1
+    },
+    "v3": {
+      "params": {
+        "w_clf": 40.0,
+        "bgdiff_cls0_scale": 0.0
+      },
+      "sigma": 15.0
+    },
+    "temporal_model": {
+      "imgsz": 384,
+      "conf": 0.005,
+      "iou": 0.5,
+      "max_det": 40,
+      "device": "cpu",
+      "retina_masks": true
+    }
+  },
+  "hit_radius": 40.0,
+  "pass_rate": 0.99,
+  "stream_params": {
+    "beam": 128,
+    "alpha": 0.65,
+    "gain": 0.2,
+    "beta": 0.85,
+    "gate": 70.0,
+    "maxjump": 60.0,
+    "limit": 24,
+    "dedup": 10.0,
+    "min_conf": 0.005,
+    "wc": 2.0,
+    "wp": 0.005,
+    "ws": 0.02,
+    "wv": 0.05,
+    "wbg": 8.0,
+    "bg_sigma": 10.0,
+    "bg_thr": 0.5,
+    "cluster_radius": 16.0,
+    "regap": 0.92,
+    "quant": 8.0,
+    "coast": 1.6,
+    "cross": 0.7,
+    "w_jump": 0.0075,
+    "jump_conf_bg_cap": 6.0,
+    "jump_conf_bg_thr": 0.4,
+    "jump_conf_bg_min": 60.0,
+    "low_conf_thr": 0.08,
+    "low_conf_radius": 35.0,
+    "low_conf_move": 35.0,
+    "jump_free": 3.0,
+    "commit_gate": 100.0,
+    "commit_gate_max": 101.0,
+    "tentative_min_hits": 3,
+    "tentative_max_misses": 3,
+    "tentative_max_age": 14,
+    "tentative_gate": 45.0,
+    "tentative_sep": 30.0,
+    "tentative_conf": 0.005,
+    "tentative_min_conf_sum": 0.0,
+    "tentative_min_bg": 85.0,
+    "tentative_max_mean_resid": 30.0,
+    "tentative_bonus": 5.0,
+    "tentative_pool": 24,
+    "tentative_main_radius": 24.0,
+    "tentative_clear_conf": 0.5,
+    "tentative_weak_support_conf": 0.15,
+    "tentative_unsupported_frames": 5,
+    "tentative_unsupported_max": 12,
+    "tentative_strong_unsupported_frames": 3,
+    "tentative_strong_conf_sum": 2.0,
+    "tentative_strong_mean_conf": 0.52,
+    "tentative_strong_min_bg": 60.0,
+    "tentative_early_conf_sum": 3.5,
+    "tentative_early_mean_conf": 0.6,
+    "tentative_early_min_bg": 60.0,
+    "tentative_early_margin": 0.1,
+    "tentative_urgent_conf_sum": 2.5,
+    "tentative_urgent_mean_conf": 0.6,
+    "tentative_urgent_min_bg": 100.0,
+    "commit_release_age": 1,
+    "commit_release_gap": 1.0,
+    "tentative_fast_hits": 2,
+    "tentative_fast_conf_sum": 1.0,
+    "tentative_fast_mean_conf": 0.55,
+    "tentative_fast_min_bg": 30.0,
+    "tentative_fast_top_age": 2,
+    "tentative_fast_support_conf": 0.6,
+    "tentative_fast_support_bg": 20.0,
+    "tentative_fast_bg_gap": 15.0,
+    "tentative_reset_commit": true
+  },
+  "multi_scales": [],
+  "sessions_total": 1,
+  "sessions_passed": 1,
+  "all_passed": true,
+  "frames_total": 218,
+  "hits_total": 216,
+  "hit_rate_total": 0.9908256880733946,
+  "elapsed_s": 41.97014119999949,
+  "detection_cache": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\cache\\lie_headless\\detections_7f50b8a999887a010601.json",
+  "sessions": [
+    {
+      "scope": "pass",
+      "name": "20261215-115717-927",
+      "folder": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\debug\\pass\\20261215-115717-927",
+      "frames": 218,
+      "hits": 216,
+      "misses": 2,
+      "hit_rate": 0.9908256880733946,
+      "passed": true,
+      "mean_error_px": 11.016037430222138,
+      "max_error_px": 44.482950509191745,
+      "inferred_frames": 218,
+      "missed_frames": [
+        {
+          "frame": "frame-000126.jpg",
+          "gt": [
+            537.0,
+            15.7
+          ],
+          "pred": [
+            533.5,
+            56.91
+          ],
+          "error_px": 41.36
+        },
+        {
+          "frame": "frame-000127.jpg",
+          "gt": [
+            545.6,
+            12.0
+          ],
+          "pred": [
+            530.12,
+            53.7
+          ],
+          "error_px": 44.48
+        }
+      ]
+    }
+  ]
+}

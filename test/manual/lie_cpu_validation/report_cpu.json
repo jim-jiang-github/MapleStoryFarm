@@ -1,7 +1,7 @@
 {
   "method": "YOLO OpenVINO CPU + 实时目标选择器回放；人工标注只计算误差",
   "root": "C:\\Users\\JimJiang\\Downloads\\lie_debug",
-  "model": "C:\\Users\\JimJiang\\AppData\\Roaming\\MapleStoryFarm\\resources\\models\\lie_detector\\cpu_int8\\best_openvino_model",
+  "model": "C:\\Users\\JimJiang\\AppData\\Roaming\\TimeSaver\\resources\\models\\lie_detector\\cpu_int8\\best_openvino_model",
   "model_digest": "4c4477b3d795106a",
   "roi": [
     308,
