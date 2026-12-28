@@ -91,7 +91,7 @@ class FastMinimapRefreshTest(unittest.TestCase):
         self.assertEqual(result["candidates"][0]["map_id"], "001000001")
         self.assertGreaterEqual(result["candidates"][0]["conf"], 0.9)
 
-    def test_refresh_accepts_fast_match_without_full_scan(self):
+    def test_refresh_identifies_map_with_fingerprints_without_template_match(self):
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
         from infra import paths as apppaths
@@ -113,14 +113,16 @@ class FastMinimapRefreshTest(unittest.TestCase):
         app = FastAPI()
         app.include_router(route.router)
         client = TestClient(app)
-        with patch.object(route, "_identify_basic_map",
-                          side_effect=AssertionError("full scan triggered")):
+        with patch.object(mapid.MapIdentifier, "identify",
+                          side_effect=AssertionError("template match triggered")), \
+                patch.object(mapid.MapIdentifier, "identify_fast",
+                             side_effect=AssertionError("template match triggered")):
             response = client.post("/api/mm/detect_hud_box", json={})
         self.assertEqual(response.status_code, 200, response.text)
         data = response.json()
-        self.assertTrue(data["match"]["fast"])
         self.assertEqual(data["map_id"], "001000001")
-        self.assertGreaterEqual(data["match"]["score"], 0.9)
+        self.assertEqual(data["match"]["method"], "fingerprint")
+        self.assertGreaterEqual(data["match"]["score"], 0.7)
 
 
 class SimpleSnapshot:

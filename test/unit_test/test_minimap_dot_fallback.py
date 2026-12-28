@@ -67,6 +67,36 @@ class MinimapDotFallbackTest(unittest.TestCase):
         self.assertAlmostEqual(dot[0], 49 / 100, places=6)
         self.assertAlmostEqual(dot[1], 24 / 50, places=6)
 
+    def test_direct_dot_estimates_view_when_template_match_fails(self):
+        class Locator:
+            cw = 200
+            ch = 100
+            player_frac = (0.5, 0.5)
+            _last_win = None
+
+            @staticmethod
+            def _target_size(_crop):
+                return 200, 100
+
+            @staticmethod
+            def canvas_to_world(px, py):
+                return px * 10.0, py * 10.0
+
+            @staticmethod
+            def world_to_canvas(wx, wy):
+                return wx / 10.0, wy / 10.0
+
+        frame = np.zeros((200, 400, 3), dtype=np.uint8)
+        view = minimap._fallback_view_from_direct_dot(
+            frame, Locator(),
+            {"match_hud": [20, 30, 220, 130], "hud": [20, 30, 220, 130]},
+            [120, 80],
+        )
+        self.assertIsNotNone(view)
+        expected = [0.25, 0.35, 0.35, 0.45]
+        for actual, wanted in zip(view, expected):
+            self.assertAlmostEqual(actual, wanted, places=6)
+
     def test_failed_detection_clears_previous_dot_immediately(self):
         old_state = dict(minimap.mm_state)
         try:

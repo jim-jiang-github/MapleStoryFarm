@@ -33,9 +33,8 @@ router = APIRouter()
 _identifier_lock = threading.Lock()
 _identifier_state = {"signature": None, "identifier": None}
 _hud_box_listeners = []
-FAST_STOP_AT = 0.65
-FAST_MIN_CONF = 0.55
-FAST_MARGIN = 0.12
+_warm_lock = threading.Lock()
+_warm_started = False
 
 
 def set_hud_box_listener(fn):
@@ -149,12 +148,33 @@ def _map_identifier():
         return _identifier_state["identifier"]
 
 
+def warm_map_identifier():
+    """Build the basic fingerprint index in the background after startup."""
+    global _warm_started
+    with _warm_lock:
+        if _warm_started:
+            return
+        _warm_started = True
+
+    def run():
+        global _warm_started
+        try:
+            _map_identifier()._ensure_entries()
+        except Exception as exc:                              # noqa: BLE001
+            print(f"[minimap] 指纹索引预热失败：{exc}", flush=True)
+            with _warm_lock:
+                _warm_started = False
+
+    threading.Thread(target=run, name="minimap-fingerprints",
+                     daemon=True).start()
+
+
 def _identify_basic_map(frame, box):
     """Return the best minimap-only map match, or None when nothing matches."""
     try:
-        from nav.minimatch import identify_map
+        from nav.minimatch import identify_map_fingerprint
 
-        best = identify_map(frame, box, _map_identifier())
+        best = identify_map_fingerprint(frame, box, _map_identifier())
     except Exception:
         return None
     if best is None:
@@ -166,42 +186,9 @@ def _identify_basic_map(frame, box):
     top = dict(candidates[0])
     top["score"] = round(float(score), 3)
     top["box"] = crop_box
+    top["method"] = result.get("method", "fingerprint")
+    top["ms"] = result.get("ms", 0.0)
     return top
-
-
-def _fast_basic_map(frame, box, current_map_id):
-    """Try neighbouring maps first; return only a high-confidence winner."""
-    try:
-        from nav import nearby_maps
-        from nav.minimatch import content_box_candidates
-
-        candidates = nearby_maps.neighbour_map_ids(current_map_id)
-        identifier = _map_identifier()
-    except Exception:
-        return None
-    if len(candidates) < 2:
-        return None
-    best = None
-    crops = content_box_candidates(box)[:2] + [list(box)]
-    for crop_box in crops:
-        crop, _ = identifier.hud_crop(frame, box=crop_box, normalize=False)
-        if crop is None:
-            continue
-        result = identifier.identify_fast(crop, candidates, stop_at=FAST_STOP_AT)
-        cs = result.get("candidates") or []
-        if not cs:
-            continue
-        top = dict(cs[0])
-        margin = top.get("conf", 0.0) - (cs[1].get("conf", 0.0) if len(cs) > 1 else 0.0)
-        if top.get("conf", 0.0) >= FAST_MIN_CONF and margin >= FAST_MARGIN:
-            top["score"] = round(float(top["conf"]), 3)
-            top["box"] = crop_box
-            top["fast"] = True
-            top["ms"] = result.get("ms", 0.0)
-            return top
-        if best is None or top.get("conf", 0.0) > best.get("conf", 0.0):
-            best = top
-    return None
 
 
 @router.get("/api/mm")
@@ -306,10 +293,7 @@ def _detect_hud_sync(body, *, identify=True, expected_map_id=None,
             status_code=400)
     match = None
     if identify:
-        current_id = str(cfg.get("map_id") or "").strip()
-        match = _fast_basic_map(frame, refined, current_id) if current_id else None
-        if match is None:
-            match = _identify_basic_map(frame, refined)
+        match = _identify_basic_map(frame, refined)
     matched_map_id = str(match.get("map_id") or "") if match else ""
     if not identify:
         matched_map_id = str(expected_map_id or cfg.get("map_id") or "").strip()

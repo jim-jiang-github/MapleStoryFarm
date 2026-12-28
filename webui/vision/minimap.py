@@ -208,6 +208,57 @@ def _locator_dot(frame, locator, mini):
     return [u, v], [abs_x, abs_y]
 
 
+def _fallback_view_from_direct_dot(frame, locator, mini, px):
+    """Estimate the game viewport when minimap template matching misses.
+
+    小地图偶尔会被特效或浮层干扰。模板匹配置信度不足时，黄点仍足以判断
+    当前所在范围；这里按定位器保存的“玩家约在画面 48.5%/50.5%”相机模型
+    估算视野框，让大图上的两条范围线也能继续显示。
+    """
+    if frame is None or locator is None or not px:
+        return None
+    match_hud = _as_box((mini or {}).get("match_hud"))
+    visible_hud = _as_box((mini or {}).get("hud"))
+    if match_hud is None:
+        match_hud = visible_hud
+    if match_hud is None:
+        return None
+    h, w = frame.shape[:2]
+    mx0, my0, mx1, my1 = match_hud
+    if mx1 <= mx0 or my1 <= my0 or w <= 0 or h <= 0:
+        return None
+    px_x, px_y = float(px[0]), float(px[1])
+    if not (mx0 <= px_x <= mx1 and my0 <= px_y <= my1):
+        return None
+    local_u = (px_x - mx0) / float(mx1 - mx0)
+    local_v = (px_y - my0) / float(my1 - my0)
+    try:
+        crop = frame[my0:my1, mx0:mx1]
+        target_w, target_h = locator._target_size(crop)
+        previous = getattr(locator, "_last_win", None)
+        if isinstance(previous, (list, tuple)) and len(previous) >= 2:
+            win_x, win_y = float(previous[0]), float(previous[1])
+        else:
+            win_x, win_y = 0.0, 0.0
+        canvas_x = win_x + local_u * float(target_w)
+        canvas_y = win_y + local_v * float(target_h)
+        wx, wy = locator.canvas_to_world(canvas_x, canvas_y)
+        fx, fy = locator.player_frac
+        cam_M = [[1.0, 0.0, float(wx) - float(fx) * w],
+                 [0.0, 1.0, float(wy) - float(fy) * h]]
+        view_mini = {
+            "match_hud": list(match_hud),
+            "win": [win_x, win_y],
+            "camera_M": cam_M,
+        }
+        from nav.minilocator import minimap_view_norm
+
+        view = minimap_view_norm(frame, locator, view_mini, cam_M, clip=False)
+        return [float(v) for v in view] if view else None
+    except (AttributeError, TypeError, ValueError, ZeroDivisionError):
+        return None
+
+
 def _detect_independent(frame):
     """Run one standalone detection using only the basic minimap resource."""
     with _runtime_lock:
@@ -250,7 +301,9 @@ def _detect_independent(frame):
         found = _direct_dot(hud, frame=frame)
         if found:
             dot, px = found
-            return {"dot": dot, "px": px, "hud": list(hud), "view": None,
+            fallback = mini if locator is not None and isinstance(mini, dict) else {}
+            view = _fallback_view_from_direct_dot(frame, locator, fallback, px)
+            return {"dot": dot, "px": px, "hud": list(hud), "view": view,
                     "conf": 0.0, "map_id": map_id, "source": "dot",
                     "frame_size": [frame.shape[1], frame.shape[0]]}
         return {"dot": None, "px": None, "hud": list(hud), "view": None,
@@ -408,7 +461,9 @@ def _publish_detection(nav):
 
 def mm_loop():
     """10Hz 独立更新小地图黄点；不再等待寻路线程或范围配置。"""
+    interval = 1.0 / MM_FPS
     while not _worker.stopping.is_set():
+        started = time.perf_counter()
         try:
             frame = _frame_source[0]()
             if frame is None:
@@ -417,7 +472,9 @@ def mm_loop():
                 _publish_detection(_detect_independent(frame))
         except Exception:
             _publish_detection({})
-        time.sleep(1.0 / MM_FPS)
+        spare = interval - (time.perf_counter() - started)
+        if spare > 0 and _worker.stopping.wait(spare):
+            break
 
 
 def start():

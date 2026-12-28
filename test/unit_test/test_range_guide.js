@@ -294,8 +294,8 @@ test("minimap range is projected onto the game preview", () => {
   assert.ok(Math.abs(fills[0][3] - 450) < 1e-6);
   assert.equal(fills[0][4], 500);
   const lineTos = calls.filter((call) => call[0] === "lineTo").map((call) => [call[1], call[2]]);
-  assert.ok(lineTos.some(([x, y]) => Math.abs(x - 275) < 1e-6 && y === 500));
-  assert.ok(lineTos.some(([x, y]) => Math.abs(x - 725) < 1e-6 && y === 500));
+  assert.ok(lineTos.some(([x, y]) => Math.abs(x - 275) < 1e-6 && y === 492));
+  assert.ok(lineTos.some(([x, y]) => Math.abs(x - 725) < 1e-6 && y === 492));
   assert.match(html, /drawPreviewZoneLine\(\);\s*\r?\n\s*drawMmZoneLine\(\);/);
 });
 
@@ -324,7 +324,43 @@ test("preview range stays visible when both boundary lines are outside the curre
   assert.equal(fills.length, 1);
   assert.equal(fills[0][1], 0);
   assert.equal(fills[0][3], 1000);
-  assert.equal(calls.filter((call) => call[0] === "lineTo").length, 0);
+  const barEnds = [...new Set(calls
+    .filter((call) => call[0] === "lineTo" && call[2] === 492)
+    .map((call) => call[1]))];
+  assert.deepEqual(barEnds, [0, 1000]);
+});
+
+test("preview keeps two separated edge bars when the zone is entirely off one side", () => {
+  const barsFn = html.slice(html.indexOf("  function mmPreviewBars()"), html.indexOf("  function mmRangeHit("));
+  const drawFn = html.slice(html.indexOf("  function drawPreviewZoneLine()"), html.indexOf("  function drawMasks("));
+  const calls = [];
+  const mctx = new Proxy({}, {
+    get(target, prop) {
+      if (prop in target) return target[prop];
+      return (...args) => calls.push([prop, ...args]);
+    },
+  });
+  const context = {
+    botCfgNow: { bot_mode: "area" },
+    mmCfgNow: { zone: [0.2, 0, 0.8, 1], view: [0, 0, 0.1, 1] },
+    window: { navHudBoxNorm: [0, 0, 1, 1] },
+    X: (n) => n * 1000,
+    Y: (n) => n * 500,
+    mctx,
+  };
+  vm.createContext(context);
+  vm.runInContext(barsFn + "\n" + drawFn, context);
+  const bars = context.mmPreviewBars();
+  assert.deepEqual(Array.from(bars.offscreen), ["right", "right"]);
+  assert.ok(Math.abs(bars.xs[0] - 992) < 1e-6);
+  assert.equal(bars.xs[1], 1000);
+  assert.equal(bars.fillX1, null);
+  context.drawPreviewZoneLine();
+  assert.equal(calls.filter((call) => call[0] === "fillRect").length, 0);
+  const barEnds = [...new Set(calls
+    .filter((call) => call[0] === "lineTo" && call[2] === 492)
+    .map((call) => call[1]))];
+  assert.deepEqual(barEnds, [992, 1000]);
 });
 
 test("range saves keep an optimistic local interval until fresh server state catches up", () => {

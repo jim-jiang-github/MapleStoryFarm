@@ -2471,17 +2471,24 @@ def _restore_bot_and_detector(restore_bot=True):
         _restore_bot_and_detector_locked(restore_bot)
 
 
+def _resume_monster_detector() -> bool:
+    """Resume YOLO once, independently of the slower post-run cleanup."""
+    with _state_lock:
+        was_det = bool(_state["detector_was_on"])
+        already_on = bool(detector.det_state["enabled"])
+    if not was_det or already_on:
+        return False
+    detector.ensure_enabled()
+    _log("已恢复怪物识别")
+    return True
+
+
 def _restore_bot_and_detector_locked(restore_bot):
     with _state_lock:
-        was_det = _state["detector_was_on"]
         was_bot = _state["bot_was_on"]
         was_supply = _state["auto_supply_was_on"]
         was_pick = _state["pick_was_on"]
-    if was_det:
-        with detector.det_lock:
-            detector.det_state["enabled"] = True
-            detector.det_state["next_infer"] = 0.0
-        _log("已恢复怪物识别")
+    _resume_monster_detector()
     if was_supply and restore_bot:
         botrun.game_bot.set_auto_supplies(True)
         _log("已恢复自动补给")
@@ -3180,6 +3187,10 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
         if outcome in ("success", "fail", "error"):
             _record_outcome("success" if outcome == "success" else "failure")
         stop_alarm()
+        # 测谎推理已经结束。先把推理线程设置还给怪物检测并唤醒它，再做
+        # 取证收尾；录像线程 join/落盘和旧 mover 清理不再挡住 YOLO 恢复。
+        lie_live_fusion.restore_cpu_inference()
+        _resume_monster_detector()
         _push_ui_notice("测谎结束")
         if recorder is not None:
             recorder_stop.set()

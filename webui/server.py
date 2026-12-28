@@ -113,6 +113,11 @@ def _find_available_port(host, start_port):
 
 
 def build_services(debug_frames=False):
+    def start_minimap():
+        minimap.start()
+        # 第一次打开页面时地图指纹已经就绪，刷新不必再等待全量索引。
+        r_minimap.warm_map_identifier()
+
     def start_capture():
         if debug_frames:
             count = screen.grabber.enable_debug_frames()
@@ -148,7 +153,7 @@ def build_services(debug_frames=False):
         ("navigation", start_navigation, navfeature.shutdown),
         ("bars", statusbars.start, statusbars.stop),
         ("motion", motion.start, motion.stop),
-        ("minimap", minimap.start, minimap.stop),
+        ("minimap", start_minimap, minimap.stop),
         ("character", charfinder.start, charfinder.stop),
         ("detector", detector.start, detector.stop),
         ("lie", lie.start, lie.stop),

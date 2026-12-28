@@ -5,6 +5,7 @@ import os
 import sys
 import tempfile
 import threading
+import types
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -19,6 +20,7 @@ sys.path.insert(0, str(ROOT / "webui"))
 from runtime import lie
 from runtime import lie_live_fusion
 from infra.profile_service import ProfileSwitchBusy
+from vision import detector
 
 
 class _FakeSender:
@@ -50,6 +52,58 @@ class LieCaptureTest(unittest.TestCase):
 
         self.assertFalse(collect_state())
         self.assertTrue(gc.isenabled())
+
+    def test_cpu_thread_limit_is_restored_after_lie_session(self):
+        threads = [16]
+        fake_torch = types.ModuleType("torch")
+        fake_torch.get_num_threads = lambda: threads[0]
+        fake_torch.set_num_threads = lambda value: threads.__setitem__(0, int(value))
+        fake_torch_utils = types.ModuleType("ultralytics.utils.torch_utils")
+        fake_torch_utils.NUM_THREADS = 16
+        fake_utils = types.ModuleType("ultralytics.utils")
+        fake_utils.torch_utils = fake_torch_utils
+        fake_ultralytics = types.ModuleType("ultralytics")
+        fake_ultralytics.utils = fake_utils
+        old_state = (
+            lie_live_fusion._CPU_INFERENCE_CONFIGURED,
+            lie_live_fusion._CPU_INFERENCE_PREVIOUS,
+        )
+        lie_live_fusion._CPU_INFERENCE_CONFIGURED = False
+        lie_live_fusion._CPU_INFERENCE_PREVIOUS = None
+        try:
+            with patch.dict(sys.modules, {
+                "torch": fake_torch,
+                "ultralytics": fake_ultralytics,
+                "ultralytics.utils": fake_utils,
+                "ultralytics.utils.torch_utils": fake_torch_utils,
+            }):
+                lie_live_fusion._configure_cpu_inference()
+                self.assertEqual(threads[0], lie_live_fusion.LIVE_CPU_THREADS)
+                self.assertEqual(fake_torch_utils.NUM_THREADS,
+                                 lie_live_fusion.LIVE_CPU_THREADS)
+                lie_live_fusion.restore_cpu_inference()
+                self.assertEqual(threads[0], 16)
+                self.assertEqual(fake_torch_utils.NUM_THREADS, 16)
+        finally:
+            lie_live_fusion._CPU_INFERENCE_CONFIGURED = old_state[0]
+            lie_live_fusion._CPU_INFERENCE_PREVIOUS = old_state[1]
+
+    def test_monster_detector_resume_is_idempotent_and_wakes_worker(self):
+        old_state = lie._state["detector_was_on"]
+        old_enabled = detector.det_state["enabled"]
+        try:
+            lie._state["detector_was_on"] = True
+            detector.det_state["enabled"] = False
+            with patch.object(lie, "_log"), \
+                 patch.object(detector, "ensure_enabled") as ensure:
+                self.assertTrue(lie._resume_monster_detector())
+                ensure.assert_called_once_with()
+                detector.det_state["enabled"] = True
+                self.assertFalse(lie._resume_monster_detector())
+                ensure.assert_called_once_with()
+        finally:
+            lie._state["detector_was_on"] = old_state
+            detector.det_state["enabled"] = old_enabled
 
     def test_focus_for_lie_retries_once(self):
         with (

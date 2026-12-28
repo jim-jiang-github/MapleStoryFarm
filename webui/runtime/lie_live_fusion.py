@@ -333,6 +333,7 @@ _INFERENCE_POOL: ThreadPoolExecutor | None = None
 _INFERENCE_POOL_LOCK = threading.Lock()
 _CPU_INFERENCE_LOCK = threading.Lock()
 _CPU_INFERENCE_CONFIGURED = False
+_CPU_INFERENCE_PREVIOUS = None
 _GC_GUARD_LOCK = threading.Lock()
 _GC_GUARD_DEPTH = 0
 _GC_GUARD_RESTORE = False
@@ -361,8 +362,14 @@ def pause_gc_collection(func):
 
 
 def _configure_cpu_inference() -> None:
-    """Keep the two CPU model calls from oversubscribing the machine."""
-    global _CPU_INFERENCE_CONFIGURED
+    """Temporarily keep lie inference from oversubscribing the CPU.
+
+    The YOLO detector remains loaded in this process and resumes right after a
+    lie session.  Changing ``torch``'s thread count globally without restoring
+    it makes that resumed detector several times slower, so capture the
+    process defaults here and put them back when tracking exits.
+    """
+    global _CPU_INFERENCE_CONFIGURED, _CPU_INFERENCE_PREVIOUS
     if _CPU_INFERENCE_CONFIGURED:
         return
     with _CPU_INFERENCE_LOCK:
@@ -372,11 +379,39 @@ def _configure_cpu_inference() -> None:
             import torch
             from ultralytics.utils import torch_utils
 
+            _CPU_INFERENCE_PREVIOUS = (
+                torch.get_num_threads(),
+                "NUM_THREADS" in vars(torch_utils),
+                getattr(torch_utils, "NUM_THREADS", None),
+            )
             torch_utils.NUM_THREADS = LIVE_CPU_THREADS
             torch.set_num_threads(LIVE_CPU_THREADS)
         except Exception:  # noqa: BLE001 - inference still works at defaults
             return
         _CPU_INFERENCE_CONFIGURED = True
+
+
+def restore_cpu_inference() -> None:
+    """Restore the process-wide PyTorch settings changed for lie tracking."""
+    global _CPU_INFERENCE_CONFIGURED, _CPU_INFERENCE_PREVIOUS
+    with _CPU_INFERENCE_LOCK:
+        if not _CPU_INFERENCE_CONFIGURED:
+            return
+        previous = _CPU_INFERENCE_PREVIOUS
+        try:
+            import torch
+            from ultralytics.utils import torch_utils
+
+            if previous is not None:
+                threads, had_attr, previous_num_threads = previous
+                torch.set_num_threads(int(threads))
+                if had_attr:
+                    torch_utils.NUM_THREADS = previous_num_threads
+                elif hasattr(torch_utils, "NUM_THREADS"):
+                    delattr(torch_utils, "NUM_THREADS")
+        finally:
+            _CPU_INFERENCE_CONFIGURED = False
+            _CPU_INFERENCE_PREVIOUS = None
 
 
 def _inference_pool() -> ThreadPoolExecutor:

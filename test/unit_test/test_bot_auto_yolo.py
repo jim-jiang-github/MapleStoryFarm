@@ -58,11 +58,14 @@ class BotAutoYoloTest(unittest.TestCase):
         try:
             detector.det_state["enabled"] = False
             detector.det_state["ready"] = True
+            detector._detect_wake.clear()
             detector.ensure_enabled()
             self.assertTrue(detector.det_state["enabled"])
+            self.assertTrue(detector._detect_wake.is_set())
             self.assertIs(fake.started, detector.detect_loop)
         finally:
             detector.det_thread = old
+            detector._detect_wake.clear()
 
     def test_bot_set_start_calls_ensure(self):
         prev = {"on": False}
@@ -127,8 +130,10 @@ class BotAutoYoloTest(unittest.TestCase):
             })
             with patch.object(detector.tracker, "reset") as reset_tracks, \
                  patch.object(detector.drop_tracker, "reset") as reset_drops:
+                detector._detect_wake.set()
                 detector.disable()
             self.assertFalse(detector.det_state["enabled"])
+            self.assertFalse(detector._detect_wake.is_set())
             self.assertFalse(detector.det_state["loading"])
             self.assertIsNone(detector.det_state["annotated"])
             self.assertIsNone(detector.det_state["base"])

@@ -185,6 +185,8 @@ from infra.worker import Worker
 
 det_thread = Worker("detect")
 _preload = Worker("det-preload")
+# 暂停期间检测线程等这个事件，恢复时立即唤醒，不再白等固定的 0.2 秒轮询。
+_detect_wake = threading.Event()
 
 # 冷启动的三步，只用来显示「现在卡在哪一步」。
 # 百分比不按阶段加权——各阶段实际耗时波动太大（磁盘缓存、CPU 负载），加权会在
@@ -748,8 +750,10 @@ def detect_loop():
             prev_small = None
             infer_buf = None
         if not det_state["enabled"]:
-            time.sleep(0.2)
+            _detect_wake.wait(0.2)
+            _detect_wake.clear()
             continue
+        _detect_wake.clear()
         if not screen.grabber.window_found:
             time.sleep(0.3)
             continue
@@ -994,7 +998,10 @@ def detect_loop():
 # TIMESAVER_NO_ADMIN=1（仅识别调试）同样跳过：不起 YOLO，也就不需要管理员。
 def ensure_enabled() -> dict:
     """确保 YOLO 检测已开启。挂机启动时调用，避免服务重启后开关默认值导致看不到怪。"""
-    det_state["enabled"] = True
+    with det_lock:
+        det_state["enabled"] = True
+        det_state["next_infer"] = 0.0
+    _detect_wake.set()
     if not det_thread.is_alive():
         det_state["error"] = ""
         det_state["det_t0"] = time.perf_counter()
@@ -1007,6 +1014,7 @@ def ensure_enabled() -> dict:
 def disable() -> None:
     """暂停 YOLO 推理并清掉旧框；保留工作线程，重新开启时无需再次导入模型。"""
     det_state["enabled"] = False
+    _detect_wake.clear()
     det_state["loading"] = False
     with det_lock:
         det_state["annotated"] = None

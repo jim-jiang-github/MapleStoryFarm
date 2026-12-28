@@ -5107,18 +5107,32 @@
       const n = (fx - viewLeft) / span;
       return Number.isFinite(n) ? n : null;
     };
-    const bounds = [viewNorm(z[0]), viewNorm(z[2])].filter((n) => n !== null).sort((a, b) => a - b);
-    if (bounds.length !== 2) return null;
-    const fillLo = Math.max(0, bounds[0]);
-    const fillHi = Math.min(1, bounds[1]);
-    if (fillHi <= fillLo) return null;       // 当前画面完全在范围外，交给越界提示
-    const xs = bounds
-      .filter((n) => n >= 0 && n <= 1)
-      .map((n) => X(n));
+    const rawBounds = [viewNorm(z[0]), viewNorm(z[2])];
+    if (rawBounds.some((n) => n === null)) return null;
+    const sortedBounds = rawBounds.slice().sort((a, b) => a - b);
+    const fillLo = Math.max(0, sortedBounds[0]);
+    const fillHi = Math.min(1, sortedBounds[1]);
+    const bars = rawBounds.map((n) => ({
+      x: X(Math.max(0, Math.min(1, n))),
+      offscreen: n < 0 ? "left" : (n > 1 ? "right" : null),
+    }));
+    // 当前视野完全在范围一侧时，两条边界会投影到同一个屏幕边缘。
+    // 把它们向内错开几像素，仍然能看见两条独立的蓝条。
+    if (bars[0].offscreen && bars[0].offscreen === bars[1].offscreen) {
+      const gap = Math.min(10, Math.max(4, (X(1) - X(0)) * 0.008));
+      if (bars[0].offscreen === "left") {
+        bars[0].x = X(0);
+        bars[1].x = X(0) + gap;
+      } else {
+        bars[0].x = X(1) - gap;
+        bars[1].x = X(1);
+      }
+    }
     return {
-      xs,
-      fillX1: X(fillLo),
-      fillX2: X(fillHi),
+      xs: bars.map((bar) => bar.x),
+      offscreen: bars.map((bar) => bar.offscreen),
+      fillX1: fillHi > fillLo ? X(fillLo) : null,
+      fillX2: fillHi > fillLo ? X(fillHi) : null,
       y1: Y(0),
       y2: Y(1),
     };
@@ -5263,19 +5277,44 @@
       mctx.fillStyle = "rgba(56,189,248,.06)";
       mctx.fillRect(lo, g.y1, hi - lo, g.y2 - g.y1);
     }
-    for (const x of g.xs) {
+    for (let i = 0; i < g.xs.length; i += 1) {
+      const x = g.xs[i];
+      const outside = g.offscreen && g.offscreen[i];
+      const top = Math.min(g.y2, g.y1 + 8);
+      const bottom = Math.max(top, g.y2 - 8);
+      mctx.save();
+      mctx.lineCap = "round";
+      // 大图上的范围线要足够醒目，才能和小地图中的两条线直接对照。
+      // 边界落在当前视野外时改成虚线贴边，避免把估算位置装作真实位置。
+      mctx.setLineDash(outside ? [7, 5] : []);
+      mctx.strokeStyle = outside
+        ? "rgba(56,189,248,.62)"
+        : "rgba(56,189,248,.72)";
+      mctx.lineWidth = outside ? 10 : 14;
+      mctx.beginPath();
+      mctx.moveTo(x, top); mctx.lineTo(x, bottom);
+      mctx.stroke();
       mctx.setLineDash([]);
-      mctx.strokeStyle = "rgba(56,189,248,.24)";
-      mctx.lineWidth = 8;
+      mctx.strokeStyle = outside ? "rgba(125,211,252,.78)" : "#38bdf8";
+      mctx.lineWidth = outside ? 2.5 : 4;
       mctx.beginPath();
-      mctx.moveTo(x, g.y1); mctx.lineTo(x, g.y2);
+      mctx.moveTo(x, top); mctx.lineTo(x, bottom);
       mctx.stroke();
-      mctx.setLineDash([10, 6]);
-      mctx.strokeStyle = "rgba(56,189,248,.88)";
-      mctx.lineWidth = 2;
-      mctx.beginPath();
-      mctx.moveTo(x, g.y1); mctx.lineTo(x, g.y2);
-      mctx.stroke();
+      if (outside) {
+        // 边界在视野外时，用箭头说明真实范围在画面哪一侧。
+        const dir = outside === "left" ? -1 : 1;
+        const ay = Math.min(g.y2 - 12, g.y1 + 28);
+        mctx.setLineDash([]);
+        mctx.strokeStyle = "rgba(125,211,252,.9)";
+        mctx.lineWidth = 2.4;
+        mctx.beginPath();
+        mctx.moveTo(x + dir * 1.5, ay);
+        mctx.lineTo(x + dir * 10, ay - 6);
+        mctx.moveTo(x + dir * 1.5, ay);
+        mctx.lineTo(x + dir * 10, ay + 6);
+        mctx.stroke();
+      }
+      mctx.restore();
     }
     mctx.setLineDash([]);
     mctx.restore();
@@ -12246,8 +12285,16 @@
       const movedFull = nextFull && prevFull
         && nextFull.some((v, i) => v !== prevFull[i]);
       window.lastMiniViewNorm = next;
-      window.lastMiniViewFullNorm = nextFull;
-      if (mmCfgNow && !mmRangeDrag) mmCfgNow.view = next;
+      if (Array.isArray(nextFull) && nextFull.length >= 4) {
+        window.lastMiniViewFullNorm = nextFull;
+      } else if (mmCfgNow && Array.isArray(mmCfgNow.view)
+          && mmCfgNow.view.length >= 4) {
+        // 完整导航定位暂时失败时，保留后端黄点兜底算出的视野。
+        window.lastMiniViewFullNorm = mmCfgNow.view;
+      }
+      if (mmCfgNow && !mmRangeDrag && Array.isArray(next) && next.length >= 4) {
+        mmCfgNow.view = next;
+      }
       const markChanged = setMiniWorldMark(
         d.ok ? d.world : null, d.ok ? d.cam_M : null, false);
       if (!next) {

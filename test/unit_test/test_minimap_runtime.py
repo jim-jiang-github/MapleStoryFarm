@@ -227,7 +227,7 @@ class BasicMinimapRuntimeTest(unittest.TestCase):
         self.assertIsNotNone(info["dot"])
         self.assertIsNotNone(info["view"])
 
-    def test_match_failure_uses_direct_dot_and_clears_old_view(self):
+    def test_match_failure_keeps_an_estimated_view_for_preview_range_lines(self):
         self.write_cfg()
         old = minimap._detect_independent(self.frame)
         minimap._publish_detection(old)
@@ -239,12 +239,13 @@ class BasicMinimapRuntimeTest(unittest.TestCase):
         cv2.circle(failed, (45, 35), 4, (0, 230, 250), -1)
         result = minimap._detect_independent(failed)
         self.assertEqual(result["source"], "dot")
-        self.assertIsNone(result["view"])
+        self.assertIsNotNone(result["view"])
+        self.assertTrue(all(np.isfinite(float(v)) for v in result["view"]))
         self.assertIsNotNone(result["dot"])
 
         self.assertTrue(minimap._publish_detection(result))
         self.assertIsNotNone(minimap.mm_state["dot"])
-        self.assertIsNone(minimap.mm_state["view"])
+        self.assertIsNotNone(minimap.mm_state["view"])
 
     def test_no_detection_clears_previous_dot_and_view_immediately(self):
         self.write_cfg()
@@ -334,7 +335,8 @@ class BasicMinimapRouteTest(unittest.TestCase):
         match = route._identify_basic_map(frame, [15, 20, 95, 60])
         self.assertIsNotNone(match)
         self.assertEqual(match["map_id"], "001000000")
-        self.assertGreaterEqual(match["score"], 0.8)
+        self.assertEqual(match["method"], "fingerprint")
+        self.assertGreaterEqual(match["score"], 0.6)
 
     def test_hud_point_detection_and_basic_setup_routes(self):
         response = self.client.post("/api/mm/detect_hud_box", json={

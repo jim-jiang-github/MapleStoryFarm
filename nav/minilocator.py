@@ -643,6 +643,7 @@ class MinimapLocator:
         self._refined_box = None
         self._hud_patch_offset = None
         self._last_win = None
+        self._last_low_conf_t = 0.0
         return True, ""
 
     def clear_hud_box(self):
@@ -651,12 +652,14 @@ class MinimapLocator:
         self._refined_box = None
         self._hud_patch_offset = None
         self._last_win = None
+        self._last_low_conf_t = 0.0
 
     def reset_match_cache(self):
         """丢弃可重建的小地图匹配缓存，保留用户框选和当前黄点状态。"""
         self._refined_box = None
         self._hud_patch_offset = None
         self._last_win = None
+        self._last_low_conf_t = 0.0
 
     def _refine_hud_box(self, frame):
         """把手动框选吸附到实际地图内容区；失败时保留原框。"""
@@ -697,7 +700,9 @@ class MinimapLocator:
         positions_x = range(ow - tw + 1)
         positions_y = range(oh - th + 1)
         if len(positions_x) * len(positions_y) > 256:
-            return max(0, (ow - tw) // 2), max(0, (oh - th) // 2), 1.0
+            center = (max(0, (ow - tw) // 2), max(0, (oh - th) // 2))
+            self._hud_patch_offset = center
+            return center[0], center[1], 1.0
         gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
         best = None
         for oy in positions_y:
@@ -709,7 +714,11 @@ class MinimapLocator:
                 if best is None or score > best[0]:
                     best = (float(score), ox, oy)
         if best is None or best[0] < 0.45:
-            return max(0, (ow - tw) // 2), max(0, (oh - th) // 2), 1.0
+            center = (max(0, (ow - tw) // 2), max(0, (oh - th) // 2))
+            # 即使没有高置信度，也缓存这次稳定画面的居中裁剪结果。
+            # 否则遮挡/换图期间每一帧都会重复上百次 matchTemplate。
+            self._hud_patch_offset = center
+            return center[0], center[1], 1.0
         _, ox, oy = best
         self._hud_patch_offset = (ox, oy)
         return ox, oy, best[0]
@@ -912,6 +921,12 @@ class MinimapLocator:
         out = {"ok": False, "conf": 0.0, "ms": 0.0, "world": None,
                "camera_M": None, "hud": None, "win": None, "dot": None,
                "canvas": None, "source": "minimap"}
+        failed_at = float(getattr(self, "_last_low_conf_t", 0.0) or 0.0)
+        if failed_at and time.monotonic() - failed_at < 0.30:
+            out["hud"] = self._visible_hud_box(frame)
+            out["ms"] = (time.perf_counter() - t0) * 1000
+            self.last = out
+            return out
         for attempt in range(2):
             hud, box, sx, sy = self._hud_crop(frame)
             out["hud"] = self._visible_hud_box(frame)
@@ -941,12 +956,15 @@ class MinimapLocator:
         out["conf"] = round(float(conf), 3)
         out["win"] = list(win)
         if conf < 0.45:                       # 窗口被遮挡 / 小地图收起
+            self._last_low_conf_t = time.monotonic()
             out["ms"] = (time.perf_counter() - t0) * 1000
             self.last = out
             return out
+        self._last_low_conf_t = 0.0
         self._last_win = win
         dot = self._player_dot(hud)
         if dot is None:
+            self._last_low_conf_t = time.monotonic()
             out["ms"] = (time.perf_counter() - t0) * 1000
             self.last = out
             return out

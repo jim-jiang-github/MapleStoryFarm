@@ -14,13 +14,16 @@ import cv2
 import numpy as np
 
 from .minidata import (iter_minimap_dirs, load_minimap, load_minimap_meta,  # noqa: E402
-                       minimap_dir)
+                       minimap_dir, minimap_root)
 THUMB_PX = 64
 CLS_BG = 63
 VIEWPORTS = 3
 SCALES_COARSE = (0.7, 0.85, 1.0, 1.15, 1.3, 1.5)
 SCALES_FINE = (0.7, 0.74, 0.78, 0.82, 0.86, 0.88, 0.9, 0.92, 0.94,
                0.95, 0.96, 0.965, 0.98, 1.0, 1.05, 1.1, 1.2, 1.3, 1.5)
+SCALES_SORTED = tuple(sorted(set(SCALES_FINE) | set(SCALES_COARSE)))
+_INDEX_CACHE = {}
+_INDEX_CACHE_LOCK = threading.RLock()
 
 
 class MapIdentifier:
@@ -61,9 +64,30 @@ class MapIdentifier:
                          for view in cls._views(canvas)])
 
     def _ensure_entries(self):
+        if self._loaded:
+            return
         with self._load_lock:
-            if not self._loaded:
-                self._build_entries()
+            if self._loaded:
+                return
+            root = minimap_root()
+            try:
+                signature = (str(root.resolve()), root.stat().st_mtime_ns,
+                             len(list(root.iterdir())))
+            except OSError:
+                signature = (str(root), None, 0)
+            with _INDEX_CACHE_LOCK:
+                cached = _INDEX_CACHE.get(signature)
+                if cached is None:
+                    self._build_entries()
+                    cached = (self.entries, self.mids, self.names,
+                              self.canvases, self.thumbs)
+                    _INDEX_CACHE[signature] = cached
+                    while len(_INDEX_CACHE) > 4:
+                        _INDEX_CACHE.pop(next(iter(_INDEX_CACHE)))
+                else:
+                    (self.entries, self.mids, self.names,
+                     self.canvases, self.thumbs) = cached
+                    self._loaded = True
 
     @staticmethod
     def _build_entry(directory, minimap):
@@ -159,6 +183,61 @@ class MapIdentifier:
                                  0, 255).astype(np.uint8)
         return gray, query
 
+    def fingerprint_matches(self, hud, limit=5, map_ids=None):
+        """Rank minimaps using only the precomputed 64x64 fingerprints.
+
+        This is the lightweight map-identification path.  It computes one
+        normalized fingerprint for each useful crop shape and performs a
+        matrix dot product against the cached map fingerprints.  No scaled
+        canvas or template matching is used here.
+        """
+        out = {"ok": False, "matches": [], "ms": 0.0}
+        t0 = time.perf_counter()
+        if map_ids is None:
+            self._ensure_entries()
+            entries = self.entries
+            mids = self.mids
+            names = self.names
+            thumbs = self.thumbs
+        else:
+            entries = self._subset_entries(map_ids or [])
+            mids = [entry["map_id"] for entry in entries]
+            names = [entry["name"] for entry in entries]
+            thumbs = (np.stack([entry["thumb"] for entry in entries])
+                      if entries else np.zeros(
+                          (0, VIEWPORTS, THUMB_PX, THUMB_PX), np.float32))
+        if hud is None or not entries:
+            out["ms"] = round((time.perf_counter() - t0) * 1000, 1)
+            return out
+        gray, query = self._preprocess(hud)
+        crops = self._qcrops(gray, query)
+        query_sigs = np.stack([self._norm64(crop).reshape(-1)
+                               for crop in crops])
+        if float(np.abs(query_sigs[0]).max()) < 1e-3:
+            out["msg"] = "截图几乎是纯色（没有可识别的地形）"
+            out["ms"] = round((time.perf_counter() - t0) * 1000, 1)
+            return out
+        mat = np.max([
+            thumbs[:, view_idx].reshape(len(entries), -1) @ query_sigs.T
+            for view_idx in range(VIEWPORTS)
+        ], axis=0)
+        coarse = mat.max(axis=1)
+        order = np.argsort(coarse)[::-1][:max(1, int(limit))]
+        for idx in order:
+            idx = int(idx)
+            crop_idx = int(np.argmax(mat[idx]))
+            raw_score = float(coarse[idx])
+            out["matches"].append({
+                "index": idx,
+                "map_id": mids[idx],
+                "name": names[idx],
+                "score": round(raw_score / (127.0 * THUMB_PX * THUMB_PX), 4),
+                "crop_index": crop_idx,
+            })
+        out["ok"] = bool(out["matches"])
+        out["ms"] = round((time.perf_counter() - t0) * 1000, 1)
+        return out
+
     @staticmethod
     def _qcrops(gray, query=None):
         height, width = gray.shape
@@ -249,6 +328,44 @@ class MapIdentifier:
                         best = score
         return best if best > 0 else None
 
+    @staticmethod
+    def _nearby_scales(center, radius=2):
+        """Return a small fine-scale window around a coarse match result."""
+        index = min(range(len(SCALES_SORTED)),
+                    key=lambda i: abs(SCALES_SORTED[i] - float(center)))
+        return SCALES_SORTED[max(0, index - radius):index + radius + 1]
+
+    @classmethod
+    def _score_adaptive(cls, query_gray, canvas_gray):
+        """Coarse scale grid followed by one local fine-grid refinement.
+
+        The old full refinement evaluated all 19x19 fine scale pairs for every
+        candidate crop.  Most pairs are far away from the coarse result and
+        add no useful ranking.  Keeping the same scale ranges while refining
+        only the local window cuts that work by roughly six times.
+        """
+        if query_gray.shape[0] < 8 or query_gray.shape[1] < 8 \
+                or canvas_gray.shape[0] < 8 or canvas_gray.shape[1] < 8:
+            return None
+        if float(canvas_gray.std()) < 8:
+            return None
+        best = -1.0
+        best_x = best_y = 1.0
+        for scale_x in SCALES_COARSE:
+            for scale_y in SCALES_COARSE:
+                score = cls._match_at(query_gray, canvas_gray, scale_x, scale_y)
+                if score > best:
+                    best = score
+                    best_x, best_y = scale_x, scale_y
+        fine_x = cls._nearby_scales(best_x)
+        fine_y = cls._nearby_scales(best_y)
+        for scale_x in fine_x:
+            for scale_y in fine_y:
+                score = cls._match_at(query_gray, canvas_gray, scale_x, scale_y)
+                if score > best:
+                    best = score
+        return best if best > 0 else None
+
     def identify(self, hud=None, top_k=5):
         """Best-effort template match against known minimap canvases."""
         t0 = time.perf_counter()
@@ -269,7 +386,7 @@ class MapIdentifier:
         coarse = mat.max(axis=1)
         top60 = np.argsort(coarse)[::-1][:60]
         crop_indices = {
-            self.mids[idx]: [int(pos) for pos in np.argsort(mat[idx])[::-1][:5]]
+            self.mids[idx]: [int(pos) for pos in np.argsort(mat[idx])[::-1][:3]]
             for idx in top60
         }
 
@@ -290,8 +407,8 @@ class MapIdentifier:
         def refine(mid):
             idx = index_by_mid[mid]
             best = None
-            for crop_idx in crop_indices[mid][:5]:
-                score = self._score_one(crops[crop_idx], self.canvases[idx], SCALES_FINE)
+            for crop_idx in crop_indices[mid]:
+                score = self._score_adaptive(crops[crop_idx], self.canvases[idx])
                 if score is not None and (best is None or score > best):
                     best = score
             if best is None:
@@ -350,7 +467,7 @@ class MapIdentifier:
         for score, idx in rough_results[:3]:
             best = score
             for crop_idx in crop_indices[idx][:2]:
-                fine = self._score_one(crops[crop_idx], entries[idx]["canvas"], SCALES_FINE)
+                fine = self._score_adaptive(crops[crop_idx], entries[idx]["canvas"])
                 if fine is not None and fine > best:
                     best = fine
             refined.append((best, idx))
