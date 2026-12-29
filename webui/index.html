@@ -1884,6 +1884,10 @@
     }
     body.mobile-layout #phoneKeyPad { display: block; }
     body.mobile-layout #phonePadToggle { display: inline-flex; }
+    /* 手机横屏只保留游戏画面和远程控件，不显示不可用区域/屏蔽区遮罩。
+       手机范围编辑和小地图放大仍需要画布，因此这两种模式不隐藏。 */
+    body.mobile-layout.phone-preview:not(.mobile-range-editing):not(.mm-zoom-on)
+      #tileWrap #maskLayer { display: none !important; }
     body.mobile-layout:fullscreen,
     body.mobile-layout:-webkit-full-screen {
       width: 100vw; height: 100dvh; inset: 0; background: #000;
@@ -13151,6 +13155,7 @@
   function paintUnavailable() {
     lastNavState = null;
     window.navPathActive = false;
+    window.navEnabled = false;
     window.navHudHasBox = false;
     window.navHudBoxNorm = null;
     window.navSetupReady = false;
@@ -13169,6 +13174,10 @@
     if (navOff && d?.mode !== "basic") return paintUnavailable();
     const cfg = d?.cfg || {};
     lastNavState = d;
+    const navOn = cfg.nav_enabled === true;
+    window.navEnabled = navOn;
+    const navSwitch = document.getElementById("navSwitch");
+    if (navSwitch) navSwitch.checked = navOn;
     const hasBox = (Array.isArray(cfg.hud_box_refined) && cfg.hud_box_refined.length === 4)
       || (Array.isArray(cfg.hud_box_manual) && cfg.hud_box_manual.length === 4);
     const hasMap = Boolean(cfg.map_id);

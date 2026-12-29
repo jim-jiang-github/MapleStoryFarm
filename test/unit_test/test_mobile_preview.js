@@ -688,6 +688,13 @@ test("preview picture controls fade while minimap refresh stays visible", () => 
   assert.equal(classes.has("controls-awake"), false);
 });
 
+test("phone landscape hides unavailable-area masks outside range editing", () => {
+  assert.match(html,
+    /body\.mobile-layout\.phone-preview:not\(\.mobile-range-editing\):not\(\.mm-zoom-on\)\s+#tileWrap #maskLayer \{ display: none !important; \}/);
+  assert.match(html,
+    /body\.phone-preview\.bot-area-mode:not\(\.mobile-range-editing\):not\(\.mm-zoom-on\) #tileWrap #maskLayer/);
+});
+
 test("mobile hides the navigation panel and starts auto walk after a 1.5 second preview hold", () => {
   assert.match(html,
     /body\.phone-preview #navToggle, body\.phone-preview #navPanel \{ display: none !important; \}/);
@@ -707,6 +714,7 @@ test("mobile hides the navigation panel and starts auto walk after a 1.5 second 
   assert.match(source, /landscapePhone\.matches[\s\S]*?phone-pad-hidden/);
   assert.match(source, /隐藏摇杆后长按画面触发自动寻路/);
   assert.match(source, /window\.startPhoneNavLongPress =/);
+  assert.match(html, /const navOn = cfg\.nav_enabled === true;\s*window\.navEnabled = navOn;\s*const navSwitch = document\.getElementById\("navSwitch"\);\s*if \(navSwitch\) navSwitch\.checked = navOn;/);
   assert.match(html, /if \(!phonePadHidden\(\)\)[\s\S]*?sendMouseButton\(true, "left"\)/);
 });
 

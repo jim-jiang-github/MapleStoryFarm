@@ -4583,6 +4583,18 @@ async def set_goal(request: Request):
         dbg.goal = (wx, float(hit[1]) if hit else wy)
         dbg._log(f"目标设为 ({dbg.goal[0]:.0f},{dbg.goal[1]:.0f})"
                  + ("（已吸附地面）" if hit else "（未吸附地面，A* 会就近吸附）"))
+        cfg = getattr(dbg, "cfg", None)
+        if want_auto and isinstance(cfg, dict) and not cfg.get("nav_enabled", False):
+            # 显式提交自动寻路目标就应开始执行；手机导航页没有桌面开关，
+            # 不能因为开关默认关闭而只留下目标却提示“寻路已关闭”。
+            cfg["nav_enabled"] = True
+            dbg._log("自动寻路：已开启寻路开关")
+            cfg_file = getattr(dbg, "_cfg_file", None)
+            if cfg_file is not None:
+                try:
+                    _save_cfg(cfg_file, cfg)
+                except OSError as e:                       # noqa: BLE001
+                    dbg._log(f"寻路开关保存失败：{e}")
     if want_auto:
         ok, msg = await asyncio.to_thread(dbg.start_auto, refresh=False)
     else:

@@ -196,6 +196,7 @@ class NavDebuggerStartupTests(unittest.TestCase):
                                  else {})
                 self.goal = None
                 self.auto_run = False
+                self.cfg = {"nav_enabled": False}
                 self.world_points = []
                 self.to_world_result = to_world_result
                 self.auto_started = 0
@@ -254,6 +255,7 @@ class NavDebuggerStartupTests(unittest.TestCase):
         # 800px 预览图上的 (400,240) 必须按原帧宽度 1366 换算。
         self.assertEqual(dbg.world_points, [(683.0, 409.8)])
         self.assertEqual(dbg.auto_started, 1)
+        self.assertTrue(dbg.cfg["nav_enabled"])
         self.assertTrue(data["state"]["auto_run"])
 
     def test_preview_goal_plans_without_starting_auto_or_movement(self):
