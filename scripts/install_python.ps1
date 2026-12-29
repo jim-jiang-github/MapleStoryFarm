@@ -38,8 +38,8 @@ $installerPath = $null
 
 # Default PyPI wheels on Windows are CPU-only. Install torch/torchvision from a
 # PyTorch CUDA index explicitly so the packaged server can use NVIDIA GPUs.
-# The SJTU mirror serves the same wheels from mainland China. Override it with
-# -TorchIndex or TIMESAVER_TORCH_INDEX when needed.
+# The Aliyun mirror serves the same wheels from mainland China. Override it
+# with -TorchIndex or TIMESAVER_TORCH_INDEX when needed.
 $cudaBuilds = @{
     cu128 = @{ Torch = '2.11.0'; TorchVision = '0.26.0' }
     cu130 = @{ Torch = '2.14.1'; TorchVision = '0.29.1' }
@@ -50,7 +50,7 @@ if ([string]::IsNullOrWhiteSpace($TorchIndex)) {
     $TorchIndex = $env:TIMESAVER_TORCH_INDEX
 }
 if ([string]::IsNullOrWhiteSpace($TorchIndex)) {
-    $TorchIndex = 'https://mirror.sjtu.edu.cn/pytorch-wheels'
+    $TorchIndex = 'https://mirrors.aliyun.com/pytorch-wheels'
 }
 $cudaIndex = "$($TorchIndex.TrimEnd('/'))/$Cuda"
 

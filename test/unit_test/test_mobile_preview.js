@@ -284,7 +284,7 @@ test("compact desktop widths keep the settings beside the status panel", () => {
   assert.match(html, /landscapePhone\.addEventListener\("change", syncPhoneStreamProfile\)/);
   assert.match(html, /手机横屏触控 -> CH9329F 鼠标/);
   assert.match(html, /\/ws\/phone-control/);
-  assert.match(html, /const MOVE_INTERVAL_MS = 8;/);
+  assert.match(html, /const MOVE_INTERVAL_MS = 16;/);
   assert.match(html, /id="phoneRemoteCursor"/);
   assert.match(html, /#phoneRemoteCursor\.blocked path \{ fill: #f59e0b; \}/);
   assert.match(html, /remote_cursor=0/);
@@ -305,6 +305,8 @@ test("compact desktop widths keep the settings beside the status panel", () => {
 test("mobile layout and popups stay inside phone notch safe areas", () => {
   assert.match(html, /--safe-top: env\(safe-area-inset-top, 0px\)/);
   assert.match(html, /padding-top: calc\(8px \+ var\(--safe-top\)\)/);
+  assert.match(html,
+    /body\.app-loading #startupLoading \{\s*padding: calc\(14px \+ var\(--safe-top\)\)[\s\S]*?align-items:start;/);
   assert.match(html,
     /body\.mobile-layout \.wrap \{[\s\S]*?width: 100%; max-width: none; height: 100%;/);
   assert.match(html,
@@ -380,6 +382,7 @@ test("phone landscape switches to the fast stream profile without reconnecting M
   assert.deepEqual(JSON.parse(fetched[0].options.body), {
     client: "phone12345678",
     fast: true,
+    portrait_h: 720,
   });
 
   landscapePhone.matches = false;
@@ -387,7 +390,19 @@ test("phone landscape switches to the fast stream profile without reconnecting M
   assert.deepEqual(JSON.parse(fetched[1].options.body), {
     client: "phone12345678",
     fast: false,
+    portrait_h: 720,
   });
+});
+
+test("phone portrait quality can be chosen from the quality app popup", () => {
+  assert.match(html, /id="qualityRow"/);
+  assert.match(html, /id="phoneQualityPicks"/);
+  assert.match(html, /button class="mini" type="button" data-h="360">省流 360p<\/button>/);
+  assert.match(html, /button class="mini" type="button" data-h="540">标准 540p<\/button>/);
+  assert.match(html, /button class="mini" type="button" data-h="720">高清 720p<\/button>/);
+  assert.match(html, /\{ id: "quality", label: "画质", icon: "#ico-quality", blocks: \["qualityRow"\], status: "qualityStat" \}/);
+  assert.match(html, /localStorage\.setItem\("mobilePortraitHeight"/);
+  assert.match(html, /portrait_h: window\.mobilePortraitHeight \|\| 720/);
 });
 
 test("mobile potion chips support iPhone-style delete and keep reset visible", () => {
@@ -629,9 +644,21 @@ test("mobile hides the navigation panel and starts auto walk after a 1.5 second 
   assert.match(source, /paintNavLongPress\(elapsed\)/);
   assert.match(source, /elapsed >= NAV_LONG_PRESS_MS/);
   assert.match(source, /fetch\("\/api\/navdbg\/goal"/);
-  assert.match(source, /x, y, image_width: state\.imageWidth, auto,/);
+  assert.match(source, /body\.x = Math\.round\(nx \* state\.imageWidth\)/);
+  assert.match(source, /body\.image_width = state\.imageWidth/);
   assert.match(source, /submitNavGoal\(done, !done\.previewOnly\)/);
   assert.match(source, /已设置目标，开始自动寻路/);
+});
+
+test("long press on the minimap sends world coordinates to navigation", () => {
+  const source = html.slice(
+    html.indexOf("  function minimapWorldFromNorm(point)"),
+    html.indexOf("  const hudRefresh = document.getElementById(\"hudRefreshBtn\")"));
+  assert.match(source, /function minimapWorldFromNorm\(point\)/);
+  assert.match(source, /body\.world_x = state\.worldGoal\[0\]/);
+  assert.match(source, /body\.world_y = state\.worldGoal\[1\]/);
+  assert.match(source, /const onMinimap = !previewHold/);
+  assert.match(source, /worldGoal,\r?\n\s*previewOnly: previewHold/);
 });
 
 test("desktop preview also supports 1.5 second hold to auto walk", () => {
@@ -859,7 +886,7 @@ test("app icons stay visible, bot toggles directly, and other app details open i
   for (const id of ["detDock", "lieDock", "skillDock", "keyDock", "buffDock",
                     "profileDock", "partyRow", "friendRow",
                     "reconnectRow", "channelSwitchRow", "gameShutdownRow", "customKeyDock",
-                    "questRow", "questTrace"]) {
+                    "questRow", "questTrace", "qualityRow"]) {
     assert.ok(launcher.includes('"' + id + '"'), "missing app block " + id);
   }
   assert.match(launcher, /panes\.classList\.toggle\("open", !!activeApp\)/);
@@ -992,9 +1019,12 @@ test("phone landscape touch input streams moves and keeps tap gestures distinct"
 
   tile.dispatch("touchstart", touchEvent([touch(2, 40, 60)]));
   tile.dispatch("touchend", touchEvent([]));
-  assert.deepEqual(sockets[0].sent.at(-1), {
+  assert.deepEqual(sockets[0].sent.at(-2), {
     type: "tap", button: "left",
   });
+  assert.equal(sockets[0].sent.at(-1).type, "cursor_sync");
+  assert.equal(sockets[0].sent.at(-1).delay_ms, 60);
+  assert.ok(sockets[0].sent.at(-1).id > 0);
 
   tile.dispatch("touchstart", touchEvent([touch(3, 50, 55)]));
   tile.dispatch("touchstart", touchEvent([
@@ -1002,12 +1032,16 @@ test("phone landscape touch input streams moves and keeps tap gestures distinct"
   ]));
   tile.dispatch("touchend", touchEvent([touch(4, 70, 75)]));
   tile.dispatch("touchend", touchEvent([]));
-  assert.deepEqual(sockets[0].sent.at(-1), {
+  assert.deepEqual(sockets[0].sent.at(-2), {
     type: "tap", button: "right",
   });
+  assert.equal(sockets[0].sent.at(-1).type, "cursor_sync");
+  assert.equal(sockets[0].sent.at(-1).delay_ms, 60);
 
   const local = makeHarness(true, true);
-  assert.deepEqual(local.sockets[0].sent[0], { type: "cursor_sync" });
+  assert.equal(local.sockets[0].sent[0].type, "cursor_sync");
+  assert.equal(local.sockets[0].sent[0].delay_ms, 60);
+  assert.ok(local.sockets[0].sent[0].id > 0);
   local.sockets[0].emit("message", {
     data: JSON.stringify({ type: "cursor", x: 0.25, y: 0.5 }),
   });

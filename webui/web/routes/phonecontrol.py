@@ -11,7 +11,7 @@ from runtime import phonecontrol
 
 
 router = APIRouter()
-CURSOR_SYNC_DELAY_S = 0.035
+CURSOR_SYNC_DELAY_S = 0.06
 
 
 def _merge_relative_move(pending, dx, dy):
@@ -79,31 +79,34 @@ async def phone_control_socket(websocket: WebSocket):
             if not closed:
                 await websocket.send_json(payload)
 
-    async def publish_cursor(delay):
+    async def publish_cursor(delay, request_id=None):
         try:
             if delay > 0:
                 await asyncio.sleep(delay)
             point = await asyncio.to_thread(phonecontrol.cursor_position)
             if point and not closed:
-                await send_json({
+                payload = {
                     "type": "cursor",
                     "x": point["x"],
                     "y": point["y"],
                     "target": point.get("target", ""),
                     "controllable": bool(point.get("controllable", True)),
-                })
+                }
+                if request_id is not None:
+                    payload["id"] = request_id
+                await send_json(payload)
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001 光标校正失败不影响鼠标控制
             pass
 
-    def schedule_cursor_sync(delay=CURSOR_SYNC_DELAY_S):
+    def schedule_cursor_sync(delay=CURSOR_SYNC_DELAY_S, request_id=None):
         nonlocal cursor_sync_task
         if closed:
             return
         if cursor_sync_task is not None and not cursor_sync_task.done():
             cursor_sync_task.cancel()
-        cursor_sync_task = asyncio.create_task(publish_cursor(delay))
+        cursor_sync_task = asyncio.create_task(publish_cursor(delay, request_id))
 
     async def use_control():
         nonlocal latest_move, latest_move_rel
@@ -140,8 +143,6 @@ async def phone_control_socket(websocket: WebSocket):
                 except ValueError as e:
                     result = {"ok": False, "msg": str(e)}
                 await send_json(result)
-                if result.get("ok") is not False and point is not None:
-                    schedule_cursor_sync()
                 continue
 
             delta, latest_move_rel = latest_move_rel, None
@@ -152,8 +153,6 @@ async def phone_control_socket(websocket: WebSocket):
                 except ValueError as e:
                     result = {"ok": False, "msg": str(e)}
                 await report_move_error(result)
-                if result.get("ok") is not False:
-                    schedule_cursor_sync()
                 continue
 
             point, latest_move = latest_move, None
@@ -165,8 +164,6 @@ async def phone_control_socket(websocket: WebSocket):
             except ValueError as e:
                 result = {"ok": False, "msg": str(e)}
             await report_move_error(result)
-            if result.get("ok") is not False:
-                schedule_cursor_sync()
 
     worker = asyncio.create_task(use_control())
     try:
@@ -194,7 +191,17 @@ async def phone_control_socket(websocket: WebSocket):
                 taps.append((point, data.get("button", "left")))
                 wake.set()
             elif kind == "cursor_sync":
-                schedule_cursor_sync(0)
+                # 由手机显式请求一次校正，带序号丢弃过期结果；拖动过程中的
+                # 预测完全由手机本地完成，避免旧校正包在松手后把光标拉回去。
+                request_id = data.get("id")
+                delay = CURSOR_SYNC_DELAY_S
+                raw_delay = data.get("delay_ms")
+                try:
+                    if raw_delay is not None:
+                        delay = max(0.0, min(0.5, float(raw_delay) / 1000.0))
+                except (TypeError, ValueError):
+                    pass
+                schedule_cursor_sync(delay, request_id=request_id)
     except WebSocketDisconnect:
         pass
     finally:

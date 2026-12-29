@@ -165,14 +165,33 @@ class HidKeyboard:
             raise HidUnavailable("没装 pyserial") from e
         last_error = None
         for baud in self._baud_candidates:
+            ser = None
             try:
-                self._ser = serial.Serial(self.port, int(baud), timeout=timeout,
-                                          write_timeout=0.15)
-                self._ser.reset_input_buffer()
+                ser = serial.Serial(self.port, int(baud), timeout=timeout,
+                                    write_timeout=0.15)
+                ser.reset_input_buffer()
+                # 用 INFO 命令确认这个波特率真的能通，不能只看串口有没有打开。
+                ser.write(_frame(CMD_INFO))
+                t0 = time.monotonic()
+                buf = b""
+                deadline = t0 + max(0.05, float(timeout))
+                while time.monotonic() < deadline:
+                    buf += ser.read(32)
+                    if len(buf) >= 6 and buf[:2] == FRAME_HEAD:
+                        break
+                if buf[:2] != FRAME_HEAD:
+                    raise HidUnavailable(f"{self.port} 在 {int(baud)} 波特率无应答")
+                ser.reset_input_buffer()
+                self._ser = ser
                 self.baud = int(baud)
                 return
             except Exception as e:  # noqa: BLE001
                 last_error = e
+                if ser is not None:
+                    try:
+                        ser.close()
+                    except Exception:  # noqa: BLE001
+                        pass
         raise HidUnavailable(f"{self.port} 打不开: {last_error}") from last_error
 
     @property

@@ -7,8 +7,12 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import os
 import threading
 import time
+from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 import cv2
 import numpy as np
@@ -22,15 +26,128 @@ SCALES_COARSE = (0.7, 0.85, 1.0, 1.15, 1.3, 1.5)
 SCALES_FINE = (0.7, 0.74, 0.78, 0.82, 0.86, 0.88, 0.9, 0.92, 0.94,
                0.95, 0.96, 0.965, 0.98, 1.0, 1.05, 1.1, 1.2, 1.3, 1.5)
 SCALES_SORTED = tuple(sorted(set(SCALES_FINE) | set(SCALES_COARSE)))
+_CACHE_VERSION = "minimap-fingerprints-v3"
 _INDEX_CACHE = {}
+_FINGERPRINT_CACHE = {}
 _INDEX_CACHE_LOCK = threading.RLock()
+
+
+def _fingerprint_cache_signature():
+    """Signature of the map resource root and its map directory names.
+
+    Root and subdirectory timestamps are unstable: reading images or writing
+    the index file itself changes them.  The directory name list still changes
+    when maps are imported, removed, or renamed, while staying stable across
+    index writes.
+    """
+    root = minimap_root()
+    digest = hashlib.sha1()
+    digest.update(str(root).lower().encode("utf-8", "replace"))
+    digest.update(b"|" + _CACHE_VERSION.encode("ascii"))
+    try:
+        children = sorted(os.scandir(root), key=lambda entry: entry.name)
+    except OSError:
+        return digest.hexdigest()
+    for entry in children:
+        if not entry.is_dir():
+            continue
+        digest.update(entry.name.encode("utf-8", "replace"))
+    return digest.hexdigest()
+
+
+def _fingerprint_cache_dir():
+    env = os.environ.get("TIMESAVER_DATA_DIR", "").strip()
+    if env:
+        base = Path(env)
+    else:
+        for key in ("APPDATA", "LOCALAPPDATA"):
+            value = os.environ.get(key, "").strip()
+            if value:
+                base = Path(value) / "TimeSaver"
+                break
+        else:
+            base = Path.home() / ".timesaver"
+    return base / "cache"
+
+
+def _fingerprint_cache_path(signature):
+    return _fingerprint_cache_dir() / f"{_CACHE_VERSION}_{signature[:16]}.txt"
+
+
+def _save_fingerprint_cache(signature, mids, names, thumbs):
+    """Write the portable plain-text index used by WzToolkit exports."""
+    path = _fingerprint_cache_path(signature)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tmp.open("w", encoding="utf-8", newline="\n") as handle:
+            handle.write(f"# {_CACHE_VERSION}\t{signature}\t{len(mids)}\n")
+            quantized = np.clip(thumbs, -127, 127).astype(np.int8)
+            for idx, mid in enumerate(mids):
+                name = str(names[idx]).replace("\t", " ").replace("\r", " ").replace("\n", " ")
+                encoded = base64.b64encode(quantized[idx].tobytes()).decode("ascii")
+                handle.write(f"{mid}\t{name}\t{encoded}\n")
+        os.replace(tmp, path)
+    except (OSError, ValueError):
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+
+
+def _read_fingerprint_text(path, signature):
+    """Load a plain-text minimap fingerprint index into memory once.
+
+    WzToolkit writes this file at the end of a batch pathdata export with a
+    `-` signature so it stays portable across machines.  Locally generated
+    caches store the exact directory signature for invalidation.
+    """
+    try:
+        with path.open("r", encoding="utf-8") as handle:
+            header = handle.readline().rstrip("\r\n").split("\t")
+            if len(header) != 3 or header[0] != f"# {_CACHE_VERSION}":
+                return None
+            stored_sig, count_text = header[1], header[2]
+            if stored_sig != "-" and stored_sig != signature:
+                return None
+            count = int(count_text)
+            mids, names, arrays = [], [], []
+            expected = VIEWPORTS * THUMB_PX * THUMB_PX
+            for line in handle:
+                parts = line.rstrip("\r\n").split("\t", 2)
+                if len(parts) != 3:
+                    return None
+                raw = base64.b64decode(parts[2], validate=True)
+                if len(raw) != expected:
+                    return None
+                mids.append(parts[0])
+                names.append(parts[1])
+                arrays.append(np.frombuffer(
+                    raw, dtype=np.int8).reshape(
+                        VIEWPORTS, THUMB_PX, THUMB_PX).astype(np.float32))
+            if len(mids) != count:
+                return None
+            thumbs = (np.stack(arrays) if arrays else np.zeros(
+                (0, VIEWPORTS, THUMB_PX, THUMB_PX), np.float32))
+            return mids, names, thumbs
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def _load_fingerprint_cache(signature):
+    exported = _read_fingerprint_text(minimap_root() / "minimap_fingerprints.txt",
+                                      signature)
+    if exported is not None:
+        return exported
+    return _read_fingerprint_text(_fingerprint_cache_path(signature), signature)
 
 
 class MapIdentifier:
     """Scan known minimap canvases and match a HUD crop against them."""
 
-    def __init__(self, quiet=False):
+    def __init__(self, quiet=False, fingerprint_only=False):
         self.quiet = bool(quiet)
+        self._fingerprint_only = bool(fingerprint_only)
         self.entries = []
         self.mids = []
         self.names = []
@@ -69,25 +186,39 @@ class MapIdentifier:
         with self._load_lock:
             if self._loaded:
                 return
-            root = minimap_root()
-            try:
-                signature = (str(root.resolve()), root.stat().st_mtime_ns,
-                             len(list(root.iterdir())))
-            except OSError:
-                signature = (str(root), None, 0)
+            signature = _fingerprint_cache_signature()
             with _INDEX_CACHE_LOCK:
                 cached = _INDEX_CACHE.get(signature)
-                if cached is None:
-                    self._build_entries()
-                    cached = (self.entries, self.mids, self.names,
-                              self.canvases, self.thumbs)
-                    _INDEX_CACHE[signature] = cached
-                    while len(_INDEX_CACHE) > 4:
-                        _INDEX_CACHE.pop(next(iter(_INDEX_CACHE)))
-                else:
+                if cached is not None:
                     (self.entries, self.mids, self.names,
                      self.canvases, self.thumbs) = cached
                     self._loaded = True
+                    return
+                cached_fp = _FINGERPRINT_CACHE.get(signature)
+                if cached_fp is None:
+                    cached_fp = _load_fingerprint_cache(signature)
+                    if cached_fp is not None:
+                        _FINGERPRINT_CACHE[signature] = cached_fp
+                if self._fingerprint_only and cached_fp is not None:
+                    self.mids, self.names, self.thumbs = cached_fp
+                    self.entries = []
+                    self.canvases = []
+                    self._loaded = True
+                    return
+                self._build_entries()
+                cached = (self.entries, self.mids, self.names,
+                          self.canvases, self.thumbs)
+                _INDEX_CACHE[signature] = cached
+                while len(_INDEX_CACHE) > 4:
+                    _INDEX_CACHE.pop(next(iter(_INDEX_CACHE)))
+                cached_fp = (list(self.mids), list(self.names), self.thumbs)
+                _FINGERPRINT_CACHE[signature] = cached_fp
+                while len(_FINGERPRINT_CACHE) > 4:
+                    _FINGERPRINT_CACHE.pop(next(iter(_FINGERPRINT_CACHE)))
+                _save_fingerprint_cache(signature, *cached_fp)
+                if self._fingerprint_only:
+                    self.entries = []
+                    self.canvases = []
 
     @staticmethod
     def _build_entry(directory, minimap):
@@ -206,7 +337,7 @@ class MapIdentifier:
             thumbs = (np.stack([entry["thumb"] for entry in entries])
                       if entries else np.zeros(
                           (0, VIEWPORTS, THUMB_PX, THUMB_PX), np.float32))
-        if hud is None or not entries:
+        if hud is None or not mids or (map_ids is not None and not entries):
             out["ms"] = round((time.perf_counter() - t0) * 1000, 1)
             return out
         gray, query = self._preprocess(hud)
@@ -218,7 +349,7 @@ class MapIdentifier:
             out["ms"] = round((time.perf_counter() - t0) * 1000, 1)
             return out
         mat = np.max([
-            thumbs[:, view_idx].reshape(len(entries), -1) @ query_sigs.T
+            thumbs[:, view_idx].reshape(len(mids), -1) @ query_sigs.T
             for view_idx in range(VIEWPORTS)
         ], axis=0)
         coarse = mat.max(axis=1)

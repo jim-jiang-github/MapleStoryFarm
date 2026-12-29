@@ -279,9 +279,6 @@ class PhoneFastPreviewTest(unittest.TestCase):
                 patch.object(stream_route.statusbars, "hp_active", return_value=False),
                 patch.object(stream_route.screen.grabber, "snapshot", return_value="raw"),
                 patch.object(stream_route.screen.grabber, "note_sent"),
-                patch.object(stream_route.screen.grabber, "acquire_capture_boost",
-                             return_value=object()),
-                patch.object(stream_route.screen.grabber, "release_capture_boost"),
                 patch.object(stream_route.loginflow, "is_detecting", return_value=True),
                 patch.object(stream_route.login_overlay, "overlay_cached_frame",
                              return_value="with-login") as login,
@@ -307,9 +304,6 @@ class PhoneFastPreviewTest(unittest.TestCase):
                 patch.object(stream_route.statusbars, "hp_active", return_value=False),
                 patch.object(stream_route.screen.grabber, "snapshot", return_value="raw"),
                 patch.object(stream_route.screen.grabber, "note_sent"),
-                patch.object(stream_route.screen.grabber, "acquire_capture_boost",
-                             return_value=object()),
-                patch.object(stream_route.screen.grabber, "release_capture_boost"),
                 patch.object(stream_route.loginflow, "is_detecting", return_value=False),
                 patch.object(stream_route.login_overlay, "overlay_cached_frame",
                              side_effect=AssertionError("login cache used outside error mode")) as login,
@@ -335,9 +329,6 @@ class PhoneFastPreviewTest(unittest.TestCase):
                 patch.object(stream_route.statusbars, "hp_active", return_value=False),
                 patch.object(stream_route.screen.grabber, "snapshot", return_value="raw"),
                 patch.object(stream_route.screen.grabber, "note_sent"),
-                patch.object(stream_route.screen.grabber, "acquire_capture_boost",
-                             return_value=object()),
-                patch.object(stream_route.screen.grabber, "release_capture_boost"),
                 patch.object(stream_route, "_overlay_remote_cursor",
                              return_value="raw") as cursor,
                 patch.object(stream_route.render, "encode", return_value=b"image"),
@@ -350,16 +341,15 @@ class PhoneFastPreviewTest(unittest.TestCase):
 
         asyncio.run(run())
 
-    def test_fast_phone_profile_uses_low_bandwidth_stream_and_releases_boost(self):
+    def test_fast_phone_profile_uses_low_bandwidth_stream_without_capture_boost(self):
         async def run():
             stream_route.set_phone_preview_profile(self.CLIENT, True)
-            token = object()
             with (
                 patch.object(stream_route.statusbars, "hp_active", return_value=False),
                 patch.object(stream_route.screen.grabber, "snapshot", return_value="raw"),
                 patch.object(stream_route.screen.grabber, "note_sent"),
                 patch.object(stream_route.screen.grabber, "acquire_capture_boost",
-                             return_value=token) as acquire,
+                             side_effect=AssertionError("mobile must not boost capture")) as acquire,
                 patch.object(stream_route.screen.grabber, "release_capture_boost") as release,
                 patch.object(stream_route.render, "encode", return_value=b"image") as encode,
             ):
@@ -367,26 +357,24 @@ class PhoneFastPreviewTest(unittest.TestCase):
                     CONNECTED_REQUEST, raw=1, w=1366, q=90, client=self.CLIENT)
                 await response.body_iterator.__anext__()
                 await response.body_iterator.aclose()
-            acquire.assert_called_once_with(stream_route.PHONE_FAST_FPS)
-            release.assert_called_once_with(token)
+            acquire.assert_not_called()
+            release.assert_not_called()
             self.assertEqual(encode.call_args.args[1], 960)
             self.assertEqual(encode.call_args.args[2], 80)
 
         asyncio.run(run())
 
     def test_profile_switch_applies_to_the_existing_stream(self):
-        async def no_sleep(_delay):
-            return None
-
         async def run():
             stream_route.set_phone_preview_profile(self.CLIENT, False)
-            token = object()
+            async def no_sleep(_delay):
+                return None
             with (
                 patch.object(stream_route.statusbars, "hp_active", return_value=False),
                 patch.object(stream_route.screen.grabber, "snapshot", return_value="raw"),
                 patch.object(stream_route.screen.grabber, "note_sent"),
                 patch.object(stream_route.screen.grabber, "acquire_capture_boost",
-                             return_value=token) as acquire,
+                             side_effect=AssertionError("mobile must not boost capture")),
                 patch.object(stream_route.screen.grabber, "release_capture_boost") as release,
                 patch.object(stream_route.asyncio, "sleep", side_effect=no_sleep),
                 patch.object(stream_route.render, "encode", side_effect=[
@@ -397,18 +385,106 @@ class PhoneFastPreviewTest(unittest.TestCase):
                     CONNECTED_REQUEST, raw=1, w=1366, q=90, client=self.CLIENT)
                 iterator = response.body_iterator
                 await iterator.__anext__()
-                self.assertEqual(encode.call_args.args[1:], (1366, 90))
+                self.assertEqual(encode.call_args.args[1:],
+                                 (stream_route._portrait_output_width(
+                                     stream_route.PHONE_PORTRAIT_H),
+                                  stream_route.PHONE_PORTRAIT_Q))
 
                 stream_route.set_phone_preview_profile(self.CLIENT, True)
                 await iterator.__anext__()
                 self.assertEqual(encode.call_args.args[1:], (960, 80))
-                acquire.assert_called_once_with(stream_route.PHONE_FAST_FPS)
 
                 stream_route.set_phone_preview_profile(self.CLIENT, False)
                 await iterator.__anext__()
-                self.assertEqual(encode.call_args.args[1:], (1366, 90))
-                release.assert_called_once_with(token)
+                self.assertEqual(encode.call_args.args[1:],
+                                 (stream_route._portrait_output_width(
+                                     stream_route.PHONE_PORTRAIT_H),
+                                  stream_route.PHONE_PORTRAIT_Q))
+                release.assert_not_called()
                 await iterator.aclose()
+
+        asyncio.run(run())
+
+    def test_portrait_quality_setting_applies_without_reconnecting(self):
+        async def run():
+            async def no_sleep(_delay):
+                return None
+
+            with (
+                patch.object(stream_route.statusbars, "hp_active", return_value=False),
+                patch.object(stream_route.screen.grabber, "snapshot", return_value="raw"),
+                patch.object(stream_route.screen.grabber, "note_sent"),
+                patch.object(stream_route.asyncio, "sleep", side_effect=no_sleep),
+                patch.object(stream_route.render, "encode", return_value=b"image") as encode,
+            ):
+                response = await stream_route.stream(
+                    CONNECTED_REQUEST, raw=1, w=1366, q=90, client=self.CLIENT)
+                iterator = response.body_iterator
+                await iterator.__anext__()
+                self.assertEqual(encode.call_args.args[1:],
+                                 (stream_route._portrait_output_width(720),
+                                  stream_route.PHONE_PORTRAIT_Q))
+
+                stream_route.set_phone_portrait_height(self.CLIENT, 540)
+                await iterator.__anext__()
+                self.assertEqual(encode.call_args.args[1:],
+                                 (stream_route._portrait_output_width(540),
+                                  stream_route.PHONE_PORTRAIT_Q))
+
+                stream_route.set_phone_portrait_height(self.CLIENT, 360)
+                await iterator.__anext__()
+                self.assertEqual(encode.call_args.args[1:],
+                                 (stream_route._portrait_output_width(360),
+                                  stream_route.PHONE_PORTRAIT_Q))
+                await iterator.aclose()
+
+        asyncio.run(run())
+
+    def test_portrait_minimap_crop_keeps_enough_width(self):
+        async def run():
+            with (
+                patch.object(stream_route.statusbars, "hp_active", return_value=False),
+                patch.object(stream_route.screen.grabber, "snapshot", return_value="raw"),
+                patch.object(stream_route.screen.grabber, "note_sent"),
+                patch.object(stream_route.render, "encode", return_value=b"image") as encode,
+            ):
+                response = await stream_route.stream(
+                    CONNECTED_REQUEST, raw=1, w=1366, q=90,
+                    client=self.CLIENT, crop="0.1,0.1,0.4,0.4")
+                await response.body_iterator.__anext__()
+                await response.body_iterator.aclose()
+            self.assertEqual(encode.call_args.args[1],
+                             stream_route.PHONE_PORTRAIT_CROP_W)
+
+        asyncio.run(run())
+
+    def test_portrait_720p_uses_source_aspect_ratio(self):
+        with patch.object(stream_route.screen.grabber, "client_size", (2560, 1600)):
+            self.assertEqual(stream_route._portrait_output_width(720), 1152)
+        with patch.object(stream_route.screen.grabber, "client_size", (1366, 768)):
+            self.assertEqual(stream_route._portrait_output_width(720), 1281)
+
+    def test_mobile_fps_never_exceeds_configured_limit_or_ten(self):
+        async def run():
+            async def capture_sleep(delay):
+                delays.append(delay)
+
+            delays = []
+            with (
+                patch.object(stream_route.statusbars, "hp_active", return_value=False),
+                patch.object(stream_route.screen.grabber, "snapshot", return_value="raw"),
+                patch.object(stream_route.screen.grabber, "note_sent"),
+                patch.object(stream_route.screen.grabber, "stream_fps_limit", 6),
+                patch.object(stream_route.asyncio, "sleep", side_effect=capture_sleep),
+                patch.object(stream_route.render, "encode", return_value=b"image"),
+            ):
+                response = await stream_route.stream(
+                    CONNECTED_REQUEST, raw=1, fps=60, client=self.CLIENT)
+                iterator = response.body_iterator
+                await iterator.__anext__()
+                await iterator.__anext__()
+                await iterator.aclose()
+            self.assertAlmostEqual(delays[0], 1 / 6, places=1)
 
         asyncio.run(run())
 
@@ -418,9 +494,128 @@ class PhoneFastPreviewTest(unittest.TestCase):
                 {"client": "x", "fast": True})
             self.assertEqual(bad.status_code, 400)
             good = await stream_route.phone_stream_profile(
-                {"client": self.CLIENT, "fast": True})
+                {"client": self.CLIENT, "fast": True, "portrait_h": 720})
             self.assertEqual(good.status_code, 200)
             self.assertTrue(stream_route._phone_preview_profile_fast(self.CLIENT))
+            self.assertEqual(stream_route._phone_preview_profile(self.CLIENT)[1], 720)
+            bad_w = await stream_route.phone_stream_profile(
+                {"client": self.CLIENT, "fast": False, "portrait_h": 100})
+            self.assertEqual(bad_w.status_code, 400)
+
+        asyncio.run(run())
+
+
+class ExternalNetworkStreamTest(unittest.TestCase):
+    CLIENT = "phone-external-test-01"
+
+    @staticmethod
+    def request_for(host, forwarded=None):
+        class Req:
+            client = type("Client", (), {"host": host})()
+            headers = {"x-forwarded-for": forwarded} if forwarded else {}
+
+            async def is_disconnected(self):
+                return False
+
+        return Req()
+
+    def tearDown(self):
+        with stream_route._PHONE_PROFILE_LOCK:
+            stream_route._PHONE_PROFILES.pop(self.CLIENT, None)
+
+    def test_client_ip_classification_and_override(self):
+        for host in ("127.0.0.1", "::1", "::ffff:127.0.0.1",
+                     "192.168.1.20", "10.0.0.5", "172.16.4.2",
+                     "169.254.1.2", "fe80::1", "fd00::1"):
+            self.assertFalse(stream_route._is_external_client(self.request_for(host)), host)
+        for host in ("8.8.8.8", "100.64.0.1", "2001:4860:4860::8888", ""):
+            self.assertTrue(stream_route._is_external_client(self.request_for(host)), host)
+        with patch.dict(os.environ, {"TIMESAVER_STREAM_NETWORK": "external"}):
+            self.assertTrue(stream_route._is_external_client(self.request_for("127.0.0.1")))
+        with patch.dict(os.environ, {"TIMESAVER_STREAM_NETWORK": "lan"}):
+            self.assertFalse(stream_route._is_external_client(self.request_for("8.8.8.8")))
+        self.assertTrue(stream_route._is_external_client(
+            self.request_for("127.0.0.1", "8.8.8.8, 10.0.0.2")))
+        self.assertFalse(stream_route._is_external_client(
+            self.request_for("127.0.0.1", "192.168.1.20")))
+
+    def test_external_preview_caps_width_quality_and_fps(self):
+        async def run():
+            delays = []
+            async def capture_sleep(delay):
+                delays.append(delay)
+            with (
+                patch.object(stream_route.statusbars, "hp_active", return_value=False),
+                patch.object(stream_route.screen.grabber, "snapshot", return_value="raw"),
+                patch.object(stream_route.screen.grabber, "note_sent"),
+                patch.object(stream_route.screen.grabber, "acquire_capture_boost",
+                             side_effect=AssertionError("external must not boost capture")),
+                patch.object(stream_route.asyncio, "sleep",
+                             side_effect=capture_sleep),
+                patch.object(stream_route.render, "encode", return_value=b"image") as encode,
+            ):
+                response = await stream_route.stream(
+                    self.request_for("8.8.8.8"), raw=1, w=1366, q=90, fps=30)
+                iterator = response.body_iterator
+                await iterator.__anext__()
+                await iterator.__anext__()
+                await iterator.aclose()
+            self.assertEqual(encode.call_args.args[1:],
+                             (stream_route.EXTERNAL_W, stream_route.EXTERNAL_Q))
+            self.assertAlmostEqual(delays[0], 1 / stream_route.EXTERNAL_FPS, places=2)
+
+        asyncio.run(run())
+
+    def test_external_fast_profile_avoids_capture_boost_and_uses_low_bandwidth(self):
+        async def run():
+            stream_route.set_phone_preview_profile(self.CLIENT, True)
+            delays = []
+            async def capture_sleep(delay):
+                delays.append(delay)
+            with (
+                patch.object(stream_route.statusbars, "hp_active", return_value=False),
+                patch.object(stream_route.screen.grabber, "snapshot", return_value="raw"),
+                patch.object(stream_route.screen.grabber, "note_sent"),
+                patch.object(stream_route.screen.grabber, "acquire_capture_boost",
+                             side_effect=AssertionError("external must not boost capture")),
+                patch.object(stream_route.screen.grabber, "release_capture_boost") as release,
+                patch.object(stream_route.asyncio, "sleep",
+                             side_effect=capture_sleep),
+                patch.object(stream_route.render, "encode", return_value=b"image") as encode,
+            ):
+                response = await stream_route.stream(
+                    self.request_for("8.8.8.8"), raw=1, w=1366, q=90,
+                    fps=30, client=self.CLIENT)
+                iterator = response.body_iterator
+                await iterator.__anext__()
+                await iterator.__anext__()
+                await iterator.aclose()
+            self.assertEqual(encode.call_args.args[1:],
+                             (stream_route.EXTERNAL_FAST_W, stream_route.EXTERNAL_FAST_Q))
+            self.assertAlmostEqual(delays[0], 1 / stream_route.EXTERNAL_FAST_FPS, places=2)
+            release.assert_not_called()
+
+        asyncio.run(run())
+
+    def test_external_portrait_quality_is_true_720p(self):
+        async def run():
+            stream_route.set_phone_preview_profile(self.CLIENT, False)
+            stream_route.set_phone_portrait_height(self.CLIENT, 720)
+            with (
+                patch.object(stream_route.statusbars, "hp_active", return_value=False),
+                patch.object(stream_route.screen.grabber, "snapshot", return_value="raw"),
+                patch.object(stream_route.screen.grabber, "note_sent"),
+                patch.object(stream_route.render, "encode", return_value=b"image") as encode,
+            ):
+                response = await stream_route.stream(
+                    self.request_for("8.8.8.8"), raw=1, w=1366, q=90,
+                    client=self.CLIENT)
+                await response.body_iterator.__anext__()
+                await response.body_iterator.aclose()
+            self.assertEqual(encode.call_args.args[1],
+                             stream_route._portrait_output_width(720))
+            self.assertEqual(encode.call_args.args[2],
+                             stream_route.PHONE_PORTRAIT_Q)
 
         asyncio.run(run())
 

@@ -139,6 +139,22 @@ class PhoneControlTest(unittest.TestCase):
         self.assertAlmostEqual(result["y"], 0.25)
         self.assertEqual(result["target"], "desktop")
 
+    def test_cursor_position_keeps_recent_hid_model_to_avoid_rebound(self):
+        mouse = FakeMouse()
+        fake_bot = type("Bot", (), {"sender": mouse})()
+        with patch.object(phonecontrol.screen.grabber, "mode", "desktop"), \
+             patch.object(phonecontrol, "primary_monitor_rect",
+                          return_value=(0, 0, 1920, 1080)), \
+             patch.object(phonecontrol, "cursor_pos", return_value=(100, 100)), \
+             patch.object(phonecontrol.botrun, "game_bot", fake_bot):
+            moved = phonecontrol.move_relative(0.1, 0)
+            # Windows 尚未消费完串口 HID 报告时，GetCursorPos 仍停在旧位置。
+            position = phonecontrol.cursor_position()
+        self.assertTrue(moved["ok"])
+        self.assertEqual(mouse.calls[-1][1:3], (292, 100))
+        self.assertAlmostEqual(position["x"], 292 / 1920)
+        self.assertAlmostEqual(position["y"], 100 / 1080)
+
     def test_cursor_position_hides_cursor_outside_capture_region(self):
         with patch.object(phonecontrol.screen.grabber, "mode", "desktop"), \
              patch.object(phonecontrol, "primary_monitor_rect",
@@ -182,14 +198,15 @@ class PhoneControlTest(unittest.TestCase):
                           return_value=(True, "已前置")) as focus, \
              patch.object(phonecontrol.window, "game_client_region",
                           return_value={"left": 100, "top": 50, "width": 1000, "height": 600}), \
+             patch.object(phonecontrol, "cursor_pos", return_value=(600, 200)), \
              patch.object(phonecontrol.botrun, "game_bot", fake_bot):
             result = phonecontrol.move_relative(0.1, -0.25)
         self.assertTrue(result["ok"])
         self.assertEqual(result["route"], "hid")
         focus.assert_called_once_with()
         self.assertEqual(mouse._route, "hid")
-        self.assertEqual(mouse.calls, [("move_rel", 100, -150, False)])
-        self.assertEqual(mouse.strict_hid_calls, [("move_rel", True)])
+        self.assertEqual(mouse.calls, [("move", 700, 50, 1000, 600, False)])
+        self.assertEqual(mouse.strict_hid_calls, [("move", True)])
 
     def test_strict_hid_mouse_never_falls_back_to_software(self):
         sender = phonecontrol.input_sender.Sender(mode="soft", defer_start=True)
@@ -206,11 +223,28 @@ class PhoneControlTest(unittest.TestCase):
              patch.object(phonecontrol, "_active_target", return_value=123), \
              patch.object(phonecontrol.window, "game_client_region",
                           return_value={"left": 100, "top": 50, "width": 1000, "height": 600}), \
+             patch.object(phonecontrol, "cursor_pos", return_value=(600, 200)), \
              patch.object(phonecontrol.botrun, "game_bot", fake_bot):
             result = phonecontrol.move_relative(0.1, -0.25)
         self.assertTrue(result["ok"])
         self.assertEqual((result["dx"], result["dy"]), (100, -150))
-        self.assertEqual(mouse.calls, [("move_rel", 100, -150, False)])
+        self.assertEqual(mouse.calls, [("move", 700, 50, 1000, 600, False)])
+
+    def test_move_relative_tracks_absolute_cursor_without_acceleration_drift(self):
+        mouse = FakeMouse()
+        fake_bot = type("Bot", (), {"sender": mouse})()
+        with patch.object(phonecontrol.screen.grabber, "mode", "desktop"), \
+             patch.object(phonecontrol, "primary_monitor_rect",
+                          return_value=(0, 0, 1920, 1080)), \
+             patch.object(phonecontrol, "cursor_pos", return_value=(500, 400)), \
+             patch.object(phonecontrol.botrun, "game_bot", fake_bot):
+            first = phonecontrol.move_relative(0.1, 0.05)
+            second = phonecontrol.move_relative(0.1, 0.05)
+        self.assertTrue(first["ok"] and second["ok"])
+        self.assertEqual(mouse.calls, [
+            ("move", 692, 454, 1920, 1080, False),
+            ("move", 884, 508, 1920, 1080, False),
+        ])
 
     def test_subpixel_relative_movement_is_carried_to_later_updates(self):
         mouse = FakeMouse()
@@ -219,10 +253,11 @@ class PhoneControlTest(unittest.TestCase):
              patch.object(phonecontrol, "_active_target", return_value=123), \
              patch.object(phonecontrol.window, "game_client_region",
                           return_value={"left": 100, "top": 50, "width": 1000, "height": 600}), \
+             patch.object(phonecontrol, "cursor_pos", return_value=(600, 200)), \
              patch.object(phonecontrol.botrun, "game_bot", fake_bot):
             sent = [phonecontrol.move_relative(0.0004, 0) for _ in range(5)]
         self.assertEqual(sum(item["dx"] for item in sent), 2)
-        self.assertEqual(sum(call[1] for call in mouse.calls), 2)
+        self.assertEqual(mouse.calls[-1][1] - 600, 2)
 
     def test_move_relative_ignores_locked_desktop(self):
         mouse = FakeMouse()
@@ -413,15 +448,19 @@ class PhoneControlTest(unittest.TestCase):
              patch.object(route.phonecontrol, "cursor_position",
                           return_value={"x": 0.4, "y": 0.6, "target": "game"}) as cursor:
             with client.websocket_connect("/ws/phone-control") as websocket:
-                websocket.send_json({"type": "cursor_sync"})
+                websocket.send_json({"type": "cursor_sync", "id": 7, "delay_ms": 0})
                 initial = websocket.receive_json()
                 websocket.send_json({"type": "move_rel", "dx": 0.05, "dy": 0.1})
+                websocket.send_json({"type": "cursor_sync", "id": 8, "delay_ms": 20})
                 corrected = websocket.receive_json()
         self.assertEqual(initial, {
             "type": "cursor", "x": 0.4, "y": 0.6,
-            "target": "game", "controllable": True,
+            "target": "game", "controllable": True, "id": 7,
         })
-        self.assertEqual(corrected, initial)
+        self.assertEqual(corrected, {
+            "type": "cursor", "x": 0.4, "y": 0.6,
+            "target": "game", "controllable": True, "id": 8,
+        })
         move_rel.assert_called_once_with(0.05, 0.1)
         self.assertGreaterEqual(cursor.call_count, 2)
 

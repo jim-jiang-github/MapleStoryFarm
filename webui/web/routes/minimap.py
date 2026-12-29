@@ -141,7 +141,8 @@ def _map_identifier():
     with _identifier_lock:
         if (_identifier_state["identifier"] is None
                 or _identifier_state["signature"] != signature):
-            _identifier_state["identifier"] = MapIdentifier(quiet=True)
+            _identifier_state["identifier"] = MapIdentifier(
+                quiet=True, fingerprint_only=True)
             _identifier_state["signature"] = signature
             from nav import nearby_maps
             nearby_maps.invalidate_cache()

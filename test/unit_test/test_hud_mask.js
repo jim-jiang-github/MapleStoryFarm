@@ -220,6 +220,42 @@ test("basic minimap refresh works when navigation is available", async () => {
   assert.equal(setupRefreshed, true);
 });
 
+test("same-map minimap refresh skips duplicate navigation apply", async () => {
+  const source = html.slice(
+    html.indexOf("  async function refreshHudArea(silent = false)"),
+    html.indexOf("  window.refreshHudArea =", html.indexOf("  async function refreshHudArea(silent = false)")));
+  const requests = [];
+  let autoMatched = false;
+  let setupRefreshed = false;
+  const navState = { cfg: { map_id: "101030401" } };
+  const context = {
+    hudRefreshBusy: false,
+    hudRefresh: null,
+    mobileHudRefresh: null,
+    lastNavState: navState,
+    postJSON: async (url, body) => {
+      requests.push([url, body]);
+      return { ok: true, box: [6, 72, 137, 202], map_id: "101030401" };
+    },
+    document: { getElementById: () => null },
+    refreshSetup: async () => { setupRefreshed = true; },
+    window: {
+      navAvailable: true,
+      navSetupReady: true,
+      lastNavState: navState,
+      mmAutoMatch: async () => { autoMatched = true; },
+      navHudBoxNorm: null,
+    },
+  };
+  vm.createContext(context);
+  vm.runInContext(source, context);
+  await context.refreshHudArea(true);
+  assert.equal(JSON.stringify(requests),
+    JSON.stringify([["/api/mm/detect_hud_box", {}]]));
+  assert.equal(autoMatched, false);
+  assert.equal(setupRefreshed, true);
+});
+
 test("preview goal selection starts navigation with the real image width", () => {
   const source = html.slice(
     html.indexOf('  const previewMask = document.getElementById("maskLayer")'),

@@ -4542,23 +4542,32 @@ async def set_goal(request: Request):
         if not dbg.ensure():
             return JSONResponse({"ok": False, "err": "定位器没起来"})
         try:
-            x = float(d.get("x"))
-            y = float(d.get("y"))
             source_w = float(d.get("image_width") or 1100)
         except (TypeError, ValueError):
-            return JSONResponse({"ok": False, "err": "坐标不是数字"})
+            return JSONResponse({"ok": False, "err": "预览图宽度不是数字"})
         if source_w <= 0:
             return JSONResponse({"ok": False, "err": "预览图宽度无效"})
-        # 预览图可能按显示宽度缩放，等比换算回全分辨率帧坐标（x/y 同一系数）
-        k = dbg._frame_w / source_w
-        wpt = (dbg.ov.loc.to_world(x * k, y * k)
-               if dbg.ov is not None else None)
-        if wpt is None:
-            wpt = _state_screen_to_world(dbg._last_st, x * k, y * k)
-        if wpt is None:
-            return JSONResponse({"ok": False,
-                                 "err": "相机还没就绪（定位丢失），先等画面出现再点"})
-        wx, wy = float(wpt[0]), float(wpt[1])
+        if d.get("world_x") is not None and d.get("world_y") is not None:
+            try:
+                wx, wy = float(d["world_x"]), float(d["world_y"])
+            except (TypeError, ValueError):
+                return JSONResponse({"ok": False, "err": "世界坐标不是数字"})
+        else:
+            try:
+                x = float(d.get("x"))
+                y = float(d.get("y"))
+            except (TypeError, ValueError):
+                return JSONResponse({"ok": False, "err": "坐标不是数字"})
+            # 预览图可能按显示宽度缩放，等比换算回全分辨率帧坐标（x/y 同一系数）
+            k = dbg._frame_w / source_w
+            wpt = (dbg.ov.loc.to_world(x * k, y * k)
+                   if dbg.ov is not None else None)
+            if wpt is None:
+                wpt = _state_screen_to_world(dbg._last_st, x * k, y * k)
+            if wpt is None:
+                return JSONResponse({"ok": False,
+                                     "err": "相机还没就绪（定位丢失），先等画面出现再点"})
+            wx, wy = float(wpt[0]), float(wpt[1])
         hit = dbg.nav.md.ground_at(wx, wy, tol=60.0)
         # 任何一次新目标都必须彻底退出上一轮 running/settling 并释放按键。
         # 旧实现只在「仅预览」时 halt；上一轮若卡在 settling/心跳失败，

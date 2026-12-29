@@ -91,6 +91,36 @@ class FastMinimapRefreshTest(unittest.TestCase):
         self.assertEqual(result["candidates"][0]["map_id"], "001000001")
         self.assertGreaterEqual(result["candidates"][0]["conf"], 0.9)
 
+    def test_fingerprint_index_is_persisted_and_reused(self):
+        from nav import mapid
+
+        with patch.dict(os.environ, {"TIMESAVER_DATA_DIR": str(self.profile)},
+                        clear=False):
+            first = mapid.MapIdentifier(quiet=True, fingerprint_only=True)
+            first._ensure_entries()
+            self.assertEqual(sorted(first.mids),
+                             ["001000000", "001000001", "009000000"])
+            self.assertEqual(first.entries, [])
+            cache_files = list((self.profile / "cache").glob(
+                "minimap-fingerprints-v3_*.txt"))
+            self.assertEqual(len(cache_files), 1)
+
+            with patch.dict(mapid._INDEX_CACHE, clear=True), \
+                    patch.dict(mapid._FINGERPRINT_CACHE, clear=True), \
+                    patch.object(mapid.MapIdentifier, "_build_entries",
+                                 side_effect=AssertionError("cache not used")):
+                second = mapid.MapIdentifier(quiet=True, fingerprint_only=True)
+                second._ensure_entries()
+                self.assertEqual(second.mids, first.mids)
+                self.assertEqual(second.thumbs.shape, first.thumbs.shape)
+
+            _write_map(self.maproot, "001000002", self.current)
+            with patch.dict(mapid._INDEX_CACHE, clear=True), \
+                    patch.dict(mapid._FINGERPRINT_CACHE, clear=True):
+                third = mapid.MapIdentifier(quiet=True, fingerprint_only=True)
+                third._ensure_entries()
+                self.assertIn("001000002", third.mids)
+
     def test_refresh_identifies_map_with_fingerprints_without_template_match(self):
         from fastapi import FastAPI
         from fastapi.testclient import TestClient

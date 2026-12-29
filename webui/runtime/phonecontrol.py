@@ -21,7 +21,12 @@ _lock = threading.RLock()
 _owned_sender = None
 _move_remainder = (0.0, 0.0)
 _move_region = None
+_move_abs_cursor = None
+_move_last_at = 0.0
 _last_focus_attempt = 0.0
+# CH9329 串口写完到 Windows 处理完绝对 HID 报告有几十毫秒的延迟。
+# 这段窗口内直接读 GetCursorPos 会拿到旧位置，把已移动的光标拉回去。
+_MODEL_TRUST_S = 0.18
 
 
 def start():
@@ -30,11 +35,14 @@ def start():
 
 def stop():
     """服务关闭时释放手机控制持有的串口。"""
-    global _owned_sender, _move_remainder, _move_region, _last_focus_attempt
+    global _owned_sender, _move_remainder, _move_region
+    global _move_abs_cursor, _move_last_at, _last_focus_attempt
     with _lock:
         mouse, _owned_sender = _owned_sender, None
         _move_remainder = (0.0, 0.0)
         _move_region = None
+        _move_abs_cursor = None
+        _move_last_at = 0.0
         _last_focus_attempt = 0.0
     if mouse is not None:
         try:
@@ -208,36 +216,45 @@ def _locate(nx, ny):
 
 def cursor_position():
     """返回系统鼠标在远程控制区域内的归一化位置，供预览叠加光标。"""
-    region, target, ignored = _resolve_region(allow_focus=False)
-    controllable = not ignored
-    if ignored and target == "game":
-        # 输入仍保持安全忽略，但预览需要继续显示真实光标位置。
-        region = window.game_client_region()
-    point = cursor_pos()
-    if not region or point is None:
-        return None
-    x, y = point
-    left, top = int(region["left"]), int(region["top"])
-    width, height = max(1, int(region["width"])), max(1, int(region["height"]))
-    if not (left <= x < left + width and top <= y < top + height):
-        if target != "game":
+    global _move_abs_cursor
+    with _lock:
+        region, target, ignored = _resolve_region(allow_focus=False)
+        controllable = not ignored
+        if ignored and target == "game":
+            # 输入仍保持安全忽略，但预览需要继续显示真实光标位置。
+            region = window.game_client_region()
+        if not region:
             return None
-        # 游戏抓屏一直在显示时，即使真实光标暂时在窗口外，也在游戏画面
-        # 最近边缘显示橙色光标，让手机端知道需要继续滑动把它移回游戏。
-        x = min(max(x, left), left + width - 1)
-        y = min(max(y, top), top + height - 1)
-        controllable = False
-    return {
-        "x": (x - left) / width,
-        "y": (y - top) / height,
-        "target": target,
-        "controllable": controllable,
-    }
+        now = time.monotonic()
+        if _move_abs_cursor is not None and now - _move_last_at < _MODEL_TRUST_S:
+            x, y = _move_abs_cursor
+        else:
+            point = cursor_pos()
+            if point is None:
+                return None
+            x, y = point
+            _move_abs_cursor = (x, y)
+        left, top = int(region["left"]), int(region["top"])
+        width, height = max(1, int(region["width"])), max(1, int(region["height"]))
+        if not (left <= x < left + width and top <= y < top + height):
+            if target != "game":
+                return None
+            # 游戏抓屏一直在显示时，即使真实光标暂时在窗口外，也在游戏画面
+            # 最近边缘显示橙色光标，让手机端知道需要继续滑动把它移回游戏。
+            x = min(max(x, left), left + width - 1)
+            y = min(max(y, top), top + height - 1)
+            controllable = False
+        return {
+            "x": (x - left) / width,
+            "y": (y - top) / height,
+            "target": target,
+            "controllable": controllable,
+        }
 
 
 def move(nx, ny):
     """把手机触控位置映射为鼠标移动（不按键），用于滑动光标。"""
-    global _move_remainder, _move_region
+    global _move_remainder, _move_region, _move_abs_cursor, _move_last_at
     with _lock:
         located, target, ignored = _locate(nx, ny)
         if ignored:
@@ -248,14 +265,20 @@ def move(nx, ny):
         try:
             mouse = _mouse_sender()
             mouse.mouse_move_abs(x, y, width, height, strict_hid=True)
+            _move_abs_cursor = (x, y)
+            _move_last_at = time.monotonic()
             return {"ok": True, "x": x, "y": y, "route": "hid", "target": target}
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "msg": str(e)}
 
 
 def move_relative(dx, dy):
-    """按归一化手指位移相对移动鼠标，并累计不足 1 像素的余量。"""
-    global _move_remainder, _move_region
+    """按归一化手指位移移动鼠标，并累计不足 1 像素的余量。
+
+    用服务端维护的绝对坐标发 HID，绕开 Windows 对相对鼠标的指针加速，
+    让电脑光标与手机端线性预测严格 1:1 对应。
+    """
+    global _move_remainder, _move_region, _move_abs_cursor, _move_last_at
     dx, dy = _validate_delta(dx, dy)
     with _lock:
         region, target, ignored = _resolve_region(allow_focus=True)
@@ -273,9 +296,22 @@ def move_relative(dx, dy):
         _move_remainder = (exact_x - px, exact_y - py)
         if not px and not py:
             return {"ok": True, "dx": 0, "dy": 0, "route": "hid", "target": target}
+        left, top = int(region["left"]), int(region["top"])
+        width, height = int(region["width"]), int(region["height"])
+        now = time.monotonic()
+        base = _move_abs_cursor
+        # 长时间没滑动或外部动过真实鼠标时，以系统光标为准重新对齐。
+        if base is None or now - _move_last_at > 0.5:
+            base = cursor_pos() or base
+        if base is None:
+            base = (left + width // 2, top + height // 2)
+        x = min(max(base[0] + px, left), left + width - 1)
+        y = min(max(base[1] + py, top), top + height - 1)
         try:
             mouse = _mouse_sender()
-            mouse.mouse_move_rel(px, py, strict_hid=True)
+            mouse.mouse_move_abs(x, y, width, height, strict_hid=True)
+            _move_abs_cursor = (x, y)
+            _move_last_at = now
             return {"ok": True, "dx": px, "dy": py, "route": "hid", "target": target}
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "msg": str(e)}
@@ -312,7 +348,7 @@ def click(button="left"):
 
 def tap(nx, ny, button="left"):
     """在预览画面相对坐标 (nx, ny) 处点击一次鼠标左键或右键。"""
-    global _move_remainder, _move_region
+    global _move_remainder, _move_region, _move_abs_cursor, _move_last_at
     button = _validate_button(button)
     with _lock:
         located, target, ignored = _locate(nx, ny)
@@ -326,6 +362,8 @@ def tap(nx, ny, button="left"):
         try:
             mouse = _mouse_sender()
             mouse.mouse_move_abs(x, y, width, height, strict_hid=True)
+            _move_abs_cursor = (x, y)
+            _move_last_at = time.monotonic()
             pressed = True
             mouse.mouse_button(True, button=button, strict_hid=True)
             time.sleep(0.02)
