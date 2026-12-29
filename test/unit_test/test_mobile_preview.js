@@ -296,7 +296,7 @@ test("compact desktop widths keep the settings beside the status panel", () => {
   assert.match(html, /fallbackPost\("\/api\/phone-control\/move-rel", payload\)/);
   assert.match(html, /fallbackPost\("\/api\/phone-control\/tap", payload\)/);
   assert.match(html, /const button = pending\.count === 2 \? "right" : "left";/);
-  assert.match(html, /if \(mobilePreview\.matches && landscapePhone\.matches\) return;/);
+  assert.match(html, /if \(mobilePreview\.matches && landscapePhone\.matches\s+&& !document\.body\.classList\.contains\("phone-pad-hidden"\)\) return;/);
   assert.match(html, /body\.mobile-layout \{ padding: 8px 10px 16px; align-items: flex-start; \}/);
   assert.match(html, /@media \(orientation: landscape\) \{\s*body\.phone-preview #exportBtn \{ display: none !important; \}/);
   assert.match(html, /body\.phone-preview #lieMobileHud \{ display: none !important; \}/);
@@ -688,6 +688,8 @@ test("preview picture controls fade while minimap refresh stays visible", () => 
 test("mobile hides the navigation panel and starts auto walk after a 1.5 second preview hold", () => {
   assert.match(html,
     /body\.phone-preview #navToggle, body\.phone-preview #navPanel \{ display: none !important; \}/);
+  assert.match(html,
+    /body\.mobile-layout\.phone-preview\.phone-pad-hidden #mobileNavHint \{ display: block !important; \}/);
   assert.match(html, /id="navLongPress"[\s\S]*?id="navLongPressRing"[\s\S]*?id="navLongPressText"/);
   const source = html.slice(
     html.indexOf("  const NAV_LONG_PRESS_MS = 1500;"),
@@ -700,6 +702,9 @@ test("mobile hides the navigation panel and starts auto walk after a 1.5 second 
   assert.match(source, /body\.image_width = state\.imageWidth/);
   assert.match(source, /submitNavGoal\(done, !done\.previewOnly\)/);
   assert.match(source, /已设置目标，开始自动寻路/);
+  assert.match(source, /landscapePhone\.matches[\s\S]*?phone-pad-hidden/);
+  assert.match(source, /隐藏摇杆后长按画面触发自动寻路/);
+  assert.match(html, /if \(!phonePadHidden\(\)\)[\s\S]*?sendMouseButton\(true, "left"\)/);
 });
 
 test("long press on the minimap sends world coordinates to navigation", () => {
@@ -1203,7 +1208,7 @@ test("phone landscape 0.5s hold presses and drags the mouse until release", asyn
   assert.equal(sockets[0].sent.at(-1).type, "cursor_sync");
 });
 
-test("phone FPS pad toggle hides joystick and keyboard input sends typed text", () => {
+test("phone FPS pad toggle hides joystick and keyboard input sends typed text", async () => {
   const touchSource = html.slice(
     html.indexOf("  /* ================= 手机横屏触控"),
     html.indexOf("  /* ================= App 图标式功能入口"),
@@ -1277,6 +1282,7 @@ test("phone FPS pad toggle hides joystick and keyboard input sends typed text", 
             const enabled = on === undefined ? !classes.has(name) : on;
             if (enabled) classes.add(name); else classes.delete(name);
           },
+          contains(name) { return classes.has(name); },
         },
       },
       addEventListener() {},
@@ -1307,6 +1313,20 @@ test("phone FPS pad toggle hides joystick and keyboard input sends typed text", 
   assert.equal(classes.has("phone-pad-hidden"), true);
   assert.equal(els.phonePadToggle.getAttribute("aria-checked"), "false");
   assert.equal(storage.phonePadVisible, "0");
+  const beforeHiddenHold = sockets[0].sent.length;
+  tileHandlers.touchstart({
+    preventDefault() {},
+    target: { closest: () => null },
+    touches: [{ identifier: 20, clientX: 40, clientY: 40 }],
+  });
+  await new Promise((resolve) => setTimeout(resolve, 540));
+  assert.equal(sockets[0].sent.slice(beforeHiddenHold).some(
+    (m) => m.type === "button" && m.down === true), false);
+  tileHandlers.touchend({
+    preventDefault() {},
+    target: { closest: () => null },
+    touches: [],
+  });
   els.phonePadToggle.fire("click");
   assert.equal(classes.has("phone-pad-hidden"), false);
   assert.equal(els.phonePadToggle.getAttribute("aria-checked"), "true");

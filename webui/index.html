@@ -1896,6 +1896,7 @@
     }
     body.mobile-layout #phoneKeyPad { display: block; }
     body.mobile-layout.phone-preview #mobileNavHint { display: none !important; }
+    body.mobile-layout.phone-preview.phone-pad-hidden #mobileNavHint { display: block !important; }
     body.mobile-layout:fullscreen,
     body.mobile-layout:-webkit-full-screen {
       width: 100vw; height: 100dvh; inset: 0; background: #000;
@@ -11967,6 +11968,10 @@
     function active() {
       return mobilePreview.matches && landscapePhone.matches;
     }
+    function phonePadHidden() {
+      return !!(typeof document !== "undefined" && document.body
+        && document.body.classList.contains("phone-pad-hidden"));
+    }
     function nextInputSeq() {
       inputSeq = (inputSeq + 1) >>> 0;
       if (!inputSeq) inputSeq = 1;
@@ -12329,13 +12334,16 @@
       pending.firstX = event.touches[0].clientX;
       pending.firstY = event.touches[0].clientY;
       const started = pending;
-      longPressTimer = setTimeout(() => {
-        longPressTimer = 0;
-        if (pending !== started || !active() || started.count !== 1
-            || started.moved || started.dragging) return;
-        started.dragging = true;
-        sendMouseButton(true, "left");
-      }, LONG_PRESS_MS);
+      // 摇杆隐藏后的长按交给自动寻路，不再按住鼠标左键进入拖动。
+      if (!phonePadHidden()) {
+        longPressTimer = setTimeout(() => {
+          longPressTimer = 0;
+          if (pending !== started || !active() || started.count !== 1
+              || started.moved || started.dragging) return;
+          started.dragging = true;
+          sendMouseButton(true, "left");
+        }, LONG_PRESS_MS);
+      }
     }, { passive: false });
 
     tile.addEventListener("touchmove", (event) => {
@@ -13349,14 +13357,15 @@
   }
 
   tileWrap.addEventListener("pointerdown", (event) => {
-    // 手机横屏触控留给远程鼠标控制，不触发长按寻路。
-    if (mobilePreview.matches && landscapePhone.matches) return;
+    // 手机横屏显示摇杆时留给远程鼠标控制；隐藏摇杆后长按画面触发自动寻路。
+    if (mobilePreview.matches && landscapePhone.matches
+        && !document.body.classList.contains("phone-pad-hidden")) return;
     const desktop = !mobilePreview.matches;
     const previewHold = desktop && event.button === 2;
     if ((event.button !== 0 && !previewHold) || navLongPressState) return;
     if (window.navAvailable === false || window.navSetupReady !== true
         || window.mmCalOn || window.mmZoomOn || mobileRangeEditing) return;
-    if (event.target.closest?.("button, input, select, .preview-controls, #lieMobileHud, #profileDock, #navHudMask, #mmLayer, #autoUnlockLayer")) return;
+    if (event.target.closest?.("button, input, select, .preview-controls, #lieMobileHud, #profileDock, #navHudMask, #mmLayer, #autoUnlockLayer, #phoneKeyPad, #phoneKeyboardModal")) return;
     const point = toNorm(event);
     const miniBox = mmMapBox();
     const onMinimap = !previewHold && window.mmZoomOn !== true
