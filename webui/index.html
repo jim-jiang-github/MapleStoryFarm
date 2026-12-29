@@ -202,7 +202,8 @@
   .preview-controls > button { flex: 0 0 auto; }
   .preview-controls > #bgBtn,
   .preview-controls > #fpsBadge,
-  .preview-controls > #phoneKeyboardBtn {
+  .preview-controls > #phoneKeyboardBtn,
+  .preview-controls > #phonePadToggle {
     position: static; left: auto; right: auto; top: auto; transform: none;
   }
   #bgBtn {
@@ -228,16 +229,32 @@
   #phoneKeyboardBtn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
   #phoneKeyboardBtn svg { width: 14px; height: 14px; flex: none; }
   body.mobile-layout #phoneKeyboardBtn { display: inline-flex; }
+  #phonePadToggle {
+    display: none; align-items: center; justify-content: center;
+    width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%;
+    background: rgba(30, 30, 32, .82); color: #f5f5f4;
+    cursor: pointer; pointer-events: auto; backdrop-filter: blur(2px);
+  }
+  #phonePadToggle:hover { background: rgba(60, 60, 64, .95); }
+  #phonePadToggle:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  #phonePadToggle svg { width: 14px; height: 14px; display: block; }
+  #phonePadToggle[aria-pressed="true"] {
+    background: rgba(14, 165, 233, .82);
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,.38);
+  }
+  #phonePadToggle[aria-pressed="true"]:hover { background: rgba(14, 165, 233, .95); }
   /* 预览上的画面和帧率按钮平时淡显；小地图刷新按钮保持可见。 */
   #tile #bgBtn,
   #tile #fpsBadge,
-  #tile #phoneKeyboardBtn {
+  #tile #phoneKeyboardBtn,
+  #tile #phonePadToggle {
     opacity: .3;
     transition: opacity .2s ease, background .12s, border-color .12s;
   }
   #tileWrap.controls-awake #tile #bgBtn,
   #tileWrap.controls-awake #tile #fpsBadge,
-  #tileWrap.controls-awake #tile #phoneKeyboardBtn { opacity: 1; }
+  #tileWrap.controls-awake #tile #phoneKeyboardBtn,
+  #tileWrap.controls-awake #tile #phonePadToggle { opacity: 1; }
   body.phone-preview .preview-controls {
     display: flex; position: absolute; right: 8px; top: 50%;
     transform: translateY(-50%); z-index: 60; flex-direction: column;
@@ -246,7 +263,8 @@
   }
   body.phone-preview .preview-controls > #bgBtn,
   body.phone-preview .preview-controls > #fpsBadge,
-  body.phone-preview .preview-controls > #phoneKeyboardBtn {
+  body.phone-preview .preview-controls > #phoneKeyboardBtn,
+  body.phone-preview .preview-controls > #phonePadToggle {
     position: static; left: auto; right: auto; top: auto; transform: none;
   }
   .fpsbadge {
@@ -263,23 +281,6 @@
   .fpsbadge .r { display: flex; justify-content: space-between; gap: 12px; line-height: 1.55; }
   .fpsbadge .k { color: rgba(255,255,255,.72); font-size: 10px; }
   .fpsbadge .v { color: #fff; font-size: 11px; }
-  .fpsbadge .phone-pad-row {
-    display: none; align-items: center; margin-top: 2px; padding-top: 3px;
-    border-top: 1px solid rgba(255,255,255,.16);
-  }
-  body.mobile-layout .fpsbadge .phone-pad-row { display: flex; }
-  .phone-pad-toggle {
-    position: relative; flex: 0 0 auto; width: 30px; height: 16px;
-    border-radius: 999px; background: rgba(255,255,255,.28); cursor: pointer;
-    transition: background .15s ease;
-  }
-  .phone-pad-toggle::after {
-    content: ""; position: absolute; left: 2px; top: 2px;
-    width: 12px; height: 12px; border-radius: 50%; background: #fff;
-    transition: transform .15s ease;
-  }
-  .phone-pad-toggle[aria-checked="true"] { background: #2563eb; }
-  .phone-pad-toggle[aria-checked="true"]::after { transform: translateX(14px); }
   .fpsbadge:hover, .fpsbadge:active { background: rgba(12,10,9,.82); }
   .fpsbadge .fps-icon { display: none; }
   #fpsBadge.collapsed .fps-stats { display: none; }
@@ -328,15 +329,6 @@
     -webkit-user-drag: none; user-drag: none; pointer-events: none;
   }
   body.phone-preview #navToggle, body.phone-preview #navPanel { display: none !important; }
-  #mobileNavHint {
-    display: none; position: absolute; left: 8px; bottom: 8px; z-index: 55;
-    padding: 3px 8px; border-radius: 999px; pointer-events: none;
-    background: rgba(15, 23, 42, .68); color: #e2e8f0;
-    font-size: 10px; line-height: 1.5; backdrop-filter: blur(2px);
-  }
-  body.phone-preview #mobileNavHint { display: block; }
-  body.phone-preview #mobileNavHint[hidden] { display: none !important; }
-  body.no-hp #mobileNavHint { display: none !important; }
   #navLongPress {
     display: none; position: absolute; z-index: 80; width: 78px; height: 78px;
     place-items: center; pointer-events: none; transform: translate(-50%, -50%);
@@ -1890,13 +1882,8 @@
     body.mobile-layout.phone-preview .preview-controls {
       right: calc(8px + var(--safe-right));
     }
-    body.mobile-layout.phone-preview #mobileNavHint {
-      left: calc(8px + var(--safe-left));
-      bottom: calc(8px + var(--safe-bottom));
-    }
     body.mobile-layout #phoneKeyPad { display: block; }
-    body.mobile-layout.phone-preview #mobileNavHint { display: none !important; }
-    body.mobile-layout.phone-preview.phone-pad-hidden #mobileNavHint { display: block !important; }
+    body.mobile-layout #phonePadToggle { display: inline-flex; }
     body.mobile-layout:fullscreen,
     body.mobile-layout:-webkit-full-screen {
       width: 100vw; height: 100dvh; inset: 0; background: #000;
@@ -3997,22 +3984,23 @@
           <button id="bgBtn" type="button" aria-label="显示游戏画面" aria-pressed="false" title="切换游戏画面；关闭时只显示标注，不影响识别和挂机">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="eye-off" d="M4 4l16 16"/></svg>
           </button>
-          <div class="fpsbadge" id="fpsBadge" role="button" tabindex="0" title="游戏画面录制帧率、YOLO识别帧率、WebUI渲染帧率、帧延迟" aria-label="收起帧率信息" aria-expanded="true">
+          <button type="button" class="fpsbadge" id="fpsBadge" title="游戏画面录制帧率、YOLO识别帧率、WebUI渲染帧率、帧延迟" aria-label="收起帧率信息" aria-expanded="true">
             <span class="fps-icon" aria-hidden="true">◉</span>
             <span class="fps-stats">
               <span class="r"><span class="k">游戏画面录制帧率</span><span class="v" id="capFps">—</span></span>
               <span class="r"><span class="k">YOLO识别帧率</span><span class="v" id="detLiveFps">—</span></span>
-              <span class="r phone-pad-row"><span class="k">摇杆 / 攻击跳跃</span><span id="phonePadToggle" class="phone-pad-toggle" role="switch" tabindex="0" aria-checked="true" title="显示或隐藏手机摇杆与攻击跳跃按钮" aria-label="摇杆与攻击跳跃按钮"></span></span>
               <span class="r"><span class="k">WebUI渲染帧率</span><span class="v" id="pushFps">—</span></span>
               <span class="r"><span class="k">帧延迟</span><span class="v" id="fpsAge">—</span></span>
             </span>
-          </div>
+          </button>
+          <button id="phonePadToggle" type="button" aria-label="隐藏摇杆与攻击跳跃按钮" aria-pressed="true" title="隐藏摇杆与攻击跳跃按钮">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="7" r="2.4"/><path d="M12 9.4v5M9 14.4h6l2 3.6H7l2-3.6Z"/></svg>
+          </button>
         </div>
         <div class="lie-mobile-hud" id="lieMobileHud" title="测谎成功与失败次数" aria-label="测谎成功与失败次数">
           <span class="r"><span class="k">成功</span><span class="v ok" id="lieMobileSuccess">0</span></span>
           <span class="r"><span class="k">失败</span><span class="v bad" id="lieMobileFail">0</span></span>
         </div>
-        <div id="mobileNavHint">长按画面或小地图 1.5 秒自动寻路</div>
         <div id="navLongPress" aria-hidden="true">
           <svg viewBox="0 0 78 78"><circle class="track" cx="39" cy="39" r="32"/><circle class="progress" id="navLongPressRing" cx="39" cy="39" r="32"/></svg>
           <b id="navLongPressText">3</b>
@@ -5031,21 +5019,11 @@
   syncFpsDefaultCollapsed();
   narrowPreview.addEventListener("change", syncFpsDefaultCollapsed);
   $("fpsBadge").addEventListener("click", (event) => {
-    if (event && event.target && event.target.closest
-        && event.target.closest("#phonePadToggle")) return;
     const badge = event.currentTarget;
     const collapsed = badge.classList.toggle("collapsed");
     if (badge.style) badge.style.display = collapsed ? "inline-flex" : "block";
     badge.setAttribute("aria-expanded", String(!collapsed));
     badge.setAttribute("aria-label", collapsed ? "展开帧率信息" : "收起帧率信息");
-  });
-  $("fpsBadge").addEventListener("keydown", (event) => {
-    if (event && event.target && event.target.closest
-        && event.target.closest("#phonePadToggle")) return;
-    if (event.key === "Enter" || event.key === " ") {
-      event.preventDefault();
-      event.currentTarget.click();
-    }
   });
 
   /* ========== 排除区域：半透明遮罩 · 双击编辑 · 右键菜单 · 角上删除 ========== */
@@ -12314,6 +12292,14 @@
       event.preventDefault();
       connectSocket();
       releaseHeldMouse(true);
+      if (phonePadHidden()) {
+        if (event.touches.length === 1) {
+          const t = event.touches[0];
+          window.startPhoneNavLongPress?.(t.clientX, t.clientY, t.identifier);
+        } else {
+          window.cancelPhoneNavLongPress?.();
+        }
+      }
       if (event.touches.length > 2) { pending = null; return; }
       if (pending && event.touches.length === 2 && pending.count === 1) {
         pending.count = 2;
@@ -12359,6 +12345,9 @@
         ref.lastY = t.clientY;
         pending.maxMoved = Math.max(
           pending.maxMoved, Math.hypot(t.clientX - ref.x, t.clientY - ref.y));
+        if (phonePadHidden() && pending.maxMoved > 14) {
+          window.cancelPhoneNavLongPress?.();
+        }
         if (pending.count === 1 && event.touches.length === 1) {
           singleStep = { dx: stepX, dy: stepY };
         }
@@ -12384,6 +12373,7 @@
     tile.addEventListener("touchend", (event) => {
       if (!pending || !active()) return;
       event.preventDefault();
+      if (phonePadHidden()) window.cancelPhoneNavLongPress?.();
       if (longPressTimer) {
         clearTimeout(longPressTimer);
         longPressTimer = 0;
@@ -12430,6 +12420,7 @@
     }, { passive: false });
 
     tile.addEventListener("touchcancel", () => {
+      if (phonePadHidden()) window.cancelPhoneNavLongPress?.();
       if (longPressTimer) {
         clearTimeout(longPressTimer);
         longPressTimer = 0;
@@ -12619,7 +12610,12 @@
 
       function applyPadVisible(visible, save, release) {
         document.body.classList.toggle("phone-pad-hidden", !visible);
-        if (padToggle) padToggle.setAttribute("aria-checked", String(visible));
+        if (padToggle) {
+          padToggle.setAttribute("aria-pressed", String(visible));
+          padToggle.setAttribute(
+            "aria-label", visible ? "隐藏摇杆与攻击跳跃按钮" : "显示摇杆与攻击跳跃按钮");
+          padToggle.title = visible ? "隐藏摇杆与攻击跳跃按钮" : "显示摇杆与攻击跳跃按钮";
+        }
         if (!visible && release) {
           clearPhoneKeyState(true);
           releaseHeldMouse(true);
@@ -12641,7 +12637,7 @@
             event.preventDefault();
             event.stopPropagation();
           }
-          padVisible = padToggle.getAttribute("aria-checked") !== "true";
+          padVisible = padToggle.getAttribute("aria-pressed") !== "true";
           applyPadVisible(padVisible, true, true);
         };
         padToggle.addEventListener("click", togglePad);
@@ -12887,7 +12883,6 @@
   const hudView = hudMask.querySelector(".nh-view");
   const hudDot = hudMask.querySelector(".nh-dot");
   const hudName = hudMask.querySelector(".nh-name");
-  const mobileNavHint = document.getElementById("mobileNavHint");
   const navLongPressEl = document.getElementById("navLongPress");
   const navLongPressRing = document.getElementById("navLongPressRing");
   const navLongPressText = document.getElementById("navLongPressText");
@@ -13160,7 +13155,6 @@
     window.navHudBoxNorm = null;
     window.navSetupReady = false;
     window.navAnnotReady = false;
-    if (mobileNavHint) mobileNavHint.hidden = true;
     if (zoomMapName) zoomMapName.textContent = "地图：未识别";
     show(false);
     syncNavStream();
@@ -13185,7 +13179,6 @@
       || d?.mode === "running" || d?.mode === "settling");
     window.navAnnotReady = !navOff && ready && d?.setup?.ready !== false &&
                            cfg.show_annot !== false && cfg.show_frame !== false;
-    if (mobileNavHint) mobileNavHint.hidden = !window.navSetupReady;
     syncNavStream();
     paintHudMask(cfg, d?.info || {});
     setLocked(navOff ? false : !ready);
@@ -13356,7 +13349,7 @@
     }
   }
 
-  tileWrap.addEventListener("pointerdown", (event) => {
+  function startNavLongPress(event) {
     // 手机横屏显示摇杆时留给远程鼠标控制；隐藏摇杆后长按画面触发自动寻路。
     if (mobilePreview.matches && landscapePhone.matches
         && !document.body.classList.contains("phone-pad-hidden")) return;
@@ -13428,7 +13421,20 @@
       state.raf = requestAnimationFrame(tick);
     };
     state.raf = requestAnimationFrame(tick);
-  });
+  }
+
+  tileWrap.addEventListener("pointerdown", startNavLongPress);
+  // 触屏浏览器在 touchstart 上 preventDefault 后，部分 WebKit 版本会丢掉
+  // 后续 Pointer 事件。手机长按由触控层直接调用同一个入口，避免重复依赖
+  // pointerdown；若 Pointer 事件正常到达，则这里的状态检查会直接复用已有计时。
+  window.startPhoneNavLongPress = (clientX, clientY, pointerId) => {
+    if (!mobilePreview.matches || !landscapePhone.matches
+        || !document.body.classList.contains("phone-pad-hidden")) return;
+    startNavLongPress({
+      button: 0, pointerId, clientX, clientY, target: tile,
+    });
+  };
+  window.cancelPhoneNavLongPress = cancelNavLongPress;
 
   window.addEventListener("pointermove", (event) => {
     const state = navLongPressState;

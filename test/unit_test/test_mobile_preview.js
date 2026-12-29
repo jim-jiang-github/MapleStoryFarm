@@ -264,8 +264,12 @@ test("phone preview places picture and FPS controls together on the right", () =
   );
   assert.ok(controls.indexOf('id="bgBtn"') >= 0);
   assert.ok(controls.indexOf('id="fpsBadge"') > controls.indexOf('id="bgBtn"'));
+  assert.ok(controls.indexOf('id="phonePadToggle"') > controls.indexOf('id="fpsBadge"'));
+  const fpsStart = controls.indexOf('id="fpsBadge"');
+  const fpsEnd = controls.indexOf("</button>", fpsStart);
+  assert.doesNotMatch(controls.slice(fpsStart, fpsEnd), /phonePadToggle/);
   assert.match(html, /\.preview-controls \{[\s\S]*?display:\s*flex;[\s\S]*?right:\s*8px;[\s\S]*?top:\s*50%;[\s\S]*?flex-direction:\s*column;[\s\S]*?align-items:\s*flex-end/);
-  assert.match(html, /\.preview-controls > #bgBtn,[\s\S]*?\.preview-controls > #phoneKeyboardBtn \{\s*position:\s*static; left:\s*auto; right:\s*auto; top:\s*auto; transform:\s*none;/);
+  assert.match(html, /\.preview-controls > #bgBtn,[\s\S]*?\.preview-controls > #phonePadToggle \{\s*position:\s*static; left:\s*auto; right:\s*auto; top:\s*auto; transform:\s*none;/);
   assert.match(html, /body\.phone-preview \.preview-controls \{[\s\S]*?position:\s*absolute;\s*right:\s*8px;\s*top:\s*50%;[\s\S]*?flex-direction:\s*column;[\s\S]*?align-items:\s*flex-end/);
 });
 
@@ -314,8 +318,6 @@ test("mobile layout and popups stay inside phone notch safe areas", () => {
     /body\.mobile-layout \{[\s\S]*?padding: 0; background: #000;/);
   assert.match(html,
     /body\.mobile-layout\.phone-preview \.preview-controls \{[\s\S]*?right: calc\(8px \+ var\(--safe-right\)\)/);
-  assert.match(html,
-    /body\.mobile-layout\.phone-preview #mobileNavHint \{[\s\S]*?left: calc\(8px \+ var\(--safe-left\)\);\s*bottom: calc\(8px \+ var\(--safe-bottom\)\);/);
   assert.match(html, /const frame = safeViewportFrame\(12\);/);
   assert.match(html, /const frame = safeViewportFrame\(8\);/);
 
@@ -423,11 +425,12 @@ test("phone landscape exposes a CH9329 joystick and jump/skill buttons", () => {
   assert.match(html, /id="phoneJumpBtn"[^>]*>跳<\/button>/);
   assert.match(html, /id="phoneSkillBtn"[^>]*>攻击<\/button>/);
   assert.ok(html.indexOf('id="phoneSkillBtn"') < html.indexOf('id="phoneJumpBtn"'));
-  assert.match(html, /id="phonePadToggle"[^>]*role="switch"[^>]*aria-checked="true"/);
+  assert.match(html, /id="phonePadToggle"[^>]*type="button"[^>]*aria-pressed="true"/);
   assert.match(html, /id="phoneKeyboardBtn"[^>]*aria-label="键盘输入"/);
   assert.match(html, /id="phoneKeyboardModal"[^>]*hidden/);
   assert.match(html, /body.phone-pad-hidden #phoneKeyPad { display: none !important; }/);
-  assert.match(html, /YOLO识别帧率[\s\S]*?id="phonePadToggle"[\s\S]*?WebUI渲染帧率/);
+  assert.match(html, /body\.mobile-layout #phonePadToggle \{ display: inline-flex; \}/);
+  assert.match(html, /id="phonePadToggle"[^>]*>\s*<svg/);
   assert.match(html, /\.phone-action \{[\s\S]*?flex: 0 0 auto; width: 58px; height: 58px;[\s\S]*?aspect-ratio: 1 \/ 1;[\s\S]*?border-radius: 999px;/);
   assert.match(html, /\.phone-action\.phone-skill \{[\s\S]*?width: 74px; height: 74px; min-width: 74px; max-width: 74px;/);
   assert.match(html, /#phoneKeyPad \{[\s\S]*?display: none; position: absolute; inset: 0; z-index: 66;/);
@@ -650,8 +653,8 @@ test("normal minimap view has an icon-only quick refresh button", () => {
 });
 
 test("preview picture controls fade while minimap refresh stays visible", () => {
-  assert.match(html, /#tile #bgBtn,\s*#tile #fpsBadge,\s*#tile #phoneKeyboardBtn \{[\s\S]*?opacity: \.3;/);
-  assert.match(html, /#tileWrap\.controls-awake #tile #bgBtn,[\s\S]*?#tileWrap\.controls-awake #tile #phoneKeyboardBtn \{ opacity: 1; \}/);
+  assert.match(html, /#tile #bgBtn,\s*#tile #fpsBadge,\s*#tile #phoneKeyboardBtn,\s*#tile #phonePadToggle \{[\s\S]*?opacity: \.3;/);
+  assert.match(html, /#tileWrap\.controls-awake #tile #bgBtn,[\s\S]*?#tileWrap\.controls-awake #tile #phonePadToggle \{ opacity: 1; \}/);
   assert.doesNotMatch(html, /#tile #bgBtn,\s*#tile #fpsBadge,\s*#tile #navHudMask \.nh-refresh/);
 
   const source = html.slice(
@@ -688,8 +691,7 @@ test("preview picture controls fade while minimap refresh stays visible", () => 
 test("mobile hides the navigation panel and starts auto walk after a 1.5 second preview hold", () => {
   assert.match(html,
     /body\.phone-preview #navToggle, body\.phone-preview #navPanel \{ display: none !important; \}/);
-  assert.match(html,
-    /body\.mobile-layout\.phone-preview\.phone-pad-hidden #mobileNavHint \{ display: block !important; \}/);
+  assert.doesNotMatch(html, /id="mobileNavHint"|长按画面或小地图/);
   assert.match(html, /id="navLongPress"[\s\S]*?id="navLongPressRing"[\s\S]*?id="navLongPressText"/);
   const source = html.slice(
     html.indexOf("  const NAV_LONG_PRESS_MS = 1500;"),
@@ -704,6 +706,7 @@ test("mobile hides the navigation panel and starts auto walk after a 1.5 second 
   assert.match(source, /已设置目标，开始自动寻路/);
   assert.match(source, /landscapePhone\.matches[\s\S]*?phone-pad-hidden/);
   assert.match(source, /隐藏摇杆后长按画面触发自动寻路/);
+  assert.match(source, /window\.startPhoneNavLongPress =/);
   assert.match(html, /if \(!phonePadHidden\(\)\)[\s\S]*?sendMouseButton\(true, "left"\)/);
 });
 
@@ -1208,7 +1211,7 @@ test("phone landscape 0.5s hold presses and drags the mouse until release", asyn
   assert.equal(sockets[0].sent.at(-1).type, "cursor_sync");
 });
 
-test("phone FPS pad toggle hides joystick and keyboard input sends typed text", async () => {
+test("standalone phone pad toggle hides joystick and keyboard input sends typed text", async () => {
   const touchSource = html.slice(
     html.indexOf("  /* ================= 手机横屏触控"),
     html.indexOf("  /* ================= App 图标式功能入口"),
@@ -1272,6 +1275,7 @@ test("phone FPS pad toggle hides joystick and keyboard input sends typed text", 
   const quickEnter = makeElement("quickEnter");
   quickEnter.dataset.phoneKey = "Enter";
   els.phoneKeyboardModal.querySelectorAll = () => [quickEnter];
+  const navStarts = [];
 
   const context = {
     $: (id) => id === "tile" ? tile : els[id] || null,
@@ -1287,7 +1291,11 @@ test("phone FPS pad toggle hides joystick and keyboard input sends typed text", 
       },
       addEventListener() {},
     },
-    window: { addEventListener() {} },
+    window: {
+      addEventListener() {},
+      startPhoneNavLongPress(x, y, id) { navStarts.push([x, y, id]); },
+      cancelPhoneNavLongPress() {},
+    },
     localStorage: {
       getItem: (key) => storage[key] ?? null,
       setItem: (key, value) => { storage[key] = value; },
@@ -1311,7 +1319,7 @@ test("phone FPS pad toggle hides joystick and keyboard input sends typed text", 
 
   els.phonePadToggle.fire("click");
   assert.equal(classes.has("phone-pad-hidden"), true);
-  assert.equal(els.phonePadToggle.getAttribute("aria-checked"), "false");
+  assert.equal(els.phonePadToggle.getAttribute("aria-pressed"), "false");
   assert.equal(storage.phonePadVisible, "0");
   const beforeHiddenHold = sockets[0].sent.length;
   tileHandlers.touchstart({
@@ -1319,6 +1327,7 @@ test("phone FPS pad toggle hides joystick and keyboard input sends typed text", 
     target: { closest: () => null },
     touches: [{ identifier: 20, clientX: 40, clientY: 40 }],
   });
+  assert.deepEqual(navStarts, [[40, 40, 20]]);
   await new Promise((resolve) => setTimeout(resolve, 540));
   assert.equal(sockets[0].sent.slice(beforeHiddenHold).some(
     (m) => m.type === "button" && m.down === true), false);
@@ -1329,7 +1338,7 @@ test("phone FPS pad toggle hides joystick and keyboard input sends typed text", 
   });
   els.phonePadToggle.fire("click");
   assert.equal(classes.has("phone-pad-hidden"), false);
-  assert.equal(els.phonePadToggle.getAttribute("aria-checked"), "true");
+  assert.equal(els.phonePadToggle.getAttribute("aria-pressed"), "true");
 
   els.phoneKeyboardBtn.fire("click");
   assert.equal(els.phoneKeyboardModal.hidden, false);
