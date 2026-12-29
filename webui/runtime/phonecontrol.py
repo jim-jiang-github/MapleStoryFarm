@@ -24,6 +24,15 @@ _move_region = None
 _move_abs_cursor = None
 _move_last_at = 0.0
 _last_focus_attempt = 0.0
+_cached_game_hwnd = 0
+_cached_game_at = 0.0
+_last_move_ms = 0.0
+_last_move_at = 0.0
+_last_move_mode = ""
+_last_lookup_ms = 0.0
+_last_hid_ms = 0.0
+_last_target = ""
+_GAME_HWND_TTL_S = 30.0
 # CH9329 串口写完到 Windows 处理完绝对 HID 报告有几十毫秒的延迟。
 # 这段窗口内直接读 GetCursorPos 会拿到旧位置，把已移动的光标拉回去。
 _MODEL_TRUST_S = 0.18
@@ -37,6 +46,7 @@ def stop():
     """服务关闭时释放手机控制持有的串口。"""
     global _owned_sender, _move_remainder, _move_region
     global _move_abs_cursor, _move_last_at, _last_focus_attempt
+    global _cached_game_hwnd, _cached_game_at
     with _lock:
         mouse, _owned_sender = _owned_sender, None
         _move_remainder = (0.0, 0.0)
@@ -44,6 +54,8 @@ def stop():
         _move_abs_cursor = None
         _move_last_at = 0.0
         _last_focus_attempt = 0.0
+        _cached_game_hwnd = 0
+        _cached_game_at = 0.0
     if mouse is not None:
         try:
             mouse.close()
@@ -52,7 +64,22 @@ def stop():
 
 
 def _active_target():
-    hwnd = window.find_game_window()
+    """返回当前前台游戏窗口；短缓存避免每个鼠标事件都 EnumWindows。"""
+    global _cached_game_hwnd, _cached_game_at
+    now = time.monotonic()
+    hwnd = int(_cached_game_hwnd or 0)
+    if hwnd and now - _cached_game_at < _GAME_HWND_TTL_S:
+        try:
+            if not win32gui.IsWindow(hwnd) or win32gui.IsIconic(hwnd):
+                hwnd = 0
+        except Exception:  # noqa: BLE001
+            hwnd = 0
+    else:
+        hwnd = 0
+    if not hwnd:
+        hwnd = int(window.find_game_window() or 0)
+        _cached_game_hwnd = hwnd
+        _cached_game_at = now
     if not hwnd:
         return None
     try:
@@ -83,7 +110,7 @@ def _login_foreground():
 
 def _activate_phone_target():
     """手机开始操作时把游戏或已确认的登录窗口切到前台，并再次校验。"""
-    global _last_focus_attempt
+    global _last_focus_attempt, _cached_game_hwnd, _cached_game_at
     if _active_target() or _login_foreground():
         return True
     now = time.monotonic()
@@ -102,6 +129,8 @@ def _activate_phone_target():
         except Exception:  # noqa: BLE001 前置失败后仍可尝试游戏主窗口
             pass
 
+    _cached_game_hwnd = 0
+    _cached_game_at = 0.0
     if window.find_game_window():
         ok, _message = window.bring_to_front()
         if ok and _active_target():
@@ -132,20 +161,22 @@ def _resolve_region(allow_focus=False):
     if mode == "screen":
         return window.screen_region(), "screen", False
     if mode in ("game_shot", "window"):
-        active = bool(_active_target() or _login_foreground())
+        hwnd = _active_target()
+        active = bool(hwnd or _login_foreground())
         if not active and allow_focus:
             active = _activate_phone_target()
         if not active:
             # 抓屏仍保留游戏帧，但游戏和登录窗口都不在前台：静默忽略，
             # 避免点在别的窗口上。
             return None, "game", True
-        return window.game_client_region(), "game", False
+        return window.game_client_region(hwnd), "game", False
     # 服务刚启动尚未抓到第一帧：有前台游戏就按游戏，否则按主屏桌面。
-    active = bool(_active_target() or _login_foreground())
+    hwnd = _active_target()
+    active = bool(hwnd or _login_foreground())
     if not active and allow_focus:
         active = _activate_phone_target()
     if active:
-        return window.game_client_region(), "game", False
+        return window.game_client_region(hwnd), "game", False
     return _primary_monitor_region(), "desktop", False
 
 
@@ -204,6 +235,29 @@ def _mouse_sender():
     return mouse
 
 
+def diagnostics():
+    """返回最近一次移动耗时和当前串口信息，供延迟排查。"""
+    with _lock:
+        sender = _owned_sender
+        if sender is None:
+            shared = getattr(botrun.game_bot, "sender", None)
+            if shared is not None and shared.hardware_ready():
+                sender = shared
+        hid = getattr(sender, "hid", None) if sender is not None else None
+        return {
+            "move_ms": round(_last_move_ms, 2),
+            "lookup_ms": round(_last_lookup_ms, 2),
+            "hid_ms": round(_last_hid_ms, 2),
+            "move_age_ms": (round((time.monotonic() - _last_move_at) * 1000, 1)
+                            if _last_move_at else None),
+            "move_mode": _last_move_mode,
+            "target": _last_target,
+            "capture_mode": getattr(screen.grabber, "mode", ""),
+            "baud": getattr(hid, "baud", None),
+            "hardware": bool(sender is not None and sender.hardware_ready()),
+        }
+
+
 def _locate(nx, ny):
     nx, ny = _validate_point(nx, ny)
     region, target, ignored = _resolve_region(allow_focus=True)
@@ -255,20 +309,39 @@ def cursor_position():
 def move(nx, ny):
     """把手机触控位置映射为鼠标移动（不按键），用于滑动光标。"""
     global _move_remainder, _move_region, _move_abs_cursor, _move_last_at
+    global _last_move_ms, _last_move_at, _last_move_mode
+    global _last_lookup_ms, _last_hid_ms, _last_target
+    started = time.perf_counter()
     with _lock:
         located, target, ignored = _locate(nx, ny)
+        _last_target = target
+        _last_lookup_ms = (time.perf_counter() - started) * 1000
         if ignored:
+            _last_move_ms = (time.perf_counter() - started) * 1000
+            _last_move_at = time.monotonic()
+            _last_move_mode = "absolute"
             return {"ok": True, "ignored": True, "target": target}
         x, y, width, height = located
         _move_remainder = (0.0, 0.0)
         _move_region = None
+        hid_started = None
         try:
             mouse = _mouse_sender()
+            hid_started = time.perf_counter()
             mouse.mouse_move_abs(x, y, width, height, strict_hid=True)
+            _last_hid_ms = (time.perf_counter() - hid_started) * 1000
             _move_abs_cursor = (x, y)
             _move_last_at = time.monotonic()
+            _last_move_ms = (time.perf_counter() - started) * 1000
+            _last_move_at = time.monotonic()
+            _last_move_mode = "absolute"
             return {"ok": True, "x": x, "y": y, "route": "hid", "target": target}
         except Exception as e:  # noqa: BLE001
+            _last_hid_ms = ((time.perf_counter() - hid_started) * 1000
+                            if hid_started is not None else 0.0)
+            _last_move_ms = (time.perf_counter() - started) * 1000
+            _last_move_at = time.monotonic()
+            _last_move_mode = "absolute"
             return {"ok": False, "msg": str(e)}
 
 
@@ -279,10 +352,16 @@ def move_relative(dx, dy):
     让电脑光标与手机端线性预测严格 1:1 对应。
     """
     global _move_remainder, _move_region, _move_abs_cursor, _move_last_at
+    global _last_move_ms, _last_move_at, _last_move_mode, _last_target
+    started = time.perf_counter()
     dx, dy = _validate_delta(dx, dy)
     with _lock:
         region, target, ignored = _resolve_region(allow_focus=True)
+        _last_target = target
         if ignored or not region:
+            _last_move_ms = (time.perf_counter() - started) * 1000
+            _last_move_at = time.monotonic()
+            _last_move_mode = "relative"
             return {"ok": True, "ignored": True, "target": target}
         region_key = (target, int(region["left"]), int(region["top"]),
                       int(region["width"]), int(region["height"]))
@@ -295,6 +374,9 @@ def move_relative(dx, dy):
         py = int(round(exact_y))
         _move_remainder = (exact_x - px, exact_y - py)
         if not px and not py:
+            _last_move_ms = (time.perf_counter() - started) * 1000
+            _last_move_at = time.monotonic()
+            _last_move_mode = "relative"
             return {"ok": True, "dx": 0, "dy": 0, "route": "hid", "target": target}
         left, top = int(region["left"]), int(region["top"])
         width, height = int(region["width"]), int(region["height"])
@@ -312,8 +394,14 @@ def move_relative(dx, dy):
             mouse.mouse_move_abs(x, y, width, height, strict_hid=True)
             _move_abs_cursor = (x, y)
             _move_last_at = now
+            _last_move_ms = (time.perf_counter() - started) * 1000
+            _last_move_at = time.monotonic()
+            _last_move_mode = "relative"
             return {"ok": True, "dx": px, "dy": py, "route": "hid", "target": target}
         except Exception as e:  # noqa: BLE001
+            _last_move_ms = (time.perf_counter() - started) * 1000
+            _last_move_at = time.monotonic()
+            _last_move_mode = "relative"
             return {"ok": False, "msg": str(e)}
 
 

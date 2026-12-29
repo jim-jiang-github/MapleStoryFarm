@@ -129,6 +129,7 @@ try {
         numpy = 'numpy'
         scipy = 'scipy'
         serial = 'pyserial'
+        aiortc = 'aiortc'
         ultralytics = 'ultralytics'
         openvino = 'openvino'
         tkinterdnd2 = 'tkinterdnd2'

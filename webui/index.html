@@ -1372,6 +1372,8 @@
     color: #fff; background: #0ea5e9; border-color: #0ea5e9;
   }
   button.mini.on:hover { background: #0284c7; border-color: #0284c7; }
+  button.mini { transition: background-color .14s ease, border-color .14s ease, color .14s ease, transform .1s ease; }
+  button.mini:active { transform: scale(.97); }
   .lierow {
     margin-top: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
     font-size: 12px; color: var(--text);
@@ -1735,7 +1737,7 @@
   }
   /* iPhone 横屏：纯预览画布，隐藏下方所有内容与浮动按钮，禁止浏览器拖动/回弹。
      为后续横屏远程控制预留，PC 端不受影响。 */
-  @media (max-width: 932px) and (max-height: 520px) and (orientation: landscape) {
+  @media (max-width: 1024px) and (max-height: 540px) and (orientation: landscape) {
     body.mobile-layout {
       position: fixed; inset: 0; margin: 0;
       /* 预览本身铺满屏幕；只把可操作控件避到刘海和手势条内。 */
@@ -4478,7 +4480,7 @@
   /* 手机横屏：尽量进入浏览器全屏，隐藏地址栏和工具栏；
      iOS Safari 不支持任意元素全屏时保持铺满视口，不报错。 */
   const landscapePhone = window.matchMedia(
-    "(max-width: 932px) and (max-height: 520px) and (orientation: landscape)");
+    "(max-width: 1024px) and (max-height: 540px) and (orientation: landscape)");
   window.streamClientId = window.streamClientId || (
     Date.now().toString(36) + Math.random().toString(36).slice(2, 12));
   // 外网连接由后端自动降码率，同时降低小地图定位轮询，把 CPU 让给画面推流。
@@ -4511,6 +4513,15 @@
     const stat = $("qualityStat");
     if (stat) stat.textContent = option.label;
   }
+  let phoneQualitySyncTimer = 0;
+  function schedulePhoneQualitySync() {
+    if (phoneQualitySyncTimer) clearTimeout(phoneQualitySyncTimer);
+    // 连点多档时只把最后一次发给服务端，避免画面连续重采样/抖动。
+    phoneQualitySyncTimer = setTimeout(() => {
+      phoneQualitySyncTimer = 0;
+      syncPhoneStreamProfile();
+    }, 80);
+  }
   const qualityPicks = $("phoneQualityPicks");
   if (qualityPicks) {
     qualityPicks.addEventListener("click", (event) => {
@@ -4521,7 +4532,7 @@
       window.mobilePortraitHeight = h;
       try { localStorage.setItem("mobilePortraitHeight", String(h)); } catch (e) { /* 隐私模式 */ }
       paintPhoneQuality();
-      syncPhoneStreamProfile();
+      schedulePhoneQualitySync();
     });
   }
   paintPhoneQuality();
@@ -4645,19 +4656,34 @@
       + (!zoomOn && overlayOn ? "&bars=1" : "") + navQ + clientQ + cursorQ;
   }
 
-  function syncPhoneStreamProfile() {
+  let phoneProfileSyncing = false;
+  let phoneProfilePending = false;
+  async function syncPhoneStreamProfile() {
     const client = window.streamClientId || "";
     if (!client || !mobilePreview.matches || typeof fetch !== "function") return;
-    const fast = mobilePreview.matches && landscapePhone.matches;
-    fetch("/api/stream/profile", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        client, fast, portrait_h: window.mobilePortraitHeight || 720,
-      }),
-      cache: "no-store",
-      keepalive: true,
-    }).catch(() => {});
+    if (phoneProfileSyncing) {
+      phoneProfilePending = true;
+      return;
+    }
+    phoneProfileSyncing = true;
+    try {
+      do {
+        phoneProfilePending = false;
+        const fast = mobilePreview.matches && landscapePhone.matches;
+        try {
+          await fetch("/api/stream/profile", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              client, fast, portrait_h: window.mobilePortraitHeight || 720,
+            }),
+            cache: "no-store",
+          });
+        } catch (e) { /* 下次切换或重连时再同步 */ }
+      } while (phoneProfilePending);
+    } finally {
+      phoneProfileSyncing = false;
+    }
   }
 
   function setMmZoom(on, box) {
@@ -11681,7 +11707,7 @@
 
   /* ================= 手机横屏触控 -> CH9329F 鼠标 =================
      单指滑动 = 按手指位移相对移动鼠标，不跟随手指坐标；单指轻点 = 左键；双指轻点 = 右键。
-     滑动走 WebSocket 低延迟通道，按 8ms 窗口汇总；服务端累计位移，不排队积压。 */
+     滑动优先走不可靠 WebRTC DataChannel（UDP），点击走可靠通道；建连失败自动回退 WebSocket。 */
   (() => {
     const tile = $("tile");
     if (!tile) return;
@@ -11699,6 +11725,13 @@
     let cursorControllable = true;
     let cursorSyncSeq = 0;
     let cursorSyncPending = 0;
+    let webrtcPc = null;
+    let webrtcSessionId = "";
+    let webrtcConnecting = false;
+    let webrtcAttempt = 0;
+    let moveChannel = null;
+    let controlChannel = null;
+    let inputSeq = 0;
 
     function clamp01(value) {
       return value < 0 ? 0 : value > 1 ? 1 : value;
@@ -11746,8 +11779,166 @@
     function active() {
       return mobilePreview.matches && landscapePhone.matches;
     }
+    function nextInputSeq() {
+      inputSeq = (inputSeq + 1) >>> 0;
+      if (!inputSeq) inputSeq = 1;
+      return inputSeq;
+    }
+    function channelOpen(channel) {
+      return !!(channel && channel.readyState === "open");
+    }
+    function handleControlMessage(data) {
+      if (!data || typeof data !== "object") return;
+      if (data.type === "cursor") {
+        // 只接受最新一次主动校正，丢弃网络里迟到的旧位置。
+        if (data.id != null && Number(data.id) !== cursorSyncPending) return;
+        if (!pending) {
+          setRemoteCursor(data.x, data.y, data.controllable !== false);
+        }
+        return;
+      }
+      if (data.ok === false) {
+        toast("鼠标控制失败: " + (data.msg || "未知原因"), true);
+      }
+    }
+    function waitIceGathering(pc, timeoutMs = 1800) {
+      return new Promise((resolve) => {
+        if (pc.iceGatheringState === "complete") { resolve(); return; }
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          pc.removeEventListener("icegatheringstatechange", onState);
+          resolve();
+        };
+        const onState = () => {
+          if (pc.iceGatheringState === "complete") finish();
+        };
+        const timer = setTimeout(finish, timeoutMs);
+        pc.addEventListener("icegatheringstatechange", onState);
+      });
+    }
+    function closeWebrtc(notifyServer = true) {
+      webrtcAttempt += 1;
+      const pc = webrtcPc;
+      const sessionId = webrtcSessionId;
+      const moves = moveChannel;
+      const control = controlChannel;
+      webrtcPc = null;
+      webrtcSessionId = "";
+      webrtcConnecting = false;
+      moveChannel = null;
+      controlChannel = null;
+      for (const channel of [moves, control]) {
+        if (channel) { try { channel.close(); } catch (e) { /* 忽略 */ } }
+      }
+      if (pc) { try { pc.close(); } catch (e) { /* 忽略 */ } }
+      if (notifyServer && sessionId && typeof fetch === "function") {
+        fetch("/api/phone-control/webrtc/close", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ session_id: sessionId }),
+          cache: "no-store",
+          keepalive: true,
+        }).catch(() => {});
+      }
+    }
+    async function connectWebrtc() {
+      if (!mobilePreview.matches || webrtcPc || webrtcConnecting) return;
+      const PeerConnection = globalThis.RTCPeerConnection
+        || globalThis.webkitRTCPeerConnection;
+      if (typeof PeerConnection !== "function" || typeof fetch !== "function") return;
+      webrtcConnecting = true;
+      const attempt = ++webrtcAttempt;
+      let pc = null;
+      try {
+        const cfgRes = await fetch("/api/phone-control/webrtc/config", {
+          cache: "no-store",
+        });
+        const cfg = await cfgRes.json();
+        if (!cfg || cfg.available === false) return;
+        if (attempt !== webrtcAttempt || !mobilePreview.matches) return;
+        pc = new PeerConnection({
+          iceServers: Array.isArray(cfg.iceServers) ? cfg.iceServers : [],
+        });
+        webrtcPc = pc;
+        const gatheredCandidates = [];
+        pc.addEventListener("icecandidate", (event) => {
+          if (event.candidate && event.candidate.candidate) {
+            gatheredCandidates.push(event.candidate.candidate);
+          }
+        });
+        const moves = pc.createDataChannel("phone-move", {
+          ordered: false,
+          maxRetransmits: 0,
+        });
+        const control = pc.createDataChannel("phone-control", {
+          ordered: true,
+        });
+        moveChannel = moves;
+        controlChannel = control;
+        moves.binaryType = "arraybuffer";
+        moves.addEventListener("close", () => {
+          if (moveChannel === moves) moveChannel = null;
+        });
+        control.addEventListener("close", () => {
+          if (controlChannel === control) controlChannel = null;
+        });
+        control.addEventListener("open", () => requestCursorSync());
+        control.addEventListener("message", (event) => {
+          let data = null;
+          try { data = JSON.parse(event.data); } catch (e) { return; }
+          handleControlMessage(data);
+        });
+        pc.addEventListener("connectionstatechange", () => {
+          if (webrtcPc !== pc) return;
+          if (pc.connectionState === "failed" || pc.connectionState === "closed") {
+            closeWebrtc(false);
+          }
+        });
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        await waitIceGathering(pc, 3000);
+        if (attempt !== webrtcAttempt || !mobilePreview.matches) {
+          throw new Error("WebRTC 已取消");
+        }
+        let offerSdp = pc.localDescription.sdp;
+        for (const candidate of gatheredCandidates) {
+          if (offerSdp.includes(candidate)) continue;
+          const line = "a=" + candidate + "\r\n";
+          const endIndex = offerSdp.indexOf("a=end-of-candidates");
+          if (endIndex >= 0) {
+            offerSdp = offerSdp.slice(0, endIndex) + line + offerSdp.slice(endIndex);
+          } else {
+            offerSdp = offerSdp.replace(/\s*$/, "\r\n") + line;
+          }
+        }
+        const response = await fetch("/api/phone-control/webrtc/offer", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            sdp: offerSdp,
+            type: pc.localDescription.type,
+          }),
+          cache: "no-store",
+        });
+        const answer = await response.json();
+        if (!response.ok || !answer || !answer.ok) {
+          throw new Error((answer && answer.msg) || "WebRTC 协商失败");
+        }
+        webrtcSessionId = answer.session_id || "";
+        await pc.setRemoteDescription({ type: answer.type, sdp: answer.sdp });
+      } catch (e) {
+        if (pc && webrtcPc === pc) closeWebrtc(false);
+      } finally {
+        if (attempt === webrtcAttempt) webrtcConnecting = false;
+      }
+    }
     function connectSocket() {
-      if (!active() || (socket && socket.readyState <= 1)) return;
+      if (!active()) return;
+      connectWebrtc();
+      if (socket && socket.readyState <= 1) return;
       clearTimeout(socketRetry);
       const proto = location.protocol === "https:" ? "wss://" : "ws://";
       try {
@@ -11764,18 +11955,7 @@
       socket.addEventListener("message", (event) => {
         let data = null;
         try { data = JSON.parse(event.data); } catch (e) { return; }
-        if (data && data.type === "cursor") {
-          // 只接受最新一次主动校正，丢弃网络里迟到的旧位置。
-          if (data.id != null && Number(data.id) !== cursorSyncPending) return;
-          // 手指仍按着时继续使用本地预测；停顿后的校正用于消除触边偏移。
-          if (!pending) {
-            setRemoteCursor(data.x, data.y, data.controllable !== false);
-          }
-          return;
-        }
-        if (data && data.ok === false) {
-          toast("鼠标控制失败: " + (data.msg || "未知原因"), true);
-        }
+        handleControlMessage(data);
       });
       socket.addEventListener("close", () => {
         socket = null;
@@ -11790,10 +11970,33 @@
       }
       return false;
     }
+    function sendControlMessage(message) {
+      if (channelOpen(controlChannel)) {
+        try {
+          controlChannel.send(JSON.stringify(message));
+          return true;
+        } catch (e) { /* 回退 WebSocket */ }
+      }
+      return sendMessage(message);
+    }
+    function sendWebrtcMove() {
+      if (!channelOpen(moveChannel) || !cursor) return false;
+      const buffer = new ArrayBuffer(12);
+      const view = new DataView(buffer);
+      view.setUint32(0, nextInputSeq(), true);
+      view.setFloat32(4, cursor.x, true);
+      view.setFloat32(8, cursor.y, true);
+      try {
+        moveChannel.send(buffer);
+        return true;
+      } catch (e) {
+        return false;
+      }
+    }
     function requestCursorSync() {
       const id = ++cursorSyncSeq;
       cursorSyncPending = id;
-      return sendMessage({ type: "cursor_sync", id, delay_ms: 60 });
+      return sendControlMessage({ type: "cursor_sync", id, delay_ms: 60 });
     }
     function fallbackPost(path, payload) {
       fetch(path, {
@@ -11809,23 +12012,40 @@
     }
     function sendTap(button) {
       const payload = { type: "tap", button };
-      if (!sendMessage(payload)) fallbackPost("/api/phone-control/tap", payload);
+      if (channelOpen(controlChannel)) {
+        payload.seq = nextInputSeq();
+        if (cursor) payload.x = cursor.x;
+        if (cursor) payload.y = cursor.y;
+      }
+      if (!sendControlMessage(payload)) fallbackPost("/api/phone-control/tap", payload);
     }
     function flushMove() {
       moveTimer = 0;
       const delta = queuedDelta;
       queuedDelta = null;
-      if (!delta || !active() || (!delta.dx && !delta.dy)) return;
-      const payload = { type: "move_rel", dx: delta.dx, dy: delta.dy };
+      if (!active()) return;
       lastMoveAt = performance.now();
+      if (sendWebrtcMove()) return;
+      if (cursor) {
+        // WebRTC 不可用时也直接发绝对位置，避免 16ms 合并和增量误差。
+        const payload = {
+          type: "move", x: cursor.x, y: cursor.y, seq: nextInputSeq(),
+        };
+        if (!sendMessage(payload)) fallbackPost("/api/phone-control/move", payload);
+        return;
+      }
+      if (!delta || (!delta.dx && !delta.dy)) return;
+      const payload = { type: "move_rel", dx: delta.dx, dy: delta.dy };
       if (!sendMessage(payload)) fallbackPost("/api/phone-control/move-rel", payload);
     }
     function sendDelta(dx, dy, immediate = false) {
       if (!queuedDelta) queuedDelta = { dx: 0, dy: 0 };
       queuedDelta.dx += dx;
       queuedDelta.dy += dy;
-      const wait = MOVE_INTERVAL_MS - (performance.now() - lastMoveAt);
-      if (immediate || wait <= 0) {
+      // 已知光标位置后直接发绝对坐标，WebRTC 和 WebSocket 都不额外等 16ms。
+      const interval = cursor ? 0 : MOVE_INTERVAL_MS;
+      const wait = interval - (performance.now() - lastMoveAt);
+      if (immediate || interval <= 0 || wait <= 0) {
         if (moveTimer) clearTimeout(moveTimer);
         flushMove();
       } else if (!moveTimer) {
@@ -11902,14 +12122,21 @@
         for (const t of event.touches) rememberTouch(t);
         return;
       }
-      const elapsed = Date.now() - pending.startedAt;
-      if (!pending.moved && elapsed <= MAX_TAP_MS && pending.maxMoved <= TAP_TOL) {
-        const button = pending.count === 2 ? "right" : "left";
-        sendTap(button);
-      }
       if (queuedDelta) {
         if (moveTimer) clearTimeout(moveTimer);
         flushMove();
+      }
+      const elapsed = Date.now() - pending.startedAt;
+      const tapped = !pending.moved && elapsed <= MAX_TAP_MS
+        && pending.maxMoved <= TAP_TOL;
+      if (tapped) {
+        const button = pending.count === 2 ? "right" : "left";
+        sendTap(button);
+      } else if (pending.moved && cursor && channelOpen(controlChannel)) {
+        // 不可靠移动通道可能丢掉最后一包，用可靠控制通道补最终绝对位置。
+        sendControlMessage({
+          type: "move", x: cursor.x, y: cursor.y, seq: nextInputSeq(),
+        });
       }
       pending = null;
       // 松手后请求一次校正；服务端会等最终位移落到 Windows 再返回。
@@ -11921,10 +12148,16 @@
         if (moveTimer) clearTimeout(moveTimer);
         flushMove();
       }
+      if (cursor && channelOpen(controlChannel)) {
+        sendControlMessage({
+          type: "move", x: cursor.x, y: cursor.y, seq: nextInputSeq(),
+        });
+      }
       pending = null;
     });
     landscapePhone.addEventListener("change", (event) => {
       pending = null;
+      connectWebrtc();
       if (event.matches) {
         paintRemoteCursor();
         connectSocket();
@@ -11937,6 +12170,7 @@
       }
     });
     connectSocket();
+    connectWebrtc();
   })();
 
   /* ================= App 图标式功能入口 =================

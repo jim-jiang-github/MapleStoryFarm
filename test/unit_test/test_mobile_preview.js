@@ -375,10 +375,10 @@ test("phone landscape switches to the fast stream profile without reconnecting M
   assert.match(landscape, /[?&]q=90(&|$)/);
   assert.match(landscape, /[?&]client=phone12345678(&|$)/);
 
-  context.syncPhoneStreamProfile();
+  await context.syncPhoneStreamProfile();
   assert.equal(fetched.length, 1);
   assert.equal(fetched[0].url, "/api/stream/profile");
-  assert.equal(fetched[0].options.keepalive, true);
+  assert.equal(fetched[0].options.keepalive, undefined);
   assert.deepEqual(JSON.parse(fetched[0].options.body), {
     client: "phone12345678",
     fast: true,
@@ -386,7 +386,7 @@ test("phone landscape switches to the fast stream profile without reconnecting M
   });
 
   landscapePhone.matches = false;
-  context.syncPhoneStreamProfile();
+  await context.syncPhoneStreamProfile();
   assert.deepEqual(JSON.parse(fetched[1].options.body), {
     client: "phone12345678",
     fast: false,
@@ -403,6 +403,17 @@ test("phone portrait quality can be chosen from the quality app popup", () => {
   assert.match(html, /\{ id: "quality", label: "画质", icon: "#ico-quality", blocks: \["qualityRow"\], status: "qualityStat" \}/);
   assert.match(html, /localStorage\.setItem\("mobilePortraitHeight"/);
   assert.match(html, /portrait_h: window\.mobilePortraitHeight \|\| 720/);
+});
+
+test("phone mouse prefers unreliable WebRTC data channel and keeps WebSocket fallback", () => {
+  assert.match(html, /globalThis\.RTCPeerConnection/);
+  assert.match(html, /createDataChannel\("phone-move", \{\s*ordered: false,\s*maxRetransmits: 0,/);
+  assert.match(html, /createDataChannel\("phone-control", \{\s*ordered: true,/);
+  assert.match(html, /new ArrayBuffer\(12\)/);
+  assert.match(html, /\/api\/phone-control\/webrtc\/offer/);
+  assert.match(html, /function sendControlMessage/);
+  assert.match(html, /if \(sendWebrtcMove\(\)\) return;/);
+  assert.match(html, /return sendMessage\(message\);/);
 });
 
 test("mobile potion chips support iPhone-style delete and keep reset visible", () => {
@@ -832,8 +843,8 @@ test("iPhone touch browsers collapse status lines by default and use a full-widt
   assert.equal(context.isTouchMobileBrowser(), false);
 
   assert.match(html, /body\.phone-preview:not\(\.mobile-bars-expanded\) \.pot-hint/);
-  assert.match(html, /@media \(max-width: 932px\) and \(max-height: 520px\) and \(orientation: landscape\)[\s\S]*?body\.mobile-layout \{[\s\S]*?position: fixed; inset: 0;[\s\S]*?overflow: hidden; overscroll-behavior: none; touch-action: none;/);
-  assert.match(html, /@media \(max-width: 932px\) and \(max-height: 520px\) and \(orientation: landscape\)[\s\S]*?body\.mobile-layout #tile \{\s*height: 100%; aspect-ratio: auto; border-radius: 0;\s*\}/);
+  assert.match(html, /@media \(max-width: 1024px\) and \(max-height: 540px\) and \(orientation: landscape\)[\s\S]*?body\.mobile-layout \{[\s\S]*?position: fixed; inset: 0;[\s\S]*?overflow: hidden; overscroll-behavior: none; touch-action: none;/);
+  assert.match(html, /@media \(max-width: 1024px\) and \(max-height: 540px\) and \(orientation: landscape\)[\s\S]*?body\.mobile-layout #tile \{\s*height: 100%; aspect-ratio: auto; border-radius: 0;\s*\}/);
   assert.match(html, /body\.mobile-layout \.low,\s*body\.mobile-layout \.note,\s*body\.mobile-layout \.debug-tools,/);
   assert.match(html, /body\.mobile-layout \.bars \{ flex: 0 0 auto; width: 100%; \}/);
 

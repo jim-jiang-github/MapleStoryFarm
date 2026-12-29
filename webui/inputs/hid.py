@@ -155,6 +155,7 @@ class HidKeyboard:
         self._down = set()
         self._lock = threading.Lock()
         self._ser = None
+        self._write_count = 0
         self._open(timeout)
 
     # ---- 串口 ----
@@ -167,8 +168,10 @@ class HidKeyboard:
         for baud in self._baud_candidates:
             ser = None
             try:
+                # write_timeout=0 才会立即返回；非零会让 pyserial 调用
+                # GetOverlappedResult 等整帧真正发完，鼠标每帧都会多等 10~16ms。
                 ser = serial.Serial(self.port, int(baud), timeout=timeout,
-                                    write_timeout=0.15)
+                                    write_timeout=0)
                 ser.reset_input_buffer()
                 # 用 INFO 命令确认这个波特率真的能通，不能只看串口有没有打开。
                 ser.write(_frame(CMD_INFO))
@@ -203,6 +206,10 @@ class HidKeyboard:
             try:
                 if self.alive:
                     self._write(keyboard_frame(0, ()))   # 先松开一切再关，别让键卡住
+                    try:
+                        self._ser.flush()
+                    except Exception:  # noqa: BLE001
+                        pass
                     self._ser.close()
             except Exception:  # noqa: BLE001
                 pass
@@ -213,12 +220,16 @@ class HidKeyboard:
     def _write(self, data):
         if not self.alive:
             raise HidUnavailable("串口已关闭")
-        # 芯片每帧都会回 ACK。不读的话缓冲区会一直涨，隔一会儿清一次最省事。
-        try:
-            if self._ser.in_waiting:
-                self._ser.reset_input_buffer()
-        except Exception:  # noqa: BLE001
-            pass
+        # 芯片每帧都会回 6 字节 ACK。逐帧 PurgeComm 会增加串口延迟，
+        # 批量清一次即可，默认 4KB 输入缓冲足够容纳。
+        count = getattr(self, "_write_count", 0) + 1
+        self._write_count = count
+        if count % 32 == 0:
+            try:
+                if self._ser.in_waiting:
+                    self._ser.reset_input_buffer()
+            except Exception:  # noqa: BLE001
+                pass
         n = self._ser.write(data)
         if n != len(data):
             raise HidUnavailable(f"只写进去 {n}/{len(data)} 字节")

@@ -408,6 +408,10 @@ def build(onefile, clean, dry_run=False):
         "--collect-all", "windows_capture",
         "--collect-all", "multipart",
         "--collect-submodules", "websockets",
+        # WebRTC 鼠标通道（DataChannel）运行时按名字加载，需整包收集。
+        "--collect-all", "aiortc",
+        "--collect-all", "aioice",
+        "--collect-all", "av",
         "--hidden-import", "pystray._win32",
         # uvicorn 的协议实现是字符串动态加载的，静态分析抓不到
         "--hidden-import", "uvicorn.logging",

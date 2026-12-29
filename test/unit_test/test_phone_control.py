@@ -1,6 +1,9 @@
 # -*- coding: utf-8 -*-
 """手机横屏 CH9329F 鼠标控制单元测试（不连接真实硬件）。"""
+import asyncio
+import json
 import os
+import struct
 import sys
 import tempfile
 import unittest
@@ -470,6 +473,106 @@ class PhoneControlTest(unittest.TestCase):
         pending = route._merge_relative_move(pending, -0.05, 0.3)
         self.assertAlmostEqual(pending[0], 0.3)
         self.assertAlmostEqual(pending[1], 0.15)
+
+    def test_worker_drops_stale_webrtc_move_sequences(self):
+        async def run():
+            calls = []
+
+            async def send_json(_payload):
+                return None
+
+            with patch.object(
+                    phonecontrol, "move",
+                    side_effect=lambda x, y: calls.append((x, y)) or {"ok": True}):
+                worker = route.PhoneControlWorker(send_json)
+                worker.submit({"type": "move", "x": 0.1, "y": 0.2, "seq": 2})
+                worker.submit({"type": "move", "x": 0.9, "y": 0.9, "seq": 1})
+                await asyncio.sleep(0.05)
+                await worker.close()
+            self.assertEqual(calls, [(0.1, 0.2)])
+
+        asyncio.run(run())
+
+    def test_webrtc_config_and_datachannel_round_trip(self):
+        try:
+            from aiortc import RTCPeerConnection, RTCSessionDescription
+        except ImportError:
+            self.skipTest("aiortc 未安装")
+
+        app = FastAPI()
+        app.include_router(route.router)
+        with TestClient(app) as client:
+            cfg = client.get("/api/phone-control/webrtc/config")
+            self.assertEqual(cfg.status_code, 200)
+            self.assertTrue(cfg.json()["available"])
+            self.assertIn("iceServers", cfg.json())
+
+        moves, taps = [], []
+        with patch.dict(os.environ, {"TIMESAVER_WEBRTC_ICE_SERVERS": "[]"}), \
+             patch.object(
+                 phonecontrol, "move",
+                 side_effect=lambda x, y: moves.append((x, y)) or {"ok": True}), \
+             patch.object(
+                 phonecontrol, "tap",
+                 side_effect=lambda x, y, button="left":
+                 taps.append((x, y, button)) or {"ok": True, "button": button}):
+            async def run():
+                pc = RTCPeerConnection()
+                move_channel = pc.createDataChannel(
+                    "phone-move", ordered=False, maxRetransmits=0)
+                control_channel = pc.createDataChannel(
+                    "phone-control", ordered=True)
+                opened = asyncio.Event()
+                opened_count = {"n": 0}
+
+                for channel in (move_channel, control_channel):
+                    @channel.on("open")
+                    def on_open():
+                        opened_count["n"] += 1
+                        if opened_count["n"] >= 2:
+                            opened.set()
+
+                gathered = asyncio.Event()
+
+                @pc.on("icegatheringstatechange")
+                def on_gather():
+                    if pc.iceGatheringState == "complete":
+                        gathered.set()
+
+                offer = await pc.createOffer()
+                await pc.setLocalDescription(offer)
+                if pc.iceGatheringState != "complete":
+                    await asyncio.wait_for(gathered.wait(), 3.0)
+                response = await route.r_webrtc.phone_control_webrtc_offer({
+                    "sdp": pc.localDescription.sdp,
+                    "type": pc.localDescription.type,
+                })
+                answer = json.loads(response.body)
+                self.assertTrue(answer["ok"], answer)
+                await pc.setRemoteDescription(RTCSessionDescription(
+                    sdp=answer["sdp"], type=answer["type"]))
+                await asyncio.wait_for(opened.wait(), 5.0)
+
+                move_channel.send(struct.pack("<Iff", 1, 0.25, 0.5))
+                for _ in range(30):
+                    if moves:
+                        break
+                    await asyncio.sleep(0.02)
+                self.assertEqual(moves[-1], (0.25, 0.5))
+
+                control_channel.send(json.dumps({
+                    "type": "tap", "x": 0.3, "y": 0.4,
+                    "button": "left", "seq": 2,
+                }))
+                for _ in range(30):
+                    if taps:
+                        break
+                    await asyncio.sleep(0.02)
+                self.assertEqual(taps[-1], (0.3, 0.4, "left"))
+                await route.r_webrtc._close_peer(answer["session_id"])
+                await pc.close()
+
+            asyncio.run(run())
 
     def test_hid_frame_sets_right_button_bit(self):
         frame = hid.relative_mouse_frame(buttons=hid.MOUSE_BTN_RIGHT)
