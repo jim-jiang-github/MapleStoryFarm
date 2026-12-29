@@ -137,6 +137,41 @@
   .phone-action.active {
     transform: scale(.93); border-color: #fff; background: rgba(56,189,248,.68);
   }
+  body.phone-pad-hidden #phoneKeyPad { display: none !important; }
+  .phone-keyboard-modal {
+    position: absolute; inset: 0; z-index: 80; display: flex;
+    align-items: flex-end; justify-content: center; padding: 14px;
+    background: rgba(3, 7, 18, .42); pointer-events: auto;
+  }
+  .phone-keyboard-modal[hidden] { display: none !important; }
+  .pkm-card {
+    width: min(420px, 100%); padding: 12px; border-radius: 14px;
+    background: rgba(18, 24, 33, .96); color: #f8fafc;
+    box-shadow: 0 12px 36px rgba(0,0,0,.45);
+    backdrop-filter: blur(6px); line-height: 1.4;
+  }
+  .pkm-head {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 8px; font-size: 13px;
+  }
+  .pkm-card button {
+    flex: 0 0 auto; padding: 6px 10px; border: 1px solid rgba(255,255,255,.24);
+    border-radius: 8px; background: rgba(255,255,255,.1); color: #f8fafc;
+    font: 600 12px/1.2 system-ui, sans-serif; cursor: pointer;
+  }
+  .pkm-card button:hover { background: rgba(255,255,255,.2); }
+  .pkm-input {
+    width: 100%; padding: 9px 10px; border: 1px solid rgba(255,255,255,.3);
+    border-radius: 9px; background: rgba(255,255,255,.08); color: #fff;
+    font: 16px/1.3 system-ui, sans-serif; outline: none;
+  }
+  .pkm-input:focus { border-color: #38bdf8; }
+  .pkm-quick { display: flex; gap: 6px; margin-top: 8px; }
+  .pkm-quick button { flex: 1 1 0; }
+  .pkm-send {
+    width: 100%; margin-top: 8px; padding: 9px 12px !important;
+    border-color: #38bdf8 !important; background: rgba(14, 165, 233, .82) !important;
+  }
   /* 地形标注由 /stream 的 nav=1 直接画进 YOLO 图层，不再用独立标注帧盖预览 */
   .masklay {
     position: absolute; left: 0; top: 0;
@@ -166,7 +201,8 @@
   }
   .preview-controls > button { flex: 0 0 auto; }
   .preview-controls > #bgBtn,
-  .preview-controls > #fpsBadge {
+  .preview-controls > #fpsBadge,
+  .preview-controls > #phoneKeyboardBtn {
     position: static; left: auto; right: auto; top: auto; transform: none;
   }
   #bgBtn {
@@ -182,14 +218,26 @@
   #bgBtn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
   #bgBtn svg { width: 14px; height: 14px; flex: none; }
   #bgBtn[aria-pressed="true"] .eye-off { display: none; }
+  #phoneKeyboardBtn {
+    display: none; align-items: center; justify-content: center;
+    width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%;
+    background: rgba(30, 30, 32, .82); color: #f5f5f4;
+    cursor: pointer; pointer-events: auto; backdrop-filter: blur(2px);
+  }
+  #phoneKeyboardBtn:hover { background: rgba(60, 60, 64, .95); }
+  #phoneKeyboardBtn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  #phoneKeyboardBtn svg { width: 14px; height: 14px; flex: none; }
+  body.mobile-layout #phoneKeyboardBtn { display: inline-flex; }
   /* 预览上的画面和帧率按钮平时淡显；小地图刷新按钮保持可见。 */
   #tile #bgBtn,
-  #tile #fpsBadge {
+  #tile #fpsBadge,
+  #tile #phoneKeyboardBtn {
     opacity: .3;
     transition: opacity .2s ease, background .12s, border-color .12s;
   }
   #tileWrap.controls-awake #tile #bgBtn,
-  #tileWrap.controls-awake #tile #fpsBadge { opacity: 1; }
+  #tileWrap.controls-awake #tile #fpsBadge,
+  #tileWrap.controls-awake #tile #phoneKeyboardBtn { opacity: 1; }
   body.phone-preview .preview-controls {
     display: flex; position: absolute; right: 8px; top: 50%;
     transform: translateY(-50%); z-index: 60; flex-direction: column;
@@ -197,7 +245,8 @@
     gap: 8px; pointer-events: none;
   }
   body.phone-preview .preview-controls > #bgBtn,
-  body.phone-preview .preview-controls > #fpsBadge {
+  body.phone-preview .preview-controls > #fpsBadge,
+  body.phone-preview .preview-controls > #phoneKeyboardBtn {
     position: static; left: auto; right: auto; top: auto; transform: none;
   }
   .fpsbadge {
@@ -214,6 +263,23 @@
   .fpsbadge .r { display: flex; justify-content: space-between; gap: 12px; line-height: 1.55; }
   .fpsbadge .k { color: rgba(255,255,255,.72); font-size: 10px; }
   .fpsbadge .v { color: #fff; font-size: 11px; }
+  .fpsbadge .phone-pad-row {
+    display: none; align-items: center; margin-top: 2px; padding-top: 3px;
+    border-top: 1px solid rgba(255,255,255,.16);
+  }
+  body.mobile-layout .fpsbadge .phone-pad-row { display: flex; }
+  .phone-pad-toggle {
+    position: relative; flex: 0 0 auto; width: 30px; height: 16px;
+    border-radius: 999px; background: rgba(255,255,255,.28); cursor: pointer;
+    transition: background .15s ease;
+  }
+  .phone-pad-toggle::after {
+    content: ""; position: absolute; left: 2px; top: 2px;
+    width: 12px; height: 12px; border-radius: 50%; background: #fff;
+    transition: transform .15s ease;
+  }
+  .phone-pad-toggle[aria-checked="true"] { background: #2563eb; }
+  .phone-pad-toggle[aria-checked="true"]::after { transform: translateX(14px); }
   .fpsbadge:hover, .fpsbadge:active { background: rgba(12,10,9,.82); }
   .fpsbadge .fps-icon { display: none; }
   #fpsBadge.collapsed .fps-stats { display: none; }
@@ -3905,24 +3971,41 @@
             </div>
           </div>
           <div class="phone-actions">
-            <button id="phoneJumpBtn" class="phone-action phone-jump" type="button" aria-label="跳跃" title="发送设置里的跳跃键">跳</button>
             <button id="phoneSkillBtn" class="phone-action phone-skill" type="button" aria-label="攻击" title="发送设置里的第一个技能按键">攻击</button>
+            <button id="phoneJumpBtn" class="phone-action phone-jump" type="button" aria-label="跳跃" title="发送设置里的跳跃键">跳</button>
+          </div>
+        </div>
+        <div id="phoneKeyboardModal" class="phone-keyboard-modal" hidden aria-label="手机键盘输入">
+          <div class="pkm-card">
+            <div class="pkm-head"><b>键盘输入</b><button id="phoneKeyboardClose" type="button" aria-label="关闭键盘输入">✕</button></div>
+            <input id="phoneKeyboardInput" class="pkm-input" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="英文、数字或常用符号">
+            <div class="pkm-quick">
+              <button type="button" data-phone-key="Backspace">退格</button>
+              <button type="button" data-phone-key="Enter">回车</button>
+              <button type="button" data-phone-key="Tab">Tab</button>
+              <button type="button" data-phone-key="Space">空格</button>
+            </div>
+            <button id="phoneKeyboardSend" class="pkm-send" type="button">发送到电脑</button>
           </div>
         </div>
         <div class="badge"><span class="dot" id="dot"></span><span id="badge">等待画面</span></div>
         <div class="preview-controls">
+          <button id="phoneKeyboardBtn" type="button" aria-label="键盘输入" title="向电脑发送键盘文字">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M10 13h.01M14 13h.01M18 13h.01M8 16h8"/></svg>
+          </button>
           <button id="bgBtn" type="button" aria-label="显示游戏画面" aria-pressed="false" title="切换游戏画面；关闭时只显示标注，不影响识别和挂机">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="eye-off" d="M4 4l16 16"/></svg>
           </button>
-          <button type="button" class="fpsbadge" id="fpsBadge" title="游戏画面录制帧率、YOLO识别帧率、WebUI渲染帧率、帧延迟" aria-label="收起帧率信息" aria-expanded="true">
+          <div class="fpsbadge" id="fpsBadge" role="button" tabindex="0" title="游戏画面录制帧率、YOLO识别帧率、WebUI渲染帧率、帧延迟" aria-label="收起帧率信息" aria-expanded="true">
             <span class="fps-icon" aria-hidden="true">◉</span>
             <span class="fps-stats">
               <span class="r"><span class="k">游戏画面录制帧率</span><span class="v" id="capFps">—</span></span>
               <span class="r"><span class="k">YOLO识别帧率</span><span class="v" id="detLiveFps">—</span></span>
+              <span class="r phone-pad-row"><span class="k">摇杆 / 攻击跳跃</span><span id="phonePadToggle" class="phone-pad-toggle" role="switch" tabindex="0" aria-checked="true" title="显示或隐藏手机摇杆与攻击跳跃按钮" aria-label="摇杆与攻击跳跃按钮"></span></span>
               <span class="r"><span class="k">WebUI渲染帧率</span><span class="v" id="pushFps">—</span></span>
               <span class="r"><span class="k">帧延迟</span><span class="v" id="fpsAge">—</span></span>
             </span>
-          </button>
+          </div>
         </div>
         <div class="lie-mobile-hud" id="lieMobileHud" title="测谎成功与失败次数" aria-label="测谎成功与失败次数">
           <span class="r"><span class="k">成功</span><span class="v ok" id="lieMobileSuccess">0</span></span>
@@ -4947,11 +5030,21 @@
   syncFpsDefaultCollapsed();
   narrowPreview.addEventListener("change", syncFpsDefaultCollapsed);
   $("fpsBadge").addEventListener("click", (event) => {
+    if (event && event.target && event.target.closest
+        && event.target.closest("#phonePadToggle")) return;
     const badge = event.currentTarget;
     const collapsed = badge.classList.toggle("collapsed");
     if (badge.style) badge.style.display = collapsed ? "inline-flex" : "block";
     badge.setAttribute("aria-expanded", String(!collapsed));
     badge.setAttribute("aria-label", collapsed ? "展开帧率信息" : "收起帧率信息");
+  });
+  $("fpsBadge").addEventListener("keydown", (event) => {
+    if (event && event.target && event.target.closest
+        && event.target.closest("#phonePadToggle")) return;
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      event.currentTarget.click();
+    }
   });
 
   /* ========== 排除区域：半透明遮罩 · 双击编辑 · 右键菜单 · 角上删除 ========== */
@@ -11869,7 +11962,7 @@
       return !!(target && target.closest
         && target.closest("button, input, select, textarea, label, a, "
           + ".preview-controls, #navHudMask, #mmLayer, #autoUnlockLayer, "
-          + ".cbox, #potKeyPicker, #phoneKeyPad"));
+          + ".cbox, #potKeyPicker, #phoneKeyPad, #phoneKeyboardModal"));
     }
     function active() {
       return mobilePreview.matches && landscapePhone.matches;
@@ -12162,6 +12255,12 @@
       if (pending) pending.dragging = false;
       if (held && send) sendMouseButton(false, "left");
     }
+    function sendText(text) {
+      const payload = { type: "type", text };
+      if (!sendControlMessage(payload)) {
+        fallbackPost("/api/phone-control/type", payload);
+      }
+    }
     function flushMove() {
       moveTimer = 0;
       const delta = queuedDelta;
@@ -12444,6 +12543,107 @@
       }
     }
 
+    function setupPhoneTextAndPadToggle() {
+      if (typeof document === "undefined" || !document.body) return;
+      const keyboardBtn = $("phoneKeyboardBtn");
+      const modal = $("phoneKeyboardModal");
+      const input = $("phoneKeyboardInput");
+      const sendBtn = $("phoneKeyboardSend");
+      const closeBtn = $("phoneKeyboardClose");
+      const padToggle = $("phonePadToggle");
+      if (!modal || !input || !sendBtn) return;
+
+      const quickChars = {
+        Backspace: chrBackspace(),
+        Enter: chrNewline(),
+        Tab: chrTab(),
+        Space: " ",
+      };
+      function chrBackspace() { return String.fromCharCode(8); }
+      function chrNewline() { return String.fromCharCode(10); }
+      function chrTab() { return String.fromCharCode(9); }
+
+      function closeKeyboardModal() {
+        modal.hidden = true;
+        if (input.blur) input.blur();
+      }
+      function submitKeyboardText() {
+        const text = input.value || "";
+        if (text) sendText(text);
+        input.value = "";
+        closeKeyboardModal();
+      }
+
+      if (keyboardBtn) {
+        keyboardBtn.addEventListener("click", (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          if (!active()) return;
+          clearPhoneKeyState(true);
+          releaseHeldMouse(true);
+          input.value = "";
+          modal.hidden = false;
+          if (input.focus) input.focus();
+        });
+      }
+      if (closeBtn) closeBtn.addEventListener("click", closeKeyboardModal);
+      sendBtn.addEventListener("click", submitKeyboardText);
+      input.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          submitKeyboardText();
+        } else if (event.key === "Escape") {
+          event.preventDefault();
+          closeKeyboardModal();
+        }
+      });
+      modal.addEventListener("click", (event) => {
+        if (event.target === modal) closeKeyboardModal();
+      });
+      modal.querySelectorAll("[data-phone-key]").forEach((button) => {
+        button.addEventListener("click", (event) => {
+          event.preventDefault();
+          const char = quickChars[button.dataset.phoneKey];
+          if (char !== undefined) sendText(char);
+          if (input.focus) input.focus();
+        });
+      });
+
+      function applyPadVisible(visible, save, release) {
+        document.body.classList.toggle("phone-pad-hidden", !visible);
+        if (padToggle) padToggle.setAttribute("aria-checked", String(visible));
+        if (!visible && release) {
+          clearPhoneKeyState(true);
+          releaseHeldMouse(true);
+        }
+        if (save) {
+          try { localStorage.setItem("phonePadVisible", visible ? "1" : "0"); }
+          catch (e) { /* 隐私模式 */ }
+        }
+      }
+      let padVisible = true;
+      try {
+        const saved = localStorage.getItem("phonePadVisible");
+        if (saved !== null) padVisible = saved !== "0";
+      } catch (e) { /* 隐私模式 */ }
+      applyPadVisible(padVisible, false, false);
+      if (padToggle) {
+        const togglePad = (event) => {
+          if (event) {
+            event.preventDefault();
+            event.stopPropagation();
+          }
+          padVisible = padToggle.getAttribute("aria-checked") !== "true";
+          applyPadVisible(padVisible, true, true);
+        };
+        padToggle.addEventListener("click", togglePad);
+        padToggle.addEventListener("keydown", (event) => {
+          if (event.key === "Enter" || event.key === " ") togglePad(event);
+        });
+      }
+    }
+
+    setupPhoneTextAndPadToggle();
     setupKeyboardControls();
     landscapePhone.addEventListener("change", (event) => {
       releaseHeldMouse(true);

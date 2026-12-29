@@ -41,6 +41,7 @@ class PhoneControlWorker:
         self._latest_move = None
         self._latest_move_rel = None
         self._keyboard_queue = deque()
+        self._type_queue = deque()
         self._button_queue = deque()
         self._taps = deque()
         self._closed = False
@@ -100,6 +101,9 @@ class PhoneControlWorker:
             if not isinstance(raw, list):
                 raw = []
             self._keyboard_queue.append(tuple(str(name) for name in raw[:8]))
+            self._wake.set()
+        elif kind == "type":
+            self._type_queue.append(str(data.get("text") or "")[:128])
             self._wake.set()
         elif kind == "cursor_sync":
             self._schedule_cursor_sync(data)
@@ -198,6 +202,19 @@ class PhoneControlWorker:
                 if result.get("ok") is False:
                     await report_error({"scope": "keyboard", **result})
                 if self._keyboard_queue:
+                    self._wake.set()
+                continue
+
+            if self._type_queue:
+                text = self._type_queue.popleft()
+                try:
+                    result = await asyncio.to_thread(
+                        phonecontrol.type_text, text)
+                except ValueError as e:
+                    result = {"ok": False, "msg": str(e)}
+                if result.get("ok") is False:
+                    await report_error({"scope": "keyboard", **result})
+                if self._type_queue:
                     self._wake.set()
                 continue
 

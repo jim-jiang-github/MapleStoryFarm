@@ -265,6 +265,43 @@ def _mouse_sender():
 
 _PHONE_DIRECTIONS = ("up", "down", "left", "right")
 _PHONE_ACTIONS = ("jump", "skill")
+_PHONE_TYPE_SPECIAL = {
+    " ": "Space", chr(10): "Enter", chr(13): "Enter",
+    chr(9): "Tab", chr(8): "Backspace",
+}
+_PHONE_TYPE_PUNCT = {
+    "!": ("Digit1", True), "@": ("Digit2", True), "#": ("Digit3", True),
+    "$": ("Digit4", True), "%": ("Digit5", True), "^": ("Digit6", True),
+    "&": ("Digit7", True), "*": ("Digit8", True),
+    "(": ("Digit9", True), ")": ("Digit0", True),
+    chr(96): ("Backquote", False), chr(126): ("Backquote", True),
+    "-": ("Minus", False), "_": ("Minus", True),
+    "=": ("Equal", False), "+": ("Equal", True),
+    "[": ("BracketLeft", False), "{": ("BracketLeft", True),
+    "]": ("BracketRight", False), "}": ("BracketRight", True),
+    chr(92): ("Backslash", False), "|": ("Backslash", True),
+    ";": ("Semicolon", False), ":": ("Semicolon", True),
+    chr(39): ("Quote", False), chr(34): ("Quote", True),
+    ",": ("Comma", False), "<": ("Comma", True),
+    ".": ("Period", False), ">": ("Period", True),
+    "/": ("Slash", False), "?": ("Slash", True),
+}
+_PHONE_TYPE_MAX_CHARS = 128
+
+
+def _phone_char_keys(char):
+    """把手机输入的字符转成 CH9329 键名和是否需要 Shift。"""
+    if char in _PHONE_TYPE_SPECIAL:
+        return _PHONE_TYPE_SPECIAL[char], False
+    if char in _PHONE_TYPE_PUNCT:
+        return _PHONE_TYPE_PUNCT[char]
+    if "a" <= char <= "z":
+        return f"Key{char.upper()}", False
+    if "A" <= char <= "Z":
+        return f"Key{char}", True
+    if "0" <= char <= "9":
+        return f"Digit{char}", False
+    return None
 
 
 def _phone_key_map(cfg):
@@ -402,6 +439,54 @@ def set_mouse_button(down, button="left", nx=None, ny=None):
                 except Exception:  # noqa: BLE001
                     pass
             return {"ok": False, "msg": str(e)}
+
+
+def type_text(text):
+    """把手机软键盘输入的文本逐字发成 CH9329 硬件按键，不回退软件注入。"""
+    raw = "" if text is None else str(text)
+    text = raw.replace(chr(13) + chr(10), chr(10)).replace(chr(13), chr(10))
+    if len(text) > _PHONE_TYPE_MAX_CHARS:
+        raise ValueError(f"单次最多输入 {_PHONE_TYPE_MAX_CHARS} 个字符")
+    mapped = []
+    for char in text:
+        pair = _phone_char_keys(char)
+        if pair is None:
+            raise ValueError(f"键盘输入不支持字符: {char}")
+        mapped.append(pair)
+    if not mapped:
+        return {"ok": True, "chars": 0}
+    cfg, _ = botrun.game_bot.snapshot()
+    with _lock:
+        if cfg.get("on"):
+            return {"ok": False, "msg": "挂机运行中，请先停止挂机再使用手机键盘输入"}
+        if _phone_keys_down:
+            return {"ok": False, "msg": "请先松开手机方向键和动作键再输入文字"}
+        sender = _hardware_sender("硬件键盘")
+        pressed = []
+        try:
+            for name, shift in mapped:
+                keys = ["ShiftLeft", name] if shift else [name]
+                ok, _route = sender.set_hardware_keys(keys, True)
+                if not ok:
+                    return {"ok": False, "msg": getattr(sender, "err", "")
+                            or "CH9329 键盘按下失败"}
+                pressed = keys
+                time.sleep(0.012)
+                ok, _route = sender.set_hardware_keys(keys, False, force=True)
+                pressed = []
+                if not ok:
+                    return {"ok": False, "msg": getattr(sender, "err", "")
+                            or "CH9329 键盘抬起失败"}
+                time.sleep(0.008)
+            return {"ok": True, "chars": len(mapped)}
+        except Exception as e:  # noqa: BLE001 硬件错误统一交给工作队列提示
+            return {"ok": False, "msg": str(e)}
+        finally:
+            if pressed:
+                try:
+                    sender.set_hardware_keys(pressed, False, force=True)
+                except Exception:  # noqa: BLE001
+                    pass
 
 
 def diagnostics():

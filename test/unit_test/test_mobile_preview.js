@@ -210,23 +210,24 @@ test("phone frame rate panel collapses and expands with accessible labels", () =
   let handler;
   let collapsed = false;
   const attrs = {};
+  const handlers = {};
   const badge = {
     classList: { toggle: () => (collapsed = !collapsed) },
     setAttribute: (key, value) => { attrs[key] = value; },
-    addEventListener: (_, fn) => { handler = fn; },
+    addEventListener: (type, fn) => { handlers[type] = fn; },
   };
   const mobilePreview = { matches: true };
   const context = { $: () => badge, mobilePreview };
   vm.createContext(context);
   vm.runInContext(source, context);
-  handler({ currentTarget: badge });
+  handlers.click({ currentTarget: badge });
   assert.equal(attrs["aria-expanded"], "false");
   assert.equal(attrs["aria-label"], "展开帧率信息");
-  handler({ currentTarget: badge });
+  handlers.click({ currentTarget: badge });
   assert.equal(attrs["aria-expanded"], "true");
   assert.equal(attrs["aria-label"], "收起帧率信息");
   mobilePreview.matches = false;
-  handler({ currentTarget: badge });
+  handlers.click({ currentTarget: badge });
   assert.equal(collapsed, true);
   assert.equal(attrs["aria-expanded"], "false");
   assert.equal(attrs["aria-label"], "展开帧率信息");
@@ -264,7 +265,7 @@ test("phone preview places picture and FPS controls together on the right", () =
   assert.ok(controls.indexOf('id="bgBtn"') >= 0);
   assert.ok(controls.indexOf('id="fpsBadge"') > controls.indexOf('id="bgBtn"'));
   assert.match(html, /\.preview-controls \{[\s\S]*?display:\s*flex;[\s\S]*?right:\s*8px;[\s\S]*?top:\s*50%;[\s\S]*?flex-direction:\s*column;[\s\S]*?align-items:\s*flex-end/);
-  assert.match(html, /\.preview-controls > #bgBtn,[\s\S]*?\.preview-controls > #fpsBadge \{\s*position:\s*static; left:\s*auto; right:\s*auto; top:\s*auto; transform:\s*none;/);
+  assert.match(html, /\.preview-controls > #bgBtn,[\s\S]*?\.preview-controls > #phoneKeyboardBtn \{\s*position:\s*static; left:\s*auto; right:\s*auto; top:\s*auto; transform:\s*none;/);
   assert.match(html, /body\.phone-preview \.preview-controls \{[\s\S]*?position:\s*absolute;\s*right:\s*8px;\s*top:\s*50%;[\s\S]*?flex-direction:\s*column;[\s\S]*?align-items:\s*flex-end/);
 });
 
@@ -421,11 +422,17 @@ test("phone landscape exposes a CH9329 joystick and jump/skill buttons", () => {
   assert.match(html, /id="phoneJoystick" class="phone-joystick"/);
   assert.match(html, /id="phoneJumpBtn"[^>]*>跳<\/button>/);
   assert.match(html, /id="phoneSkillBtn"[^>]*>攻击<\/button>/);
+  assert.ok(html.indexOf('id="phoneSkillBtn"') < html.indexOf('id="phoneJumpBtn"'));
+  assert.match(html, /id="phonePadToggle"[^>]*role="switch"[^>]*aria-checked="true"/);
+  assert.match(html, /id="phoneKeyboardBtn"[^>]*aria-label="键盘输入"/);
+  assert.match(html, /id="phoneKeyboardModal"[^>]*hidden/);
+  assert.match(html, /body.phone-pad-hidden #phoneKeyPad { display: none !important; }/);
+  assert.match(html, /YOLO识别帧率[\s\S]*?id="phonePadToggle"[\s\S]*?WebUI渲染帧率/);
   assert.match(html, /\.phone-action \{[\s\S]*?flex: 0 0 auto; width: 58px; height: 58px;[\s\S]*?aspect-ratio: 1 \/ 1;[\s\S]*?border-radius: 999px;/);
   assert.match(html, /\.phone-action\.phone-skill \{[\s\S]*?width: 74px; height: 74px; min-width: 74px; max-width: 74px;/);
   assert.match(html, /#phoneKeyPad \{[\s\S]*?display: none; position: absolute; inset: 0; z-index: 66;/);
   assert.match(html, /body\.mobile-layout #phoneKeyPad \{ display: block; \}/);
-  assert.match(html, /#potKeyPicker, #phoneKeyPad"\)\)/);
+  assert.match(html, /#potKeyPicker, #phoneKeyPad, #phoneKeyboardModal"\)\)/);
   assert.match(html, /function phoneJoystickKeys\(dx, dy, radius\)/);
   assert.match(html, /function updateJoystick[\s\S]*?phoneJoystickKeys\(dx, dy, maxTravel\)/);
   assert.match(html, /joystick\.addEventListener\("pointerdown"[\s\S]*?updateJoystick\(event\)/);
@@ -643,8 +650,8 @@ test("normal minimap view has an icon-only quick refresh button", () => {
 });
 
 test("preview picture controls fade while minimap refresh stays visible", () => {
-  assert.match(html, /#tile #bgBtn,\s*#tile #fpsBadge \{[\s\S]*?opacity: \.3;/);
-  assert.match(html, /#tileWrap\.controls-awake #tile #bgBtn,[\s\S]*?#tileWrap\.controls-awake #tile #fpsBadge \{ opacity: 1; \}/);
+  assert.match(html, /#tile #bgBtn,\s*#tile #fpsBadge,\s*#tile #phoneKeyboardBtn \{[\s\S]*?opacity: \.3;/);
+  assert.match(html, /#tileWrap\.controls-awake #tile #bgBtn,[\s\S]*?#tileWrap\.controls-awake #tile #phoneKeyboardBtn \{ opacity: 1; \}/);
   assert.doesNotMatch(html, /#tile #bgBtn,\s*#tile #fpsBadge,\s*#tile #navHudMask \.nh-refresh/);
 
   const source = html.slice(
@@ -1194,4 +1201,126 @@ test("phone landscape 0.5s hold presses and drags the mouse until release", asyn
     type: "button", down: false, button: "left",
   });
   assert.equal(sockets[0].sent.at(-1).type, "cursor_sync");
+});
+
+test("phone FPS pad toggle hides joystick and keyboard input sends typed text", () => {
+  const touchSource = html.slice(
+    html.indexOf("  /* ================= 手机横屏触控"),
+    html.indexOf("  /* ================= App 图标式功能入口"),
+  );
+  const tileHandlers = {};
+  const tile = {
+    clientWidth: 160, clientHeight: 90,
+    addEventListener(type, fn) { tileHandlers[type] = fn; },
+  };
+  const classes = new Set();
+  const storage = {};
+  const sockets = [];
+  class FakeSocket {
+    constructor(url) {
+      this.url = url;
+      this.readyState = 1;
+      this.listeners = {};
+      this.sent = [];
+      sockets.push(this);
+    }
+    addEventListener(type, fn) { this.listeners[type] = fn; }
+    send(raw) { this.sent.push(JSON.parse(raw)); }
+    emit(type, event = {}) {
+      if (this.listeners[type]) this.listeners[type](event);
+    }
+  }
+  FakeSocket.CONNECTING = 0;
+  FakeSocket.OPEN = 1;
+
+  function makeElement(id) {
+    const listeners = {};
+    return {
+      id, listeners,
+      attrs: {},
+      dataset: {},
+      style: {},
+      hidden: id === "phoneKeyboardModal",
+      value: "",
+      classList: { toggle() {}, add() {}, remove() {} },
+      setAttribute(key, value) { this.attrs[key] = value; },
+      getAttribute(key) { return this.attrs[key]; },
+      addEventListener(type, fn) { listeners[type] = fn; },
+      fire(type, event = {}) {
+        if (listeners[type]) listeners[type]({
+          preventDefault() {}, stopPropagation() {}, currentTarget: this,
+          ...event,
+        });
+      },
+      focus() { this.focused = true; },
+      blur() {},
+      querySelectorAll() { return []; },
+    };
+  }
+  const ids = [
+    "phoneRemoteCursor", "phoneKeyPad", "phoneJoystick", "phoneJoystickKnob",
+    "phoneJumpBtn", "phoneSkillBtn", "phoneKeyboardBtn", "phoneKeyboardModal",
+    "phoneKeyboardInput", "phoneKeyboardSend", "phoneKeyboardClose",
+    "phonePadToggle",
+  ];
+  const els = Object.fromEntries(ids.map((id) => [id, makeElement(id)]));
+  const quickEnter = makeElement("quickEnter");
+  quickEnter.dataset.phoneKey = "Enter";
+  els.phoneKeyboardModal.querySelectorAll = () => [quickEnter];
+
+  const context = {
+    $: (id) => id === "tile" ? tile : els[id] || null,
+    document: {
+      body: {
+        classList: {
+          toggle(name, on) {
+            const enabled = on === undefined ? !classes.has(name) : on;
+            if (enabled) classes.add(name); else classes.delete(name);
+          },
+        },
+      },
+      addEventListener() {},
+    },
+    window: { addEventListener() {} },
+    localStorage: {
+      getItem: (key) => storage[key] ?? null,
+      setItem: (key, value) => { storage[key] = value; },
+    },
+    mobilePreview: { matches: true },
+    landscapePhone: { matches: true, addEventListener() {} },
+    WebSocket: FakeSocket,
+    location: { protocol: "http:", host: "phone.test" },
+    performance,
+    setTimeout,
+    clearTimeout,
+    fetch: async () => { throw new Error("测试不应走 HTTP 回退"); },
+    toast: () => {},
+    toNorm: (event) => ({ x: event.clientX / 100, y: event.clientY / 100 }),
+    uiZoom: () => 1,
+    L: { w: 100, h: 100 },
+  };
+  vm.createContext(context);
+  vm.runInContext(touchSource, context);
+  sockets[0].emit("open");
+
+  els.phonePadToggle.fire("click");
+  assert.equal(classes.has("phone-pad-hidden"), true);
+  assert.equal(els.phonePadToggle.getAttribute("aria-checked"), "false");
+  assert.equal(storage.phonePadVisible, "0");
+  els.phonePadToggle.fire("click");
+  assert.equal(classes.has("phone-pad-hidden"), false);
+  assert.equal(els.phonePadToggle.getAttribute("aria-checked"), "true");
+
+  els.phoneKeyboardBtn.fire("click");
+  assert.equal(els.phoneKeyboardModal.hidden, false);
+  assert.equal(els.phoneKeyboardInput.focused, true);
+  els.phoneKeyboardInput.value = "Ab1";
+  els.phoneKeyboardSend.fire("click");
+  assert.ok(sockets[0].sent.some((m) => m.type === "type" && m.text === "Ab1"));
+  assert.equal(els.phoneKeyboardModal.hidden, true);
+
+  quickEnter.fire("click");
+  assert.deepEqual(sockets[0].sent.at(-1), {
+    type: "type", text: String.fromCharCode(10),
+  });
 });

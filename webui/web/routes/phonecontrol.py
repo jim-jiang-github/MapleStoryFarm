@@ -64,6 +64,15 @@ async def phone_control_button(payload: dict = Body(...)):
         return JSONResponse({"ok": False, "msg": str(e)}, status_code=400)
 
 
+@router.post("/api/phone-control/type")
+async def phone_control_type(payload: dict = Body(...)):
+    data = payload or {}
+    try:
+        return JSONResponse(phonecontrol.type_text(data.get("text")))
+    except ValueError as e:
+        return JSONResponse({"ok": False, "msg": str(e)}, status_code=400)
+
+
 @router.get("/api/phone-control/diagnostics")
 async def phone_control_diagnostics():
     return JSONResponse({

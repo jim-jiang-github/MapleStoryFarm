@@ -879,6 +879,91 @@ class PhoneControlTest(unittest.TestCase):
         self.assertEqual(set_button.call_args_list[-1].args,
                          (False, "left", None, None))
 
+    def test_phone_type_text_sends_shifted_and_special_hid_keys(self):
+        mouse = FakeMouse()
+        fake_bot = FakePhoneBot(mouse)
+        with (
+            patch.object(phonecontrol.botrun, "game_bot", fake_bot),
+            patch.object(phonecontrol.time, "sleep"),
+        ):
+            result = phonecontrol.type_text("Ab1@ \n\t\b")
+        self.assertEqual(result, {"ok": True, "chars": 8})
+        self.assertEqual(mouse.calls, [
+            ("keys", ("ShiftLeft", "KeyA"), True, False),
+            ("keys", ("ShiftLeft", "KeyA"), False, True),
+            ("keys", ("KeyB",), True, False),
+            ("keys", ("KeyB",), False, True),
+            ("keys", ("Digit1",), True, False),
+            ("keys", ("Digit1",), False, True),
+            ("keys", ("ShiftLeft", "Digit2"), True, False),
+            ("keys", ("ShiftLeft", "Digit2"), False, True),
+            ("keys", ("Space",), True, False),
+            ("keys", ("Space",), False, True),
+            ("keys", ("Enter",), True, False),
+            ("keys", ("Enter",), False, True),
+            ("keys", ("Tab",), True, False),
+            ("keys", ("Tab",), False, True),
+            ("keys", ("Backspace",), True, False),
+            ("keys", ("Backspace",), False, True),
+        ])
+
+    def test_phone_type_text_rejects_unsupported_unicode_and_holds(self):
+        mouse = FakeMouse()
+        fake_bot = FakePhoneBot(mouse)
+        with (
+            patch.object(phonecontrol.botrun, "game_bot", fake_bot),
+            patch.object(phonecontrol.time, "sleep"),
+        ):
+            with self.assertRaisesRegex(ValueError, "不支持字符"):
+                phonecontrol.type_text("密码")
+            with self.assertRaisesRegex(ValueError, "最多输入"):
+                phonecontrol.type_text("a" * 129)
+            with patch.object(phonecontrol, "_phone_keys_down", {"left"}):
+                held = phonecontrol.type_text("a")
+            self.assertFalse(held["ok"])
+            self.assertIn("松开", held["msg"])
+            fake_bot.cfg["on"] = True
+            running = phonecontrol.type_text("a")
+            self.assertFalse(running["ok"])
+            self.assertIn("挂机运行中", running["msg"])
+        self.assertEqual(mouse.calls, [])
+
+    def test_worker_and_http_route_queue_typed_text(self):
+        async def run():
+            calls = []
+
+            async def send_json(_payload):
+                return None
+
+            def fake_type(text):
+                calls.append(text)
+                return {"ok": True, "chars": len(text)}
+
+            with patch.object(phonecontrol, "type_text",
+                              side_effect=fake_type):
+                worker = route.PhoneControlWorker(send_json)
+                worker.submit({"type": "type", "text": "Ab1"})
+                for _ in range(30):
+                    if calls:
+                        break
+                    await asyncio.sleep(0.01)
+                await worker.close()
+            return calls
+
+        self.assertEqual(asyncio.run(run()), ["Ab1"])
+        app = FastAPI()
+        app.include_router(route.router)
+        with patch.object(route.phonecontrol, "type_text",
+                          return_value={"ok": True, "chars": 3}) as typed:
+            with TestClient(app) as client:
+                self.assertEqual(client.post(
+                    "/api/phone-control/type", json={"text": "Ab1"}
+                ).json(), {"ok": True, "chars": 3})
+                with client.websocket_connect("/ws/phone-control") as websocket:
+                    websocket.send_json({"type": "type", "text": "Xy2"})
+        self.assertEqual(typed.call_args_list[0].args, ("Ab1",))
+        self.assertIn(("Xy2",), [call.args for call in typed.call_args_list])
+
 
 if __name__ == "__main__":
     unittest.main()
