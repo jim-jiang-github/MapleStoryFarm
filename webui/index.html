@@ -80,6 +80,63 @@
   #phoneRemoteCursor.visible { display: block; }
   #phoneRemoteCursor.blocked path { fill: #f59e0b; }
   #phoneRemoteCursor svg { display: block; width: 100%; height: 100%; }
+  /* 手机横屏虚拟摇杆和动作键：只在远程控制画面中显示。 */
+  #phoneKeyPad {
+    display: none; position: absolute; inset: 0; z-index: 66;
+    pointer-events: none; touch-action: none;
+    user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+  }
+  .phone-joystick {
+    position: absolute; left: calc(22px + var(--safe-left));
+    bottom: calc(22px + var(--safe-bottom));
+    width: 124px; height: 124px; pointer-events: auto; touch-action: none;
+  }
+  .phone-joystick-ring {
+    display: grid; place-items: center; width: 100%; height: 100%;
+    border: 2px solid rgba(255,255,255,.42); border-radius: 50%;
+    background: radial-gradient(circle at center,
+      rgba(15,23,42,.22), rgba(15,23,42,.5));
+    box-shadow: 0 6px 20px rgba(0,0,0,.38), inset 0 0 0 1px rgba(255,255,255,.08);
+    backdrop-filter: blur(4px);
+  }
+  .phone-joystick-knob {
+    width: 48px; height: 48px; border-radius: 50%; pointer-events: none;
+    border: 2px solid rgba(255,255,255,.92);
+    background: rgba(255,255,255,.78);
+    box-shadow: 0 3px 10px rgba(0,0,0,.38); will-change: transform;
+  }
+  .phone-joystick.active .phone-joystick-knob { background: rgba(56,189,248,.9); }
+  .phone-actions {
+    position: absolute; right: calc(22px + var(--safe-right));
+    bottom: calc(24px + var(--safe-bottom));
+    display: flex; align-items: flex-end; gap: 14px;
+    flex: 0 0 auto; pointer-events: auto;
+  }
+  .phone-action {
+    display: grid; place-items: center;
+    flex: 0 0 auto; width: 58px; height: 58px;
+    min-width: 58px; max-width: 58px; aspect-ratio: 1 / 1;
+    margin: 0; padding: 0; border: 2px solid rgba(255,255,255,.64);
+    border-radius: 999px; overflow: hidden;
+    color: #fff; font: 800 15px/1 system-ui, sans-serif;
+    background: rgba(15,23,42,.44); box-shadow: 0 5px 16px rgba(0,0,0,.36);
+    backdrop-filter: blur(4px); cursor: pointer; touch-action: none;
+    -webkit-tap-highlight-color: transparent; user-select: none;
+    -webkit-user-select: none; -webkit-touch-callout: none;
+  }
+  .phone-action.phone-jump { background: rgba(217,119,6,.56); }
+  .phone-action.phone-jump:hover { background: rgba(217,119,6,.68); }
+  .phone-action.phone-skill {
+    width: 74px; height: 74px; min-width: 74px; max-width: 74px;
+    font-size: 16px; background: rgba(220,38,38,.56);
+  }
+  .phone-action.phone-skill:hover { background: rgba(220,38,38,.68); }
+  .phone-action:hover {
+    border-color: rgba(255,255,255,.86);
+  }
+  .phone-action.active {
+    transform: scale(.93); border-color: #fff; background: rgba(56,189,248,.68);
+  }
   /* 地形标注由 /stream 的 nav=1 直接画进 YOLO 图层，不再用独立标注帧盖预览 */
   .masklay {
     position: absolute; left: 0; top: 0;
@@ -1771,6 +1828,8 @@
       left: calc(8px + var(--safe-left));
       bottom: calc(8px + var(--safe-bottom));
     }
+    body.mobile-layout #phoneKeyPad { display: block; }
+    body.mobile-layout.phone-preview #mobileNavHint { display: none !important; }
     body.mobile-layout:fullscreen,
     body.mobile-layout:-webkit-full-screen {
       width: 100vw; height: 100dvh; inset: 0; background: #000;
@@ -3838,6 +3897,17 @@
         <img id="view" alt="游戏画面预览" draggable="false" />
         <div id="phoneRemoteCursor" aria-hidden="true">
           <svg viewBox="0 0 24 28"><path d="M3 2v20l5.2-5 3.8 8 4.2-2-3.8-7.7H19L3 2Z" fill="#fff" stroke="#111" stroke-width="2" stroke-linejoin="round"/></svg>
+        </div>
+        <div id="phoneKeyPad" aria-label="手机键盘控制">
+          <div id="phoneJoystick" class="phone-joystick" role="group" aria-label="方向摇杆">
+            <div class="phone-joystick-ring">
+              <div id="phoneJoystickKnob" class="phone-joystick-knob"></div>
+            </div>
+          </div>
+          <div class="phone-actions">
+            <button id="phoneJumpBtn" class="phone-action phone-jump" type="button" aria-label="跳跃" title="发送设置里的跳跃键">跳</button>
+            <button id="phoneSkillBtn" class="phone-action phone-skill" type="button" aria-label="攻击" title="发送设置里的第一个技能按键">攻击</button>
+          </div>
         </div>
         <div class="badge"><span class="dot" id="dot"></span><span id="badge">等待画面</span></div>
         <div class="preview-controls">
@@ -11705,17 +11775,38 @@
   watchVersion();
   setInterval(watchVersion, 1500);
 
-  /* ================= 手机横屏触控 -> CH9329F 鼠标 =================
+  function phoneJoystickKeys(dx, dy, radius) {
+    // 把摇杆偏移转成方向键集合；支持上下左右和斜向双键。
+    if (!Number.isFinite(dx) || !Number.isFinite(dy) || !(radius > 0)) return [];
+    const threshold = radius * 0.35;
+    const keys = [];
+    if (dx <= -threshold) keys.push("left");
+    else if (dx >= threshold) keys.push("right");
+    if (dy <= -threshold) keys.push("up");
+    else if (dy >= threshold) keys.push("down");
+    return keys;
+  }
+
+  /* ================= 手机横屏触控 -> CH9329F 鼠标/键盘 =================
      单指滑动 = 按手指位移相对移动鼠标，不跟随手指坐标；单指轻点 = 左键；双指轻点 = 右键。
-     滑动优先走不可靠 WebRTC DataChannel（UDP），点击走可靠通道；建连失败自动回退 WebSocket。 */
+     单指按住 0.5 秒 = 按住左键，之后滑动拖动鼠标，抬手释放左键。
+     滑动优先走不可靠 WebRTC DataChannel（UDP），点击和摇杆/动作键走可靠通道；
+     建连失败自动回退 WebSocket。 */
   (() => {
     const tile = $("tile");
     if (!tile) return;
     const cursorEl = $("phoneRemoteCursor");
+    const phoneKeyPad = $("phoneKeyPad");
+    const joystick = $("phoneJoystick");
+    const joystickKnob = $("phoneJoystickKnob");
+    const jumpBtn = $("phoneJumpBtn");
+    const skillBtn = $("phoneSkillBtn");
     const TAP_TOL = 8;
     const MAX_TAP_MS = 420;
+    const LONG_PRESS_MS = 500;
     const MOVE_INTERVAL_MS = 16;
     let pending = null;
+    let longPressTimer = 0;
     let socket = null;
     let socketRetry = 0;
     let lastMoveAt = 0;
@@ -11732,6 +11823,10 @@
     let moveChannel = null;
     let controlChannel = null;
     let inputSeq = 0;
+    const phoneDirections = new Set();
+    const pointerActions = new Map();
+    let joystickPointer = null;
+    let lastKeyboardPayload = "";
 
     function clamp01(value) {
       return value < 0 ? 0 : value > 1 ? 1 : value;
@@ -11774,7 +11869,7 @@
       return !!(target && target.closest
         && target.closest("button, input, select, textarea, label, a, "
           + ".preview-controls, #navHudMask, #mmLayer, #autoUnlockLayer, "
-          + ".cbox, #potKeyPicker"));
+          + ".cbox, #potKeyPicker, #phoneKeyPad"));
     }
     function active() {
       return mobilePreview.matches && landscapePhone.matches;
@@ -11787,6 +11882,27 @@
     function channelOpen(channel) {
       return !!(channel && channel.readyState === "open");
     }
+    function currentPhoneKeys() {
+      return [...phoneDirections, ...new Set(pointerActions.values())].sort();
+    }
+    function syncKeyboardState(force = false) {
+      const keys = currentPhoneKeys();
+      const serialized = JSON.stringify(keys);
+      if (!force && serialized === lastKeyboardPayload) return false;
+      lastKeyboardPayload = serialized;
+      return sendControlMessage({ type: "keyboard", keys });
+    }
+    function clearPhoneKeyState(send = true) {
+      phoneDirections.clear();
+      pointerActions.clear();
+      joystickPointer = null;
+      if (joystick) joystick.classList.remove("active");
+      if (joystickKnob) joystickKnob.style.transform = "translate(0px, 0px)";
+      if (jumpBtn) jumpBtn.classList.remove("active");
+      if (skillBtn) skillBtn.classList.remove("active");
+      lastKeyboardPayload = "";
+      if (send) syncKeyboardState(true);
+    }
     function handleControlMessage(data) {
       if (!data || typeof data !== "object") return;
       if (data.type === "cursor") {
@@ -11798,7 +11914,8 @@
         return;
       }
       if (data.ok === false) {
-        toast("鼠标控制失败: " + (data.msg || "未知原因"), true);
+        const prefix = data.scope === "keyboard" ? "手机键盘控制失败: " : "鼠标控制失败: ";
+        toast(prefix + (data.msg || "未知原因"), true);
       }
     }
     function waitIceGathering(pc, timeoutMs = 1800) {
@@ -11834,6 +11951,8 @@
         if (channel) { try { channel.close(); } catch (e) { /* 忽略 */ } }
       }
       if (pc) { try { pc.close(); } catch (e) { /* 忽略 */ } }
+      releaseHeldMouse(true);
+      if (active()) clearPhoneKeyState(true);
       if (notifyServer && sessionId && typeof fetch === "function") {
         fetch("/api/phone-control/webrtc/close", {
           method: "POST",
@@ -11883,9 +12002,15 @@
           if (moveChannel === moves) moveChannel = null;
         });
         control.addEventListener("close", () => {
-          if (controlChannel === control) controlChannel = null;
+          if (controlChannel === control) {
+            controlChannel = null;
+            if (active()) clearPhoneKeyState(true);
+          }
         });
-        control.addEventListener("open", () => requestCursorSync());
+        control.addEventListener("open", () => {
+          requestCursorSync();
+          if (currentPhoneKeys().length) syncKeyboardState(true);
+        });
         control.addEventListener("message", (event) => {
           let data = null;
           try { data = JSON.parse(event.data); } catch (e) { return; }
@@ -11951,6 +12076,7 @@
         socketRetry = 0;
         if (queuedDelta && active()) flushMove();
         if (cursorEl) requestCursorSync();
+        if (currentPhoneKeys().length) syncKeyboardState(true);
       });
       socket.addEventListener("message", (event) => {
         let data = null;
@@ -11959,6 +12085,8 @@
       });
       socket.addEventListener("close", () => {
         socket = null;
+        if (!channelOpen(controlChannel)) releaseHeldMouse(true);
+        if (!channelOpen(controlChannel)) clearPhoneKeyState(false);
         if (active()) socketRetry = setTimeout(connectSocket, 800);
       });
       socket.addEventListener("error", () => {});
@@ -12019,6 +12147,21 @@
       }
       if (!sendControlMessage(payload)) fallbackPost("/api/phone-control/tap", payload);
     }
+    function sendMouseButton(down, button = "left") {
+      const payload = { type: "button", down, button };
+      if (!sendControlMessage(payload)) {
+        fallbackPost("/api/phone-control/button", payload);
+      }
+    }
+    function releaseHeldMouse(send = true) {
+      if (longPressTimer) {
+        clearTimeout(longPressTimer);
+        longPressTimer = 0;
+      }
+      const held = !!(pending && pending.dragging);
+      if (pending) pending.dragging = false;
+      if (held && send) sendMouseButton(false, "left");
+    }
     function flushMove() {
       moveTimer = 0;
       const delta = queuedDelta;
@@ -12066,6 +12209,7 @@
       if (!active() || ignoredTarget(event.target)) return;
       event.preventDefault();
       connectSocket();
+      releaseHeldMouse(true);
       if (event.touches.length > 2) { pending = null; return; }
       if (pending && event.touches.length === 2 && pending.count === 1) {
         pending.count = 2;
@@ -12077,6 +12221,7 @@
         startedAt: Date.now(),
         maxMoved: 0,
         moved: false,
+        dragging: false,
         touches: [],
       };
       queuedDelta = null;
@@ -12084,6 +12229,14 @@
       for (const t of event.touches) rememberTouch(t);
       pending.firstX = event.touches[0].clientX;
       pending.firstY = event.touches[0].clientY;
+      const started = pending;
+      longPressTimer = setTimeout(() => {
+        longPressTimer = 0;
+        if (pending !== started || !active() || started.count !== 1
+            || started.moved || started.dragging) return;
+        started.dragging = true;
+        sendMouseButton(true, "left");
+      }, LONG_PRESS_MS);
     }, { passive: false });
 
     tile.addEventListener("touchmove", (event) => {
@@ -12104,8 +12257,14 @@
         }
       }
       if (pending.count === 1 && event.touches.length === 1) {
-        if (pending.maxMoved > TAP_TOL) pending.moved = true;
-        if (pending.moved && singleStep) {
+        if (pending.maxMoved > TAP_TOL) {
+          pending.moved = true;
+          if (longPressTimer) {
+            clearTimeout(longPressTimer);
+            longPressTimer = 0;
+          }
+        }
+        if ((pending.moved || pending.dragging) && singleStep) {
           const z = uiZoom();
           const dx = singleStep.dx / z / Math.max(1, L.w);
           const dy = singleStep.dy / z / Math.max(1, L.h);
@@ -12118,7 +12277,19 @@
     tile.addEventListener("touchend", (event) => {
       if (!pending || !active()) return;
       event.preventDefault();
+      if (longPressTimer) {
+        clearTimeout(longPressTimer);
+        longPressTimer = 0;
+      }
+      const dragging = pending.dragging;
+      pending.dragging = false;
       if (event.touches.length > 0) {
+        if (dragging) {
+          sendMouseButton(false, "left");
+          pending = null;
+          requestCursorSync();
+          return;
+        }
         for (const t of event.touches) rememberTouch(t);
         return;
       }
@@ -12127,9 +12298,17 @@
         flushMove();
       }
       const elapsed = Date.now() - pending.startedAt;
-      const tapped = !pending.moved && elapsed <= MAX_TAP_MS
+      const tapped = !pending.moved && !dragging && elapsed <= MAX_TAP_MS
         && pending.maxMoved <= TAP_TOL;
-      if (tapped) {
+      if (dragging) {
+        // 先补齐最终位置，再释放左键，保证拖动落点和手指抬起处一致。
+        if (cursor && channelOpen(controlChannel)) {
+          sendControlMessage({
+            type: "move", x: cursor.x, y: cursor.y, seq: nextInputSeq(),
+          });
+        }
+        sendMouseButton(false, "left");
+      } else if (tapped) {
         const button = pending.count === 2 ? "right" : "left";
         sendTap(button);
       } else if (pending.moved && cursor && channelOpen(controlChannel)) {
@@ -12144,6 +12323,11 @@
     }, { passive: false });
 
     tile.addEventListener("touchcancel", () => {
+      if (longPressTimer) {
+        clearTimeout(longPressTimer);
+        longPressTimer = 0;
+      }
+      if (pending && pending.dragging) sendMouseButton(false, "left");
       if (queuedDelta) {
         if (moveTimer) clearTimeout(moveTimer);
         flushMove();
@@ -12155,14 +12339,122 @@
       }
       pending = null;
     });
+
+    function setupKeyboardControls() {
+      if (!phoneKeyPad || !joystick || !joystickKnob) return;
+      const actionButtons = [
+        ["jump", jumpBtn],
+        ["skill", skillBtn],
+      ].filter(([, button]) => !!button);
+
+      function releaseJoystick() {
+        if (joystickPointer === null) return;
+        joystickPointer = null;
+        joystick.classList.remove("active");
+        joystickKnob.style.transform = "translate(0px, 0px)";
+        if (phoneDirections.size) {
+          phoneDirections.clear();
+          syncKeyboardState();
+        }
+      }
+
+      function updateJoystick(event) {
+        const rect = joystick.getBoundingClientRect();
+        const radius = Math.max(1, rect.width / 2);
+        const maxTravel = Math.max(18, radius * 0.62);
+        let dx = event.clientX - (rect.left + rect.width / 2);
+        let dy = event.clientY - (rect.top + rect.height / 2);
+        const length = Math.hypot(dx, dy);
+        if (length > maxTravel) {
+          dx = dx / length * maxTravel;
+          dy = dy / length * maxTravel;
+        }
+        joystickKnob.style.transform =
+          `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
+        const next = phoneJoystickKeys(dx, dy, maxTravel);
+        const current = [...phoneDirections].sort().join(",");
+        if (current === next.slice().sort().join(",")) return;
+        phoneDirections.clear();
+        next.forEach((key) => phoneDirections.add(key));
+        syncKeyboardState();
+      }
+
+      joystick.addEventListener("pointerdown", (event) => {
+        if (!active()) return;
+        event.preventDefault();
+        event.stopPropagation();
+        joystickPointer = event.pointerId;
+        joystick.classList.add("active");
+        try { joystick.setPointerCapture(event.pointerId); } catch (e) { /* 忽略 */ }
+        updateJoystick(event);
+      });
+      joystick.addEventListener("pointermove", (event) => {
+        if (joystickPointer !== event.pointerId) return;
+        event.preventDefault();
+        updateJoystick(event);
+      });
+      for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+        joystick.addEventListener(type, (event) => {
+          if (joystickPointer !== event.pointerId) return;
+          releaseJoystick();
+        });
+      }
+
+      for (const [action, button] of actionButtons) {
+        button.addEventListener("pointerdown", (event) => {
+          if (!active()) return;
+          event.preventDefault();
+          event.stopPropagation();
+          pointerActions.set(event.pointerId, action);
+          button.classList.add("active");
+          try { button.setPointerCapture(event.pointerId); } catch (e) { /* 忽略 */ }
+          syncKeyboardState();
+        });
+        const release = (event) => {
+          if (pointerActions.get(event.pointerId) !== action) return;
+          pointerActions.delete(event.pointerId);
+          if (![...pointerActions.values()].includes(action)) {
+            button.classList.remove("active");
+          }
+          syncKeyboardState();
+        };
+        for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+          button.addEventListener(type, release);
+        }
+      }
+
+      phoneKeyPad.addEventListener("contextmenu", (event) => event.preventDefault());
+      if (typeof window !== "undefined" && window.addEventListener) {
+        window.addEventListener("blur", () => {
+          releaseHeldMouse(true);
+          if (active()) clearPhoneKeyState(true);
+        });
+        window.addEventListener("pagehide", () => {
+          releaseHeldMouse(true);
+          clearPhoneKeyState(true);
+        });
+      }
+      if (typeof document !== "undefined" && document.addEventListener) {
+        document.addEventListener("visibilitychange", () => {
+          if (document.hidden) {
+            releaseHeldMouse(true);
+            clearPhoneKeyState(true);
+          }
+        });
+      }
+    }
+
+    setupKeyboardControls();
     landscapePhone.addEventListener("change", (event) => {
-      pending = null;
+      releaseHeldMouse(true);
       connectWebrtc();
       if (event.matches) {
         paintRemoteCursor();
         connectSocket();
+        if (currentPhoneKeys().length) syncKeyboardState(true);
       }
       else {
+        clearPhoneKeyState(true);
         paintRemoteCursor();
         clearTimeout(socketRetry);
         if (socket) { try { socket.close(); } catch (e) { /* 忽略 */ } }

@@ -40,8 +40,12 @@ class PhoneControlWorker:
         self._wake = asyncio.Event()
         self._latest_move = None
         self._latest_move_rel = None
+        self._keyboard_queue = deque()
+        self._button_queue = deque()
         self._taps = deque()
         self._closed = False
+        self._keyboard_owned = False
+        self._button_owned = False
         self._last_seq = None
         self._cursor_sync_task = None
         self._last_move_error = ""
@@ -78,6 +82,24 @@ class PhoneControlWorker:
             if data.get("x") is not None and data.get("y") is not None:
                 point = (data.get("x"), data.get("y"))
             self._taps.append((point, data.get("button", "left")))
+            self._wake.set()
+        elif kind == "button":
+            down = bool(data.get("down"))
+            point = None
+            if data.get("x") is not None and data.get("y") is not None:
+                point = (data.get("x"), data.get("y"))
+            # 按下前丢弃旧位移，避免长按开始后被之前的滑动带偏；
+            # 松手前保留排队中的最终位置，让释放发生在手指抬起处。
+            if down:
+                self._latest_move = None
+                self._latest_move_rel = None
+            self._button_queue.append((down, data.get("button", "left"), point))
+            self._wake.set()
+        elif kind == "keyboard":
+            raw = data.get("keys")
+            if not isinstance(raw, list):
+                raw = []
+            self._keyboard_queue.append(tuple(str(name) for name in raw[:8]))
             self._wake.set()
         elif kind == "cursor_sync":
             self._schedule_cursor_sync(data)
@@ -129,7 +151,7 @@ class PhoneControlWorker:
             self._publish_cursor(delay, data.get("id")))
 
     async def _run(self):
-        async def report_move_error(result):
+        async def report_error(result):
             if result.get("ok") is not False:
                 self._last_move_error = ""
                 return
@@ -143,11 +165,46 @@ class PhoneControlWorker:
                 self._last_move_error_at = now
                 await self._emit(result)
 
+        async def run_button_event():
+            down, button, point = self._button_queue.popleft()
+            if down:
+                self._button_owned = True
+            try:
+                result = await asyncio.to_thread(
+                    phonecontrol.set_mouse_button, down, button,
+                    point[0] if point else None, point[1] if point else None)
+            except ValueError as e:
+                result = {"ok": False, "msg": str(e)}
+            if not down and result.get("ok") is not False:
+                self._button_owned = False
+            if result.get("ok") is False:
+                await report_error({"scope": "mouse", **result})
+            if self._button_queue:
+                self._wake.set()
+
         while not self._closed:
             await self._wake.wait()
             self._wake.clear()
             if self._closed:
                 return
+
+            if self._keyboard_queue:
+                keys = self._keyboard_queue.popleft()
+                try:
+                    result = await asyncio.to_thread(phonecontrol.set_keys, keys)
+                except ValueError as e:
+                    result = {"ok": False, "msg": str(e)}
+                self._keyboard_owned = True
+                if result.get("ok") is False:
+                    await report_error({"scope": "keyboard", **result})
+                if self._keyboard_queue:
+                    self._wake.set()
+                continue
+
+            # 按下必须早于后续移动；松手则排在最后一个移动之后。
+            if self._button_queue and self._button_queue[0][0]:
+                await run_button_event()
+                continue
 
             if self._taps:
                 point, button = self._taps.popleft()
@@ -170,18 +227,22 @@ class PhoneControlWorker:
                         phonecontrol.move_relative, delta[0], delta[1])
                 except ValueError as e:
                     result = {"ok": False, "msg": str(e)}
-                await report_move_error(result)
+                await report_error(result)
                 continue
 
             point, self._latest_move = self._latest_move, None
             if point is None:
+                if self._button_queue:
+                    await run_button_event()
                 continue
             try:
                 result = await asyncio.to_thread(
                     phonecontrol.move, point[0], point[1])
             except ValueError as e:
                 result = {"ok": False, "msg": str(e)}
-            await report_move_error(result)
+            await report_error(result)
+            if self._button_queue:
+                await run_button_event()
 
     async def close(self):
         if self._closed:
@@ -196,3 +257,13 @@ class PhoneControlWorker:
                 await self._cursor_sync_task
         with suppress(asyncio.CancelledError, Exception):
             await self._task
+        if self._button_owned or self._button_queue:
+            self._button_owned = False
+            self._button_queue.clear()
+            with suppress(Exception):
+                await asyncio.to_thread(
+                    phonecontrol.set_mouse_button, False)
+        if self._keyboard_owned:
+            self._keyboard_owned = False
+            with suppress(Exception):
+                await asyncio.to_thread(phonecontrol.set_keys, ())

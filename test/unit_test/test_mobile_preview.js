@@ -416,6 +416,40 @@ test("phone mouse prefers unreliable WebRTC data channel and keeps WebSocket fal
   assert.match(html, /return sendMessage\(message\);/);
 });
 
+test("phone landscape exposes a CH9329 joystick and jump/skill buttons", () => {
+  assert.match(html, /id="phoneKeyPad" aria-label="手机键盘控制"/);
+  assert.match(html, /id="phoneJoystick" class="phone-joystick"/);
+  assert.match(html, /id="phoneJumpBtn"[^>]*>跳<\/button>/);
+  assert.match(html, /id="phoneSkillBtn"[^>]*>攻击<\/button>/);
+  assert.match(html, /\.phone-action \{[\s\S]*?flex: 0 0 auto; width: 58px; height: 58px;[\s\S]*?aspect-ratio: 1 \/ 1;[\s\S]*?border-radius: 999px;/);
+  assert.match(html, /\.phone-action\.phone-skill \{[\s\S]*?width: 74px; height: 74px; min-width: 74px; max-width: 74px;/);
+  assert.match(html, /#phoneKeyPad \{[\s\S]*?display: none; position: absolute; inset: 0; z-index: 66;/);
+  assert.match(html, /body\.mobile-layout #phoneKeyPad \{ display: block; \}/);
+  assert.match(html, /#potKeyPicker, #phoneKeyPad"\)\)/);
+  assert.match(html, /function phoneJoystickKeys\(dx, dy, radius\)/);
+  assert.match(html, /function updateJoystick[\s\S]*?phoneJoystickKeys\(dx, dy, maxTravel\)/);
+  assert.match(html, /joystick\.addEventListener\("pointerdown"[\s\S]*?updateJoystick\(event\)/);
+  assert.match(html, /\["jump", jumpBtn\],\s*\["skill", skillBtn\]/);
+  assert.match(html, /pointerActions\.set\(event\.pointerId, action\)/);
+  assert.match(html, /sendControlMessage\(\{ type: "keyboard", keys \}\)/);
+  assert.match(html, /for \(const type of \["pointerup", "pointercancel", "lostpointercapture"\]\)/);
+  assert.match(html, /window\.addEventListener\("blur",[\s\S]*?clearPhoneKeyState\(true\)/);
+});
+
+test("phone joystick maps offsets to keyboard direction keys", () => {
+  const match = html.match(/  function phoneJoystickKeys\([\s\S]*?\n  \}/);
+  assert.ok(match, "phoneJoystickKeys should exist");
+  const keysFor = vm.runInNewContext(`(${match[0]})`);
+  assert.deepEqual(Array.from(keysFor(0, 0, 40)), []);
+  assert.deepEqual(Array.from(keysFor(10, 0, 40)), []);
+  assert.deepEqual(Array.from(keysFor(-20, 0, 40)), ["left"]);
+  assert.deepEqual(Array.from(keysFor(20, 0, 40)), ["right"]);
+  assert.deepEqual(Array.from(keysFor(0, -20, 40)), ["up"]);
+  assert.deepEqual(Array.from(keysFor(0, 20, 40)), ["down"]);
+  assert.deepEqual(Array.from(keysFor(-20, -20, 40)), ["left", "up"]);
+  assert.deepEqual(Array.from(keysFor(20, 20, 40)), ["right", "down"]);
+});
+
 test("mobile potion chips support iPhone-style delete and keep reset visible", () => {
   assert.match(html, /@keyframes pot-chip-jiggle/);
   assert.match(html, /body\.pot-delete-mode \.pot-chip \{\s*animation: pot-chip-jiggle \.22s linear infinite;/);
@@ -1085,4 +1119,79 @@ test("phone landscape touch input streams moves and keeps tap gestures distinct"
   assert.equal(portrait.sockets.length, 0);
   portrait.tile.dispatch("touchstart", touchEvent([touch(1, 20, 20)]));
   assert.equal(portrait.sockets.length, 0);
+});
+
+test("phone landscape 0.5s hold presses and drags the mouse until release", async () => {
+  const touchSource = html.slice(
+    html.indexOf("  /* ================= 手机横屏触控"),
+    html.indexOf("  /* ================= App 图标式功能入口"),
+  );
+  const handlers = {};
+  const tile = {
+    clientWidth: 160,
+    clientHeight: 90,
+    addEventListener(type, fn) { handlers[type] = fn; },
+    dispatch(type, event) { handlers[type](event); },
+  };
+  const sockets = [];
+  class FakeSocket {
+    constructor(url) {
+      this.url = url;
+      this.readyState = 1;
+      this.listeners = {};
+      this.sent = [];
+      sockets.push(this);
+    }
+    addEventListener(type, fn) { this.listeners[type] = fn; }
+    send(raw) { this.sent.push(JSON.parse(raw)); }
+    emit(type, event = {}) {
+      if (this.listeners[type]) this.listeners[type](event);
+    }
+  }
+  FakeSocket.CONNECTING = 0;
+  FakeSocket.OPEN = 1;
+
+  const context = {
+    $: (id) => id === "tile" ? tile : null,
+    mobilePreview: { matches: true },
+    landscapePhone: { matches: true, addEventListener() {} },
+    WebSocket: FakeSocket,
+    location: { protocol: "http:", host: "phone.test" },
+    performance,
+    setTimeout,
+    clearTimeout,
+    fetch: async () => { throw new Error("测试不应走 HTTP 回退"); },
+    toast: () => {},
+    toNorm: (event) => ({ x: event.clientX / 100, y: event.clientY / 100 }),
+    uiZoom: () => 1,
+    L: { w: 100, h: 100 },
+  };
+  vm.createContext(context);
+  vm.runInContext(touchSource, context);
+  sockets[0].emit("open");
+
+  const target = { closest: () => null };
+  const touch = (id, clientX, clientY) => ({ identifier: id, clientX, clientY });
+  const touchEvent = (touches) => ({ touches, target, preventDefault() {} });
+
+  // 短按仍然是普通左键轻点，不能提前按下。
+  tile.dispatch("touchstart", touchEvent([touch(1, 10, 10)]));
+  tile.dispatch("touchend", touchEvent([]));
+  assert.equal(sockets[0].sent.some((m) => m.type === "button"), false);
+  assert.deepEqual(sockets[0].sent.at(-2), { type: "tap", button: "left" });
+
+  // 按住 0.5 秒后按住左键，随后滑动按相对位移拖动，抬手释放。
+  tile.dispatch("touchstart", touchEvent([touch(2, 10, 10)]));
+  await new Promise((resolve) => setTimeout(resolve, 530));
+  assert.deepEqual(sockets[0].sent.at(-1), {
+    type: "button", down: true, button: "left",
+  });
+  tile.dispatch("touchmove", touchEvent([touch(2, 30, 50)]));
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.deepEqual(sockets[0].sent.at(-1), { type: "move_rel", dx: 0.2, dy: 0.4 });
+  tile.dispatch("touchend", touchEvent([]));
+  assert.deepEqual(sockets[0].sent.at(-2), {
+    type: "button", down: false, button: "left",
+  });
+  assert.equal(sockets[0].sent.at(-1).type, "cursor_sync");
 });

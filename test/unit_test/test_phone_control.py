@@ -54,8 +54,30 @@ class FakeMouse:
             raise RuntimeError("CH9329 鼠标按键失败")
         return self._route
 
+    def set_hardware_keys(self, names, down, force=False):
+        self.calls.append(("keys", tuple(names), down, force))
+        if self._route != "hid":
+            self.err = "CH9329 键盘不可用"
+            return False, "hid"
+        return True, "hid"
+
     def close(self):
         self.closed = True
+
+
+class FakePhoneBot:
+    def __init__(self, sender, cfg=None):
+        self.sender = sender
+        self.cfg = {
+            "on": False,
+            "jump_key": "AltLeft",
+            "skills": [{"key": "ControlLeft"}, {"key": "KeyX"}],
+        }
+        if cfg:
+            self.cfg.update(cfg)
+
+    def snapshot(self):
+        return dict(self.cfg), {}
 
 
 class PhoneControlTest(unittest.TestCase):
@@ -507,7 +529,7 @@ class PhoneControlTest(unittest.TestCase):
             self.assertTrue(cfg.json()["available"])
             self.assertIn("iceServers", cfg.json())
 
-        moves, taps = [], []
+        moves, taps, keys = [], [], []
         with patch.dict(os.environ, {"TIMESAVER_WEBRTC_ICE_SERVERS": "[]"}), \
              patch.object(
                  phonecontrol, "move",
@@ -515,7 +537,11 @@ class PhoneControlTest(unittest.TestCase):
              patch.object(
                  phonecontrol, "tap",
                  side_effect=lambda x, y, button="left":
-                 taps.append((x, y, button)) or {"ok": True, "button": button}):
+                 taps.append((x, y, button)) or {"ok": True, "button": button}), \
+             patch.object(
+                 phonecontrol, "set_keys",
+                 side_effect=lambda names:
+                 keys.append(tuple(names)) or {"ok": True, "pressed": sorted(names)}):
             async def run():
                 pc = RTCPeerConnection()
                 move_channel = pc.createDataChannel(
@@ -569,6 +595,14 @@ class PhoneControlTest(unittest.TestCase):
                         break
                     await asyncio.sleep(0.02)
                 self.assertEqual(taps[-1], (0.3, 0.4, "left"))
+                control_channel.send(json.dumps({
+                    "type": "keyboard", "keys": ["right", "jump", "skill"],
+                }))
+                for _ in range(30):
+                    if keys:
+                        break
+                    await asyncio.sleep(0.02)
+                self.assertIn(("right", "jump", "skill"), keys)
                 await route.r_webrtc._close_peer(answer["session_id"])
                 await pc.close()
 
@@ -603,6 +637,247 @@ class PhoneControlTest(unittest.TestCase):
             chosen = capture_screen._primary_monitor(sct)
         self.assertEqual(chosen, {"left": 0, "top": 0,
                                   "width": 2560, "height": 1600})
+
+    def test_phone_keyboard_maps_directions_and_configured_keys(self):
+        sender = FakeMouse()
+        fake_bot = FakePhoneBot(sender, {
+            "jump_key": "AltRight",
+            "skills": [{"key": "KeyQ"}, {"key": "KeyW"}],
+        })
+        with patch.object(phonecontrol.botrun, "game_bot", fake_bot):
+            first = phonecontrol.set_keys(["up", "left", "jump", "skill"])
+            second = phonecontrol.set_keys(["right", "skill"])
+            third = phonecontrol.set_keys([])
+        self.assertEqual(first, {
+            "ok": True, "pressed": ["AltRight", "KeyQ", "left", "up"],
+        })
+        self.assertEqual(second, {"ok": True, "pressed": ["KeyQ", "right"]})
+        self.assertEqual(third, {"ok": True, "pressed": []})
+        self.assertEqual(sender.calls, [
+            ("keys", ("AltRight", "KeyQ", "left", "up"), True, False),
+            ("keys", ("KeyQ", "right"), True, False),
+            ("keys", ("AltRight", "left", "up"), False, True),
+            ("keys", ("KeyQ", "right"), False, True),
+        ])
+
+    def test_phone_keyboard_missing_first_skill_still_moves(self):
+        sender = FakeMouse()
+        fake_bot = FakePhoneBot(sender, {
+            "jump_key": "AltLeft",
+            "skills": [{"key": ""}],
+        })
+        with patch.object(phonecontrol.botrun, "game_bot", fake_bot):
+            result = phonecontrol.set_keys(["left", "skill"])
+        self.assertEqual(result, {
+            "ok": True, "pressed": ["left"], "missing": ["skill"],
+        })
+        self.assertEqual(sender.calls, [("keys", ("left",), True, False)])
+
+    def test_phone_keyboard_rejects_movement_while_bot_runs(self):
+        sender = FakeMouse()
+        fake_bot = FakePhoneBot(sender, {"on": True})
+        with patch.object(phonecontrol.botrun, "game_bot", fake_bot):
+            result = phonecontrol.set_keys(["left"])
+        self.assertFalse(result["ok"])
+        self.assertIn("挂机运行中", result["msg"])
+        self.assertEqual(sender.calls, [])
+
+    def test_phone_keyboard_never_falls_back_to_software(self):
+        shared = FakeMouse(route="soft")
+        created = FakeMouse(route="soft")
+        fake_bot = FakePhoneBot(shared)
+        with patch.object(phonecontrol.botrun, "game_bot", fake_bot), \
+             patch.object(phonecontrol.input_sender, "Sender",
+                          return_value=created) as ctor:
+            result = phonecontrol.set_keys(["left"])
+        self.assertFalse(result["ok"])
+        self.assertIn("CH9329", result["msg"])
+        ctor.assert_called_once_with(mode="hid")
+        self.assertTrue(created.closed)
+        self.assertEqual(shared.calls, [])
+        self.assertEqual(created.calls, [])
+
+    def test_stop_releases_phone_keys(self):
+        sender = FakeMouse()
+        fake_bot = FakePhoneBot(sender, {"jump_key": "KeyJ"})
+        with patch.object(phonecontrol.botrun, "game_bot", fake_bot):
+            phonecontrol.set_keys(["jump"])
+            sender.calls.clear()
+            phonecontrol.stop()
+        self.assertIn(("keys", ("KeyJ",), False, True), sender.calls)
+        self.assertEqual(phonecontrol.diagnostics()["keys_down"], [])
+
+    def test_worker_queues_keyboard_states_and_releases_on_close(self):
+        async def run():
+            calls = []
+
+            async def send_json(_payload):
+                return None
+
+            def fake_set_keys(keys):
+                calls.append(tuple(keys))
+                return {"ok": True, "pressed": sorted(keys)}
+
+            with patch.object(phonecontrol, "set_keys", side_effect=fake_set_keys):
+                worker = route.PhoneControlWorker(send_json)
+                worker.submit({"type": "keyboard", "keys": ["left"]})
+                worker.submit({"type": "keyboard", "keys": []})
+                for _ in range(30):
+                    if len(calls) >= 2:
+                        break
+                    await asyncio.sleep(0.01)
+                await worker.close()
+            return calls
+
+        calls = asyncio.run(run())
+        self.assertEqual(calls[:2], [("left",), ()])
+        self.assertEqual(calls[-1], ())
+
+    def test_worker_emits_keyboard_error_scope(self):
+        async def run():
+            sent = []
+
+            async def send_json(payload):
+                sent.append(payload)
+
+            with patch.object(phonecontrol, "set_keys", return_value={
+                    "ok": False, "msg": "挂机运行中"}):
+                worker = route.PhoneControlWorker(send_json)
+                worker.submit({"type": "keyboard", "keys": ["left"]})
+                for _ in range(30):
+                    if sent:
+                        break
+                    await asyncio.sleep(0.01)
+                await worker.close()
+            return sent
+
+        sent = asyncio.run(run())
+        self.assertEqual(sent[0], {
+            "scope": "keyboard", "ok": False, "msg": "挂机运行中",
+        })
+
+    def test_websocket_routes_keyboard_state_before_tap(self):
+        app = FastAPI()
+        app.include_router(route.router)
+        with patch.object(route.phonecontrol, "set_keys",
+                          return_value={"ok": True, "pressed": []}) as set_keys, \
+             patch.object(route.phonecontrol, "click",
+                          return_value={"ok": True, "button": "left"}):
+            with TestClient(app) as client, \
+                 client.websocket_connect("/ws/phone-control") as websocket:
+                websocket.send_json({
+                    "type": "keyboard", "keys": ["up", "jump"],
+                })
+                websocket.send_json({"type": "tap", "button": "left"})
+                response = websocket.receive_json()
+        self.assertEqual(response, {"ok": True, "button": "left"})
+        self.assertTrue(any(
+            call.args == (("up", "jump"),) for call in set_keys.call_args_list
+        ))
+
+    def test_phone_mouse_button_holds_across_moves_and_releases(self):
+        mouse = FakeMouse()
+        fake_bot = type("Bot", (), {"sender": mouse})()
+        with (
+            patch.object(phonecontrol.screen.grabber, "mode", "game_shot"),
+            patch.object(phonecontrol, "_active_target", return_value=123),
+            patch.object(phonecontrol.window, "game_client_region",
+                         return_value={"left": 100, "top": 50, "width": 1000, "height": 600}),
+            patch.object(phonecontrol.botrun, "game_bot", fake_bot),
+        ):
+            down = phonecontrol.set_mouse_button(True, "left", 0.5, 0.25)
+            moved = phonecontrol.move(0.75, 0.25)
+            up = phonecontrol.set_mouse_button(False, "left")
+        self.assertTrue(down["ok"])
+        self.assertTrue(moved["ok"])
+        self.assertTrue(up["ok"])
+        self.assertEqual(phonecontrol.diagnostics()["mouse_button_down"], "")
+        self.assertEqual(mouse.calls, [
+            ("move", 600, 200, 1000, 600, False),
+            ("button", True, False, "left"),
+            ("move", 850, 200, 1000, 600, False),
+            ("button", False, True, "left"),
+        ])
+
+    def test_stop_releases_phone_mouse_button(self):
+        mouse = FakeMouse()
+        fake_bot = type("Bot", (), {"sender": mouse})()
+        with (
+            patch.object(phonecontrol.screen.grabber, "mode", "desktop"),
+            patch.object(phonecontrol, "primary_monitor_rect",
+                         return_value=(0, 0, 1920, 1080)),
+            patch.object(phonecontrol.botrun, "game_bot", fake_bot),
+        ):
+            self.assertTrue(phonecontrol.set_mouse_button(True, "left")["ok"])
+            mouse.calls.clear()
+            phonecontrol.stop()
+        self.assertIn(("button", False, True, "left"), mouse.calls)
+        self.assertEqual(phonecontrol.diagnostics()["mouse_button_down"], "")
+
+    def test_worker_drains_move_before_release_and_releases_on_close(self):
+        async def run():
+            calls = []
+
+            async def send_json(_payload):
+                return None
+
+            def fake_button(down, button="left", nx=None, ny=None):
+                calls.append(("button", down, button, nx, ny))
+                return {"ok": True}
+
+            def fake_move(nx, ny):
+                calls.append(("move", nx, ny))
+                return {"ok": True}
+
+            with (
+                patch.object(phonecontrol, "set_mouse_button",
+                             side_effect=fake_button),
+                patch.object(phonecontrol, "move", side_effect=fake_move),
+            ):
+                worker = route.PhoneControlWorker(send_json)
+                worker.submit({"type": "button", "down": True, "button": "left",
+                               "x": 0.4, "y": 0.5})
+                worker.submit({"type": "move", "x": 0.6, "y": 0.5})
+                worker.submit({"type": "button", "down": False, "button": "left"})
+                for _ in range(40):
+                    if len(calls) >= 3:
+                        break
+                    await asyncio.sleep(0.01)
+                await worker.close()
+            return calls
+
+        calls = asyncio.run(run())
+        self.assertEqual(calls[:3], [
+            ("button", True, "left", 0.4, 0.5),
+            ("move", 0.6, 0.5),
+            ("button", False, "left", None, None),
+        ])
+        self.assertEqual(calls[-1], ("button", False, "left", None, None))
+
+    def test_http_and_websocket_route_mouse_button_state(self):
+        app = FastAPI()
+        app.include_router(route.router)
+        with (
+            patch.object(route.phonecontrol, "set_mouse_button",
+                         return_value={"ok": True}) as set_button,
+            patch.object(route.phonecontrol, "click",
+                         return_value={"ok": True, "button": "left"}),
+        ):
+            with TestClient(app) as client:
+                self.assertEqual(client.post("/api/phone-control/button", json={
+                    "down": True, "button": "left", "x": 0.5, "y": 0.5,
+                }).json(), {"ok": True})
+                with client.websocket_connect("/ws/phone-control") as websocket:
+                    websocket.send_json({
+                        "type": "button", "down": False, "button": "left",
+                    })
+                    websocket.send_json({"type": "tap", "button": "left"})
+                    response = websocket.receive_json()
+        self.assertEqual(response, {"ok": True, "button": "left"})
+        self.assertEqual(set_button.call_args_list[0].args,
+                         (True, "left", 0.5, 0.5))
+        self.assertEqual(set_button.call_args_list[-1].args,
+                         (False, "left", None, None))
 
 
 if __name__ == "__main__":

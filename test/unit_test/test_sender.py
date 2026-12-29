@@ -227,6 +227,16 @@ s7 = botmod.Sender("soft", defer_start=True)
 good, via = s7.set_keys(("attack", "jump"), True)
 check(good and via == "soft", f"软件批量发送成功：{(good, via)!r}")
 check(soft_batch == [(("attack", "jump"), True)], f"软件也只提交一次：{soft_batch!r}")
+soft_batch.clear()
+good, via = s7.set_hardware_keys(("left", "up"), True)
+check(not good and via == "hid", f"严格硬件键盘不可用时返回失败：{(good, via)!r}")
+check(not soft_batch, f"严格硬件键盘不回落软件：{soft_batch!r}")
+
+batch.clear()
+s6.hid = _BatchHardware()
+good, via = s6.set_hardware_keys(("left", "up"), True)
+check(good and via == "hid" and batch == [(("left", "up"), True)],
+      f"严格硬件键盘一次提交多个键：{batch!r}")
 sendinput.send_keys = old_send_keys
 
 print(f"\n通过 {_ok} / {_ok + _fail}")

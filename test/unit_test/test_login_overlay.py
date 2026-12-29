@@ -244,6 +244,23 @@ class LoginOverlayTest(unittest.TestCase):
         self.assertEqual(login_overlay.preview_hwnd(), 0)
         stop.assert_called_once_with()
 
+    def test_live_preview_clears_stale_panel_when_login_window_disappears(self):
+        frame = cv2.imread(str(login_overlay.BACKGROUND_FILE), cv2.IMREAD_COLOR)
+        panel = cv2.imread(str(login_overlay.PANEL_FILE), cv2.IMREAD_UNCHANGED)
+        login_overlay.remember_preview_frame(
+            77, panel, {"left": 766, "top": 376, "width": 442, "height": 404},
+            source="live")
+        login_overlay._LIVE_PREVIEW["checked"] = 10.0
+        with (
+            patch.object(login_overlay, "is_login_background", return_value=True),
+            patch.object(login_overlay, "login_hwnd", return_value=0),
+            patch.object(login_overlay, "_stop_window_capture") as stop,
+        ):
+            out = login_overlay.overlay_live_frame(frame, now=10.6)
+        self.assertIs(out, frame)
+        self.assertEqual(login_overlay.preview_hwnd(), 0)
+        stop.assert_called_once_with()
+
     def test_auto_login_cleanup_does_not_clear_mobile_preview_cache(self):
         panel = cv2.imread(str(login_overlay.PANEL_FILE), cv2.IMREAD_UNCHANGED)
         rect = {"left": 766, "top": 376, "width": 442, "height": 404}

@@ -358,12 +358,17 @@ async def stream(request: Request, bars: int = 0, w: int = 0, q: int = 0, nav: i
                 if hp_on and nav:
                     src = await asyncio.to_thread(navfeature.terrain_overlay, src)
                 # 手机横屏且当前没有有效血条时，独立按需抓取登录窗口供手动操作。
-                # 自动登录异常模式已经负责识别时只读取其缓存，避免重复抓取。
-                if crop_box is None and want_fast:
+                # 自动登录异常模式优先复用其缓存，缓存为空时仍要按需抓一次，
+                # 否则自动登录切换/清空缓存的间隙会让登录窗口从预览里消失。
+                if crop_box is None and want_fast and not hp_on:
                     if login_watch:
-                        src = await asyncio.to_thread(
+                        overlaid = await asyncio.to_thread(
                             login_overlay.overlay_cached_frame, src)
-                    elif not hp_on:
+                        if overlaid is src:
+                            overlaid = await asyncio.to_thread(
+                                login_overlay.overlay_live_frame, src)
+                        src = overlaid
+                    else:
                         src = await asyncio.to_thread(
                             login_overlay.overlay_live_frame, src)
                 src = _overlay_remote_cursor(
@@ -393,11 +398,15 @@ async def stream(request: Request, bars: int = 0, w: int = 0, q: int = 0, nav: i
                         src = await asyncio.to_thread(statusbars.bars_overlay_frame, src)
                     if nav:
                         src = await asyncio.to_thread(navfeature.terrain_overlay, src)
-                if bg and crop_box is None and want_fast:
+                if bg and crop_box is None and want_fast and not hp_on:
                     if login_watch:
-                        src = await asyncio.to_thread(
+                        overlaid = await asyncio.to_thread(
                             login_overlay.overlay_cached_frame, src)
-                    elif not hp_on:
+                        if overlaid is src:
+                            overlaid = await asyncio.to_thread(
+                                login_overlay.overlay_live_frame, src)
+                        src = overlaid
+                    else:
                         src = await asyncio.to_thread(
                             login_overlay.overlay_live_frame, src)
                 src = _overlay_remote_cursor(

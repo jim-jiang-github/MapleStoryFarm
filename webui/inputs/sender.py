@@ -278,6 +278,36 @@ class Sender:
                 return self._hid_keys(keys, down)
             return self._soft_keys(keys, down)
 
+    def set_hardware_keys(self, names, down, force=False):
+        """只通过 CH9329 批量按下/松开键盘，失败也不回退软件注入。"""
+        with self._exclusive_lock:
+            if down and self._exclusive_owner and not force:
+                self.err = "自动输入已暂停：正在解锁屏幕"
+                return False, "hid"
+            k = self.hid
+            if k is None or not self._hid_alive(k):
+                message = self.err or "CH9329 不可用，请检查串口和硬件连接"
+                if k is not None:
+                    self._drop_hid(message)
+                self.err = message
+                return False, "hid"
+            keys = []
+            for name in names:
+                if name and name not in keys:
+                    keys.append(name)
+            if not keys:
+                return True, "hid"
+            try:
+                try:
+                    k.set_keys(keys, down, force=force)
+                except TypeError:
+                    k.set_keys(keys, down)
+                self.err = ""
+                return True, "hid"
+            except Exception as e:  # noqa: BLE001
+                self._drop_hid(f"CH9329 键盘输入失败: {e}")
+                return False, "hid"
+
     def pulse(self, name, ms=20):
         """精确短按一个键：在同一个出口内完成按下→等待→强制抬起。
 

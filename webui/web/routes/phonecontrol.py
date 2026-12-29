@@ -53,6 +53,17 @@ async def phone_control_move_rel(payload: dict = Body(...)):
         return JSONResponse({"ok": False, "msg": str(e)}, status_code=400)
 
 
+@router.post("/api/phone-control/button")
+async def phone_control_button(payload: dict = Body(...)):
+    data = payload or {}
+    try:
+        return JSONResponse(phonecontrol.set_mouse_button(
+            data.get("down"), data.get("button", "left"),
+            data.get("x"), data.get("y")))
+    except ValueError as e:
+        return JSONResponse({"ok": False, "msg": str(e)}, status_code=400)
+
+
 @router.get("/api/phone-control/diagnostics")
 async def phone_control_diagnostics():
     return JSONResponse({

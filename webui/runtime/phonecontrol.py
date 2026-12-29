@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""手机横屏触控 -> CH9329F 硬件鼠标。
+"""手机横屏触控 -> CH9329F 硬件鼠标与键盘。
 
 游戏在前台时映射到游戏客户区；没有游戏窗口或抓屏已切到桌面时，
 映射到主显示器整屏，用于手机远程控制电脑。硬件优先复用挂机已打开的
@@ -12,6 +12,7 @@ import time
 import win32gui
 
 from capture import login_overlay, screen, window
+from inputs import keymap
 from inputs import sender as input_sender
 from inputs.screen_geometry import cursor_pos, primary_monitor_rect
 from runtime import botrun
@@ -32,6 +33,8 @@ _last_move_mode = ""
 _last_lookup_ms = 0.0
 _last_hid_ms = 0.0
 _last_target = ""
+_phone_keys_down = set()
+_phone_mouse_button = ""
 _GAME_HWND_TTL_S = 30.0
 # CH9329 串口写完到 Windows 处理完绝对 HID 报告有几十毫秒的延迟。
 # 这段窗口内直接读 GetCursorPos 会拿到旧位置，把已移动的光标拉回去。
@@ -43,12 +46,14 @@ def start():
 
 
 def stop():
-    """服务关闭时释放手机控制持有的串口。"""
+    """服务关闭时释放手机控制持有的按键和串口。"""
     global _owned_sender, _move_remainder, _move_region
     global _move_abs_cursor, _move_last_at, _last_focus_attempt
-    global _cached_game_hwnd, _cached_game_at
+    global _cached_game_hwnd, _cached_game_at, _phone_keys_down, _phone_mouse_button
     with _lock:
         mouse, _owned_sender = _owned_sender, None
+        keys, _phone_keys_down = set(_phone_keys_down), set()
+        held_button, _phone_mouse_button = _phone_mouse_button, ""
         _move_remainder = (0.0, 0.0)
         _move_region = None
         _move_abs_cursor = None
@@ -56,6 +61,25 @@ def stop():
         _last_focus_attempt = 0.0
         _cached_game_hwnd = 0
         _cached_game_at = 0.0
+    senders = [mouse] if mouse is not None else []
+    if keys or held_button:
+        shared = getattr(botrun.game_bot, "sender", None)
+        if (shared is not None and shared is not mouse
+                and shared.hardware_ready()):
+            senders.append(shared)
+    if keys:
+        for sender in senders:
+            try:
+                sender.set_hardware_keys(sorted(keys), False, force=True)
+            except Exception:  # noqa: BLE001
+                pass
+    if held_button:
+        for sender in senders:
+            try:
+                sender.mouse_button(
+                    False, force=True, button=held_button, strict_hid=True)
+            except Exception:  # noqa: BLE001
+                pass
     if mouse is not None:
         try:
             mouse.close()
@@ -209,7 +233,7 @@ def _validate_button(button):
     return button
 
 
-def _mouse_sender():
+def _hardware_sender(label="硬件鼠标"):
     """返回可用的 CH9329 出口；优先复用挂机连接，否则懒创建一个常驻出口。"""
     global _owned_sender
     shared = getattr(botrun.game_bot, "sender", None)
@@ -223,16 +247,161 @@ def _mouse_sender():
         except Exception:  # noqa: BLE001
             pass
         _owned_sender = None
-    mouse = input_sender.Sender(mode="hid")
-    if not mouse.hardware_ready():
-        message = getattr(mouse, "err", "") or "CH9329 未连接"
+    sender = input_sender.Sender(mode="hid")
+    if not sender.hardware_ready():
+        message = getattr(sender, "err", "") or "CH9329 未连接"
         try:
-            mouse.close()
+            sender.close()
         except Exception:  # noqa: BLE001
             pass
-        raise RuntimeError(f"CH9329 硬件鼠标不可用: {message}")
-    _owned_sender = mouse
-    return mouse
+        raise RuntimeError(f"CH9329 {label}不可用: {message}")
+    _owned_sender = sender
+    return sender
+
+
+def _mouse_sender():
+    return _hardware_sender("硬件鼠标")
+
+
+_PHONE_DIRECTIONS = ("up", "down", "left", "right")
+_PHONE_ACTIONS = ("jump", "skill")
+
+
+def _phone_key_map(cfg):
+    """手机逻辑键映射：方向固定为键盘方向键，跳跃/技能读取挂机设置。"""
+    mapping = {name: name for name in _PHONE_DIRECTIONS}
+    jump = str((cfg or {}).get("jump_key") or "").strip()
+    if jump in keymap.CODE_VK:
+        mapping["jump"] = jump
+    skills = (cfg or {}).get("skills") or []
+    if skills and isinstance(skills[0], dict):
+        skill = str(skills[0].get("key") or "").strip()
+        if skill in keymap.CODE_VK:
+            mapping["skill"] = skill
+    return mapping
+
+
+def _normalize_phone_keys(logical_keys):
+    if isinstance(logical_keys, str):
+        raw = [logical_keys]
+    elif isinstance(logical_keys, (list, tuple, set)):
+        raw = logical_keys
+    else:
+        raise ValueError("手机键盘状态必须是按键列表")
+    out = []
+    for item in raw:
+        name = str(item or "").strip()
+        if name in _PHONE_DIRECTIONS or name in _PHONE_ACTIONS:
+            if name not in out:
+                out.append(name)
+    return out
+
+
+def set_keys(logical_keys):
+    """更新手机键盘按住状态；只走 CH9329，跳跃/技能按键按当前挂机配置解析。"""
+    global _phone_keys_down
+    requested = _normalize_phone_keys(logical_keys)
+    cfg, _ = botrun.game_bot.snapshot()
+    mapping = _phone_key_map(cfg)
+    desired = {mapping[name] for name in requested if name in mapping}
+    missing = [name for name in requested if name not in mapping]
+    with _lock:
+        old = set(_phone_keys_down)
+        if cfg.get("on") and desired:
+            return {
+                "ok": False,
+                "msg": "挂机运行中，请先停止挂机再使用手机键盘",
+                "pressed": sorted(old),
+            }
+        if not desired and not old:
+            result = {"ok": True, "pressed": []}
+            if missing:
+                result["missing"] = missing
+            return result
+        try:
+            sender = _hardware_sender("硬件键盘")
+            if not desired:
+                ok, _route = sender.set_hardware_keys(
+                    sorted(old), False, force=True)
+                _phone_keys_down = set()
+                if not ok:
+                    return {"ok": False, "msg": getattr(sender, "err", "")
+                            or "CH9329 键盘抬起失败"}
+                return {"ok": True, "pressed": []}
+            ok, _route = sender.set_hardware_keys(sorted(desired), True)
+            if not ok:
+                _phone_keys_down = set()
+                return {"ok": False, "msg": getattr(sender, "err", "")
+                        or "CH9329 键盘按下失败"}
+            removed = old - desired
+            if removed:
+                ok, _route = sender.set_hardware_keys(
+                    sorted(removed), False, force=True)
+                if not ok:
+                    _phone_keys_down = set()
+                    return {"ok": False, "msg": getattr(sender, "err", "")
+                            or "CH9329 键盘松开失败"}
+            _phone_keys_down = set(desired)
+            result = {"ok": True, "pressed": sorted(desired)}
+            if missing:
+                result["missing"] = missing
+            return result
+        except Exception as e:  # noqa: BLE001 硬件错误统一交给工作队列提示
+            _phone_keys_down = set()
+            return {"ok": False, "msg": str(e)}
+
+
+def set_mouse_button(down, button="left", nx=None, ny=None):
+    """按住或释放手机鼠标键；长按拖动期间移动消息只改光标，不重复按键。"""
+    global _phone_mouse_button, _move_remainder, _move_region
+    global _move_abs_cursor, _move_last_at
+    button = _validate_button(button)
+    down = bool(down)
+    with _lock:
+        if not down:
+            if not _phone_mouse_button:
+                return {"ok": True, "button": button, "ignored": True}
+            release_button = _phone_mouse_button
+            try:
+                mouse = _mouse_sender()
+                mouse.mouse_button(False, force=True, button=release_button,
+                                   strict_hid=True)
+            except Exception as e:  # noqa: BLE001
+                return {"ok": False, "msg": str(e)}
+            _phone_mouse_button = ""
+            return {"ok": True, "button": release_button, "route": "hid"}
+        if _phone_mouse_button == button:
+            return {"ok": True, "button": button, "held": True}
+        if _phone_mouse_button:
+            return {"ok": False, "msg": "已有手机鼠标键按住，请先释放"}
+        if nx is not None and ny is not None:
+            located, target, ignored = _locate(nx, ny)
+        else:
+            region, target, ignored = _resolve_region(allow_focus=True)
+            located = None
+        if ignored:
+            return {"ok": True, "ignored": True, "target": target}
+        mouse = None
+        try:
+            mouse = _mouse_sender()
+            if located is not None:
+                x, y, width, height = located
+                _move_remainder = (0.0, 0.0)
+                _move_region = None
+                mouse.mouse_move_abs(x, y, width, height, strict_hid=True)
+                _move_abs_cursor = (x, y)
+                _move_last_at = time.monotonic()
+            mouse.mouse_button(True, button=button, strict_hid=True)
+            _phone_mouse_button = button
+            return {"ok": True, "button": button, "route": "hid", "target": target}
+        except Exception as e:  # noqa: BLE001
+            if mouse is not None:
+                try:
+                    mouse.mouse_button(False, force=True, button=button,
+                                       strict_hid=True)
+                except Exception:  # noqa: BLE001
+                    pass
+            return {"ok": False, "msg": str(e)}
 
 
 def diagnostics():
@@ -255,6 +424,8 @@ def diagnostics():
             "capture_mode": getattr(screen.grabber, "mode", ""),
             "baud": getattr(hid, "baud", None),
             "hardware": bool(sender is not None and sender.hardware_ready()),
+            "keys_down": sorted(_phone_keys_down),
+            "mouse_button_down": _phone_mouse_button,
         }
 
 

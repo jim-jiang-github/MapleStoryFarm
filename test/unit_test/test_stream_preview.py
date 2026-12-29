@@ -322,6 +322,31 @@ class PhoneFastPreviewTest(unittest.TestCase):
 
         asyncio.run(run())
 
+    def test_fast_phone_preview_falls_back_live_when_auto_cache_is_empty(self):
+        async def run():
+            stream_route.set_phone_preview_profile(self.CLIENT, True)
+            with (
+                patch.object(stream_route.statusbars, "hp_active", return_value=False),
+                patch.object(stream_route.screen.grabber, "snapshot", return_value="raw"),
+                patch.object(stream_route.screen.grabber, "note_sent"),
+                patch.object(stream_route.loginflow, "is_detecting", return_value=True),
+                patch.object(stream_route.login_overlay, "overlay_cached_frame",
+                             return_value="raw") as cached,
+                patch.object(stream_route.login_overlay, "overlay_live_frame",
+                             return_value="live-login") as live,
+                patch.object(stream_route.render, "encode", return_value=b"image") as encode,
+            ):
+                response = await stream_route.stream(
+                    CONNECTED_REQUEST, raw=1, client=self.CLIENT)
+                await response.body_iterator.__anext__()
+                await response.body_iterator.aclose()
+            cached.assert_called_once_with("raw")
+            live.assert_called_once_with("raw")
+            encode.assert_called_once_with(
+                "live-login", stream_route.PHONE_FAST_W, stream_route.PHONE_FAST_Q)
+
+        asyncio.run(run())
+
     def test_phone_preview_can_disable_server_drawn_cursor(self):
         async def run():
             stream_route.set_phone_preview_profile(self.CLIENT, True)

@@ -455,6 +455,15 @@ def overlay_live_frame(frame, now=None):
         if panel is not None and rect:
             try:
                 if is_login_background(frame):
+                    if due:
+                        hwnd = int(_PREVIEW_FRAME["hwnd"])
+                        current = login_hwnd(now)
+                        if not current or (hwnd and hwnd != current):
+                            clear_preview_frame()
+                            _stop_window_capture()
+                            with _STATE_LOCK:
+                                _STATE.update(checked=0.0, hwnd=0)
+                            return frame
                     client = window.game_client_region()
                     return composite(frame, panel, rect, client) if client else frame
                 clear_preview_frame("live")
