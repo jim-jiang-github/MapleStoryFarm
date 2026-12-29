@@ -111,7 +111,7 @@ test("basic minimap UI remains wired when full navigation is unavailable", () =>
     html.indexOf("  function openCtx("),
     html.indexOf("  ctxMenu.addEventListener(", html.indexOf("  function openCtx("))
   );
-  assert.match(openCtx, /\{ act: "hudrefresh", label: "刷新小地图" \}/);
+  assert.match(openCtx, /\{ act: "add", label: "添加排除区域" \}/);
   assert.doesNotMatch(openCtx, /navhud|navdel|点选小地图/);
   assert.doesNotMatch(openCtx, /window\.navAvailable === false\s*\? \[\]/);
 
@@ -133,18 +133,11 @@ test("basic minimap UI remains wired when full navigation is unavailable", () =>
   assert.match(html, /const hudUrl = window\.navAvailable === false \? "\/api\/mm\/hud_box"/);
 });
 
-test("manual refresh removes the old minimap frame before reloading", async () => {
+test("automatic refresh removes the old minimap frame before reloading", async () => {
   const source = html.slice(
     html.indexOf("  async function refreshHudArea(silent = false)"),
     html.indexOf("  window.refreshHudArea =", html.indexOf("  async function refreshHudArea(silent = false)")),
   );
-  const desktop = { disabled: false, textContent: "刷新小地图区域" };
-  const mobile = { disabled: false, textContent: "刷新小地图区域" };
-  const quick = { disabled: false, classList: {
-    values: new Set(),
-    add(name) { this.values.add(name); },
-    remove(name) { this.values.delete(name); },
-  } };
   const hudMask = {
     visible: true,
     classList: { remove(name) { if (name === "ng-on") this.owner.visible = false; } },
@@ -155,15 +148,13 @@ test("manual refresh removes the old minimap frame before reloading", async () =
   let hiddenDuringRequest = false;
   const context = {
     hudRefreshBusy: false,
-    hudRefresh: desktop,
-    mobileHudRefresh: mobile,
     postJSON: async (url, body) => {
       hiddenDuringRequest = hudMask.visible === false;
       requests.push([url, body]);
       return { ok: true, box: [6, 72, 256, 171] };
     },
     document: {
-      getElementById: (id) => ({ hudQuickRefreshBtn: quick, navHudMask: hudMask })[id] || null,
+      getElementById: (id) => (id === "navHudMask" ? hudMask : null),
     },
     refreshSetup: async () => {},
     window: {
@@ -179,13 +170,7 @@ test("manual refresh removes the old minimap frame before reloading", async () =
   assert.equal(context.window.navHudBoxNorm, null);
   assert.equal(requests[0][0], "/api/mm/detect_hud_box");
   assert.deepEqual(Object.keys(requests[0][1]), []);
-  assert.deepEqual(Array.from(toasts[0]), ["正在刷新小地图区域…", false, 0]);
   assert.deepEqual(Array.from(toasts.at(-1)), ["小地图区域已自动刷新"]);
-  assert.equal(desktop.disabled, false);
-  assert.equal(mobile.disabled, false);
-  assert.equal(mobile.textContent, "刷新小地图区域");
-  assert.equal(quick.disabled, false);
-  assert.equal(quick.classList.values.has("busy"), false);
 });
 
 test("basic minimap refresh works when navigation is available", async () => {
@@ -259,7 +244,7 @@ test("same-map minimap refresh skips duplicate navigation apply", async () => {
 test("preview goal selection starts navigation with the real image width", () => {
   const source = html.slice(
     html.indexOf('  const previewMask = document.getElementById("maskLayer")'),
-    html.indexOf('  const hudRefresh = document.getElementById("hudRefreshBtn")'));
+    html.indexOf('  let hudRefreshBusy = false;'));
   assert.match(html, /id="navPickGoalBtn"/);
   assert.match(source, /fetch\("\/api\/navdbg\/goal"/);
   assert.match(source, /image_width: imageWidth, auto: true/);

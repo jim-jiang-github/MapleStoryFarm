@@ -12,6 +12,61 @@ from infra import netinfo
 from infra import paths as apppaths
 
 
+class _TimestampTee:
+    """把控制台输出同步写入日志，并给每一行加上时间戳。"""
+
+    def __init__(self, *streams):
+        self._streams = streams
+        self._lock = threading.Lock()
+        self._local = threading.local()
+
+    @staticmethod
+    def _stamp():
+        return time.strftime("[%m-%d %H:%M:%S] ")
+
+    def write(self, s):
+        if not isinstance(s, str):
+            s = str(s)
+        if not s:
+            return 0
+        line_start = getattr(self._local, "line_start", True)
+        parts = []
+        for part in s.splitlines(keepends=True):
+            if line_start:
+                parts.append(self._stamp())
+            parts.append(part)
+            line_start = part.endswith(("\n", "\r"))
+        self._local.line_start = line_start
+        text = "".join(parts)
+        with self._lock:
+            for st in self._streams:
+                try:
+                    st.write(text)
+                except Exception:  # noqa: BLE001
+                    pass
+        return len(s)
+
+    def flush(self):
+        with self._lock:
+            for st in self._streams:
+                try:
+                    st.flush()
+                except Exception:  # noqa: BLE001
+                    pass
+
+    def isatty(self):
+        return False
+
+    def fileno(self):
+        for st in self._streams:
+            if hasattr(st, "fileno"):
+                try:
+                    return st.fileno()
+                except Exception:  # noqa: BLE001
+                    pass
+        raise OSError("no fileno")
+
+
 def need_elevation(argv=None, env=None):
     """启动前是否需要 UAC 提权（纯判定，方便自测直接调用）。
 
@@ -193,45 +248,11 @@ def _diag_bootstrap():
 
     _fh = open(log_file, "a", encoding="utf-8", errors="replace")
     faulthandler.enable(_fh)          # 原生崩溃时自动把所有线程的栈拍进来
-    print(f"日志 -> {log_file}")
 
     # 控制台输出同时写日志（print 的启动信息、uvicorn 的告警都算线索）
-    class _Tee:
-        def __init__(self, *streams):
-            self._streams = streams
-
-        def write(self, s):
-            for st in self._streams:
-                try:
-                    st.write(s)
-                except Exception:  # noqa: BLE001
-                    pass
-            return len(s)
-
-        def flush(self):
-            for st in self._streams:
-                try:
-                    st.flush()
-                except Exception:  # noqa: BLE001
-                    pass
-
-        def isatty(self):
-            # uvicorn 的彩色 formatter 启动时要调 sys.stdout.isatty()，
-            # 没这个方法服务起不来。恒 False：日志里不要 ANSI 色码。
-            return False
-
-        def fileno(self):
-            # 有下游需要真句柄的场景（比如报错时），把第一个支持的原样递出去
-            for st in self._streams:
-                if hasattr(st, "fileno"):
-                    try:
-                        return st.fileno()
-                    except Exception:  # noqa: BLE001
-                        pass
-            raise OSError("no fileno")
-
-    sys.stdout = _Tee(sys.stdout, _fh)
-    sys.stderr = _Tee(sys.stderr, _fh)
+    sys.stdout = _TimestampTee(sys.stdout, _fh)
+    sys.stderr = _TimestampTee(sys.stderr, _fh)
+    print(f"日志 -> {log_file}")
 
     def _hook(kind, value, tb):
         _log(f"!! {kind.__name__}: {value}")

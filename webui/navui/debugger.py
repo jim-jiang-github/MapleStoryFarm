@@ -677,8 +677,8 @@ class NavDebugger:
         if box and self.nav is not None:
             self.nav.set_hud_box(box)
 
-    def sync_hud_box(self, box, frame_size=None):
-        """同步基础小地图刷新出来的框，暂停旧导航并等待重新匹配。"""
+    def sync_hud_box(self, box, frame_size=None, map_id=None):
+        """同步基础小地图刷新出来的框，已知地图号时直接应用，避免清空匹配。"""
         try:
             vals = [int(round(float(v))) for v in box]
             if len(vals) != 4 or vals[2] - vals[0] < 40 or vals[3] - vals[1] < 30:
@@ -689,6 +689,10 @@ class NavDebugger:
             self.cfg["hud_box_manual"] = vals
             if frame_size is not None:
                 self.cfg["hud_box_frame"] = [int(v) for v in frame_size]
+            matched = str(map_id or "").strip()
+            if matched:
+                self.set_map(matched)
+                return True, ""
             self.cfg["map_id"] = ""
             self.map_id = ""
             self._halt("小地图已刷新，等待重新匹配")

@@ -5,6 +5,7 @@ These endpoints only depend on basic minimap resources. Full navigation maps
 use their own /api/navdbg and /api/maptool routes.
 """
 import asyncio
+import json
 import math
 import sys
 import threading
@@ -31,6 +32,7 @@ from bot import config as botconfig
 
 router = APIRouter()
 _identifier_lock = threading.Lock()
+_identify_lock = threading.Lock()
 _identifier_state = {"signature": None, "identifier": None}
 _hud_box_listeners = []
 _warm_lock = threading.Lock()
@@ -253,9 +255,30 @@ async def mm_dot():
 
 
 def _detect_hud_sync(body, *, identify=True, expected_map_id=None,
-                     skip_if_unchanged=False):
+                     skip_if_unchanged=False, frame=None,
+                     preserve_on_failure=False, min_score=0.0,
+                     nonblocking=False):
+    if nonblocking:
+        if not _identify_lock.acquire(blocking=False):
+            return JSONResponse({"ok": False, "busy": True, "retry": True,
+                                 "msg": "地图识别正在进行中"}, status_code=200)
+    else:
+        _identify_lock.acquire()
+    try:
+        return _detect_hud_sync_locked(
+            body, identify=identify, expected_map_id=expected_map_id,
+            skip_if_unchanged=skip_if_unchanged, frame=frame,
+            preserve_on_failure=preserve_on_failure, min_score=min_score)
+    finally:
+        _identify_lock.release()
+
+
+def _detect_hud_sync_locked(body, *, identify=True, expected_map_id=None,
+                            skip_if_unchanged=False, frame=None,
+                            preserve_on_failure=False, min_score=0.0):
     cfg = _load_cfg()
-    frame = _current_frame()
+    if frame is None:
+        frame = _current_frame()
     if frame is None:
         return JSONResponse({"ok": False, "msg": "当前没有可用画面"}, status_code=400)
     frame_size = _frame_size(frame)
@@ -296,6 +319,15 @@ def _detect_hud_sync(body, *, identify=True, expected_map_id=None,
     if identify:
         match = _identify_basic_map(frame, refined)
     matched_map_id = str(match.get("map_id") or "") if match else ""
+    match_score = float(match.get("score") or 0.0) if match else 0.0
+    if identify and (not matched_map_id or match_score < float(min_score)):
+        if preserve_on_failure:
+            return JSONResponse({
+                "ok": False, "retry": True, "box": refined,
+                "map_id": "", "match": match,
+                "msg": "地图识别暂未命中，保留上一次匹配并重试",
+            }, status_code=200)
+        matched_map_id = ""
     if not identify:
         matched_map_id = str(expected_map_id or cfg.get("map_id") or "").strip()
     if (skip_if_unchanged and previous_box == refined and same_size
@@ -312,6 +344,7 @@ def _detect_hud_sync(body, *, identify=True, expected_map_id=None,
     cfg.update({
         "map_id": matched_map_id,
         "hud_box_manual": refined,
+        "hud_box_refined": refined,
         "hud_box_frame": frame_size,
         "hud_seed_point": [int(round(v)) for v in current_point],
         "hud_seed_frame": frame_size,
@@ -323,7 +356,7 @@ def _detect_hud_sync(body, *, identify=True, expected_map_id=None,
     minimap.reload_profile()
     for listener in tuple(_hud_box_listeners):
         try:
-            listener(refined, frame_size)
+            listener(refined, frame_size, map_id=matched_map_id)
         except Exception as exc:                               # noqa: BLE001
             print(f"[minimap] 同步导航框选失败：{exc}", flush=True)
     print(f"[minimap] 自动刷新 box={refined} point={[int(round(v)) for v in current_point]} "
@@ -345,6 +378,18 @@ async def mm_detect_hud_box(request: Request):
     if not isinstance(body, dict):
         return JSONResponse({"ok": False, "msg": "请求格式不正确"}, status_code=400)
     return await asyncio.to_thread(_detect_hud_sync, body)
+
+
+def dynamic_check(frame):
+    """共享帧触发的动态小地图复检，命中变化才更新配置和导航监听。"""
+    response = _detect_hud_sync(
+        {}, identify=True, skip_if_unchanged=True, frame=frame,
+        preserve_on_failure=True, min_score=0.55, nonblocking=True)
+    try:
+        data = json.loads(response.body)
+    except (ValueError, TypeError, AttributeError):
+        return None
+    return data if data.get("ok") else None
 
 
 @router.post("/api/mm/hud_box")

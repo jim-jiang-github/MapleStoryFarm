@@ -22,6 +22,17 @@ from infra import jsonstore
 from infra import paths as apppaths
 
 
+# 1366x768 客户端小地图标题栏的最大范围（实际宽度按蓝色标题栏动态检测）
+NAME_BOX_1366 = (45, 26, 260, 62)
+NAME_SIG_SIZE = (128, 32)
+NAME_TEXT_THRESHOLD = 110
+NAME_DIFF_PIXELS = 60
+BLACK_LUMA_THRESHOLD = 30
+BLACK_COVER_THRESHOLD = 0.85
+BLACK_SETTLE_SECONDS = 0.35
+MAP_CHECK_MIN_INTERVAL = 2.0
+MAP_CHECK_FRAME_STRIDE = 20
+
 mm_lock = threading.Lock()
 mm_state = {
     "dot": None,
@@ -43,9 +54,15 @@ _cfg_source = [lambda: {}]
 _frame_source = [lambda: None]
 _frame_waiter = [None]
 _player_screen_x_source = [lambda: None]
+_map_check_callback = [None]
 _runtime_lock = threading.RLock()
 _runtime = {"locator": None, "key": None, "box": None,
             "config_cache": None, "failed_key": None}
+_change_state = {"name_sig": None, "size": None,
+                 "pending_after_black": False, "black_at": 0.0,
+                 "last_check": 0.0, "frame_count": 0,
+                 "retry_pending": False, "checking": False,
+                 "startup_checked": False}
 
 
 def set_config_source(fn):
@@ -66,6 +83,112 @@ def set_frame_waiter(fn):
 def set_player_screen_x_source(fn):
     """注入当前人物在整帧中的实际屏幕 X（取不到时返回 ``None``）。"""
     _player_screen_x_source[0] = fn or (lambda: None)
+
+
+def set_map_check_callback(fn):
+    """注入切图复检函数，接收共享帧；由装配层提供，避免直接写配置。"""
+    _map_check_callback[0] = fn
+
+
+def _name_signature(frame):
+    """标题栏地图名的二值文字签名，切图时变化，走动时保持不变。"""
+    box = _scale_box(NAME_BOX_1366, frame, (1366, 768))
+    if box is None:
+        return None
+    x0, y0, x1, y1 = box
+    crop = frame[y0:y1, x0:x1]
+    if crop.size == 0:
+        return None
+    # 标题栏蓝色底按列统计，先裁掉不同地图宽度不同的空白/背景。
+    strip = crop[2:-2, :].astype(np.int16) if crop.ndim == 3 else None
+    if strip is not None:
+        blue = ((strip[:, :, 0] - strip[:, :, 2] > 25)
+                & (strip[:, :, 0] > 110) & (strip[:, :, 1] > 90))
+        columns = np.where(blue.mean(0) > 0.35)[0]
+        right = int(columns.max()) + 1 if len(columns) else crop.shape[1]
+        crop = crop[:, :max(40, right - 2)]
+    gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY) if crop.ndim == 3 else crop
+    text = (gray < NAME_TEXT_THRESHOLD).astype(np.uint8)
+    return cv2.resize(text, NAME_SIG_SIZE, interpolation=cv2.INTER_NEAREST)
+
+
+def _is_black_frame(frame):
+    """切换地图瞬间的全屏黑屏闪帧。"""
+    # 隔行隔列稀疏抽样即可判断整屏是否全黑，避免每帧 resize 整张 1366x768。
+    sample = frame[::32, ::64]
+    gray = cv2.cvtColor(sample, cv2.COLOR_BGR2GRAY) if sample.ndim == 3 else sample
+    return (float(gray.mean()) < BLACK_LUMA_THRESHOLD
+            and float((gray < BLACK_LUMA_THRESHOLD + 8).mean()) >= BLACK_COVER_THRESHOLD)
+
+
+def _check_map_change(frame):
+    """基于地图名变化和黑屏闪帧触发一次正式的小地图重匹配。"""
+    cb = _map_check_callback[0]
+    if cb is None or frame is None or _change_state["checking"]:
+        return
+    size = (frame.shape[1], frame.shape[0])
+    if _change_state["size"] != size:
+        _change_state.update(name_sig=None, size=size,
+                             pending_after_black=False, black_at=0.0,
+                             frame_count=0, retry_pending=False,
+                             startup_checked=_change_state.get("startup_checked", False))
+    _change_state["frame_count"] += 1
+    # 黑屏抽样仅 0.006ms，每帧都看，避免漏掉只持续一两帧的切图闪屏。
+    black = _is_black_frame(frame)
+    now = time.monotonic()
+    if black:
+        _change_state["pending_after_black"] = True
+        _change_state["black_at"] = now
+        return
+    eligible = False
+    sig = None
+    if _change_state["pending_after_black"]:
+        if now - _change_state["black_at"] >= BLACK_SETTLE_SECONDS:
+            eligible = True
+    elif _change_state["frame_count"] % MAP_CHECK_FRAME_STRIDE == 0:
+        sig = _name_signature(frame)
+        if sig is None:
+            return
+        if not _change_state["startup_checked"]:
+            # 服务启动时磁盘里可能有上次的 map_id，但不能把它当成本局已验证。
+            _change_state["startup_checked"] = True
+            _change_state["retry_pending"] = True
+        current_map = str(_profile_runtime_cfg().get("map_id") or "").strip()
+        if not current_map:
+            _change_state["retry_pending"] = True
+        previous = _change_state["name_sig"]
+        if previous is None:
+            _change_state["name_sig"] = sig
+            if not _change_state["retry_pending"]:
+                return
+            eligible = True
+        else:
+            diff = int(np.count_nonzero(sig ^ previous))
+            if diff > NAME_DIFF_PIXELS or _change_state["retry_pending"]:
+                eligible = True
+            else:
+                _change_state["name_sig"] = sig
+                return
+    if not eligible:
+        return
+    if not _change_state["pending_after_black"] and now - _change_state["last_check"] < MAP_CHECK_MIN_INTERVAL:
+        return
+    _change_state["checking"] = True
+    _change_state["last_check"] = now
+    try:
+        result = cb(frame)
+    finally:
+        _change_state["checking"] = False
+    _change_state["pending_after_black"] = False
+    matched = bool(isinstance(result, dict) and result.get("ok")
+                   and str(result.get("map_id") or "").strip())
+    if matched:
+        _change_state["retry_pending"] = False
+        # 黑屏恢复后的首帧签名可能还在渲染，先留空，下个采样帧重新建立基线。
+        _change_state["name_sig"] = sig
+    else:
+        # 识别失败或上一次识别还在占用时保留旧基线，下个周期继续重试。
+        _change_state["retry_pending"] = True
 
 
 def _player_screen_x(frame):
@@ -472,6 +595,7 @@ def mm_loop():
                 frame = _frame_source[0]()
                 if _worker.stopping.wait(0.1):
                     break
+            _check_map_change(frame)
             _publish_detection({} if frame is None
                                else _detect_independent(frame))
         except Exception:
@@ -494,6 +618,11 @@ def reset_profile_state():
         _runtime["box"] = None
         _runtime["config_cache"] = None
         _runtime["failed_key"] = None
+        _change_state.update(name_sig=None, size=None,
+                             pending_after_black=False, black_at=0.0,
+                             last_check=0.0, frame_count=0,
+                             retry_pending=False, checking=False,
+                             startup_checked=False)
     _last_direct_dot = None
     with mm_lock:
         for key, value in (
@@ -505,7 +634,22 @@ def reset_profile_state():
 
 
 def reload_profile():
-    reset_profile_state()
+    """配置写入后只重置地图定位缓存，保留切图检测和重试状态。"""
+    global _last_direct_dot
+    with _runtime_lock:
+        _runtime["locator"] = None
+        _runtime["key"] = None
+        _runtime["box"] = None
+        _runtime["config_cache"] = None
+        _runtime["failed_key"] = None
+    _last_direct_dot = None
+    with mm_lock:
+        for key, value in (
+            ("dot", None), ("px", None), ("view", None), ("hud", None),
+            ("ts", 0.0), ("conf", 0.0), ("map_id", None), ("source", None),
+            ("frame_size", None),
+        ):
+            mm_state[key] = value
 
 
 def mm_info():

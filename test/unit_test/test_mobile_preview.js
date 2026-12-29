@@ -636,19 +636,13 @@ test("zoomed minimap uses one mode toggle below the preview and defaults to rang
   assert.doesNotMatch(html, /class="bot-params"|id="botModeSeg"|id="mmRangeRow"|id="inputNow"/);
 });
 
-test("normal minimap view has an icon-only quick refresh button", () => {
+test("normal minimap view has no manual refresh control", () => {
   const mask = html.slice(
     html.indexOf('<div id="navHudMask">'),
     html.indexOf('<div id="skillDock"'),
   );
-  assert.match(mask, /<div class="nh-box"><\/div>\s*<button id="hudQuickRefreshBtn"[^>]*aria-label="刷新小地图区域">[\s\S]*?<svg /);
-  const button = mask.slice(
-    mask.indexOf('<button id="hudQuickRefreshBtn"'),
-    mask.indexOf('</button>', mask.indexOf('<button id="hudQuickRefreshBtn"')),
-  );
-  assert.doesNotMatch(button, />\s*[^<\s][^<]*<\/button>/);
-  assert.match(html, /#navHudMask \.nh-refresh \{[\s\S]*?left:3px; top:4px;[\s\S]*?width:28px; height:28px;[\s\S]*?border-radius:50%;[\s\S]*?background:rgba\(15,23,42,\.92\);/);
-  assert.match(html, /hudQuickRefresh\.addEventListener\("click",[\s\S]*?event\.stopPropagation\(\);[\s\S]*?refreshHudArea\(\);/);
+  assert.match(mask, /<div class="nh-box"><\/div>\s*<div class="nh-view">/);
+  assert.doesNotMatch(html, /id="hudQuickRefreshBtn"|id="hudRefreshBtn"|act: "hudrefresh"/);
   assert.doesNotMatch(html, /id="navGuide"|id="maskGuide"|ngStepClick|mgLater|nav-arrow\.png/);
 });
 
@@ -702,7 +696,7 @@ test("mobile hides the navigation panel and starts auto walk after a 1.5 second 
   assert.match(html, /id="navLongPress"[\s\S]*?id="navLongPressRing"[\s\S]*?id="navLongPressText"/);
   const source = html.slice(
     html.indexOf("  const NAV_LONG_PRESS_MS = 1500;"),
-    html.indexOf("  const hudRefresh = document.getElementById(\"hudRefreshBtn\")"));
+    html.indexOf("  let hudRefreshBusy = false;"));
   assert.match(source, /NAV_LONG_PRESS_MS = 1500/);
   assert.match(source, /paintNavLongPress\(elapsed\)/);
   assert.match(source, /elapsed >= NAV_LONG_PRESS_MS/);
@@ -721,7 +715,7 @@ test("mobile hides the navigation panel and starts auto walk after a 1.5 second 
 test("long press on the minimap sends world coordinates to navigation", () => {
   const source = html.slice(
     html.indexOf("  function minimapWorldFromNorm(point)"),
-    html.indexOf("  const hudRefresh = document.getElementById(\"hudRefreshBtn\")"));
+    html.indexOf("  let hudRefreshBusy = false;"));
   assert.match(source, /function minimapWorldFromNorm\(point\)/);
   assert.match(source, /body\.world_x = state\.worldGoal\[0\]/);
   assert.match(source, /body\.world_y = state\.worldGoal\[1\]/);
@@ -732,7 +726,7 @@ test("long press on the minimap sends world coordinates to navigation", () => {
 test("desktop preview also supports 1.5 second hold to auto walk", () => {
   const source = html.slice(
     html.indexOf("  const NAV_LONG_PRESS_MS = 1500;"),
-    html.indexOf("  const hudRefresh = document.getElementById(\"hudRefreshBtn\")"));
+    html.indexOf("  let hudRefreshBusy = false;"));
   assert.match(source, /const previewHold = desktop && event\.button === 2/);
   assert.match(source, /const desktop = !mobilePreview\.matches;/);
   assert.match(source, /mmRangeDrag \|\| mmRangeHit\(event\)/);

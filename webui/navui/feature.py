@@ -131,11 +131,11 @@ def reload_profile():
         preload()
 
 
-def sync_hud_box(box, frame_size=None):
+def sync_hud_box(box, frame_size=None, map_id=None):
     """基础小地图刷新后，通知可选的导航运行时同步新框。"""
     if not available:
         return False, "完整寻路不可用"
-    return navdbg.dbg.sync_hud_box(box, frame_size)
+    return navdbg.dbg.sync_hud_box(box, frame_size, map_id=map_id)
 
 
 def nameplate():

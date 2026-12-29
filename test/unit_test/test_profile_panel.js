@@ -616,11 +616,10 @@ test("mobile preview shows lie success and failure counts at lower right", () =>
   assert.match(html, /lieMobileFail\.textContent = failureText/);
 });
 
-test("minimap setup is automatic and only exposes a refresh command", () => {
+test("minimap setup is automatic without a manual refresh command", () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "..", "webui", "index.html"), "utf8");
-  assert.match(html, /id="hudRefreshBtn"/);
-  assert.match(html, /\{ act: "hudrefresh", label: "刷新小地图" \}/);
-  assert.match(html, /\/api\/maptool\/detect_hud_box/);
+  assert.doesNotMatch(html, /id="hudRefreshBtn"|id="hudQuickRefreshBtn"|act: "hudrefresh"/);
+  assert.match(html, /\/api\/mm\/detect_hud_box/);
   assert.doesNotMatch(html, /点选小地图位置/);
   assert.doesNotMatch(html, /startMmCal\("navpoint"\)/);
   assert.doesNotMatch(html, /选择「框选小地图区域」/);

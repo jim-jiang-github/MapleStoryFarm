@@ -4157,9 +4157,6 @@
         <div id="mmLayer"><div id="mmSel"></div></div>
         <div id="navHudMask">
           <div class="nh-box"></div>
-          <button id="hudQuickRefreshBtn" class="nh-refresh" type="button" title="刷新小地图区域" aria-label="刷新小地图区域">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
-          </button>
           <div class="nh-view"></div>
           <div class="nh-dot"></div>
           <div class="nh-tag">
@@ -4437,7 +4434,6 @@
       <b style="color:#dbe6f0">自动寻路 · 已整合</b>
       <div style="display:flex;align-items:center;gap:8px">
         <button id="navPickGoalBtn" type="button" title="左键点击目标会自动寻路；电脑端也可在预览画面右键长按 1.5 秒，只预览路线和可达性" style="background:#173c2d;border:1px solid #2c815e;color:#9af0c4;border-radius:7px;padding:6px 10px;cursor:pointer">预览点选目标</button>
-        <button id="hudRefreshBtn" type="button" title="自动识别左上角小地图并重新匹配大地图" style="background:#243141;border:1px solid #37506b;color:#dbe6f0;border-radius:7px;padding:6px 10px;cursor:pointer">刷新小地图区域</button>
         <button id="navClose" type="button" style="background:#243141;border:1px solid #37506b;color:#dbe6f0;border-radius:7px;padding:6px 10px;cursor:pointer">收起</button>
       </div>
     </div>
@@ -6485,8 +6481,6 @@
   function openCtx(x, y, hitId) {
     ctxHitId = hitId;
     const items = [
-      { act: "hudrefresh", label: "刷新小地图" },
-      { sep: true },
       { act: "add", label: "添加排除区域" },
       ...(hitId ? [
         { act: "edit", label: "编辑此选区" },
@@ -6509,13 +6503,7 @@
     if (!btn) return;
     const act = btn.dataset.act, hitId = ctxHitId;
     closeCtx();
-    if (act === "hudrefresh") {
-      if (typeof window.refreshHudArea === "function") {
-        await window.refreshHudArea();
-      } else {
-        toast("小地图功能尚未就绪", true);
-      }
-    } else if (act === "add") {
+    if (act === "add") {
       addArmed = true;
       if (!maskOn) await setMaskOn(true);
       if (!editMode) { editMode = true; updateMaskUI(); }
@@ -13481,8 +13469,6 @@
     if (document.hidden) cancelNavLongPress();
   });
 
-  const hudRefresh = document.getElementById("hudRefreshBtn");
-  const mobileHudRefresh = document.getElementById("mobileRefreshHudBtn");
   let hudRefreshBusy = false;
   async function refreshHudArea(silent = false) {
     if (hudRefreshBusy) return;
@@ -13494,23 +13480,6 @@
       const oldHud = document.getElementById("navHudMask");
       if (oldHud) oldHud.classList.remove("ng-on");
     }
-    const oldText = hudRefresh ? hudRefresh.textContent : "";
-    const oldMobileText = mobileHudRefresh ? mobileHudRefresh.textContent : "";
-    const quickRefresh = typeof document !== "undefined"
-      ? document.getElementById("hudQuickRefreshBtn") : null;
-    if (hudRefresh) {
-      hudRefresh.disabled = true;
-      hudRefresh.textContent = "刷新中…";
-    }
-    if (mobileHudRefresh) {
-      mobileHudRefresh.disabled = true;
-      mobileHudRefresh.textContent = "刷新中…";
-    }
-    if (quickRefresh) {
-      quickRefresh.disabled = true;
-      quickRefresh.classList.add("busy");
-    }
-    if (!silent && window.toast) window.toast("正在刷新小地图区域…", false, 0);
     const prevNavState = window.lastNavState
       || (typeof lastNavState !== "undefined" ? lastNavState : null);
     const prevMapId = String((prevNavState && prevNavState.cfg
@@ -13542,31 +13511,9 @@
       return null;
     } finally {
       hudRefreshBusy = false;
-      if (hudRefresh) {
-        hudRefresh.disabled = false;
-        hudRefresh.textContent = oldText;
-      }
-      if (mobileHudRefresh) {
-        mobileHudRefresh.disabled = false;
-        mobileHudRefresh.textContent = oldMobileText;
-      }
-      if (quickRefresh) {
-        quickRefresh.disabled = false;
-        quickRefresh.classList.remove("busy");
-      }
     }
   }
   window.refreshHudArea = refreshHudArea;
-  if (hudRefresh) hudRefresh.addEventListener("click", refreshHudArea);
-  if (mobileHudRefresh) mobileHudRefresh.addEventListener("click", refreshHudArea);
-  const hudQuickRefresh = document.getElementById("hudQuickRefreshBtn");
-  if (hudQuickRefresh) {
-    hudQuickRefresh.addEventListener("click", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      refreshHudArea();
-    });
-  }
   window.addEventListener("nav-frame-size", () => {
     if (lastNavState) paintHudMask(lastNavState.cfg || {}, lastNavState.info || {});
   });

@@ -1,0 +1,18 @@
+{
+  "file": "minimap.png",
+  "mask_file": "minimap_mask.png",
+  "w": 127.0,
+  "h": 118.0,
+  "src": "bundle",
+  "center_x": 154.0,
+  "center_y": -582.0,
+  "mag": 4,
+  "scale": 16.0,
+  "sx": 1.0,
+  "sy": 1.0,
+  "marker_top_offset_px": -7,
+  "view_h": 118,
+  "scroll_max": 0,
+  "map_id": "101030401",
+  "name": "东部岩山Ⅱ"
+}

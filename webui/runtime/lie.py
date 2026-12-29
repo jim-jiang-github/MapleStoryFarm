@@ -427,6 +427,7 @@ def stop_alarm():
 
 _state_lock = threading.Lock()
 _restore_lock = threading.Lock()
+_wait_shape_box = None
 _state = {
     "auto": False,
     "save_frames": False,
@@ -957,6 +958,40 @@ def _detect_lie_shape_start(frame):
             best_score = score
             best_box = [int(round(cx - w / 2)), int(round(cy - h / 2)),
                         int(round(w)), int(round(h))]
+    return best_score, best_box
+
+
+def _detect_white_blob_shape(frame):
+    """模型漏检时的白图形兜底：中央区域的大块近白连通域。"""
+    if frame is None or getattr(frame, "ndim", 0) != 3:
+        return 0.0, None
+    h, w = frame.shape[:2]
+    if h < 80 or w < 80:
+        return 0.0, None
+    x0, x1 = int(w * 0.18), int(w * 0.82)
+    y0, y1 = int(h * 0.15), int(h * 0.70)
+    roi = frame[y0:y1, x0:x1]
+    b, g, r = cv2.split(roi)
+    white = ((r >= 238) & (g >= 238) & (b >= 238)).astype(np.uint8)
+    count, _, stats, cents = cv2.connectedComponentsWithStats(white, 8)
+    best_score, best_box = 0.0, None
+    for i in range(1, count):
+        area = int(stats[i, 4])
+        bw, bh = int(stats[i, 2]), int(stats[i, 3])
+        if area < 1000 or area > SHAPE_START_AREA_MAX:
+            continue
+        if min(bw, bh) < 30:
+            continue
+        fill = area / float(max(1, bw * bh))
+        if fill < 0.35:
+            continue
+        cx = x0 + float(cents[i, 0])
+        cy = y0 + float(cents[i, 1])
+        score = min(0.85, 0.5 + 0.35 * fill + min(area, 12000) / 120000.0)
+        if score > best_score:
+            best_score = score
+            best_box = [int(round(cx - bw / 2)), int(round(cy - bh / 2)),
+                        bw, bh]
     return best_score, best_box
 
 
@@ -2099,6 +2134,16 @@ def _tracking_frame_from_snapshot(frame_roi, source_shape, _fallback, _sct):
 
 
 def _tracking_frame_from_game_window(frame_roi, _source_shape, _fallback, _sct):
+    # 优先复用抓屏线程已经在更新的共享帧，保证测谎看到的内容和预览/取证一致，
+    # 避免测谎线程和抓屏线程同时对 DirectX 窗口做 BitBlt 时拿到旧帧或黑帧。
+    source = screen.grabber.snapshot()
+    if source is not None and getattr(source, "ndim", 0) == 3:
+        x, y, width, height = [int(v) for v in frame_roi]
+        if (x >= 0 and y >= 0 and x + width <= source.shape[1]
+                and y + height <= source.shape[0]):
+            crop = source[y:y + height, x:x + width]
+            if crop.size and int(crop[::8, ::8].max()) >= 8:
+                return crop.copy()
     hwnd = window.find_game_window()
     if not hwnd:
         raise RuntimeError("未找到游戏窗口，无法截取测谎区域")
@@ -2164,13 +2209,30 @@ def _wait_start_dialog_gone(frame_roi, source_shape, fallback_region, sct):
 
 def _wait_lie_shape(frame_roi, source_shape, fallback_region, sct):
     """进入测谎模式后等白色图形；它出现才是真正的开始时间点。"""
+    global _wait_shape_box
+    _wait_shape_box = None
     t0 = time.time()
     while not _stop_track.is_set():
         frame = _capture_tracking_frame(
             frame_roi, source_shape, fallback_region, sct)
-        score, _box = _detect_lie_shape_start(frame)
+        score, box = _detect_lie_shape_start(frame)
+        source = "model"
+        if score <= 0:
+            score, box = _detect_white_blob_shape(frame)
+            source = "blob"
         if score > 0:
-            _log("白色图形出现 score=" + format(score, ".3f"))
+            if box is not None:
+                fh, fw = frame.shape[:2]
+                sx = frame_roi[2] / float(max(1, fw))
+                sy = frame_roi[3] / float(max(1, fh))
+                _wait_shape_box = [
+                    frame_roi[0] + box[0] * sx,
+                    frame_roi[1] + box[1] * sy,
+                    box[2] * sx,
+                    box[3] * sy,
+                ]
+            _log("白色图形出现 score=" + format(score, ".3f")
+                 + " source=" + source)
             return "found"
         full_frame = _as_bgr(screen.grabber.snapshot())
         if full_frame is not None and _match_fail_screen_frame(full_frame):
@@ -2914,6 +2976,8 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
                      + "，本局未创建鼠标跟随线程")
                 return
             _debug_event("白色图形出现")
+            if start_box is None:
+                start_box = _wait_shape_box
         latest_meta["state"] = "tracking"
 
         # 模型加载/等待弹窗期间用户可能又切到别的窗口。接管鼠标前再确认

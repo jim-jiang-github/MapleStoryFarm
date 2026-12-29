@@ -489,6 +489,54 @@ class LieCaptureTest(unittest.TestCase):
         self.assertEqual(model_frame.shape, (500, 750, 3))
         self.assertAlmostEqual(frame_roi[2] / frame_roi[3], 1.5, places=2)
 
+    def test_white_blob_fallback_detects_large_center_shape(self):
+        frame = np.zeros((500, 750, 3), dtype=np.uint8)
+        frame[180:320, 300:430] = 255
+        score, box = lie._detect_white_blob_shape(frame)
+        self.assertGreater(score, 0)
+        self.assertIsNotNone(box)
+        self.assertAlmostEqual(box[0] + box[2] / 2, 365, delta=4)
+        self.assertAlmostEqual(box[1] + box[3] / 2, 250, delta=4)
+
+    def test_white_blob_fallback_rejects_thin_bar_and_intro_panel(self):
+        thin = np.zeros((500, 750, 3), dtype=np.uint8)
+        thin[120:132, 160:600] = 255
+        self.assertEqual(lie._detect_white_blob_shape(thin)[0], 0.0)
+        panel = np.zeros((500, 750, 3), dtype=np.uint8)
+        panel[90:350, 120:630] = 255
+        self.assertEqual(lie._detect_white_blob_shape(panel)[0], 0.0)
+
+    def test_wait_lie_shape_uses_blob_fallback_when_model_misses(self):
+        blank = np.zeros((500, 750, 3), dtype=np.uint8)
+        shape = blank.copy()
+        shape[180:320, 300:430] = 255
+        lie._stop_track.clear()
+        self.addCleanup(lie._stop_track.clear)
+        with (
+            patch.object(lie, "_capture_tracking_frame",
+                         side_effect=[blank, shape]),
+            patch.object(lie, "_detect_lie_shape_start",
+                         return_value=(0.0, None)),
+            patch.object(lie, "_match_fail_screen_frame", return_value=0.0),
+        ):
+            waited = lie._wait_lie_shape(
+                (308, 116, 750, 500), (768, 1366, 3), None, None)
+        self.assertEqual(waited, "found")
+        self.assertIsNotNone(lie._wait_shape_box)
+        self.assertEqual(len(lie._wait_shape_box), 4)
+
+    def test_game_window_capture_reuses_shared_snapshot_crop(self):
+        source = np.full((768, 1366, 3), 80, dtype=np.uint8)
+        roi = (308, 116, 750, 500)
+        with (
+            patch.object(lie.screen.grabber, "snapshot", return_value=source),
+            patch.object(lie.screen, "grab_window",
+                         side_effect=AssertionError("应复用共享帧")),
+        ):
+            got = lie._tracking_frame_from_game_window(
+                roi, source.shape, None, None)
+        np.testing.assert_array_equal(got, source[116:616, 308:1058])
+
 
 if __name__ == "__main__":
     unittest.main()

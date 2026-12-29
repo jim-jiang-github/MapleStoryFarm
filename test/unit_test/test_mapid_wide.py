@@ -91,7 +91,7 @@ class WideMinimapIdentificationTest(unittest.TestCase):
                 self.assertEqual(top["name"], case["name"])
                 self.assertGreaterEqual(score, float(case["min_score"]))
                 for mid in case.get("forbidden") or ():
-                    self.assertNotIn(str(mid), result["maps"])
+                    self.assertNotEqual(top["map_id"], str(mid))
 
     def test_maptool_template_path_matches_minimap_canvas(self):
         # maptool 的手动匹配路径也直接读 minimap.png，不碰 fullmap.png

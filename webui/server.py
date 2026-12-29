@@ -114,6 +114,7 @@ def _find_available_port(host, start_port):
 
 def build_services(debug_frames=False):
     def start_minimap():
+        minimap.set_map_check_callback(r_minimap.dynamic_check)
         minimap.start()
         # 第一次打开页面时地图指纹已经就绪，刷新不必再等待全量索引。
         r_minimap.warm_map_identifier()

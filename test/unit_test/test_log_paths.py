@@ -1,5 +1,7 @@
 """Runtime log files live outside profiles and beside lie evidence."""
+import io
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -16,6 +18,17 @@ from runtime import lie
 
 
 class LogPathTest(unittest.TestCase):
+    def test_console_tee_prefixes_each_line_with_timestamp(self):
+        out = io.StringIO()
+        tee = bootstrap._TimestampTee(out)
+        tee.write("第一段")
+        tee.write(" 后续\n第二行\n")
+        tee.flush()
+        lines = out.getvalue().splitlines()
+        self.assertEqual(len(lines), 2)
+        self.assertRegex(lines[0], r"^\[\d{2}-\d{2} \d{2}:\d{2}:\d{2}\] 第一段 后续$")
+        self.assertRegex(lines[1], r"^\[\d{2}-\d{2} \d{2}:\d{2}:\d{2}\] 第二行$")
+
     def test_service_log_is_under_log_root(self):
         self.assertEqual(bootstrap.LOG_FILE.parent, apppaths.LOG_ROOT)
         self.assertEqual(bootstrap.LOG_FILE.name, "service.log")
