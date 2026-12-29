@@ -201,12 +201,19 @@ def _bbox_from_coord(coord):
 def _fill_bbox_from_annotations(meta, map_id):
     if not map_id or (meta.get("bbox_x") or meta.get("bbox_y")):
         return meta
-    directories = [navigation_root() / str(map_id)]
-    annotations = _read_json(directories[0] / ANNOTATIONS_FILE)
-    bx, by = _bbox_from_coord(annotations.get("coord") if annotations else None)
-    if bx or by:
-        meta["bbox_x"] = bx
-        meta["bbox_y"] = by
+    # Only inspect this map's annotation file. Calling navigation_root() here
+    # scans the whole resource tree to choose an active root, and metadata is
+    # loaded once per minimap during fingerprint builds/index refreshes.
+    for root in _navdata_roots():
+        for name in _candidate_names(map_id):
+            annotations = _read_json(Path(root) / name / ANNOTATIONS_FILE)
+            if not annotations:
+                continue
+            bx, by = _bbox_from_coord(annotations.get("coord"))
+            if bx or by:
+                meta["bbox_x"] = bx
+                meta["bbox_y"] = by
+                return meta
     return meta
 
 

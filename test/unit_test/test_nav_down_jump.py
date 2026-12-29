@@ -147,6 +147,25 @@ class _FakeLocator:
 
 
 class WallLayerTests(unittest.TestCase):
+    def test_nearest_never_lands_on_vertical_collision_foothold(self):
+        platform = {"id": 1, "x1": 0.0, "y1": 100.0,
+                    "x2": 100.0, "y2": 100.0, "prev": 0, "next": 0,
+                    "layer": 0}
+        wall = {"id": 2, "x1": 50.0, "y1": 80.0,
+                "x2": 50.0, "y2": 100.0, "prev": 0, "next": 0,
+                "layer": 0}
+        md = SimpleNamespace(
+            footholds=[platform, wall],
+            _by_id={1: platform, 2: wall},
+            ropes=[], ladders=[], body_half_w=0.0,
+            annotations_version=0, down_jump=None,
+        )
+        graph = NavGraph(md, step_len=50.0)
+
+        node = graph.nearest(50.0, 90.0)
+
+        self.assertEqual(graph.nodes[node][2], 1)
+
     def test_vertical_wall_only_blocks_horizontal_foothold_on_same_layer(self):
         platform = {"id": 1, "x1": 0.0, "y1": 100.0,
                     "x2": 100.0, "y2": 100.0, "prev": 0, "next": 0,

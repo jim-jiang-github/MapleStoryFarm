@@ -1,4 +1,5 @@
 """Range-mode yellow dot fallback when nav template matching fails."""
+import asyncio
 import os
 import sys
 import tempfile
@@ -96,6 +97,89 @@ class MinimapDotFallbackTest(unittest.TestCase):
         expected = [0.25, 0.35, 0.35, 0.45]
         for actual, wanted in zip(view, expected):
             self.assertAlmostEqual(actual, wanted, places=6)
+
+    def test_direct_dot_view_ignores_stale_match_hud_and_uses_player_screen_x(self):
+        class Locator:
+            scale = 10.0
+            meta_sx = 1.0
+            meta_sy = 1.0
+            player_frac = (0.485, 0.505)
+
+        frame = np.zeros((600, 1000, 3), dtype=np.uint8)
+        # 旧定位器失败后残留的 match_hud 很小，真实黄点在它外面。
+        stale = {"match_hud": [0, 0, 100, 50], "hud": [100, 50, 300, 200]}
+        view = minimap._fallback_view_from_direct_dot(
+            frame, Locator(), stale, [220, 160], anchor_x=520)
+        self.assertIsNotNone(view)
+        # 屏幕宽 1000 / scale 10 = 视野在画面上宽 100px。
+        # 人物在屏幕 x=520，则视野左边界应在黄点左侧 52px。
+        self.assertAlmostEqual(view[0], (220 - 52) / 1000.0, places=9)
+        self.assertAlmostEqual(view[2], (220 + 48) / 1000.0, places=9)
+        self.assertAlmostEqual(view[1], (160 - 0.505 * 60) / 600.0, places=9)
+
+    def test_nav_poll_returns_anchored_view_when_navigation_camera_is_missing(self):
+        from navui import debugger as navdebug
+
+        frame = np.zeros((768, 1366, 3), dtype=np.uint8)
+        hud = np.zeros((100, 160, 3), dtype=np.uint8)
+        cv2.circle(hud, (120, 50), 4, (0, 230, 250), -1)
+        locator = types.SimpleNamespace(
+            _hud_crop=lambda image, normalize=True: (
+                hud, [30, 190, 190, 290], 1.0, 1.0),
+            dot_thr=(230, 200, 110, 6),
+            last={},
+            scale=16.0,
+            meta_sx=1.0,
+            meta_sy=1.0,
+            cw=160,
+            ch=100,
+            player_frac=(0.485, 0.505),
+        )
+        fake = types.SimpleNamespace(
+            lock=threading.RLock(),
+            touch=lambda: None,
+            mark_page=lambda: None,
+            ensure=lambda: True,
+            grabber=types.SimpleNamespace(snapshot=lambda: frame),
+            nav=types.SimpleNamespace(mini=locator, last={}, _view_t=0.0, _view_dt=0.0),
+            info={},
+            _last_st=None,
+            _mini_view_stable=None,
+            char_provider=lambda: {"fresh": True, "screen": [900.0, 400.0]},
+        )
+        with patch.object(navdebug, "dbg", fake):
+            response = asyncio.run(navdebug.mini_dot())
+        payload = __import__("json").loads(response.body)
+        self.assertTrue(payload["ok"])
+        self.assertIsNotNone(payload["view_full"])
+        # 黄点位于小地图框 x=30+120，视野宽度=1366/16。
+        dot_x = 150.0
+        expected_left = (dot_x - 900.0 / 1366.0 * (1366.0 / 16.0)) / 1366.0
+        self.assertAlmostEqual(payload["view_full"][0], expected_left, places=6)
+
+    def test_view_anchor_follows_camera_clamp_instead_of_fixed_center(self):
+        from nav.minilocator import minimap_view_from_dot_px
+
+        class Locator:
+            scale = 16.0
+            meta_sx = 1.0
+            meta_sy = 1.0
+            player_frac = (0.485, 0.505)
+
+        frame = np.zeros((768, 1366, 3), dtype=np.uint8)
+        configured = minimap_view_from_dot_px(
+            frame, Locator(), [62.6, 174.5], anchor_x=None)
+        clamped = minimap_view_from_dot_px(
+            frame, Locator(), [62.6, 174.5], anchor_x=712.0)
+        self.assertIsNotNone(configured)
+        self.assertIsNotNone(clamped)
+        self.assertLess(clamped[0], configured[0])
+        width = 1366.0 / 16.0
+        self.assertAlmostEqual(clamped[0], (62.6 - 712.0 / 1366.0 * width) / 1366.0,
+                               places=9)
+        # 同一个黄点在视野内的屏幕比例必须等于名牌的真实屏幕位置。
+        sx = ((62.6 / 1366.0 - clamped[0]) / (clamped[2] - clamped[0])) * 1366.0
+        self.assertAlmostEqual(sx, 712.0, places=5)
 
     def test_failed_detection_clears_previous_dot_immediately(self):
         old_state = dict(minimap.mm_state)

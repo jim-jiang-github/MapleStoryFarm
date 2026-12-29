@@ -140,6 +140,37 @@ class NavDebuggerStartupTests(unittest.TestCase):
         self.assertEqual(fake.nav.anchor_dy, 50.6)
         save.assert_called_once()
 
+    def test_auto_correct_anchor_learns_nameplate_offset_separately(self):
+        import time
+
+        fake = SimpleNamespace(
+            mode="idle",
+            auto_run=False,
+            calib={"running": False},
+            cfg={"anchor_dy": 96.0, "mini_anchor_dy": 50.7},
+            nav=SimpleNamespace(
+                md=SimpleNamespace(ground_at=lambda x, y, tol=70.0, x_tol=0.0:
+                                   ({"id": 516}, 1935.0)),
+                anchor_dy=50.7),
+            graph=object(),
+            _anchor_hist=[(time.monotonic() - 0.3 + i * 0.03,
+                           2017.5, 1881.7) for i in range(8)],
+            _log=Mock(),
+            _cfg_file="unused.json",
+        )
+        st = {"ok": True, "mini": {"ok": True, "conf": 0.86},
+              "mode": "panorama", "player_source": "nameplate",
+              "nameplate": {"ok": True}}
+        with patch.object(navdebug, "_save_cfg") as save:
+            feet = navdebug.NavDebugger._auto_correct_anchor(
+                fake, st, (2017.5, 1881.7), (2017.5, 1977.7))
+
+        self.assertAlmostEqual(feet[1], 1935.0, places=1)
+        self.assertAlmostEqual(fake.cfg["anchor_dy"], 53.3, places=1)
+        self.assertEqual(fake.cfg["mini_anchor_dy"], 50.7)
+        self.assertEqual(fake.nav.anchor_dy, 50.7)
+        save.assert_called_once()
+
     def test_grounded_minimap_fallback_repairs_low_nameplate_anchor(self):
         dbg = navdebug.NavDebugger.__new__(navdebug.NavDebugger)
         dbg.cfg = {"anchor_dy": 53.3, "mini_anchor_dy": 40.7}
@@ -257,6 +288,66 @@ class NavDebuggerStartupTests(unittest.TestCase):
         self.assertEqual(dbg.auto_started, 1)
         self.assertTrue(dbg.cfg["nav_enabled"])
         self.assertTrue(data["state"]["auto_run"])
+
+    def test_auto_goal_clamps_nearby_edge_pixels_to_segment(self):
+        class GoalDebugger:
+            def __init__(self):
+                self.lock = threading.RLock()
+                self._frame_w = 1366.0
+                self._last_st = {}
+                self.goal = None
+                self.auto_run = False
+                self.err = ""
+                self.cfg = {"nav_enabled": True}
+                self.ground_calls = []
+                self.ov = SimpleNamespace(loc=SimpleNamespace(
+                    to_world=lambda _x, _y: (99.0, 120.0)))
+                segment = {"id": 7, "x1": 100.0, "y1": 130.0,
+                           "x2": 180.0, "y2": 130.0}
+
+                def ground_at(x, y, tol=60.0, x_tol=0.0):
+                    self.ground_calls.append((x, y, tol, x_tol))
+                    return segment, 130.0
+
+                self.nav = SimpleNamespace(md=SimpleNamespace(
+                    ground_at=ground_at))
+
+            def touch(self):
+                pass
+
+            def ensure(self):
+                return True
+
+            def refresh_localization(self, timeout=1.5):
+                return True, ""
+
+            def _log(self, _message):
+                pass
+
+            def _halt(self, _why):
+                pass
+
+            def start_auto(self, refresh=True):
+                self.auto_run = True
+                return True, "ok"
+
+            def state(self):
+                return {"goal": self.goal, "auto_run": self.auto_run}
+
+        dbg = GoalDebugger()
+        app = FastAPI()
+        app.include_router(navdebug.router)
+        with patch.object(navdebug, "dbg", dbg):
+            with TestClient(app) as client:
+                response = client.post("/api/navdbg/goal", json={
+                    "x": 400, "y": 240,
+                    "image_width": 800, "auto": True,
+                })
+
+        self.assertTrue(response.json()["ok"])
+        self.assertEqual(dbg.ground_calls,
+                         [(99.0, 120.0, 60.0, navdebug.GROUND_X_TOL)])
+        self.assertEqual(dbg.goal, (100.0, 130.0))
 
     def test_preview_goal_plans_without_starting_auto_or_movement(self):
         class GoalDebugger:
@@ -795,18 +886,24 @@ class NavDebuggerStartupTests(unittest.TestCase):
         walk_to_climb = {"action": "walk", "from": [100.0, 365.0],
                          "to": [180.0, 365.0], "dir": 1,
                          "to_climb": True}
+        walk_to_jump = {"action": "walk", "from": [100.0, 365.0],
+                        "to": [180.0, 365.0], "dir": 1,
+                        "to_jump": True}
         walk_to_walk = {"action": "walk", "from": [100.0, 365.0],
                         "to": [180.0, 365.0], "dir": 1}
         jump = {"action": "jump", "from": [100.0, 365.0],
                 "to": [160.0, 300.0], "dir": 1}
 
-        self.assertTrue(roll(prev_jump, walk, feet))
+        self.assertFalse(roll(prev_jump, walk, feet),
+                         "跳跃落地后必须先停稳，避免残余水平速度带入下一段")
         self.assertTrue(roll(prev_drop, walk, feet))
         self.assertTrue(roll(prev_climb, walk, feet))
         self.assertTrue(roll(walk, drop, feet))
         self.assertTrue(roll(walk, climb, feet))
         self.assertTrue(roll(walk, walk_to_climb, feet),
                         "抓绳前的最后一段平路应直接续跑，不滑到绳心附近")
+        self.assertFalse(roll(walk, walk_to_jump, feet),
+                         "跳板前对齐步必须先松键站稳，不能带着惯性续跑")
         self.assertTrue(roll(walk, walk_to_walk, feet),
                         "普通同向平路直接续跑，不在每个网格节点停顿")
         self.assertFalse(roll(walk, jump, feet),
@@ -824,6 +921,9 @@ class NavDebuggerStartupTests(unittest.TestCase):
             "跳跃落地后方向反转必须站稳，不能带着残余惯性直接续跑")
         self.assertFalse(roll(walk, walk_to_walk, (20.0, 365.0)),
                          "上一段提前结束时，离下一段起点很远必须先校对/重规划")
+        self.assertFalse(
+            roll(walk, drop, (70.0, 365.0)),
+            "离下穿起点还差30px时不能抢跑，否则下落途中会错过目标平台")
 
     def test_plan_is_not_reused_after_jump_when_landing_misses_next_walk(self):
         prev = {"action": "jump", "from": [741.6, 485.0],
@@ -962,6 +1062,57 @@ class NavDebuggerStartupTests(unittest.TestCase):
         self.assertIsNone(dbg._settle_step)
         self.assertFalse(dbg._auto_next)
         self.assertEqual(dbg.auto_started, 1)
+
+    def test_new_goal_interrupts_running_route_before_refresh(self):
+        class GoalDebugger:
+            def __init__(self):
+                self.lock = threading.RLock()
+                self._frame_w = 1366.0
+                self._last_st = {}
+                self.goal = (10.0, 20.0)
+                self.auto_run = True
+                self._auto_next = False
+                self.mode = "running"
+                self._still_n = 4
+                self.halted = 0
+                self.started = 0
+                self.refresh_seen = None
+
+            def touch(self):
+                pass
+
+            def refresh_localization(self, timeout=0.8):
+                self.refresh_seen = (self.auto_run, self.mode,
+                                     self.halted)
+                return False, "定位刷新失败"
+
+            def _halt(self, _why):
+                self.halted += 1
+                self.mode = "idle"
+
+            def start_auto(self, refresh=True):
+                self.started += 1
+                return True, ""
+
+            def state(self):
+                return {"goal": self.goal, "mode": self.mode}
+
+        dbg = GoalDebugger()
+        app = FastAPI()
+        app.include_router(navdebug.router)
+        with patch.object(navdebug, "dbg", dbg):
+            with TestClient(app) as client:
+                response = client.post("/api/navdbg/goal", json={
+                    "x": 400, "y": 240,
+                    "image_width": 800, "auto": True,
+                })
+
+        data = response.json()
+        self.assertFalse(data["ok"])
+        self.assertEqual(data["err"], "定位刷新失败")
+        self.assertEqual(dbg.refresh_seen, (False, "idle", 1))
+        self.assertEqual(dbg.halted, 1)
+        self.assertEqual(dbg.started, 0)
 
 
     def test_refresh_localization_clears_minimap_cache_and_waits_for_fresh_frame(self):

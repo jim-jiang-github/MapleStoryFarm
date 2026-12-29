@@ -22,7 +22,6 @@ from infra import jsonstore
 from infra import paths as apppaths
 
 
-MM_FPS = 10
 mm_lock = threading.Lock()
 mm_state = {
     "dot": None,
@@ -42,6 +41,8 @@ mm_state = {
 
 _cfg_source = [lambda: {}]
 _frame_source = [lambda: None]
+_frame_waiter = [None]
+_player_screen_x_source = [lambda: None]
 _runtime_lock = threading.RLock()
 _runtime = {"locator": None, "key": None, "box": None,
             "config_cache": None, "failed_key": None}
@@ -55,6 +56,29 @@ def set_config_source(fn):
 def set_frame_source(fn):
     """注入「取最新游戏帧」的函数。"""
     _frame_source[0] = fn
+
+
+def set_frame_waiter(fn):
+    """注入「等待下一张共享帧」的函数，返回 ``(序号, 帧)`` 或 ``None``。"""
+    _frame_waiter[0] = fn
+
+
+def set_player_screen_x_source(fn):
+    """注入当前人物在整帧中的实际屏幕 X（取不到时返回 ``None``）。"""
+    _player_screen_x_source[0] = fn or (lambda: None)
+
+
+def _player_screen_x(frame):
+    """读取名牌给出的屏幕 X，无效时不做锚定并退回默认相机模型。"""
+    try:
+        value = _player_screen_x_source[0]()
+        x = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(x) or frame is None:
+        return None
+    w = frame.shape[1]
+    return x if 0.0 <= x <= float(w) else None
 
 
 def _bot_cfg():
@@ -130,7 +154,10 @@ def _profile_runtime_cfg():
 
 
 def _runtime_map_box(cfg, frame):
-    box = _as_box(cfg.get("hud_box_manual")) or _as_box(cfg.get("hud_box_refined"))
+    # 与主页绿色框保持同一优先级：自动刷新写入的 refined 是实际小地图内容
+    # 区域，manual 可能还是旧地图/旧尺寸留下的种子框。之前这里反着取，会让
+    # 黄点、范围线和预览视野使用不同宽度的 HUD，右侧看起来先越界。
+    box = _as_box(cfg.get("hud_box_refined")) or _as_box(cfg.get("hud_box_manual"))
     if box is None:
         return None
     return _scale_box(box, frame, cfg.get("hud_box_frame"))
@@ -208,55 +235,19 @@ def _locator_dot(frame, locator, mini):
     return [u, v], [abs_x, abs_y]
 
 
-def _fallback_view_from_direct_dot(frame, locator, mini, px):
+def _fallback_view_from_direct_dot(frame, locator, mini, px, anchor_x=None):
     """Estimate the game viewport when minimap template matching misses.
 
     小地图偶尔会被特效或浮层干扰。模板匹配置信度不足时，黄点仍足以判断
-    当前所在范围；这里按定位器保存的“玩家约在画面 48.5%/50.5%”相机模型
-    估算视野框，让大图上的两条范围线也能继续显示。
+    当前所在范围；这里直接以黄点的真实像素位置和人物当前屏幕 X 反推视野
+    框。旧的 match_hud 可能来自失败前的错框，不能再拿它换算坐标。
     """
     if frame is None or locator is None or not px:
         return None
-    match_hud = _as_box((mini or {}).get("match_hud"))
-    visible_hud = _as_box((mini or {}).get("hud"))
-    if match_hud is None:
-        match_hud = visible_hud
-    if match_hud is None:
-        return None
-    h, w = frame.shape[:2]
-    mx0, my0, mx1, my1 = match_hud
-    if mx1 <= mx0 or my1 <= my0 or w <= 0 or h <= 0:
-        return None
-    px_x, px_y = float(px[0]), float(px[1])
-    if not (mx0 <= px_x <= mx1 and my0 <= px_y <= my1):
-        return None
-    local_u = (px_x - mx0) / float(mx1 - mx0)
-    local_v = (px_y - my0) / float(my1 - my0)
-    try:
-        crop = frame[my0:my1, mx0:mx1]
-        target_w, target_h = locator._target_size(crop)
-        previous = getattr(locator, "_last_win", None)
-        if isinstance(previous, (list, tuple)) and len(previous) >= 2:
-            win_x, win_y = float(previous[0]), float(previous[1])
-        else:
-            win_x, win_y = 0.0, 0.0
-        canvas_x = win_x + local_u * float(target_w)
-        canvas_y = win_y + local_v * float(target_h)
-        wx, wy = locator.canvas_to_world(canvas_x, canvas_y)
-        fx, fy = locator.player_frac
-        cam_M = [[1.0, 0.0, float(wx) - float(fx) * w],
-                 [0.0, 1.0, float(wy) - float(fy) * h]]
-        view_mini = {
-            "match_hud": list(match_hud),
-            "win": [win_x, win_y],
-            "camera_M": cam_M,
-        }
-        from nav.minilocator import minimap_view_norm
+    from nav.minilocator import minimap_view_from_dot_px
 
-        view = minimap_view_norm(frame, locator, view_mini, cam_M, clip=False)
-        return [float(v) for v in view] if view else None
-    except (AttributeError, TypeError, ValueError, ZeroDivisionError):
-        return None
+    view = minimap_view_from_dot_px(frame, locator, px, anchor_x=anchor_x)
+    return [float(v) for v in view] if view else None
 
 
 def _detect_independent(frame):
@@ -283,10 +274,14 @@ def _detect_independent(frame):
             if mini.get("ok"):
                 dot, px = _locator_dot(frame, locator, mini)
                 if dot is not None:
-                    from nav.minilocator import minimap_view_norm
+                    from nav.minilocator import minimap_view_from_dot_px
 
-                    view = minimap_view_norm(
-                        frame, locator, mini, mini.get("camera_M"))
+                    # 范围线和怪物/人物身宽都要按完整屏幕视野换算。
+                    # 横向以人物实际屏幕位置为锚，地图边缘相机被钳住时
+                    # 也不会把范围线整体投影到错误的一侧。
+                    view = minimap_view_from_dot_px(
+                        frame, locator, px, anchor_x=_player_screen_x(frame))
+                    view = [float(v) for v in view] if view else None
                     return {
                         "dot": dot,
                         "px": px,
@@ -302,7 +297,8 @@ def _detect_independent(frame):
         if found:
             dot, px = found
             fallback = mini if locator is not None and isinstance(mini, dict) else {}
-            view = _fallback_view_from_direct_dot(frame, locator, fallback, px)
+            view = _fallback_view_from_direct_dot(
+                frame, locator, fallback, px, anchor_x=_player_screen_x(frame))
             return {"dot": dot, "px": px, "hud": list(hud), "view": view,
                     "conf": 0.0, "map_id": map_id, "source": "dot",
                     "frame_size": [frame.shape[1], frame.shape[0]]}
@@ -460,21 +456,28 @@ def _publish_detection(nav):
 
 
 def mm_loop():
-    """10Hz 独立更新小地图黄点；不再等待寻路线程或范围配置。"""
-    interval = 1.0 / MM_FPS
+    """跟随共享抓屏的新帧更新小地图，不再单独维护轮询帧率。"""
+    waiter = _frame_waiter[0]
+    last_seq = 0
     while not _worker.stopping.is_set():
-        started = time.perf_counter()
         try:
-            frame = _frame_source[0]()
-            if frame is None:
-                _publish_detection({})
+            if waiter is not None:
+                item = waiter(last_seq, 0.1)
+                if item is None:
+                    continue
+                last_seq, frame = item
             else:
-                _publish_detection(_detect_independent(frame))
+                # 仅兼容只注入了单帧来源的调试/测试调用。正式运行时由
+                # 抓屏线程通过 waiter 触发，不进入这条轮询路径。
+                frame = _frame_source[0]()
+                if _worker.stopping.wait(0.1):
+                    break
+            _publish_detection({} if frame is None
+                               else _detect_independent(frame))
         except Exception:
             _publish_detection({})
-        spare = interval - (time.perf_counter() - started)
-        if spare > 0 and _worker.stopping.wait(spare):
-            break
+            if _worker.stopping.wait(0.1):
+                break
 
 
 def start():

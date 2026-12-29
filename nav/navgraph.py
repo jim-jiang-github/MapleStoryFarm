@@ -299,6 +299,10 @@ class NavGraph:
         self._shape_land_pts = set()      # (fid, x)
         self._shape_land_ids = set()      # 节点 id
         self._walls = []                  # 竖直碰撞墙 [(layer, x, ylo, yhi)]；仅 body_half_w>0 时启用
+        self._vertical_fids = {
+            int(s["id"]) for s in md.footholds
+            if self._is_vertical_foothold(s)
+        }
         # 一次跳跃能水平跨多远。原来写死 165，与 jump_up 完全解耦：用户把
         # jump_up 收紧到 42 时，dy≈0 的平跳仍允许 165px -> 连出真机跳不到的边
         # （真机轨迹里从未成功跨过 >105px）。现在独立可校准。
@@ -351,6 +355,13 @@ class NavGraph:
         self._climb_by_ids = {}            # (from_id,to_id) -> climb dict
         self._endpoint_nodes = set()
         self._build()
+        # 竖直 foothold 是碰撞边，不是能站人的平台。它们保留在图里兼容
+        # 旧诊断，但起点/终点吸附不能选到这些永远没有入边的节点。
+        self._standable_nodes = tuple(
+            i for i, (_x, _y, fid) in enumerate(self.nodes)
+            if self.wall_req[i] <= 0.0 and int(fid) not in self._vertical_fids
+        )
+        self._standable_set = frozenset(self._standable_nodes)
 
     # ---- 基础工具 -------------------------------------------------------
     def _init_down_jump(self):
@@ -1213,9 +1224,13 @@ class NavGraph:
         # 顶着竖墙的采样点只留给绳梯锚点/诊断，人物中心不能站在那。
         # 若地面定位漂到墙里几像素，旧实现会吸附到该墙节点，随后规划出的
         # 第一跳从“物理上站不到”的位置起跳，执行器便一路顶墙重规划。
-        standable = [i for i in cand if self.wall_req[i] <= 0.0]
+        standable = [i for i in cand if i in self._standable_set]
         if standable:
             cand = standable
+        elif self._standable_nodes:
+            # 点击正好压在竖直碰撞边上时，附近候选可能全是不可站节点。
+            # 回退到全图可站节点，避免把这种点直接判成不可达。
+            cand = self._standable_nodes
         return min(cand, key=lambda i: (self.nodes[i][0] - wx) ** 2
                    + (self.nodes[i][1] - wy) ** 2 * 1.2)
 

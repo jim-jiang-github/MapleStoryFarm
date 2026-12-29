@@ -1034,12 +1034,38 @@ check("_mm_return_dir：右侧越界 → 往左回范围",
       bot.geometry._mm_return_dir(Z, [0.95, 0.5]) == -1)
 check("_mm_return_dir：范围内不强制回头",
       bot.geometry._mm_return_dir(Z, [0.5, 0.5]) is None)
+
+# 范围线约束整个人物：黄点中心左右各让出半个身位，合计扣掉一个身位宽度。
+body_view = [0.1, 0.0, 0.9, 1.0]
+body_hud = [0, 0, 1366, 768]
+body_margin = bot.geometry._mm_body_margin_u(
+    CHAR, bot.DEFAULTS, body_view, (1366, 768), body_hud)
+check("身位余量按人物身体半宽换算", abs(body_margin - 27.0 / 1366.0) < 1e-6,
+      body_margin)
+safe_zone = bot.geometry._mm_center_zone(Z, body_margin)
+check("范围左右各扣半个身位",
+      abs(safe_zone[0] - (0.2 + body_margin)) < 1e-9
+      and abs(safe_zone[2] - (0.8 - body_margin)) < 1e-9, safe_zone)
+check("触达安全线立即要求回程",
+      bot.geometry._mm_return_dir(safe_zone, [safe_zone[0], 0.5]) == 1
+      and bot.geometry._mm_return_dir(safe_zone, [safe_zone[2], 0.5]) == -1)
+check("安全线内侧不提前回程",
+      bot.geometry._mm_return_dir(safe_zone, [safe_zone[0] + 1e-4, 0.5]) is None
+      and bot.geometry._mm_return_dir(safe_zone, [safe_zone[2] - 1e-4, 0.5]) is None)
 check("_mm_block：中间不拦", bot.geometry._mm_block(Z, [0.5, 0.5]) is None,
       bot.geometry._mm_block(Z, [0.5, 0.5]))
-check("_mm_block：贴左墙 → 封左", bot.geometry._mm_block(Z, [0.15, 0.5]) == -1,
-      bot.geometry._mm_block(Z, [0.15, 0.5]))
-check("_mm_block：贴右墙 → 封右", bot.geometry._mm_block(Z, [0.85, 0.5]) == 1,
-      bot.geometry._mm_block(Z, [0.85, 0.5]))
+check("_mm_block：接近左边界但还在范围内不拦",
+      bot.geometry._mm_block(Z, [0.21, 0.5]) is None,
+      bot.geometry._mm_block(Z, [0.21, 0.5]))
+check("_mm_block：到达左边界 → 封左",
+      bot.geometry._mm_block(Z, [0.2, 0.5]) == -1,
+      bot.geometry._mm_block(Z, [0.2, 0.5]))
+check("_mm_block：接近右边界但还在范围内不拦",
+      bot.geometry._mm_block(Z, [0.79, 0.5]) is None,
+      bot.geometry._mm_block(Z, [0.79, 0.5]))
+check("_mm_block：到达右边界 → 封右",
+      bot.geometry._mm_block(Z, [0.8, 0.5]) == 1,
+      bot.geometry._mm_block(Z, [0.8, 0.5]))
 check("_mm_block：没圈范围不拦", bot.geometry._mm_block([], [0.99, 0.5]) is None)
 check("_mm_block：黄点丢了不拦", bot.geometry._mm_block(Z, None) is None)
 
@@ -1048,7 +1074,7 @@ b = make(mode="area")
 b.cfg["mm_zone"] = Z
 b._patrol_dir = 1                        # 范围本来要往右
 far_r = [{"name": "Stump", "box": [1100, 300, 1160, 360], "conf": 0.9}]
-c = step(b, m=far_r, size=(1366, 768), dot=[0.79, 0.5])
+c = step(b, m=far_r, size=(1366, 768), dot=[0.8, 0.5])
 check("黄点贴右墙：不往右追", "right" not in down_keys(c), c)
 check("目标被当不存在", b.snapshot()[1].get("target") == "", b.snapshot()[1])
 check("转成扫范围往回走（不是干站着）", "left" in down_keys(c), c)
@@ -1117,7 +1143,7 @@ check("范围：右侧越界有怪时优先往回走", "left" in down_keys(c), c
 check("范围：右侧越界时不继续攻击", ATK not in down_keys(c), c)
 check("范围：右侧越界目标已清空", b3.snapshot()[1].get("target") == "",
       b3.snapshot()[1])
-check("范围：右侧越界回程状态明确", "已越界" in b3.snapshot()[1]["act"],
+check("范围：右侧触边回程状态明确", "到达边界" in b3.snapshot()[1]["act"],
       b3.snapshot()[1])
 settle(b3)
 c = step(b3, m=reachable_r, size=(1366, 768), dot=[0.95, 0.5])
@@ -1128,7 +1154,7 @@ b3_back.cfg["mm_zone"] = Z
 b3_back._patrol_dir = 1
 c = step(b3_back, m=[], size=(1366, 768), dot=[0.95, 0.5])
 check("范围：越界且无怪时直接往回走", "left" in down_keys(c), c)
-check("范围：越界回走有明确状态", "已越界" in b3_back.snapshot()[1]["act"],
+check("范围：触边回走有明确状态", "到达边界" in b3_back.snapshot()[1]["act"],
       b3_back.snapshot()[1])
 b4 = make(mode="area")
 b4.cfg["mm_zone"] = Z
@@ -1352,7 +1378,25 @@ check("范围：怪物缺少可映射框时丢弃",
           [{"name": "bad"}], Z, [0.1, 0, 0.9, 1], (1366, 768),
           hud=[0, 0, 1366, 768]) == [])
 
-# 黄点贴右墙余量但仍在范围内时，允许短暂朝右转身，出手后准备往回走。
+# 身体边缘刚触到范围线：先回程，不先转身攻击旁边的怪。
+b = make(mode="area")
+b.cfg["mm_zone"] = Z
+b.cfg["skills"] = [FWD_SK]
+b._patrol_dir = 1
+b._was_fg = True
+b._face = 1
+safe_touch = bot.geometry._mm_center_zone(
+    Z, bot.geometry._mm_body_margin_u(
+        CHAR, b.cfg, body_view, (1366, 768), body_hud))
+c = step(b, m=right_mon, size=(1366, 768), dot=[safe_touch[2], 0.5],
+         view=body_view, hud=body_hud, now=2500.0)
+check("身位触达右安全线：立即往左回程",
+      "left" in down_keys(c) and "right" not in down_keys(c), c)
+check("身位触达安全线：不先攻击旁边的怪", "KeyA" not in down_keys(c), c)
+check("身位触达安全线：状态明确",
+      "到达边界" in b.snapshot()[1]["act"], b.snapshot()[1])
+
+# 黄点接近右墙但仍在范围内时，允许朝右转身，未到边界不强制回头。
 zone_wall_r = [0.35, 0.0, 0.8, 1.0]
 b = make(mode="area")
 b.cfg["mm_zone"] = zone_wall_r
@@ -1360,18 +1404,18 @@ b.cfg["skills"] = [FWD_SK]
 b._patrol_dir = 1
 b._was_fg = True
 b._face = -1
-c = step(b, m=right_mon, size=(1366, 768), dot=[0.79, 0.5],
+c = step(b, m=right_mon, size=(1366, 768), dot=[0.78, 0.5],
          view=[0.3, 0.0, 1.0, 1.0], hud=[0, 0, 1366, 768], now=5000.0)
 check("范围：贴边仍在范围内允许朝右转身", "right" in down_keys(c), c)
 check("范围：转身帧不出手", "KeyA" not in down_keys(c), c)
-check("范围：贴边打完准备往回走", b._patrol_dir == -1, (c, b._patrol_dir))
+check("范围：未到边界打完继续原方向", b._patrol_dir == 1, (c, b._patrol_dir))
 settle(b)
-c = step(b, m=right_mon, size=(1366, 768), dot=[0.79, 0.5],
+c = step(b, m=right_mon, size=(1366, 768), dot=[0.78, 0.5],
          view=[0.3, 0.0, 1.0, 1.0], hud=[0, 0, 1366, 768], now=5000.2)
 check("范围：贴边范围内可以打右侧怪", "KeyA" in down_keys(c), c)
 check("范围：出手后松开 right", b._held == 0, (c, b._held))
 
-# 左墙对称。
+# 左边界内侧对称。
 zone_wall_l = [0.05, 0.0, 0.5, 1.0]
 b = make(mode="area")
 b.cfg["mm_zone"] = zone_wall_l
@@ -1379,13 +1423,13 @@ b.cfg["skills"] = [FWD_SK]
 b._patrol_dir = -1
 b._was_fg = True
 b._face = 1
-c = step(b, m=left_mon, size=(1366, 768), dot=[0.06, 0.5],
+c = step(b, m=left_mon, size=(1366, 768), dot=[0.075, 0.5],
          view=[-0.1, 0.0, 0.7, 1.0], hud=[0, 0, 1366, 768], now=5000.0)
 check("范围：贴边仍在范围内允许朝左转身", "left" in down_keys(c), c)
 check("范围：转身帧不出手", "KeyA" not in down_keys(c), c)
-check("范围：贴边打完准备往回走", b._patrol_dir == 1, (c, b._patrol_dir))
+check("范围：未到边界打完继续原方向", b._patrol_dir == -1, (c, b._patrol_dir))
 settle(b)
-c = step(b, m=left_mon, size=(1366, 768), dot=[0.06, 0.5],
+c = step(b, m=left_mon, size=(1366, 768), dot=[0.075, 0.5],
          view=[-0.1, 0.0, 0.7, 1.0], hud=[0, 0, 1366, 768], now=5000.2)
 check("范围：贴边范围内可以打左侧怪", "KeyA" in down_keys(c), c)
 
@@ -1423,7 +1467,7 @@ check("范围：右侧越界立即向左", "left" in down_keys(c) and b._held ==
 c = step(b, m=[], size=(1366, 768), dot=None, now=4001.0)
 check("范围：越界后黄点丢失仍保持向左",
       b._held == -1 and "left" not in up_keys(c), (c, b._held))
-check("范围：黄点丢失回程状态明确", "已越界" in b.snapshot()[1]["act"], b.snapshot()[1])
+check("范围：黄点丢失回程状态明确", "到达边界" in b.snapshot()[1]["act"], b.snapshot()[1])
 c = step(b, m=[], size=(1366, 768), dot=None, now=4003.2)
 check("范围：黄点丢失回程超时后停住等定位",
       b._held == 0 and b._patrol_dir == -1, (c, b._held, b._patrol_dir))
@@ -1461,7 +1505,7 @@ print("\n[34] 范围边界概率越界：黄点失效不清空、连招等待段
 b = make(mode="area")
 b.cfg["mm_zone"] = Z
 b._patrol_dir = 1
-c = step(b, m=[], size=(1366, 768), dot=[0.79, 0.5], now=8000.0)
+c = step(b, m=[], size=(1366, 768), dot=[0.8, 0.5], now=8000.0)
 check("范围：贴边时已确认右侧墙", b._diag.get("mm_wall") == 1, b._diag)
 c = step(b, m=[], size=(1366, 768), dot=None, now=8000.1)
 check("范围：黄点刚丢失时仍封外侧", "right" not in down_keys(c), c)
@@ -1566,9 +1610,9 @@ b.cfg["mm_zone"] = Z
 b._patrol_dir = -1
 b._held = -1
 b._down.clear()                       # 内部以为 left 还按着，游戏实际没收到
-b._patrol_last_u = 0.78               # 贴右墙，掉头会被边界挡回 left
+b._patrol_last_u = 0.8                # 到达右边界，掉头会被边界挡回 left
 b._patrol_stall_since = 1000.0
-c = step(b, m=[], size=(1366, 768), dot=[0.78, 0.5], now=1002.0)
+c = step(b, m=[], size=(1366, 768), dot=[0.8, 0.5], now=1002.0)
 check("范围卡住：重新发出 left 按下", "left" in down_keys(c), c)
 check("范围卡住：最终方向仍是 left", b._held == -1 and b._patrol_dir == -1,
       (b._held, b._patrol_dir))
@@ -1576,7 +1620,7 @@ check("范围卡住：状态标明重新按方向", "重新按方向" in b.snaps
       b.snapshot()[1])
 check("范围卡住：诊断记录实际按键状态",
       b._diag.get("held") == -1 and b._diag.get("patrol_dir") == -1, b._diag)
-c = step(b, m=[], size=(1366, 768), dot=[0.78, 0.5], now=1002.1)
+c = step(b, m=[], size=(1366, 768), dot=[0.8, 0.5], now=1002.1)
 check("范围卡住：下一帧不重复补按", "left" not in down_keys(c), c)
 
 b = make(mode="area")
@@ -1690,20 +1734,20 @@ check("范围回头打：清完怪继续向左巡逻",
       "left" in down_keys(c) and b._held == -1 and b._patrol_dir == -1,
       (c, b._held, b._patrol_dir))
 
-# 人物贴右墙余量但仍在范围内时，反向框罩住右侧怪仍可先转身打。
+# 人物接近右边界但仍在范围内时，反向框罩住右侧怪仍可先转身打。
 b = make(mode="area")
 b.cfg["mm_zone"] = Z
 b.cfg["skills"] = [FWD_SK]
 b._patrol_dir = 1
 b._was_fg = True
 b._face = -1
-c = step(b, m=right_mon, size=(1366, 768), dot=[0.79, 0.5],
+c = step(b, m=right_mon, size=(1366, 768), dot=[0.775, 0.5],
          view=[0.1, 0.0, 0.9, 1.0], hud=area_hud, now=11000.0)
 check("范围回头打：贴边仍在范围内允许朝右转身", "right" in down_keys(c), c)
 check("范围回头打：转身帧不出手", "KeyA" not in down_keys(c), c)
-check("范围回头打：打完准备往回走", b._patrol_dir == -1, (c, b._patrol_dir))
+check("范围回头打：未到边界打完继续原方向", b._patrol_dir == 1, (c, b._patrol_dir))
 settle(b)
-c = step(b, m=right_mon, size=(1366, 768), dot=[0.79, 0.5],
+c = step(b, m=right_mon, size=(1366, 768), dot=[0.775, 0.5],
          view=[0.1, 0.0, 0.9, 1.0], hud=area_hud, now=11000.2)
 check("范围回头打：贴边仍在范围内可以打右侧怪", "KeyA" in down_keys(c), c)
 

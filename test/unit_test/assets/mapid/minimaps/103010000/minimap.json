@@ -1,0 +1,18 @@
+{
+  "file": "minimap.png",
+  "mask_file": "minimap_mask.png",
+  "w": 287.0,
+  "h": 118.0,
+  "src": "bundle",
+  "center_x": 2920.0,
+  "center_y": 27.0,
+  "mag": 4,
+  "scale": 16.0,
+  "sx": 1.0,
+  "sy": 1.0,
+  "marker_top_offset_px": -7,
+  "view_h": 118,
+  "scroll_max": 0,
+  "map_id": "103010000",
+  "name": "废都南方工地"
+}

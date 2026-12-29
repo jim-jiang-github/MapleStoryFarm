@@ -95,8 +95,9 @@ def skill_scale(cfg, size):
     return min(3.0, max(0.3, float(size[0]) / bw))
 
 
-MM_EDGE = 0.04             # 小地图墙的内缩余量（归一化 0~1）：留一个识别周期的余量，避免黄点更新间隙越界
 MM_DOT_STALE = 1.2         # 黄点这么多秒没读到就当墙失效（闪烁/被挡时别把人钉死在原地）
+CHAR_BODY_WIDTH_REF = 54.0 # 1366 宽基准下的人物身体宽度（像素）
+MM_MIN_CENTER_SPAN = 1e-4  # 范围比人物还窄时保留极小的中心活动区间
 def _mm_inside(zone, dot):
     """人物黄点是否仍在 mm_zone 左右范围内（只看小地图归一化的 X）。"""
     if not zone or len(zone) < 4 or not dot or len(dot) < 2:
@@ -105,32 +106,89 @@ def _mm_inside(zone, dot):
     return zone[0] <= u <= zone[2]
 
 
+def _mm_body_margin_u(char_box, cfg, view, size, hud):
+    """人物身体半宽换算成小地图 HUD 归一化单位。
+
+    范围线约束的是整个人物，黄点则是人物中心。中心左右各需要让出半个
+    身位，合计让出一个完整身位宽度。人物名牌不可用时按当前画面缩放比例
+    取基准身宽，保证丢失定位的短暂阶段仍保留身体余量。
+    """
+    if not view or len(view) < 4 or not hud or len(hud) < 4:
+        return 0.0
+    try:
+        view_span = float(view[2]) - float(view[0])
+        hud_w = float(hud[2]) - float(hud[0])
+    except (TypeError, ValueError):
+        return 0.0
+    if view_span <= 0 or hud_w <= 0:
+        return 0.0
+    body_w = 0.0
+    try:
+        if char_box is not None and len(char_box) == 4:
+            body = char_body_box(char_box)
+            body_w = max(0.0, float(body[2]) - float(body[0]))
+    except (TypeError, ValueError):
+        body_w = 0.0
+    if body_w <= 0 and size and size[0]:
+        body_w = CHAR_BODY_WIDTH_REF * skill_scale(cfg, size)
+    if body_w <= 0:
+        return 0.0
+    # 屏幕像素 -> 小地图 HUD 像素的横向比例是 view_span，
+    # 再除以 HUD 宽度得到归一化 u。半宽即单侧需要让出的距离。
+    half_u = 0.5 * body_w * view_span / hud_w
+    return max(0.0, min(0.5, half_u))
+
+
+def _mm_center_zone(zone, margin=0.0):
+    """把范围线换算成黄点中心可到达的安全区间。"""
+    if not zone or len(zone) < 4:
+        return zone
+    try:
+        lo, hi = float(zone[0]), float(zone[2])
+        margin = max(0.0, float(margin))
+    except (TypeError, ValueError):
+        return zone
+    if hi < lo:
+        lo, hi = hi, lo
+    if hi <= lo:
+        return []
+    if margin <= 0.0:
+        return [lo, 0.0, hi, 1.0]
+    if hi - lo <= margin * 2.0:
+        mid = (lo + hi) / 2.0
+        half = MM_MIN_CENTER_SPAN / 2.0
+        return [mid - half, 0.0, mid + half, 1.0]
+    return [lo + margin, 0.0, hi - margin, 1.0]
+
+
 def _mm_return_dir(zone, dot):
-    """黄点已经越出左右范围时，返回应走的 X 方向。"""
+    """黄点到达左右安全边界时，返回应走的 X 方向。"""
     if not zone or len(zone) < 4 or not dot or len(dot) < 2:
         return None
     u = float(dot[0])
-    if u < zone[0]:
+    if u <= zone[0]:
         return 1
-    if u > zone[2]:
+    if u >= zone[2]:
         return -1
     return None
 
 
 def _mm_block(zone, dot):
-    """小地图墙：黄点已贴到允许范围的哪条边，就封死往那个方向走。
+    """小地图边界：黄点到达允许范围的边线，就封死继续向外的方向。
 
     返回 -1（不能再往左）/ 1（不能再往右）/ None（不拦：没圈范围、没黄点、
     或人在范围中间）。zone 是 [u1,v1,u2,v2]，只用 u1/u2 做左右边界，dot 是
     server 喂的黄点 [u, v]——黄点超过 MM_DOT_STALE 秒没读到时 server 直接
     喂 None，这里自然不拦（失效开放，别让人物在原地被钉死）。
+
+    传入的是扣掉人物身位后的中心安全区间，到达边线即停止朝外。
     """
     if not zone or len(zone) < 4 or not dot or len(dot) < 2:
         return None
     u = float(dot[0])
-    if u <= zone[0] + MM_EDGE:
+    if u <= zone[0]:
         return -1
-    if u >= zone[2] - MM_EDGE:
+    if u >= zone[2]:
         return 1
     return None
 

@@ -548,6 +548,7 @@ class NavDebugger:
         self._last_loc_log = 0.0
         self._last_ground_fallback_log = 0.0
         self._anchor_hist = []           # 静止窗口，用于自动校正 anchor_dy
+        self._anchor_hist_source = None
         self.calib = {"running": False, "stage": "", "progress": "",
                       "results": {}, "metrics": {}, "trials": [],
                       "failed_trials": [], "walk": {}}
@@ -1348,6 +1349,10 @@ class NavDebugger:
                 results["jump_dx"] = round(min(
                     250.0, max(30.0, diagonal_metrics["horizontal_speed"]
                                       * combined_metrics["airtime"])), 1)
+            if diagonal_trials:
+                # 新标定的空中横速会改变提前松方向的物理基准；旧 trim 是
+                # 上一组速度下累加出来的补偿，继续沿用会把落点往反方向推。
+                results["jump_lead_trim"] = 0.0
 
             if len(anchor_residuals) >= 2:
                 resid = float(np.median(anchor_residuals))
@@ -1365,7 +1370,8 @@ class NavDebugger:
                 for key in ("speed_brake", "anchor_dy", "jump_up",
                             "jump_up_dx", "jump_dx", "jump_air_speed",
                             "jump_airtime", "jump_gravity",
-                            "jump_takeoff_vy", "walk_speed"):
+                            "jump_takeoff_vy", "walk_speed",
+                            "jump_lead_trim"):
                     if key in results:
                         next_cfg[key] = results[key]
                 try:
@@ -1640,14 +1646,11 @@ class NavDebugger:
             f"feet={self.info.get('feet')} pw={self.info.get('player_world')}")
 
     def _auto_correct_anchor(self, st, pw, feet):
-        """人物静止且只有小地图定位时，校准黄点→脚底偏移。
+        """人物静止时，按实际地面校准当前定位来源的脚底偏移。
 
-        不同地图/角色的黄点相对脚底高度并不统一（96px 会让当前地图的脚底
-        落到地面线下方 45px，直接被判「悬空」停机）。全景点云与 foothold
-        共用世界坐标，站立帧的地面残差就是可靠的 mini_anchor_dy 真值。
-        名字牌的位置另加在角色头顶，使用固定的 anchor_dy，两者不能混写；
-        旧实现把这份 12px 差值写进全局 anchor_dy，下一次切回名字牌就会把
-        已经站在平台上的角色误报成离地 12px。
+        不同地图、角色和分辨率的黄点/名字牌到脚底距离并不相同。站立帧的
+        foothold 残差就是对应定位来源的真值：小地图写 mini_anchor_dy，
+        名字牌写 anchor_dy。两者分开保存，避免切换来源后把另一份偏移改坏。
         """
         if (pw is None or feet is None or self.nav is None
                 or self.graph is None or self.calib["running"]):
@@ -1661,13 +1664,23 @@ class NavDebugger:
             return None
         if float(mini.get("conf") or 0.0) < 0.80:
             return None
-        if st.get("player_source") != "minimap" or (st.get("nameplate") or {}).get("ok"):
+        source = st.get("player_source")
+        name = st.get("nameplate") or {}
+        if source == "minimap" and not name.get("ok"):
+            key, fallback, label = "mini_anchor_dy", "anchor_dy", "黄点"
+        elif source in ("nameplate", "plate"):
+            key, fallback, label = "anchor_dy", None, "名字牌"
+        else:
             return None
         mode = st.get("mode") or (st.get("cam") or {}).get("mode")
         if mode != "panorama" and float(st.get("loc_conf") or 0.0) < 0.8:
             return None
         now = time.monotonic()
         hist = self._anchor_hist
+        hist_source = getattr(self, "_anchor_hist_source", None)
+        if hist_source is not None and hist_source != key:
+            hist.clear()
+        self._anchor_hist_source = key
         hist.append((now, float(pw[0]), float(pw[1])))
         while hist and now - hist[0][0] > 0.6:
             hist.pop(0)
@@ -1687,23 +1700,24 @@ class NavDebugger:
         # 残差过大通常是小地图相机/黄点定位漂移，不能硬吸地面
         if abs(resid) < 12.0 or abs(resid) > 50.0:
             return None
-        old_mini = float(self.cfg.get("mini_anchor_dy",
-                                      self.cfg.get("anchor_dy", 0.0)))
+        old_anchor = float(self.cfg.get(
+            key, self.cfg.get(fallback, 0.0) if fallback else 0.0))
         new_anchor = round(min(140.0, max(20.0,
-                                          old_mini + resid)), 1)
-        if (abs(new_anchor - old_mini) < 6.0
+                                          old_anchor + resid)), 1)
+        if (abs(new_anchor - old_anchor) < 6.0
                 or abs(float(hit[1]) - (float(pw[1]) + new_anchor)) > 5.0):
             return None
-        self.cfg["mini_anchor_dy"] = new_anchor
-        if getattr(self.nav, "anchor_dy", None) is not None:
+        self.cfg[key] = new_anchor
+        if (key == "mini_anchor_dy"
+                and getattr(self.nav, "anchor_dy", None) is not None):
             self.nav.anchor_dy = new_anchor
         hist.clear()
-        self._log(f"自动校准 mini_anchor_dy：地面残差 {resid:+.0f}px → "
-                  f"{new_anchor}（小地图黄点→脚底）")
+        self._log(f"自动校准 {key}：地面残差 {resid:+.0f}px → "
+                  f"{new_anchor}（{label}→脚底）")
         try:
             _save_cfg(self._cfg_file, self.cfg)
         except OSError as e:                                # noqa: BLE001
-            self._log(f"mini_anchor_dy 自动校准保存失败：{e}")
+            self._log(f"{key} 自动校准保存失败：{e}")
         return (float(pw[0]), float(pw[1]) + new_anchor)
 
     def replan(self, pos=None, preview=False):
@@ -1747,7 +1761,13 @@ class NavDebugger:
     def _replan_locked(self, pos=None, preview=False):
         """replan 的锁内版本：_tick / 自动连跑里已经持有锁时调用。"""
         self.ensure()
-        if not self._localization_safe():
+        # 自动寻路正在执行跳/落后的纠错时，全景配准会短暂被稳定器拒绝；
+        # `_localization_safe_for_run` 已核对画面新鲜且小地图可用。手动
+        # 规划/预览仍走严格闸门。
+        loc_safe = (self._localization_safe_for_run()
+                    if getattr(self, "auto_run", False)
+                    else self._localization_safe())
+        if not loc_safe:
             self.err = "定位尚不可靠或画面已过期，暂不能规划"
             self._log_loc_state("重规划前定位不安全")
             return False
@@ -1926,13 +1946,21 @@ class NavDebugger:
         """
         if force_replan or not prev or not nxt or not feet:
             return False
+        # 跳板/绳梯前的最后一段 walk 是精确决策点。即使两步同为向右走，
+        # 也不能省掉松键站稳：角色松键后还会惯性滑行一段，带着这段速度
+        # 进入起跳点会把规划站位整体推过几十像素。
+        if (nxt.get("action") == "walk"
+                and (nxt.get("to_jump") or nxt.get("takeoff_edge"))):
+            return False
         pa, na = prev.get("action"), nxt.get("action")
         fx, fy = float(feet[0]), float(feet[1])
         nf = nxt.get("from") or ()
         if len(nf) < 2 or abs(fy - float(nf[1])) > WALK_CHAIN_Y_DEV:
             return False
 
-        if na == "walk" and pa in ("jump", "drop", "climb"):
+        # 跳跃落地时可能仍带着水平惯性。落地后先松键站稳，再从实际
+        # 坐标续走；直接接入同向巡航会把残余速度带进下一段，冲过目标。
+        if na == "walk" and pa in ("drop", "climb"):
             direction = int(nxt.get("dir") or 0)
             nt = nxt.get("to") or ()
             if not direction and len(nt) >= 1:
@@ -1957,7 +1985,13 @@ class NavDebugger:
                 return ((float(nt[0]) - fx) * direction
                         > GOAL_ARRIVE_X)
             return False
-        if na == "drop" and pa in ("walk", "drop"):
+        if na == "drop" and pa == "walk":
+            # 下穿点常贴着窄平台边缘。前一段若还差几十像素就抢跑，
+            # 角色会在还没进入目标平台横向范围时开始下落，并且带速度
+            # 穿过目标层。必须先走到规划下穿点附近；同向普通边缘下落
+            # 仍可在贴近起点时直接续跑。
+            return abs(fx - float(nf[0])) <= WALK_CHAIN_DEV
+        if na == "drop" and pa == "drop":
             return True
         if na == "climb" and pa == "walk":
             return True
@@ -1999,7 +2033,8 @@ class NavDebugger:
         # 的起跳点，不再整条 A* 重规划。A* 的起点吸附会在相邻节点间摆动，
         # 把「本来能跳上去」的步改成先回头再跳，是台阶前折返的主要来源。
         if nxt["action"] == "jump":
-            return self._jump_reach(feet, nxt) is None
+            return (abs(feet[0] - float(nxt["from"][0])) <= REUSE_X_OTHER
+                    and self._jump_reach(feet, nxt) is None)
         if nxt["action"] == "climb":
             # 绳梯的起点节点只负责给爬绳提供入口。人物已经在同一层、
             # 离绳心不超过斜跳窗口时，直接交给 climb 低速对齐，
@@ -2009,7 +2044,14 @@ class NavDebugger:
                       float(self.cfg.get("rope_jump_dx", 0.0) or 0.0))
             return (abs(feet[0] - rx) <= win
                     and abs(feet[1] - nxt["from"][1]) <= WALK_CHAIN_Y_DEV)
-        xlim = (WALK_REUSE_X if nxt["action"] == "walk" else REUSE_X_OTHER)
+        if nxt["action"] == "walk" and (nxt.get("to_jump")
+                                         or nxt.get("takeoff_edge")):
+            # 精确对齐步不能沿用旧锚点让 Pilot“以为已经到位”；偏差超过
+            # 小容差就从停稳后的真实位置重新规划，不再追一个已经越过的点。
+            xlim = REUSE_X_OTHER
+        else:
+            xlim = (WALK_REUSE_X if nxt["action"] == "walk"
+                    else REUSE_X_OTHER)
         # 跳/落/爬结束后接平路，只有真正落在下一段起点附近才能沿用
         # 旧计划。普通 walk→walk 链可宽一些，动作后的落点偏差过大会让
         # Pilot 用旧步长和刹车锚点冲出平台。
@@ -2019,6 +2061,10 @@ class NavDebugger:
         if (nxt["action"] == "walk" and previous
                 and previous.get("action") in ("jump", "drop", "climb")):
             xlim = WALK_CHAIN_DEV
+        if nxt["action"] == "drop":
+            # 下穿/走边起点离窄平台端点很近，13px 的偏差就可能让角色
+            # 带着横速从目标层外侧穿过。落点稍有偏差就从实际位置重算。
+            xlim = min(xlim, 10.0)
         return (abs(feet[0] - nxt["from"][0]) <= xlim
                 and abs(feet[1] - nxt["from"][1]) <= WALK_CHAIN_Y_DEV)
 
@@ -2445,9 +2491,13 @@ class NavDebugger:
             # （单步调试不巡航，cruise 不传 = 每步松键停下）
             self.pilot = Pilot(self.sender,
                                tol={"walk_lead": self.cfg["walk_lead"],
+                                    "walk_speed": self.cfg.get("walk_speed", 0.0),
                                     "jump_lead": self.cfg["jump_lead"],
                                     "jump_lead_trim":
                                         self.cfg.get("jump_lead_trim", 0.0),
+                                    "jump_air_speed":
+                                        self.cfg.get("jump_air_speed", 0.0),
+                                    "jump_settle_frames": 6,
                                     "jump_align": self.cfg["jump_align"],
                                     "edge_slow": self.cfg["edge_slow"],
                                     "rope_jump_dx": self.cfg["rope_jump_dx"],
@@ -2858,9 +2908,10 @@ class NavDebugger:
                                 self._stuck_recover_ok(feet)
                             else:
                                 self._recover_reset()
-                        # 跳跃落点自学习：斜跳冲过头 → 加大提前松方向量，
-                        # 落不到 → 减小。每次 ±6px、总范围 [-20, 60]，只在
-                        # 自动寻路里收敛（单步调试不污染参数）。
+                        # 跳跃落点诊断。提前量由启动标定的空中横速、滞空和
+                        # 制动常量直接给出；不再用每次落点在线“学习” trim。
+                        # 旧在线学习会在一次偏短后继续加长按键、下一次过冲，
+                        # 令 20~40px 的短跳逐步变成完整长跳，破坏已标定参数。
                         jump_done = res.get("action") == "jump"
                         if (not jump_done and self.step_i > 0
                                 and res.get("state") in ("step_done",
@@ -2871,19 +2922,8 @@ class NavDebugger:
                                 and getattr(self.pilot, "jump_dev", None)
                                 is not None):
                             dev = float(self.pilot.jump_dev)
-                            trim = (float(self.cfg.get("jump_lead_trim", 0.0))
-                                    + max(-6.0, min(6.0, dev * 0.6)))
-                            trim = max(-20.0, min(60.0, trim))
-                            if abs(trim - self.cfg.get("jump_lead_trim", 0.0)) > 0.5:
-                                self._log(f"跳跃落点偏差 {dev:+.0f}px → "
-                                          f"提前松方向修正量 "
-                                          f"{self.cfg.get('jump_lead_trim', 0):.0f}"
-                                          f"→{trim:.0f}px")
-                            self.cfg["jump_lead_trim"] = trim
-                            try:
-                                _save_cfg(self._cfg_file, self.cfg)
-                            except OSError:                  # noqa: BLE001
-                                pass
+                            self._log(f"跳跃落点偏差 {dev:+.0f}px"
+                                      "（保留已标定提前量）")
                         # 自动寻路模式：直线段由 cruise 合并成一次连续执行，
                         # 只有走到决策点（跳/爬/落/拐弯/贴边/终点）才松键
                         # 停顿一下，用稳定坐标确认是否到位再续跑。快续只留给
@@ -2901,6 +2941,7 @@ class NavDebugger:
                                 or prev["action"] != "walk"
                                 or nxt["action"] != "walk"
                                 or nxt.get("dir") != prev.get("dir")
+                                or nxt.get("to_jump")
                                 or nxt.get("takeoff_edge"))
                             if nxt and (nxt.get("takeoff_edge")
                                         or nxt.get("takeoff_wall")):
@@ -3202,6 +3243,24 @@ class NavDebugger:
             if self._at_goal(feet):
                 self._finish_arrival()
                 return
+            # 规划器从接近网格节点的实际位置起步时，偶尔会生成一个只有
+            # 1~12px 的“走回节点”步骤；人物其实已经在它的到达带里。
+            # 这类步骤交给 Pilot 会立即完成，外层随后又按同一坐标重规划，
+            # 形成同一步无限重复。直接跳到后续真正需要执行的动作。
+            while self.step_i + 1 < len(self.steps):
+                head = self.steps[self.step_i]
+                if (head.get("action") != "walk"
+                        or abs(float(head.get("dx") or 0.0))
+                        > CHAIN_ANY_DEV):
+                    break
+                hx, hy = head.get("to") or (None, None)
+                if (hx is None or feet is None
+                        or abs(float(feet[0]) - float(hx))
+                        > CHAIN_ANY_DEV + 6.0
+                        or abs(float(feet[1]) - float(hy))
+                        > WALK_CHAIN_Y_DEV):
+                    break
+                self.step_i += 1
             if not self.steps or self.step_i >= len(self.steps):
                 if not self._replan_locked(feet):
                     self.auto_run = False
@@ -3216,6 +3275,15 @@ class NavDebugger:
             raw_seg = self.steps[self.step_i:seg_end]
             seg = (self._merge_cruise_steps(raw_seg)
                    if cruise_on else raw_seg)
+            if (cruise_on and seg and raw_seg
+                    and seg[0].get("action") == "walk"
+                    and seg_end < len(self.steps)):
+                # 巡航停在最后一个跳板对齐步之前时，保留“下一目标是跳板”
+                # 的意图，避免终点只差十几像素就按普通 14px 容差直接结束。
+                follow = self.steps[seg_end]
+                if follow.get("to_jump"):
+                    seg = [dict(seg[0], to_jump=True,
+                                to_jump_up=bool(follow.get("to_jump_up")))]
             self._cruise_start = self.step_i
             self._cruise_n = len(raw_seg)
             self._cruise_active = self._cruise_n > 1
@@ -3288,9 +3356,13 @@ class NavDebugger:
                                           if self.pilot else [])
             self.pilot = Pilot(self.sender,
                                tol={"walk_lead": self.cfg["walk_lead"],
+                                    "walk_speed": self.cfg.get("walk_speed", 0.0),
                                     "jump_lead": self.cfg["jump_lead"],
                                     "jump_lead_trim":
                                         self.cfg.get("jump_lead_trim", 0.0),
+                                    "jump_air_speed":
+                                        self.cfg.get("jump_air_speed", 0.0),
+                                    "jump_settle_frames": 6,
                                     "jump_align": self.cfg["jump_align"],
                                     "edge_slow": self.cfg["edge_slow"],
                                     "rope_jump_dx": self.cfg["rope_jump_dx"],
@@ -4360,6 +4432,28 @@ async def mini_dot():
             view_prev = previous
             # 范围线必须继续用实测相机，不能跟着紫框一起做显示平滑。
             view_full = _mini_view_norm(frame, clip=False)
+            if view_full is None and pos:
+                # 导航定位暂不可用时，仍用当前帧黄点和人物屏幕 X 推视野。
+                # 不能把上次坏掉的 match_hud 或“人物永远在 48.5%”的粗模型
+                # 暴露给主页，否则右侧范围线会投影到人物身上。
+                anchor_x = None
+                provider = getattr(dbg, "char_provider", None)
+                if provider is not None:
+                    try:
+                        person = provider() or {}
+                        if person.get("fresh") and person.get("screen"):
+                            anchor_x = float(person["screen"][0])
+                    except (TypeError, ValueError, IndexError):
+                        anchor_x = None
+                from nav.minilocator import minimap_view_from_dot_px
+
+                fallback = minimap_view_from_dot_px(
+                    frame, getattr(dbg.nav, "mini", None), pos,
+                    anchor_x=anchor_x)
+                if fallback:
+                    view_full = [float(v) for v in fallback]
+                    if view is None:
+                        view = view_full
         except Exception:
             return JSONResponse({"ok": False, "view": view,
                                  "view_full": view_full})
@@ -4533,6 +4627,17 @@ async def set_goal(request: Request):
     dbg.touch()
     d = await _body(request)
     want_auto = bool(d.get("auto"))
+    # 新目标先抢占旧路线：即使后续定位刷新失败或目标坐标无效，也不能让
+    # 旧路线继续按键跑下去。状态修改和释放输入都在同一把锁内完成；新目标
+    # 验证通过后再从人物实际位置启动，整个服务同一时刻只执行一条路线。
+    with dbg.lock:
+        dbg.auto_run = False
+        dbg._auto_next = False
+        dbg.settle_until = 0.0
+        dbg.settle_deadline = 0.0
+        dbg._settle_step = None
+        dbg._still_n = 0
+        dbg._halt("")
     if want_auto:
         fresh, msg = await asyncio.to_thread(dbg.refresh_localization)
         if not fresh:
@@ -4568,18 +4673,17 @@ async def set_goal(request: Request):
                 return JSONResponse({"ok": False,
                                      "err": "相机还没就绪（定位丢失），先等画面出现再点"})
             wx, wy = float(wpt[0]), float(wpt[1])
-        hit = dbg.nav.md.ground_at(wx, wy, tol=60.0)
-        # 任何一次新目标都必须彻底退出上一轮 running/settling 并释放按键。
-        # 旧实现只在「仅预览」时 halt；上一轮若卡在 settling/心跳失败，
-        # auto=true 的新目标保持旧的 running 状态，start_auto 会直接拒绝
-        # 「上一步还在执行」，表现就是到点后再点寻路完全不动。
-        dbg.auto_run = False
-        dbg._auto_next = False
-        dbg.settle_until = 0.0
-        dbg.settle_deadline = 0.0
-        dbg._settle_step = None
-        dbg._still_n = 0
-        dbg._halt("")
+        hit = dbg.nav.md.ground_at(wx, wy, tol=60.0, x_tol=GROUND_X_TOL)
+        if hit is not None:
+            seg = hit[0]
+            try:
+                lo, hi = sorted((float(seg["x1"]), float(seg["x2"])))
+            except (KeyError, TypeError, ValueError):
+                pass
+            else:
+                # 预览图和全景定位有几像素横向误差。点到平台边缘外侧但仍在
+                # 容差内时，把目标拉回真实段内，避免最后精确一步送回悬空处。
+                wx = min(max(float(wx), lo), hi)
         dbg.goal = (wx, float(hit[1]) if hit else wy)
         dbg._log(f"目标设为 ({dbg.goal[0]:.0f},{dbg.goal[1]:.0f})"
                  + ("（已吸附地面）" if hit else "（未吸附地面，A* 会就近吸附）"))

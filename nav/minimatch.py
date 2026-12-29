@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import time
 
+FINGERPRINT_SEARCH_LIMIT = 24
+VERIFY_CANDIDATES = 12
+VERIFY_ACCEPT_SCORE = 0.45
+
 
 def content_box_candidates(box):
     """Generate inner content crops that exclude common HUD frame thicknesses."""
@@ -66,39 +70,97 @@ def identify_map_fingerprint(frame, box, identifier, top_k=3, map_ids=None):
 
     The visible HUD crop can include several pixels of frame/padding.  Try the
     existing crop variants, rank every map with the cached 64x64 fingerprints,
-    and keep the best score for each map across those variants.  This path is
-    intentionally independent of navigation-map template matching.
+    then verify the shortlist directly against the matching minimap thumbnails.
+    Wide maps show only a horizontally scrolled 210px window in the HUD, so
+    fingerprints alone can rank a short strip above the real map; a direct
+    1:1 template match against the shortlist's ``minimap.png`` removes those
+    false positives without scanning the full library.
     """
     t0 = time.perf_counter()
     if map_ids is None:
         identifier._ensure_entries()
     best = {}
+    observations = {}
     candidates = [list(box)] + content_box_candidates(box)
     for crop_box in candidates:
         crop, _ = identifier.hud_crop(frame, box=crop_box, normalize=False)
         if crop is None:
             continue
         ranked = identifier.fingerprint_matches(
-            crop, limit=max(8, top_k * 3), map_ids=map_ids)
-        for item in ranked.get("matches") or []:
+            crop, limit=max(FINGERPRINT_SEARCH_LIMIT, top_k * 8),
+            map_ids=map_ids)
+        matches = ranked.get("matches") or []
+        if not matches:
+            continue
+        for item in matches:
             map_id = str(item.get("map_id") or "")
             score = float(item.get("score") or 0.0)
+            if not map_id:
+                continue
+            observations.setdefault(map_id, []).append(
+                (crop_box, int(item.get("crop_index") or 0)))
             previous = best.get(map_id)
-            if not map_id or (previous is not None and score <= previous[0]):
+            if previous is not None and score <= previous[0]:
                 continue
             best[map_id] = (score, crop_box, item.get("name", ""))
     ordered = sorted(best.items(), key=lambda entry: entry[1][0], reverse=True)
     if not ordered:
         return None
-    winner_score, winner_box, _winner_name = ordered[0][1]
+
+    shortlist = [map_id for map_id, _ in ordered[:VERIFY_CANDIDATES]]
+    verified = {}
+    try:
+        entries = identifier._subset_entries(shortlist)
+    except Exception:  # noqa: BLE001 缺缩略图时退回指纹结果
+        entries = []
+    entries_by_id = {str(entry["map_id"]): entry for entry in entries}
+    crops_by_box = {}
+
+    def crops_for(crop_box):
+        key = tuple(int(v) for v in crop_box)
+        if key not in crops_by_box:
+            crop, _ = identifier.hud_crop(frame, box=crop_box, normalize=False)
+            if crop is None:
+                crops_by_box[key] = None
+            else:
+                gray, _ = identifier._preprocess(crop)
+                crops_by_box[key] = identifier._qcrops(gray)
+        return crops_by_box[key]
+
+    for map_id in shortlist:
+        entry = entries_by_id.get(map_id)
+        if entry is None:
+            continue
+        best_ncc = None
+        for crop_box, crop_index in observations.get(map_id, ()):
+            crops = crops_for(crop_box)
+            if not crops or crop_index < 0 or crop_index >= len(crops):
+                continue
+            score = identifier._score_one(
+                crops[crop_index], entry["canvas"], (1.0,))
+            if score is not None and (best_ncc is None or score > best_ncc):
+                best_ncc = float(score)
+        if best_ncc is not None:
+            verified[map_id] = best_ncc
+
+    verified_order = sorted(verified.items(), key=lambda kv: kv[1], reverse=True)
+    trusted = [(map_id, score) for map_id, score in verified_order
+               if score >= VERIFY_ACCEPT_SCORE]
+    if trusted:
+        final = [(map_id, score, best[map_id][1], best[map_id][2])
+                 for map_id, score in trusted]
+    else:
+        final = [(map_id, best[map_id][0], best[map_id][1], best[map_id][2])
+                 for map_id, _ in ordered]
+    winner_score, winner_box = final[0][1], final[0][2]
     result = {
         "ok": True,
         "method": "fingerprint",
-        "maps": [map_id for map_id, _ in ordered[:top_k]],
+        "maps": [item[0] for item in final[:top_k]],
         "candidates": [
-            {"map_id": map_id, "name": value[2],
-             "conf": round(float(value[0]), 4)}
-            for map_id, value in ordered[:top_k]
+            {"map_id": map_id, "name": name,
+             "conf": round(float(score), 4)}
+            for map_id, score, _box, name in final[:top_k]
         ],
         "ms": round((time.perf_counter() - t0) * 1000, 1),
     }

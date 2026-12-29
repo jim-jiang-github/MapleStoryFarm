@@ -42,6 +42,15 @@ def write_basic_map(root: Path, map_id: str, dot=(31, 13)):
 
 
 class BasicMinimapResourcesTest(unittest.TestCase):
+    def test_runtime_map_box_prefers_refined_over_stale_manual(self):
+        frame = np.zeros((240, 400, 3), dtype=np.uint8)
+        box = minimap._runtime_map_box({
+            "hud_box_manual": [1, 2, 190, 130],
+            "hud_box_refined": [15, 20, 95, 60],
+            "hud_box_frame": [400, 240],
+        }, frame)
+        self.assertEqual(box, [15, 20, 95, 60])
+
     def test_low_confidence_match_discards_stale_hud_alignment_cache(self):
         with tempfile.TemporaryDirectory() as tmp:
             data = Path(tmp)
@@ -196,11 +205,14 @@ class BasicMinimapRuntimeTest(unittest.TestCase):
             self.addCleanup(item.stop)
         self.old_cfg_source = minimap._cfg_source[0]
         self.old_frame_source = minimap._frame_source[0]
+        self.old_player_x_source = minimap._player_screen_x_source[0]
         minimap.set_config_source(lambda: {})
         minimap.set_frame_source(lambda: self.frame)
+        minimap.set_player_screen_x_source(lambda: None)
         minimap.reset_profile_state()
         self.addCleanup(minimap.set_config_source, self.old_cfg_source)
         self.addCleanup(minimap.set_frame_source, self.old_frame_source)
+        self.addCleanup(minimap.set_player_screen_x_source, self.old_player_x_source)
         self.addCleanup(minimap.reset_profile_state)
 
     def write_cfg(self, map_id="001000000", box=None):
@@ -226,6 +238,20 @@ class BasicMinimapRuntimeTest(unittest.TestCase):
         self.assertEqual(info["map_id"], "001000000")
         self.assertIsNotNone(info["dot"])
         self.assertIsNotNone(info["view"])
+
+    def test_detected_view_uses_character_screen_x_as_anchor(self):
+        self.write_cfg()
+        centered = minimap._detect_independent(self.frame)["view"]
+        minimap.set_player_screen_x_source(lambda: 300.0)
+        anchored = minimap._detect_independent(self.frame)["view"]
+        self.assertIsNotNone(centered)
+        self.assertIsNotNone(anchored)
+        self.assertLess(anchored[0], centered[0])
+        # 400px 基准图的 scale=1，视野投影宽 400px；黄点 x=46 必须
+        # 正好落在锚定前 300/400 的视野位置。
+        self.assertAlmostEqual(anchored[0], (46.0 - 300.0) / 400.0, delta=0.004)
+        self.assertAlmostEqual(anchored[2], (46.0 - 300.0 + 400.0) / 400.0,
+                               delta=0.004)
 
     def test_match_failure_keeps_an_estimated_view_for_preview_range_lines(self):
         self.write_cfg()

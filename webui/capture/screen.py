@@ -306,7 +306,9 @@ class Grabber:
         self._capture_boosts = {}
         self._base_interval = 1.0 / float(target_fps)
         self.interval = self._base_interval
-        self.lock = threading.Lock()
+        # 抓屏线程用同一个条件变量发布新帧，识别线程可以等待帧更新，
+        # 不需要各自维护一套轮询帧率。
+        self.lock = threading.Condition()
         self.frame = placeholder()
         self.window_found = False
         self.window_minimized = False
@@ -320,6 +322,7 @@ class Grabber:
         self.last_sent_wall = 0.0
         self.frames_sent = 0
         self.last_frame_ts = 0.0
+        self.frame_seq = 0
         self.error = ""
         self.debug_frames = None
         self.debug_frame_name = ""
@@ -458,6 +461,32 @@ class Grabber:
     def snapshot(self):
         with self.lock:
             return self.frame.copy() if self.frame is not None else placeholder()
+
+    def wait_for_frame(self, after_seq=0, timeout=None):
+        """等待抓屏线程发布比 after_seq 更新的帧。
+
+        返回 ``(frame_seq, frame_copy)``；超时或没有新帧时返回 ``None``。
+        多个识别消费者各自记录自己的序号，共享同一份抓屏频率，不会各自
+        触发额外的系统截图。
+        """
+        try:
+            after_seq = int(after_seq)
+        except (TypeError, ValueError):
+            after_seq = 0
+        deadline = None
+        if timeout is not None:
+            deadline = time.monotonic() + max(0.0, float(timeout))
+        with self.lock:
+            while self.frame_seq <= after_seq:
+                remaining = None
+                if deadline is not None:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        return None
+                self.lock.wait(remaining)
+            if self.frame is None:
+                return None
+            return self.frame_seq, self.frame.copy()
 
     def stamp(self):
         """最新一帧的时间戳。判断"抓到的是不是前置之后的新帧"用。"""
@@ -599,6 +628,8 @@ class Grabber:
             frame, mode, name, index, count = self._next_debug_frame()
             with self.lock:
                 self.frame = frame
+                self.frame_seq += 1
+                self.lock.notify_all()
                 self.window_found = True
                 self.window_minimized = False
                 self.client_size = (frame.shape[1], frame.shape[0])
@@ -660,6 +691,8 @@ class Grabber:
 
                 with self.lock:
                     self.frame = frame
+                    self.frame_seq += 1
+                    self.lock.notify_all()
                     # 桌面/锁屏帧不是游戏画面：window_found 必须为 False，
                     # 否则断线重连、挂机、识别会拿桌面帧继续跑。
                     self.window_found = mode not in ("desktop", "locked")

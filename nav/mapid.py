@@ -22,11 +22,12 @@ from .minidata import (iter_minimap_dirs, load_minimap, load_minimap_meta,  # no
 THUMB_PX = 64
 CLS_BG = 63
 VIEWPORTS = 3
+HUD_VIEW_WIDTH = 210     # 1366x768 客户端里小地图内容区的最大可见宽度
 SCALES_COARSE = (0.7, 0.85, 1.0, 1.15, 1.3, 1.5)
 SCALES_FINE = (0.7, 0.74, 0.78, 0.82, 0.86, 0.88, 0.9, 0.92, 0.94,
                0.95, 0.96, 0.965, 0.98, 1.0, 1.05, 1.1, 1.2, 1.3, 1.5)
 SCALES_SORTED = tuple(sorted(set(SCALES_FINE) | set(SCALES_COARSE)))
-_CACHE_VERSION = "minimap-fingerprints-v3"
+_CACHE_VERSION = "minimap-fingerprints-v4"
 _INDEX_CACHE = {}
 _FINGERPRINT_CACHE = {}
 _INDEX_CACHE_LOCK = threading.RLock()
@@ -169,6 +170,14 @@ class MapIdentifier:
     @staticmethod
     def _views(canvas):
         height, width = canvas.shape
+        # 游戏里的小地图只显示完整 canvas 中的一个固定宽度窗口，
+        # 宽地图会随人物水平滚动。旧实现只裁高地图，把 340x123 这类
+        # 宽地图整张压进 64x64，和画面上 210px 的局部窗口对不上，
+        # 很容易误命中其他地图。这里为宽地图预存左/中/右三个窗口。
+        if width > HUD_VIEW_WIDTH:
+            view_w = HUD_VIEW_WIDTH
+            lefts = (0, max(0, (width - view_w) // 2), max(0, width - view_w))
+            return [canvas[:, left:left + view_w] for left in lefts]
         view_h = min(height, max(40, int(round(width / 2))))
         if height <= view_h:
             return [canvas] * VIEWPORTS
@@ -235,13 +244,20 @@ class MapIdentifier:
                 "canvas": canvas, "cw": cw, "ch": ch}
 
     def _build_entries(self):
-        entries = []
-        thumbs = []
-        for directory in iter_minimap_dirs():
+        directories = list(iter_minimap_dirs())
+
+        def load_one(directory):
             minimap = load_minimap_meta(directory)
             if minimap is None:
-                continue
-            entry = self._build_entry(directory, minimap)
+                return None
+            return self._build_entry(directory, minimap)
+
+        workers = min(8, max(1, os.cpu_count() or 1))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            loaded = list(pool.map(load_one, directories))
+        entries = []
+        thumbs = []
+        for entry in loaded:
             if entry is None:
                 continue
             entries.append(entry)

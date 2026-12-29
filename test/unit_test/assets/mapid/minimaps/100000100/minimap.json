@@ -1,0 +1,18 @@
+{
+  "file": "minimap.png",
+  "mask_file": "minimap_mask.png",
+  "w": 361.0,
+  "h": 64.0,
+  "src": "bundle",
+  "center_x": 618.0,
+  "center_y": 588.0,
+  "mag": 4,
+  "scale": 16.0,
+  "sx": 1.0,
+  "sy": 1.0,
+  "marker_top_offset_px": -7,
+  "view_h": 64,
+  "scroll_max": 0,
+  "map_id": "100000100",
+  "name": "射手村集市"
+}

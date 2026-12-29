@@ -1079,3 +1079,64 @@ def minimap_view_norm(frame, locator, mini, cam_M=None, clip=True):
         return None
     return [round(left / w, 4), round(top / h, 4),
             round(right / w, 4), round(bottom / h, 4)]
+
+
+def minimap_view_from_dot_px(frame, locator, dot_px, anchor_x=None):
+    """Return the viewport projection using the player dot's real frame pixel.
+
+    ``minimap_view_norm`` needs a full world->screen camera matrix.  The basic
+    minimap tracker only knows where the yellow dot is drawn in the HUD, so it
+    used to assume the player was always at ``player_frac`` (48.5% of the
+    screen).  Near a map edge the game camera stops following the character,
+    the character moves away from that assumed position, and range lines in
+    the preview shift sideways.  Since the dot and the range lines are both
+    expressed in the same HUD coordinate system, the viewport can be anchored
+    directly to the dot plus the character's actual screen X instead.
+
+    ``anchor_x`` is the character center in full-frame pixels.  When it is
+    unavailable, the locator's calibrated default screen fraction is used.
+    The returned rectangle uses the same full-frame normalized coordinates as
+    :func:`minimap_view_norm` (unclipped).
+    """
+    if frame is None or locator is None or not dot_px or len(dot_px) < 2:
+        return None
+    h, w = frame.shape[:2]
+    if w <= 0 or h <= 0:
+        return None
+    try:
+        px, py = float(dot_px[0]), float(dot_px[1])
+    except (TypeError, ValueError, IndexError):
+        return None
+    if not (math.isfinite(px) and math.isfinite(py)):
+        return None
+    scale = float(getattr(locator, "scale", 0.0) or 0.0)
+    meta_sx = float(getattr(locator, "meta_sx", 1.0) or 1.0)
+    meta_sy = float(getattr(locator, "meta_sy", 1.0) or 1.0)
+    if scale <= 0.0:
+        # Lightweight locator doubles used by the tests only expose
+        # canvas_to_world().  Infer the scale so the same geometry works for
+        # them too instead of keeping a second test-only implementation.
+        try:
+            x0, y0 = locator.canvas_to_world(0.0, 0.0)
+            x1, y1 = locator.canvas_to_world(1.0, 1.0)
+            scale = max(abs(float(x1) - float(x0)), abs(float(y1) - float(y0)))
+        except (AttributeError, TypeError, ValueError):
+            return None
+    if scale <= 0.0 or meta_sx <= 0.0 or meta_sy <= 0.0:
+        return None
+    frac = getattr(locator, "player_frac", (0.485, 0.505))
+    try:
+        fx = float(anchor_x) / float(w) if anchor_x is not None else float(frac[0])
+        fy = float(frac[1])
+    except (TypeError, ValueError, IndexError):
+        return None
+    if not (math.isfinite(fx) and math.isfinite(fy)):
+        return None
+    view_w = float(w) * meta_sx / scale
+    view_h = float(h) * meta_sy / scale
+    if view_w <= 0.0 or view_h <= 0.0:
+        return None
+    left = px - fx * view_w
+    top = py - fy * view_h
+    return [left / float(w), top / float(h),
+            (left + view_w) / float(w), (top + view_h) / float(h)]

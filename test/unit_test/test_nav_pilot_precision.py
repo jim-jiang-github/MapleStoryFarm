@@ -39,6 +39,100 @@ class PrecisionNudgeTest(unittest.TestCase):
         self.assertGreaterEqual(
             sum(1 for e in events if e == ("right", True)), 2)
 
+    def test_jump_steering_uses_actual_remaining_distance_and_calibrated_speed(self):
+        pilot = Pilot(
+            lambda _name, _down: None,
+            tol={"walk_speed": 138.3, "jump_air_speed": 120.6,
+                 "jump_lead": 22.0},
+        )
+        pilot.set_plan([{
+            "action": "jump", "from": [0.0, 0.0],
+            "to": [100.0, -60.0], "dx": 100.0, "dy": -60.0,
+            "dir": 1,
+        }])
+        # 上一跳落点偏了 20px：实际还剩 20px。标定后的 29px 滑行提前量
+        # 已覆盖这一段，空中应停止加方向，由剩余惯性落到目标附近。
+        pilot.begin((80.0, 0.0))
+        pilot.tick((80.0, 0.0), 0.05)
+
+        status = pilot.tick((80.0, -20.0), 0.05)
+
+        self.assertEqual(pilot.speed, 138.3)
+        self.assertEqual(pilot.jump_air_speed, 120.6)
+        self.assertIn("right", status["keys"],
+                      "剩余20px时应保留短促转向区，避免整段跳跃完全不打方向")
+
+    def test_short_jump_does_not_force_six_pixels_of_extra_steering(self):
+        events = []
+
+        def send(name, down):
+            events.append((name, bool(down)))
+
+        pilot = Pilot(send, tol={"walk_speed": 138.3,
+                                 "jump_air_speed": 120.6,
+                                 "jump_lead": 22.0,
+                                 "jump_lead_trim": 30.0})
+        pilot.set_plan([{
+            "action": "jump", "from": [0.0, 0.0],
+            "to": [35.0, -55.0], "dx": 35.0, "dy": -55.0,
+            "dir": 1,
+        }])
+        # 走到规划起跳点时因惯性只剩 8px；制动滑行量已覆盖这 8px，
+        # 正确动作是等待起跳并保持原地垂直跳，不能强行朝右再飞一段。
+        pilot.begin((27.0, -10.0))
+        status = pilot.tick((27.0, -10.0), 0.05)
+        self.assertNotIn("right", status["keys"])
+        self.assertIn(("jump", True), events)
+        self.assertNotIn(("right", True), events)
+
+    def test_jump_active_brakes_after_crossing_target(self):
+        events = []
+
+        def send(name, down):
+            events.append((name, bool(down)))
+
+        pilot = Pilot(send, tol={"jump_air_speed": 131.0})
+        pilot.set_plan([{
+            "action": "jump", "from": [0.0, 0.0],
+            "to": [35.0, -55.0], "dx": 35.0, "dy": -55.0,
+            "dir": 1,
+        }])
+        # 已经冲过目标 5px：应主动按左制动，而不是继续等惯性漂移。
+        pilot.begin((40.0, -10.0))
+        status = pilot.tick((40.0, -10.0), 0.05)
+        self.assertIn("left", status["keys"])
+        self.assertNotIn("right", status["keys"])
+
+    def test_jump_waits_for_frozen_localization_instead_of_1_2s_stuck(self):
+        pilot = Pilot(lambda _name, _down: None)
+        pilot.set_plan([{
+            "action": "jump", "from": [0.0, 0.0],
+            "to": [0.0, -55.0], "dx": 0.0, "dy": -55.0,
+            "dir": 0,
+        }])
+        pilot.begin((0.0, 0.0))
+        status = None
+        # 起跳后定位冻结 1.5s，仍不应在旧 1.2s 停滞窗被误判。
+        for _ in range(30):
+            status = pilot.tick((0.0, 0.0), 0.05)
+            self.assertEqual(status["state"], "running")
+        self.assertGreater(status["t"], 1.2)
+
+    def test_long_merged_walk_timeout_scales_with_calibrated_speed(self):
+        pilot = Pilot(lambda _name, _down: None,
+                      tol={"walk_speed": 120.0})
+        pilot.set_plan([{
+            "action": "walk", "from": [0.0, 0.0],
+            "to": [600.0, 0.0], "dx": 600.0, "dy": 0.0,
+            "dir": 1, "merged_walk": 15,
+        }])
+        pilot.begin((0.0, 0.0))
+        # 正常以 120px/s 走了 4.2s，不应因固定 4s 上限被判超时。
+        for _ in range(84):
+            x = min(504.0, pilot.t * 120.0)
+            status = pilot.tick((x, 0.0), 0.05)
+            self.assertEqual(status["state"], "running")
+
     def test_to_jump_accepts_small_overshoot_instead_of_reversing(self):
         events = []
         pilot = self._pilot({

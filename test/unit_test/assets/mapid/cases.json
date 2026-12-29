@@ -1,0 +1,20 @@
+[
+  {
+    "hud": "kerning_city_hud.png",
+    "box": [6, 72, 216, 205],
+    "map_id": "103000000",
+    "name": "废弃都市",
+    "forbidden": ["200000110"],
+    "min_score": 0.6,
+    "note": "旧 v3 整图指纹误判成港口通道<开往魔法密林>"
+  },
+  {
+    "hud": "kerning_south_hud.png",
+    "box": [6, 72, 216, 201],
+    "map_id": "103010000",
+    "name": "废都南方工地",
+    "forbidden": ["100000100"],
+    "min_score": 0.6,
+    "note": "旧 v3 整图指纹误判成射手村集市"
+  }
+]

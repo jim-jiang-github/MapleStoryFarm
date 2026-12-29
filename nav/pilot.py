@@ -115,7 +115,7 @@ SPEED_MAX = 260.0        # 速度上限 px/s：超过视为定位跳变/传送�
 BRAKE_LAG_MAX = 0.50     # speed_brake 上限（秒，含输入/画面响应延迟）
 
 # 每类动作的超时（秒），超时即判 stuck
-TIMEOUT = {"walk": 4.0, "jump": 2.2, "climb": 8.0, "drop": 3.0}
+TIMEOUT = {"walk": 4.0, "jump": 4.0, "climb": 8.0, "drop": 3.0}
 STUCK_WINDOW = 1.2       # 观察窗口
 STUCK_MOVE = 7.0         # 窗口内最大位移小于这个 = 卡住
 TRACE_MAX = 120          # 执行轨迹环形缓冲条数（20Hz 下约 6 秒窗口）
@@ -155,6 +155,12 @@ class Pilot:
         # 相对目标沿跳向偏了多少」，偏太多就加 trim（更早松方向）、
         # 落不到就减。由上层（navdbg / AutoRunner）写回 tol，运行时收敛。
         self.jump_lead_trim = float(self.tol.get("jump_lead_trim", 0.0))
+        # 实测标定值：空中横速与落地稳态步速。没有在线样本时也有一份
+        # 可信初值；运行时测到当前角色的速度后仍会覆盖，兼容切换角色。
+        self.jump_air_speed = max(
+            0.0, float(self.tol.get("jump_air_speed", 0.0) or 0.0))
+        calibrated_walk_speed = max(
+            0.0, float(self.tol.get("walk_speed", 0.0) or 0.0))
         self.jump_dev = None            # 最近一次斜跳的落点偏差（+ = 冲过头）
         # jump_align = 起跳前预对齐容差：jump 步按下 Alt 前先核对实际站位与
         # 规划起跳点 from[0] 的偏差，超过就先微调走过去、停住再跳；已越过
@@ -162,6 +168,10 @@ class Pilot:
         # （一到 jump 步立即起跳，站位全靠前面的 walk 步碰运气）。
         self.jump_align = max(0.0, float(self.tol.get("jump_align",
                                                       JUMP_ALIGN_X)))
+        # 真机导航会在对齐步后等更久，确保输入/画面延迟期间已经产生的
+        # 地面惯性完全走完；离线/旧调用保持 2 帧零回归。
+        self.jump_settle_frames = max(
+            1, int(self.tol.get("jump_settle_frames", JUMP_SETTLE_FRAMES)))
         # edge_slow = 边缘降速区半径（px）：跳板接近步里，人离行走方向侧
         # 平台边缘 ≤ 该值时改用短脉冲点按降速微调，避免全速冲到边缘 +
         # 松键惯性滑出去掉落。0 = 关闭（旧行为）。默认 60。
@@ -182,7 +192,7 @@ class Pilot:
         self.precision_goal_eps = max(
             PRECISION_EPS,
             float(self.tol.get("goal_eps", PRECISION_GOAL_EPS) or 0.0))
-        self.speed = 0.0              # 最近一次按住方向键行走的实测速度 px/s
+        self.speed = calibrated_walk_speed  # 在线测速未出时的标定初值
         self.current_speed = 0.0      # 滑动窗口的稳健速度；松键滑行时也会下降
         self._speed_hist = deque()    # (total_t, x)，平地行走/滑行采样
         self._held = set()
@@ -283,10 +293,11 @@ class Pilot:
         self._drop_still_n = 0
         self._climb_top_n = 0
         self.hist.clear()
-        self._ys = deque(maxlen=4)       # y 稳定窗口，必须每步清空
+        self._ys = deque(maxlen=8)       # y 稳定窗口，必须每步清空
         self._peak_y = None
         self._y0 = None                  # 本步起始 y（判「离地又落地」）
-        self._jump_settle_n = JUMP_SETTLE_FRAMES
+        self._jump_settle_n = self.jump_settle_frames
+        self._prejump_walked = False     # 本步是否刚做过起跳前横移对齐
         self._y_stable_t = 0.0
         self.rise = 0.0                 # 本步最大上升量
         self.fall = 0.0                 # 本步最大下落量
@@ -438,7 +449,17 @@ class Pilot:
         # 连续动作的卡住检测；脉冲仍会被总超时兜底，失联不会永久循环。
         limit = (PRECISION_TIMEOUT if self._precision_active
                  else TIMEOUT.get(act, 4.0))
-        stuck = (False if self._precision_active
+        if act == "walk" and not self._precision_active:
+            # 巡航会按同向连续段合并，一步可能跨几百像素。固定 4 秒会把
+            # 正常行走误报成卡住；按本步总长度和已标定步速留出启动余量。
+            span = max(abs(float(st["to"][0]) - float(st["from"][0])),
+                       abs(float(st["to"][0]) - x))
+            speed = max(40.0, float(self.speed or 0.0))
+            limit = max(limit, span / speed + 2.0)
+        # 跳跃只有约 0.6s，但全景配准/名字牌在腾空时可能短暂冻结 1s 左右。
+        # 把这种「没有新定位」当成 1.2s 原地停滞，会刚起跳就松键重规划。
+        # 跳跃改由 2.2s 总超时兜底，定位恢复后仍按真实弧线继续闭环。
+        stuck = (False if self._precision_active or act in ("jump", "drop")
                  else self._stuck(self.total_t, x, y))
         if self.t > limit or stuck:
             why = (f"超时>{limit:.0f}s" if self.t > limit
@@ -766,6 +787,8 @@ class Pilot:
                     pslow = self._near_edge(st, x, pdx)
                     self.note = (f"prewalk d={pdx:.0f}"
                                  + (" S" if pslow else ""))
+                    self._prejump_walked = True
+                    self._jump_settle_n = 0
                     return False, self._slow_keys(_dir_key(pdx), pslow)
                 if (st.get("takeoff_edge") and jdir and past
                         and not st.get("takeoff_wall")
@@ -778,6 +801,8 @@ class Pilot:
                     pslow = self._near_edge(st, x, pdx)
                     self.note = (f"prewalk-back d={pdx:.0f}"
                                  + (" S" if pslow else ""))
+                    self._prejump_walked = True
+                    self._jump_settle_n = 0
                     return False, self._slow_keys(_dir_key(pdx), pslow)
                 # 垂直跳前等残余横移停稳：快续/巡航上一步带着 ~100px/s
                 # 的惯性，垂直跳即使松了方向键也会沿惯性飞出去几十 px
@@ -787,15 +812,21 @@ class Pilot:
                     # 墙前起跳不允许提前跳：先连续按住方向走到墙前半宽边界
                     # （不用慢速脉冲，几 px 的脉冲 CH9329/游戏可能完全丢掉）。
                     self.note = f"prewalk-wall d={pdx:.0f}"
+                    self._prejump_walked = True
+                    self._jump_settle_n = 0
                     return False, {_dir_key(pdx)}
                 prev_x = getattr(self, "_prev_x", None)
                 moving = (prev_x is not None
                           and abs(x - prev_x) > JUMP_SETTLE_MOVE)
-                if abs(dx) < VERTICAL_JUMP_DX:
+                # 垂直跳，或刚刚做过起跳前横移对齐时，必须等地面惯性归零。
+                # 对齐命令发出后画面会晚几帧才动；若立刻起跳，这段尚未显示
+                # 的滑行速度会带进整个空中弧线，把人物直接送过整段平台。
+                if (abs(tx - x) < VERTICAL_JUMP_DX
+                        or getattr(self, "_prejump_walked", False)):
                     settled = getattr(self, "_jump_settle_n",
-                                      JUMP_SETTLE_FRAMES)
+                                      self.jump_settle_frames)
                     self._jump_settle_n = 0 if moving else settled + 1
-                    if self._jump_settle_n < JUMP_SETTLE_FRAMES:
+                    if self._jump_settle_n < self.jump_settle_frames:
                         self.note = (f"pre-jump settle "
                                      f"n={self._jump_settle_n}")
                         return False, set()
@@ -820,24 +851,38 @@ class Pilot:
             rising = float(st.get("dy", 0.0)) < -12.0
             # 两个量不是相加关系：旧实现把固定 22px 和速度项累加，实际空中
             # 松键后的有效滑行仍只由速度与响应延迟决定。
-            lead_eff = max(
+            air_speed = self.jump_air_speed or self.speed
+            raw_lead = max(
                 6.0,
-                self.speed * JUMP_RISE_GLIDE + self.jump_lead_trim,
+                air_speed * JUMP_RISE_GLIDE + self.jump_lead_trim,
                 (0.0 if rising else self.jump_lead + self.jump_lead_trim),
             )
-            # 提前量不能大于这一跳需要横移的距离本身，否则短平跳/下跳从
-            # 起跳第一帧就被判“已经够近”，方向键一次都不按，人物垂直落回原地。
-            if dirk:
-                lead_eff = min(lead_eff, max(0.0, abs(dx) - 6.0))
+            remaining = abs(tx - x) if dirk else 0.0
+            # 很短的剩余位移（≤12px）直接原地跳，偏差仍在下一段可接受带内；
+            # 12px 以上若提前量比全程还大，至少保留 8px 的可见转向区，避免
+            # “一次方向键都不按”而落到目标后方 20px 以上。真实太短时
+            # 仍选择不按，防止一次完整空中脉冲把人物送过窄平台。
+            if remaining <= 12.0:
+                lead_eff = remaining
+            elif raw_lead >= remaining:
+                lead_eff = max(6.0, remaining - 8.0)
+            else:
+                lead_eff = raw_lead
             # 已经掉到目标平台下方 → 松方向原地落，别带方向键走出更远。
             # 但起跳瞬间人必然在目标下方，斜跳又必须先按方向再按跳 ——
             # 只在起跳 0.3s（已过上升主力段）后才允许按 y 判定松键。
             y_ok = (y - ty) <= LAND_Y
             air_t = ((self.t - self.last_jump_t)
                      if self.last_jump_t is not None else -1.0)
-            if (dirk and (air_t < 0.3 or y_ok)
-                    and (tx - x) * (1 if dirk == RIGHT else -1) > lead_eff):
-                want.add(dirk)
+            if dirk:
+                direction = 1 if dirk == RIGHT else -1
+                signed_rem = (tx - x) * direction
+                if (air_t < 0.3 or y_ok) and signed_rem > lead_eff:
+                    want.add(dirk)
+                elif signed_rem < -4.0:
+                    # 已经越过目标：主动按反方向制动，不再只靠松键等惯性
+                    # 把人物继续带离落点。4px 死区吸收定位抖动。
+                    want.add(LEFT if dirk == RIGHT else RIGHT)
             # 「完成」= 已经跳起来过、又落回地面（y 稳住）。不强求落在规划器给的
             # 那个精确节点：真实游戏落点由物理决定，外层 AutoRunner 会从实际位置
             # 重新 A*（滚动时域），这样跳偏了也能继续往上，不会死等一个到不了的点。
@@ -861,7 +906,11 @@ class Pilot:
             near = (abs(x - tx) <= LAND_X and abs(y - ty) <= LAND_Y
                     and jumped_up and self._y_stable(y, dt)
                     and y - self._peak_y >= 8.0)
-            done = y_ok and (landed or near)
+            # 落地判定不能只要求“已经离过地且暂时静止”：下落途中定位若
+            # 冻结几帧会产生假稳定，Pilot 会误以为已落在目标层并结束。
+            # 至少要到目标高度带附近；若落到更低层，则允许在目标下方完成
+            # 并由外层按实际坐标重规划。
+            done = y_ok and y >= ty - LAND_Y and (landed or near)
             if done and dirk:
                 # 沿跳向的落点偏差：+ = 冲过目标（掉到平台另一侧），
                 # - = 落不到。上层据此调 jump_lead_trim。
@@ -1075,8 +1124,12 @@ class Pilot:
                     self.last_jump_t = self.t
                 if self.jumped and self.fall > 0.5 and dirk:
                     lead = max(6.0, self.speed * JUMP_AIR_GLIDE)
-                    if abs(tx - x) > lead:
-                        want.add(dirk)
+                    # 空中按“当前位置到目标”动态选方向；越过目标后要按
+                    # 反向键制动。旧实现一直按规划初始方向且用 abs(dx)，
+                    # 越过目标后反而继续朝同一边推，直接飞过窄平台。
+                    steer = _dir_key(tx - x)
+                    if steer and abs(tx - x) > lead:
+                        want.add(steer)
             else:
                 # 走出平台边缘时先朝开放边缘走；已经离地后再朝规划的落点
                 # 横向漂移。边缘方向与落点方向相反时，这是必须的两段控制。
@@ -1084,13 +1137,16 @@ class Pilot:
                            or (self._y0 is not None and y > self._y0 + 1.0))
                 edge_dir = int(st.get("edge_dir", 0) or 0)
                 air_dir = int(st.get("air_dir", 0) or 0)
-                want = {DOWN}
-                if falling and air_dir:
-                    want.add(RIGHT if air_dir > 0 else LEFT)
+                want = set()
+                if falling:
+                    lead = max(6.0, self.speed * JUMP_AIR_GLIDE)
+                    steer = _dir_key(tx - x)
+                    if steer and abs(tx - x) > lead:
+                        want.add(steer)
                 elif edge_dir:
-                    want.add(RIGHT if edge_dir > 0 else LEFT)
+                    want = {DOWN, RIGHT if edge_dir > 0 else LEFT}
                 elif dirk:
-                    want.add(dirk)
+                    want = {DOWN, dirk}
             if self._y0 is None:
                 self._y0 = y
             self.fall = max(self.fall, y - self._y0)
@@ -1109,7 +1165,10 @@ class Pilot:
         if not hasattr(self, "_ys"):
             self._ys = deque(maxlen=4)
         self._ys.append(y)
-        if len(self._ys) < 3:
+        # 至少连续 6 个控制周期（真机约 0.2s）保持同高才算落地。下落途中
+        # 稳定器偶尔把旧坐标保持 3~4 帧；只取 3 帧会把那种“冻结”误判成
+        # 已落到半空，松键后人物继续掉到下一层。
+        if len(self._ys) < 6:
             return False
         return max(self._ys) - min(self._ys) <= LAND_STABLE
 

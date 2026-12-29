@@ -105,6 +105,23 @@ def _bot_state():
             "hud": hud, "detect_on": detect_on, "drops": drops}
 
 
+def _char_screen_x():
+    """当前人物中心的屏幕 X；只给范围线/怪物投影做相机锚点。
+
+    边界判定仍只吃小地图黄点。这里借已有的名牌识别把视野横向投影对齐
+    到屏幕上的真实人物，避免相机被地图边缘钳住后右侧范围线偏左。
+    """
+    with charfinder.char_lock:
+        box = charfinder.char_state.get("box")
+        seen_at = float(charfinder.char_state.get("ts") or 0.0)
+    if not box or seen_at <= 0.0 or time.time() - seen_at > 0.35:
+        return None
+    try:
+        return (float(box[0]) + float(box[2])) / 2.0
+    except (TypeError, ValueError, IndexError):
+        return None
+
+
 game_bot = botmod.Bot(_bot_state, defer_sender=True)
 # 上次关着/开着都不自动续跑：重启服务器就自己开始按键盘太吓人了。
 # 参数（血线、距离…）照旧从 botconf.json 读，只有开关强制回关。
@@ -113,6 +130,8 @@ game_bot.update_cfg({
 }, save=False, source="startup")
 minimap.set_config_source(lambda: game_bot.snapshot()[0])
 minimap.set_frame_source(lambda: screen.grabber.snapshot())
+minimap.set_frame_waiter(screen.grabber.wait_for_frame)
+minimap.set_player_screen_x_source(_char_screen_x)
 
 _launch_mode = None
 

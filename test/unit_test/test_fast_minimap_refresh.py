@@ -102,7 +102,7 @@ class FastMinimapRefreshTest(unittest.TestCase):
                              ["001000000", "001000001", "009000000"])
             self.assertEqual(first.entries, [])
             cache_files = list((self.profile / "cache").glob(
-                "minimap-fingerprints-v3_*.txt"))
+                "minimap-fingerprints-v4_*.txt"))
             self.assertEqual(len(cache_files), 1)
 
             with patch.dict(mapid._INDEX_CACHE, clear=True), \
