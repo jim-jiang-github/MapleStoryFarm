@@ -2006,6 +2006,26 @@
   .mm-zoom-toggle .mode-name { transition: color .15s, font-weight .15s; }
   .mm-zoom-toggle.range #mmZoomAreaLabel { color: #0284c7; font-weight: 700; }
   .mm-zoom-toggle:not(.range) #mmZoomFixedLabel { color: var(--text); font-weight: 700; }
+  #togoTools {
+    display: none; width: 100%; box-sizing: border-box; flex-wrap: wrap;
+    align-items: center; gap: 8px; margin-top: 6px; padding: 7px 10px;
+    border: 1px solid #fde68a; border-radius: 8px; background: #fffbeb;
+    color: #78350f; font-size: 12px;
+  }
+  body.mm-zoom-on.bot-area-mode #togoTools { display: flex; }
+  #togoTools[hidden] { display: none !important; }
+  #togoTools .togo-switch { display: inline-flex; align-items: center; gap: 7px; font-weight: 700; cursor: pointer; }
+  #togoTools .togo-params { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+  #togoTools .togo-params[hidden] { display: none !important; }
+  #togoTools input[type="number"] {
+    width: 56px; padding: 3px 5px; border: 1px solid #fcd34d; border-radius: 5px;
+    background: #fff; color: #78350f; font: inherit; text-align: center;
+  }
+  #togoTools button {
+    padding: 3px 7px; border: 1px solid #fcd34d; border-radius: 5px;
+    background: #fff; color: #92400e; font: inherit; cursor: pointer;
+  }
+  #togoTools button:hover { background: #fef3c7; }
   /* 范围框选引导：固定遮罩覆盖整页，只在识别到的小地图位置留出洞口 */
   #rangeGuide { position:fixed; inset:0; z-index:72; display:none; pointer-events:none; }
   #rangeGuide.rg-show { display:block; }
@@ -3116,9 +3136,12 @@
 
   function backendReady(elapsed) {
     const detectorDone = backend && backend.detector && backend.detector.done;
+    // 新接口返回 lie；兼容旧服务时沿用 detector 的完成状态。
+    const lieDone = backend && backend.lie ? backend.lie.done : detectorDone;
     const allRequired = [...required.values()].every(Boolean);
-    const graceReady = elapsed >= OPTIONAL_GRACE_MS && detectorDone && coreEndpointsReady();
-    return !!(rendererReady && detectorDone && (allRequired || graceReady));
+    const graceReady = elapsed >= OPTIONAL_GRACE_MS
+      && detectorDone && lieDone && coreEndpointsReady();
+    return !!(rendererReady && detectorDone && lieDone && (allRequired || graceReady));
   }
 
   function startupInputBlocked() {
@@ -3695,6 +3718,7 @@
         error: stats.detect_preload_error || "",
         label: stats.detect_stage_label || "加载识别资源",
       },
+      lie: { done: true, error: "" },
       nav_available: !!(stats.nav && stats.nav.available),
     };
   }
@@ -3709,10 +3733,14 @@
     if (backendFailed) message = "本地服务正在启动…";
     if (backend) {
       const det = backend.detector || {};
+      const lie = backend.lie || {};
       if (!det.done) {
         const stageLabel = det.label && det.label !== "准备中" ? det.label : "加载识别资源";
         message = "正在" + stageLabel + "…";
         note = "YOLO 模型会在进入界面前完成预热，加载一次后使用更快。";
+      } else if (lie.done === false) {
+        message = "正在预热测谎模型…";
+        note = "测谎主模型和时序融合模型会在进入界面前完成预热。";
       } else if (![...required.values()].every(Boolean)) {
         message = "正在初始化功能模块…";
         note = "角色、识别、血条、挂机和寻路配置正在读取。";
@@ -3721,6 +3749,7 @@
         note = "即将显示启动方式。";
       }
       if (det.error) note = "识别模型预热失败，进入界面后会再次尝试。";
+      if (lie.error) note = "测谎模型预热失败，进入界面后会再次尝试。";
     }
     paint(virtual, message, note);
     timing.textContent = (elapsed / 1000).toFixed(1) + "s / 预计 "
@@ -4229,6 +4258,15 @@
         <span id="mmZoomAreaLabel" class="mode-name">范围挂机</span>
       </label>
       <div id="mmZoomMapName" class="mm-zoom-map-name">地图：未识别</div>
+    </div>
+    <div id="togoTools" aria-label="定时回点">
+      <label class="togo-switch"><input id="togoEnabled" type="checkbox" aria-label="开启定时回点"> ToGo 定时回点</label>
+      <div id="togoParams" class="togo-params" hidden>
+        <span>每 <input id="togoInterval" type="number" min="1" max="3600" step="1" value="60" aria-label="回点间隔秒数"> 秒回来一次，停留 <input id="togoStay" type="number" min="0" max="300" step="1" value="10" aria-label="回点停留秒数"> 秒</span>
+        <span>黄线点位 <input id="togoX" type="number" min="0" max="100" step="1" value="50" aria-label="回点位置百分比">%</span>
+        <button id="togoHere" type="button" title="把黄线设到当前人物所在的小地图横向位置">设为当前位置</button>
+        <button id="togoReset" type="button" title="刚吃到 Buff 时点这里，以当前时刻重新开始计算固定回点周期">重置时间</button>
+      </div>
     </div>
 
 
@@ -5308,6 +5346,116 @@
     return mmCfgNow && mmCfgNow.zone;
   }
 
+  function mmTogoEnabled() {
+    const mode = botCfgNow && botCfgNow.bot_mode;
+    return (mode === "area" || mode === "patrol")
+      && !!(botCfgNow && botCfgNow.togo_enabled);
+  }
+
+  function mmTogoX() {
+    const raw = botCfgNow && botCfgNow.togo_x;
+    const x = Number(raw);
+    return Number.isFinite(x) ? clamp01(x) : 0.5;
+  }
+
+  function mmTogoBar() {
+    if (!mmTogoEnabled()) return null;
+    const x = mmTogoX();
+    const r = mmFrameOfZone([x, 0, x, 1]);
+    if (!r) return null;
+    const px = X(r[0]), y1 = Y(r[1]), y2 = Y(r[3]);
+    if (![px, y1, y2].every(Number.isFinite)) return null;
+    return { x: px, y1, y2 };
+  }
+
+  function mmTogoHit(e) {
+    if (mmCal || !mmTogoEnabled()) return null;
+    const g = mmTogoBar();
+    if (!g) return null;
+    const zoomed = window.mmZoomOn === true;
+    const r = maskLayer.getBoundingClientRect();
+    const z = uiZoom();
+    const x = (e.clientX - r.left) / z;
+    const y = (e.clientY - r.top) / z;
+    if (y < g.y1 - 20
+        || y > g.y2 + MM_HANDLE_GAP + MM_HANDLE_H + 12 + (zoomed ? 16 : 0)) return null;
+    return Math.abs(x - g.x) <= (zoomed ? 36 : 18) ? "togo" : null;
+  }
+
+  function mmTogoPreviewBar() {
+    if (!mmTogoEnabled()) return null;
+    const view = (Array.isArray(window.lastMiniViewFullNorm)
+      && window.lastMiniViewFullNorm.length >= 4)
+      ? window.lastMiniViewFullNorm
+      : ((Array.isArray(window.lastMiniViewNorm)
+          && window.lastMiniViewNorm.length >= 4)
+        ? window.lastMiniViewNorm
+        : (mmCfgNow && mmCfgNow.view));
+    if (!Array.isArray(view) || view.length < 4) return null;
+    const viewLeft = Number(view[0]), span = Number(view[2]) - Number(viewLeft);
+    if (!Number.isFinite(span) || span <= 0) return null;
+    const box = mmMapBox() || window.navHudBoxNorm;
+    const hx0 = Array.isArray(box) && box.length === 4 ? Number(box[0]) : 0;
+    const hw = Array.isArray(box) && box.length === 4
+      ? Number(box[2]) - hx0 : 1;
+    const n = (hx0 + mmTogoX() * hw - viewLeft) / span;
+    if (!Number.isFinite(n)) return null;
+    return {
+      x: X(clamp01(n)),
+      offscreen: n < 0 ? "left" : (n > 1 ? "right" : null),
+      y1: Y(0), y2: Y(1),
+    };
+  }
+
+  function drawMmTogoLine() {
+    const g = mmTogoBar();
+    if (!g) return;
+    const zoomed = window.mmZoomOn === true;
+    const handleW = zoomed ? 52 : 34;
+    const handleH = zoomed ? 26 : MM_HANDLE_H;
+    const lineEnd = g.y2 + MM_HANDLE_GAP;
+    const hy = lineEnd + handleH / 2;
+    mctx.save();
+    mctx.strokeStyle = "rgba(250,204,21,.25)";
+    mctx.lineWidth = 6;
+    mctx.beginPath();
+    mctx.moveTo(g.x, g.y1); mctx.lineTo(g.x, lineEnd);
+    mctx.stroke();
+    mctx.strokeStyle = "#facc15";
+    mctx.lineWidth = 2.5;
+    mctx.beginPath();
+    mctx.moveTo(g.x, g.y1); mctx.lineTo(g.x, lineEnd);
+    mctx.stroke();
+    mctx.fillStyle = "#facc15";
+    mctx.strokeStyle = "#854d0e";
+    mctx.lineWidth = 1;
+    mctx.fillRect(g.x - handleW / 2, hy - handleH / 2, handleW, handleH);
+    mctx.strokeRect(g.x - handleW / 2 + 0.5, hy - handleH / 2 + 0.5,
+                    handleW - 1, handleH - 1);
+    mctx.fillStyle = "#713f12";
+    mctx.font = "700 " + (zoomed ? 12 : 10) + "px sans-serif";
+    mctx.textAlign = "center";
+    mctx.textBaseline = "middle";
+    mctx.fillText("回点", g.x, hy);
+    mctx.restore();
+  }
+
+  function drawPreviewTogoLine() {
+    const g = mmTogoPreviewBar();
+    if (!g) return;
+    const top = Math.min(g.y2, g.y1 + 8);
+    const bottom = Math.max(top, g.y2 - 8);
+    mctx.save();
+    mctx.lineCap = "round";
+    mctx.setLineDash(g.offscreen ? [6, 4] : []);
+    mctx.strokeStyle = g.offscreen ? "rgba(253,224,71,.85)" : "#facc15";
+    mctx.lineWidth = 2.5;
+    mctx.beginPath();
+    mctx.moveTo(g.x, top); mctx.lineTo(g.x, bottom);
+    mctx.stroke();
+    mctx.restore();
+  }
+
   function mmPreviewBars() {
     const mode = botCfgNow && botCfgNow.bot_mode;
     if (mode !== "area" && mode !== "patrol") return null;
@@ -5397,6 +5545,22 @@
     const d = mmRangeDrag;
     mmRangeDrag = null;
     maskLayer.style.cursor = "default";
+    if (d.side === "togo") {
+      const x = mmTogoX();
+      if (!save || (d.startTogo !== null && Math.abs(x - d.startTogo) < 1e-4)) {
+        drawMasks();
+        return;
+      }
+      setBot({ togo_x: x })
+        .then((cfg) => {
+          botCfgNow = cfg;
+          paintTogo(cfg);
+          drawMasks();
+          toast("回点黄线位置已更新");
+        })
+        .catch((e) => botFail(e));
+      return;
+    }
     const mobileEditing = typeof mobileRangeEditing !== "undefined"
       && mobileRangeEditing;
     const z = mobileEditing ? mobileRangeDraft : (mmCfgNow && mmCfgNow.zone);
@@ -5492,6 +5656,7 @@
       mctx.moveTo(x + arrowHalf, hy); mctx.lineTo(x + arrowHalf / 2.7, hy + arrowRise);
       mctx.stroke();
     }
+    drawMmTogoLine();
     mctx.restore();
   }
 
@@ -5538,6 +5703,7 @@
       mctx.restore();
     }
     mctx.setLineDash([]);
+    drawPreviewTogoLine();
     mctx.restore();
   }
 
@@ -6547,17 +6713,17 @@
     if (window.navPickGoalArmed) return;
     // 桌面主预览正常状态下由 tile 的长按逻辑处理；这里不能抢走指针，
     // 否则普通左键长按会触发屏蔽层捕获并让寻路进度无法启动。
-    if (!mobilePreview.matches && !mmCal && !mmRangeHit(e)
+    if (!mobilePreview.matches && !mmCal && !mmTogoHit(e) && !mmRangeHit(e)
         && window.mmZoomOn !== true && !barCal && !editMode && !addArmed
         && !drag && !mmRangeDrag
         && window.navAvailable !== false && window.navSetupReady === true) return;
-    const rangeSide = mmRangeHit(e);
+    const rangeSide = mmTogoHit(e) || mmRangeHit(e);
     if (rangeSide) {
       e.preventDefault();
       maskLayer.setPointerCapture(e.pointerId);
       const z = mmRangeZone();
       mmRangeDrag = { side: rangeSide, pointerId: e.pointerId,
-                      start: z ? z.slice() : null };
+                      start: z ? z.slice() : null, startTogo: mmTogoX() };
       maskLayer.style.cursor = "ew-resize";
       return;
     }
@@ -6617,6 +6783,14 @@
       if (mmRangeDrag.pointerId !== e.pointerId) return;
       const p = toNorm(e);
       const z = mmRangeZone();
+      if (mmRangeDrag.side === "togo") {
+        let x = Math.round(mmZoneX(p.x) * 1000) / 1000;
+        if (z && z.length === 4) x = clamp01(Math.max(z[0], Math.min(x, z[2])));
+        botCfgNow = Object.assign({}, botCfgNow || {}, { togo_x: x });
+        paintTogo(botCfgNow);
+        drawMasks();
+        return;
+      }
       if (z && z.length === 4) {
         const x = Math.round(mmZoneX(p.x) * 1000) / 1000;
         const minSpan = typeof mobileRangeEditing !== "undefined"
@@ -6630,7 +6804,7 @@
       }
       return;
     }
-    if (mmRangeHit(e)) {
+    if (mmTogoHit(e) || mmRangeHit(e)) {
       maskLayer.style.cursor = "ew-resize";
       return;
     }
@@ -9496,6 +9670,7 @@
       stopMmCal(false);
     if (typeof paintMm === "function") paintMm();
     if (zoomAreaChanged && typeof layoutLayer === "function") layoutLayer();
+    paintTogo(cfg);
     drawMasks();
   }
   async function switchBotMode(mode) {
@@ -9531,6 +9706,118 @@
   if (zoomRangeToggle) {
     zoomRangeToggle.addEventListener("change", () => {
       switchBotMode(zoomRangeToggle.checked ? "area" : "fixed");
+    });
+  }
+  const togoEnabled = $("togoEnabled"), togoParams = $("togoParams");
+  const togoInterval = $("togoInterval"), togoStay = $("togoStay");
+  const togoX = $("togoX"), togoHere = $("togoHere");
+  function paintTogo(cfg) {
+    const on = !!(cfg && cfg.togo_enabled);
+    const enabledEl = $("togoEnabled");
+    if (enabledEl) enabledEl.checked = on;
+    const paramsEl = $("togoParams");
+    if (paramsEl) paramsEl.hidden = !on;
+    const intervalEl = $("togoInterval");
+    const stayEl = $("togoStay");
+    const xEl = $("togoX");
+    if (intervalEl && document.activeElement !== intervalEl) {
+      intervalEl.value = String(Math.round(Number(cfg && cfg.togo_interval) || 60));
+    }
+    if (stayEl && document.activeElement !== stayEl) {
+      stayEl.value = String(Math.round(Number(cfg && cfg.togo_stay) || 0));
+    }
+    if (xEl && document.activeElement !== xEl) {
+      const xNum = Number(cfg && cfg.togo_x);
+      xEl.value = String(Math.round((Number.isFinite(xNum) ? xNum : 0.5) * 100));
+    }
+  }
+  function currentTogoX() {
+    const u = mmCfgNow && Number(mmCfgNow.u);
+    return Number.isFinite(u) ? clamp01(u) : null;
+  }
+  async function saveTogoPatch(patch, msg) {
+    try {
+      const cfg = await setBot(patch);
+      botCfgNow = cfg;
+      paintTogo(cfg);
+      drawMasks();
+      if (msg) toast(msg);
+    } catch (e) {
+      botFail(e);
+      paintTogo(botCfgNow);
+    }
+  }
+  if (togoEnabled) {
+    togoEnabled.addEventListener("change", () => {
+      const patch = { togo_enabled: togoEnabled.checked };
+      if (togoEnabled.checked) {
+        const cur = currentTogoX();
+        if (cur !== null) patch.togo_x = cur;
+      }
+      saveTogoPatch(patch, togoEnabled.checked
+        ? "已开启定时回点，拖动黄线可调整点位" : "已关闭定时回点");
+    });
+  }
+  if (togoInterval) {
+    togoInterval.addEventListener("change", () => {
+      const value = Number(togoInterval.value);
+      if (!Number.isInteger(value) || value < 1 || value > 3600) {
+        toast("回点间隔必须是 1~3600 的整数", true);
+        paintTogo(botCfgNow);
+        return;
+      }
+      saveTogoPatch({ togo_interval: value }, "回点间隔已设为 " + value + " 秒");
+    });
+  }
+  if (togoStay) {
+    togoStay.addEventListener("change", () => {
+      const value = Number(togoStay.value);
+      if (!Number.isInteger(value) || value < 0 || value > 300) {
+        toast("停留时长必须是 0~300 的整数", true);
+        paintTogo(botCfgNow);
+        return;
+      }
+      saveTogoPatch({ togo_stay: value }, "回点停留已设为 " + value + " 秒");
+    });
+  }
+  if (togoX) {
+    togoX.addEventListener("change", () => {
+      const pct = Number(togoX.value);
+      if (!Number.isFinite(pct) || pct < 0 || pct > 100) {
+        toast("黄线点位必须在 0~100% 之间", true);
+        paintTogo(botCfgNow);
+        return;
+      }
+      let x = clamp01(pct / 100);
+      const z = mmRangeZone();
+      if (Array.isArray(z) && z.length === 4) {
+        x = clamp01(Math.max(z[0], Math.min(x, z[2])));
+      }
+      saveTogoPatch({ togo_x: Math.round(x * 1000) / 1000 }, "回点黄线位置已更新");
+    });
+  }
+  if (togoHere) {
+    togoHere.addEventListener("click", () => {
+      const cur = currentTogoX();
+      if (cur === null) {
+        toast("还没识别到人物的小地图位置", true);
+        return;
+      }
+      saveTogoPatch({ togo_x: Math.round(cur * 1000) / 1000 }, "已将回点设到当前位置");
+    });
+  }
+  const togoReset = $("togoReset");
+  if (togoReset) {
+    togoReset.addEventListener("click", async () => {
+      togoReset.disabled = true;
+      try {
+        await botFetch("/api/bot/togo-reset", { method: "POST" });
+        toast("已从当前时间重新开始计算回点周期");
+      } catch (e) {
+        botFail(e);
+      } finally {
+        togoReset.disabled = false;
+      }
     });
   }
   function paintSupplyToggle(cfg) {
@@ -11825,15 +12112,19 @@
     if (jsErrs >= 3) selfReload("脚本连续出错");
   });
 
-  /* 页面热更新：index.html 一改（mtime/size 变化）就自动刷新，
-     避免对着浏览器的旧缓存误以为改动没生效。 */
+  /* 页面热更新：index.html 一改（mtime/size 变化）就自动刷新；
+     服务进程重启后即使页面文件没变，也刷新以重新建立 MJPEG 长连接。 */
   let pageVer = null;
+  let pageInstance = null;
   async function watchVersion() {
     try {
       const r = await (await fetch("/api/ver", { cache: "no-store" })).json();
       if (!r.ver) return;
       if (pageVer === null) pageVer = r.ver;
       else if (r.ver !== pageVer) { location.reload(); return; }
+      if (pageInstance === null) pageInstance = r.instance || "";
+      else if (r.instance && pageInstance
+          && r.instance !== pageInstance) { location.reload(); return; }
     } catch (e) { /* 服务重启中，忽略 */ }
   }
   watchVersion();

@@ -10,8 +10,9 @@ from infra import launcher
 from infra import paths as apppaths
 from capture import screen
 from capture import window
-from runtime import botrun, reconnect
+from runtime import botrun, lie, reconnect
 from runtime import autounlock
+from runtime import priority
 from vision import charfinder
 from vision import detector
 from vision import minimap
@@ -39,6 +40,7 @@ async def startup_status(request: Request):
     started = detector.det_state["preload_t0"]
     elapsed_ms = ((time.perf_counter() - started) * 1000) if started else 0
     stage = detector.det_state["stage"]
+    lie_preload = lie.preload_status()
     return JSONResponse({
         "instance": _APP_INSTANCE,
         "launch_mode": launch_mode_for(request.app),
@@ -53,6 +55,7 @@ async def startup_status(request: Request):
             "elapsed_ms": round(elapsed_ms),
             "error": detector.det_state["preload_error"],
         },
+        "lie": lie_preload,
         "capture": {
             "frame_ready": screen.grabber.last_frame_ts > 0,
             "window_found": screen.grabber.window_found,
@@ -65,6 +68,8 @@ async def startup_status(request: Request):
 @router.get("/api/frame.jpg")
 async def frame_snapshot():
     """页面刷新时先显示一张当前帧快照，MJPEG 流接上后再替换。"""
+    while priority.paused():
+        await asyncio.sleep(0.05)
     frame = screen.grabber.snapshot()
     if frame is None:
         return Response(status_code=503)

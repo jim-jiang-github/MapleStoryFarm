@@ -16,6 +16,7 @@ from inputs import keymap
 from inputs import sender as input_sender
 from inputs.screen_geometry import cursor_pos, primary_monitor_rect
 from runtime import botrun
+from runtime import priority
 
 
 _lock = threading.RLock()
@@ -263,6 +264,10 @@ def _mouse_sender():
     return _hardware_sender("硬件鼠标")
 
 
+def _lie_priority_active():
+    return priority.paused()
+
+
 _PHONE_DIRECTIONS = ("up", "down", "left", "right")
 _PHONE_ACTIONS = ("jump", "skill")
 _PHONE_TYPE_SPECIAL = {
@@ -342,6 +347,8 @@ def set_keys(logical_keys):
     mapping = _phone_key_map(cfg)
     desired = {mapping[name] for name in requested if name in mapping}
     missing = [name for name in requested if name not in mapping]
+    if desired and _lie_priority_active():
+        return {"ok": False, "msg": "测谎正在进行，手机输入已暂停", "pressed": []}
     with _lock:
         old = set(_phone_keys_down)
         if cfg.get("on") and desired:
@@ -394,6 +401,8 @@ def set_mouse_button(down, button="left", nx=None, ny=None):
     global _move_abs_cursor, _move_last_at
     button = _validate_button(button)
     down = bool(down)
+    if down and _lie_priority_active():
+        return {"ok": False, "msg": "测谎正在进行，手机输入已暂停"}
     with _lock:
         if not down:
             if not _phone_mouse_button:
@@ -444,6 +453,8 @@ def set_mouse_button(down, button="left", nx=None, ny=None):
 def type_text(text):
     """把手机软键盘输入的文本逐字发成 CH9329 硬件按键，不回退软件注入。"""
     raw = "" if text is None else str(text)
+    if raw and _lie_priority_active():
+        return {"ok": False, "msg": "测谎正在进行，手机输入已暂停"}
     text = raw.replace(chr(13) + chr(10), chr(10)).replace(chr(13), chr(10))
     if len(text) > _PHONE_TYPE_MAX_CHARS:
         raise ValueError(f"单次最多输入 {_PHONE_TYPE_MAX_CHARS} 个字符")
@@ -568,6 +579,8 @@ def move(nx, ny):
     global _last_move_ms, _last_move_at, _last_move_mode
     global _last_lookup_ms, _last_hid_ms, _last_target
     started = time.perf_counter()
+    if _lie_priority_active():
+        return {"ok": False, "msg": "测谎正在进行，手机输入已暂停"}
     with _lock:
         located, target, ignored = _locate(nx, ny)
         _last_target = target
@@ -610,6 +623,8 @@ def move_relative(dx, dy):
     global _move_remainder, _move_region, _move_abs_cursor, _move_last_at
     global _last_move_ms, _last_move_at, _last_move_mode, _last_target
     started = time.perf_counter()
+    if _lie_priority_active():
+        return {"ok": False, "msg": "测谎正在进行，手机输入已暂停"}
     dx, dy = _validate_delta(dx, dy)
     with _lock:
         region, target, ignored = _resolve_region(allow_focus=True)
@@ -664,6 +679,8 @@ def move_relative(dx, dy):
 def click(button="left"):
     """在当前光标位置点击，不把鼠标移动到手机触点。"""
     button = _validate_button(button)
+    if _lie_priority_active():
+        return {"ok": False, "msg": "测谎正在进行，手机输入已暂停"}
     with _lock:
         region, target, ignored = _resolve_region(allow_focus=True)
         if ignored or not region:
@@ -694,6 +711,8 @@ def tap(nx, ny, button="left"):
     """在预览画面相对坐标 (nx, ny) 处点击一次鼠标左键或右键。"""
     global _move_remainder, _move_region, _move_abs_cursor, _move_last_at
     button = _validate_button(button)
+    if _lie_priority_active():
+        return {"ok": False, "msg": "测谎正在进行，手机输入已暂停"}
     with _lock:
         located, target, ignored = _locate(nx, ny)
         if ignored:

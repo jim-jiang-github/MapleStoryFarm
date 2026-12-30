@@ -35,6 +35,11 @@ class Bot:
     BUFF_SEND_RETRY_SEC = 0.5      # 按键发送失败后的重试间隔
     MM_RETURN_BLIND_SEC = 3.0      # 已确认越界后黄点短暂丢失时，最多盲走回程多久
     MM_WALL_BLIND_SEC = 0.5       # 黄点刚丢失时，最后确认的边界墙继续封锁多久
+    TOGO_TOL_U = 0.025            # 回到定点的小地图横向容差（HUD 宽度占比）
+    TOGO_DEFAULT_SPEED_U_S = 0.06  # 未采样到移动速度时的保守估计（HUD 宽度/秒）
+    TOGO_MIN_SPEED_U_S = 0.02
+    TOGO_MAX_SPEED_U_S = 0.50
+    TOGO_MARGIN_S = 0.5           # 倒推出发时刻的额外余量
     def __init__(self, get_state, sender=None, defer_sender=False):
         self.get_state = get_state
         self.cfg = config.load_cfg()
@@ -87,6 +92,13 @@ class Bot:
         self._mm_wall = None      # 小地图墙（-1/1/None），每帧按黄点重算
         self._mm_wall_last = None     # 最后一次确认的边界墙，黄点刚丢失时继续封外侧
         self._mm_wall_last_at = 0.0
+        self._togo_next_at = 0.0
+        self._togo_anchor_at = 0.0
+        self._togo_stay_until = 0.0
+        self._togo_phase = ""
+        self._togo_speed_u_s = 0.0
+        self._togo_last_u = None
+        self._togo_last_u_at = 0.0
         self._mm_wall_zone = None     # 边界墙对应的范围，换范围后旧墙立即作废
         self._area_return_dir = None  # 已确认越界后的回程方向，黄点闪烁时短暂沿用
         self._area_return_at = 0.0
@@ -222,6 +234,12 @@ class Bot:
                   f"source={source} time={time.strftime('%H:%M:%S')}", flush=True)
         if save:
             config.save_cfg(cfg)
+        if any(k in patch for k in ("bot_mode", "togo_enabled", "togo_interval",
+                                    "togo_stay", "togo_x")):
+            was_togo = self._togo_phase
+            self._reset_togo(cfg)
+            if was_togo:
+                self._set_dir(0)
         # 换按键出口：先把手上的键松开（硬件那边关串口时会补一帧全零，
         # 软件注入的键得自己抬），再重连。测试用的假出口没有 configure，就跳过。
         if hasattr(self.sender, "configure"):
@@ -257,6 +275,7 @@ class Bot:
         self.update_cfg(patch, save=save, source=source)
         if on:
             self.release_all()        # 启动时清掉所有残留按键状态，重发第一帧
+            self._reset_togo(self.cfg)
             # 定点范围很小，启动时按方向+跳会直接跳出目标位置；只有范围模式才下绳。
             if self.cfg.get("bot_mode") in ("area", "patrol"):
                 self._jump_off_rope()  # 绳子上必须按住左/右再跳一下才能下来
@@ -267,6 +286,7 @@ class Bot:
             self._ensure_thread()
         else:
             self.release_all()
+            self._reset_togo(self.cfg, active=False)
         return on
 
     def set_auto_supplies(self, on, save=True):
@@ -486,6 +506,111 @@ class Bot:
     def _can_walk(self, side):
         """身体移动只看扣掉人物身位后的左右安全边界。"""
         return self._mm_wall != side
+
+    def _reset_togo(self, cfg, now=None, active=True):
+        """开挂机、修改 ToGo 参数或手动重置后重排固定周期。"""
+        self._togo_phase = ""
+        self._togo_stay_until = 0.0
+        self._togo_last_u = None
+        self._togo_last_u_at = 0.0
+        if active and cfg.get("togo_enabled"):
+            interval = max(1.0, float(cfg.get("togo_interval") or 60))
+            anchor = time.time() if now is None else float(now)
+            self._togo_anchor_at = anchor
+            self._togo_next_at = anchor + interval
+        else:
+            self._togo_anchor_at = 0.0
+            self._togo_next_at = 0.0
+
+    def reset_togo_time(self, now=None):
+        """用户刚吃到 Buff 时调用：把当前时刻作为新的循环起点。"""
+        with self._lock:
+            cfg = dict(self.cfg)
+        self._reset_togo(cfg, now)
+        if self._togo_phase:
+            self._set_dir(0)
+        return cfg
+
+    def _togo_step(self, cfg, st, now):
+        """按固定 Buff 周期倒推提前出发，回到黄线点位并停留。
+
+        返回 True 表示本轮接管移动。周期锚点固定，提前量只影响本轮
+        出发时间，不会把误差带入后续周期。
+        """
+        interval = max(1.0, float(cfg.get("togo_interval") or 60))
+        stay = max(0.0, float(cfg.get("togo_stay") or 0))
+        if not self._togo_next_at:
+            self._reset_togo(cfg, now)
+        cycles = max(1, int((now - self._togo_anchor_at) // interval) + 1)
+        cycle_at = self._togo_anchor_at + cycles * interval
+        self._togo_next_at = cycle_at
+        if self._togo_phase == "stay":
+            self._set_dir(0)
+            if now >= self._togo_stay_until:
+                self._togo_phase = ""
+                return False
+            self._set_status(
+                act=f"回点：停留 {max(0, int(self._togo_stay_until - now))} 秒吃 Buff",
+                target="", err="", togo_phase="stay",
+                togo_remaining_s=round(self._togo_stay_until - now, 1))
+            return True
+
+        dot = st.get("dot")
+        target = float(cfg.get("togo_x", 0.5))
+        u = float(dot[0]) if dot and len(dot) >= 2 else None
+        speed = self._togo_speed_u_s or self.TOGO_DEFAULT_SPEED_U_S
+        if self._togo_phase == "return" and u is not None \
+                and self._togo_last_u is not None \
+                and now > self._togo_last_u_at:
+            moved = abs(u - self._togo_last_u)
+            dt = now - self._togo_last_u_at
+            if moved >= 0.002 and dt >= 0.03:
+                sample = min(self.TOGO_MAX_SPEED_U_S,
+                             max(self.TOGO_MIN_SPEED_U_S, moved / dt))
+                self._togo_speed_u_s = (sample if not self._togo_speed_u_s
+                                        else 0.7 * self._togo_speed_u_s + 0.3 * sample)
+        if u is not None:
+            self._togo_last_u = u
+            self._togo_last_u_at = now
+        travel = ((abs(target - u) if u is not None else 0.25) / speed
+                  + self.TOGO_MARGIN_S)
+        # 停留窗口盖住 Buff 时刻：提前半个停留时长 + 预计走路时间出发。
+        depart_at = cycle_at - stay / 2.0 - travel
+        if self._togo_phase == "" and now >= depart_at:
+            self._togo_phase = "return"
+            self._jcast = None
+        if self._togo_phase == "":
+            return False
+
+        if u is None:
+            self._set_dir(0)
+            self._set_status(act="回点：等待小地图黄点", target="", err="",
+                             togo_phase="return",
+                             togo_remaining_s=round(cycle_at - now, 1))
+            return True
+        diff = target - u
+        if abs(diff) <= self.TOGO_TOL_U:
+            self._set_dir(0)
+            self._togo_phase = "stay" if stay > 0 else ""
+            self._togo_stay_until = now + stay
+            if not self._togo_phase:
+                return False
+            self._set_status(
+                act=f"回点：停留 {max(0, int(stay))} 秒吃 Buff",
+                target="", err="", togo_phase="stay",
+                togo_remaining_s=round(stay, 1))
+            return True
+        side = 1 if diff > 0 else -1
+        self._set_dir(side)
+        self._face = side
+        self._patrol_last_u = u
+        self._patrol_stall_since = now
+        self._set_status(
+            act=f"回点：前往黄线位置（{int(round(target * 100))}%）",
+            target="", err="", togo_phase="return",
+            togo_remaining_s=round(self._togo_next_at - now, 1))
+        self._move_jump_step(cfg, now)
+        return True
 
     def _can_turn(self, side, zone=None, dot=None):
         """转身只看扣掉人物身位后的安全边线，到达边线后禁止继续朝外。
@@ -1017,6 +1142,8 @@ class Bot:
             # 重新拿回焦点：这期间你可能手动走过、转过，朝向记忆作废，下一轮先转身
             self._was_fg = True
             self._reset_face()
+            if cfg.get("togo_enabled"):
+                self._reset_togo(cfg, now)
 
         bot_mode = cfg.get("bot_mode", "fixed")
         if bot_mode not in ("fixed", "area", "patrol"):
@@ -1092,7 +1219,10 @@ class Bot:
             self._mm_wall_last_at = 0.0
         self._mm_wall = wall
         # 走到墙边时立刻松开之前残留的朝外方向键，避免在其它分支返回前继续按住。
-        if self._held and not self._can_walk(self._held):
+        # ToGo 回点阶段按黄线目标直走，不受范围往返的触边逻辑打断。
+        togo_returning = (bot_mode == "area" and cfg.get("togo_enabled")
+                          and self._togo_phase == "return")
+        if self._held and not self._can_walk(self._held) and not togo_returning:
             self._set_dir(0)
         self._set_diag(mm_wall=self._mm_wall, area_ready=area_ready,
                        return_dir=return_dir,
@@ -1105,6 +1235,9 @@ class Bot:
         #      等待期间循环照常每 20ms 一拍跑（喝药/拾取/失焦检查都不停），
         #      到点那一轮续招、然后回到正常决策。连招期间不出别的招，直接 return。
         if self._jcast is not None:
+            if bot_mode == "area" and cfg.get("togo_enabled") \
+                    and self._togo_step(cfg, st, now):
+                return
             if bot_mode == "area" and return_dir is not None:
                 # 已经出界：取消连招，下一帧优先走回圈内。
                 self._jcast = None
@@ -1146,6 +1279,10 @@ class Bot:
         # 跳放连招等待段不插入别的按键。
         if cfg.get("on", False):
             self._buff_step(cfg, hp, mp, now)
+
+        if bot_mode == "area" and cfg.get("togo_enabled") \
+                and self._togo_step(cfg, st, now):
+            return
 
         size = st.get("size")
         char = st.get("char")

@@ -31,6 +31,7 @@ from infra import paths as apppaths
 from runtime import botrun
 from runtime import lie_live_fusion
 from runtime import lie_reticle
+from runtime import priority
 from runtime.lie_mouse import HumanMouseController, TargetInterpolator
 from runtime.lie_viterbi import START as VITERBI_START
 from vision import detector
@@ -484,6 +485,7 @@ _SESSION_LOG_FILE = None
 from infra.worker import Worker
 
 _watch_thread = Worker("lie-watch")
+_preload_thread = Worker("lie-preload")
 _track_thread = None
 _stop_track = threading.Event()
 _movers = set()                 # 所有还活着的鼠标跟随线程；停止时必须全部收掉
@@ -496,6 +498,13 @@ _escape_hook_callback = None
 _escape_hook_user32 = None
 _escape_event_lock = threading.Lock()
 _escape_event_state = {"seq": 0, "time": 0.0, "last_mono": 0.0}
+_background_resource_suspend = None
+_background_resource_resume = None
+_background_resource_state = {
+    "suspended": False,
+    "resources": [],
+    "error": "",
+}
 
 
 class _KBDLLHOOKSTRUCT(ctypes.Structure):
@@ -520,6 +529,13 @@ _models = {}
 _model_devices = {}
 _model_lock = threading.Lock()
 _bench_lock = threading.Lock()
+_preload_state = {
+    "started": False,
+    "done": False,
+    "ready": False,
+    "elapsed_ms": 0.0,
+    "error": "",
+}
 
 
 def invalidate_model():
@@ -842,9 +858,32 @@ def status():
     d["weights_ok"] = active_path.exists()
     d["weights"] = active_path.name
     d["template_ok"] = TEMPLATE.exists()
+    d["preloaded"] = bool(_preload_state["ready"])
+    d["preload_started"] = bool(_preload_state["started"])
+    d["preload_done"] = bool(_preload_state["done"])
+    d["preload_error"] = str(_preload_state["error"] or "")
+    d["preload_elapsed_ms"] = float(_preload_state["elapsed_ms"] or 0.0)
+    with _state_lock:
+        d["background_resources_suspended"] = bool(
+            _background_resource_state["suspended"])
+        d["background_resources_stopped"] = list(
+            _background_resource_state["resources"])
+        d["background_resource_error"] = str(
+            _background_resource_state["error"] or "")
     with _stats_lock:
         d["stats"] = dict(_stats)
     return d
+
+
+def preload_status():
+    """启动加载页使用的测谎预热状态快照。"""
+    return {
+        "started": bool(_preload_state["started"]),
+        "done": bool(_preload_state["done"]),
+        "preloaded": bool(_preload_state["ready"]),
+        "elapsed_ms": round(float(_preload_state["elapsed_ms"] or 0.0)),
+        "error": str(_preload_state["error"] or ""),
+    }
 
 
 def reload_profile():
@@ -2339,6 +2378,52 @@ def _load_model():
     return _model
 
 
+def _preload_runtime():
+    """后台加载测谎主权重、做首帧暖机，并预热在线融合模型。"""
+    t0 = time.perf_counter()
+    try:
+        if _preload_thread.stopping.is_set():
+            return
+        # ultralytics 首次导入会持有模块锁。两个后台线程同时加载不同任务
+        # （detect 与 segment）会触发 Python 的 _DeadlockError，因此等怪物
+        # YOLO 的启动预热结束后再加载测谎权重。正常服务里最多多等几秒。
+        while (detector.det_state.get("preload_started")
+               and not detector.det_state.get("preload_done")):
+            if _preload_thread.stopping.wait(0.05):
+                return
+        model = _load_model()
+        mode = _model_mode()
+        cfg = LIE_MODES.get(mode, {})
+        model.predict(
+            np.zeros((640, 640, 3), dtype=np.uint8),
+            imgsz=cfg.get("imgsz") or (640, 640),
+            conf=0.25,
+            verbose=False,
+            device=resolve_model_device(mode),
+        )
+        if _preload_thread.stopping.is_set():
+            return
+        # 服务预加载不改进程级 PyTorch 线程数，避免影响仍在运行的怪物 YOLO。
+        # 真正进入测谎时 preload_models() 仍会按原流程配置推理线程。
+        lie_live_fusion.preload_models(configure_cpu=False)
+        lie_live_fusion.warm_up_models()
+        _preload_state.update(
+            ready=True,
+            error="",
+            elapsed_ms=round((time.perf_counter() - t0) * 1000, 1),
+        )
+        _log(f"测谎权重已在后台预热（{_model_path(mode).name}）")
+    except Exception as e:  # noqa: BLE001 预热失败不能阻止服务启动
+        _preload_state.update(
+            ready=False,
+            error=f"{type(e).__name__}: {e}",
+            elapsed_ms=round((time.perf_counter() - t0) * 1000, 1),
+        )
+        _log("测谎权重预热失败：" + _preload_state["error"])
+    finally:
+        _preload_state["done"] = True
+
+
 def _predict_lie(core, frame, conf):
     model = _load_model()
     cfg = LIE_MODES.get(_model_mode(), {})
@@ -2493,13 +2578,68 @@ def benchmark_model(mode=None, seconds=10.0):
             return {"ok": False, "error": f"帧率检测失败：{type(e).__name__}: {e}"}
         finally:
             _restore_bot_and_detector()
+            priority.release("lie")
     finally:
         with _state_lock:
             _state["bench_running"] = False
         _bench_lock.release()
 
 
-def _suspend_bot_and_detector():
+def set_background_resource_control(suspend, resume):
+    """Inject the application-service suspend/resume pair from server wiring."""
+    global _background_resource_suspend, _background_resource_resume
+    _background_resource_suspend = suspend if callable(suspend) else None
+    _background_resource_resume = resume if callable(resume) else None
+
+
+def _suspend_background_resources():
+    with _state_lock:
+        if _background_resource_state["suspended"]:
+            return list(_background_resource_state["resources"])
+    callback = _background_resource_suspend
+    if callback is None:
+        return []
+    try:
+        resources = list(callback() or [])
+    except Exception as e:  # noqa: BLE001 部分资源可能已经停止，仍需继续测谎并恢复
+        resources = []
+        error = f"{type(e).__name__}: {e}"
+        _log("停止后台服务时出现错误：" + error)
+    else:
+        error = ""
+    with _state_lock:
+        _background_resource_state.update(
+            suspended=True, resources=resources, error=error)
+    if resources:
+        _log("已停止后台线程：" + ", ".join(resources))
+    return resources
+
+
+def _resume_background_resources():
+    with _state_lock:
+        if not _background_resource_state["suspended"]:
+            return []
+    callback = _background_resource_resume
+    error = ""
+    resumed = []
+    if callback is not None:
+        try:
+            resumed = list(callback() or [])
+        except Exception as e:  # noqa: BLE001
+            error = f"{type(e).__name__}: {e}"
+            _log("恢复后台服务时出现错误：" + error)
+    with _state_lock:
+        if error:
+            _background_resource_state["error"] = error
+        else:
+            _background_resource_state.update(
+                suspended=False, resources=[], error="")
+    if resumed:
+        _log("已恢复后台线程：" + ", ".join(resumed))
+    return resumed
+
+
+def _suspend_bot_and_detector(suspend_services=True):
     with _state_lock:
         try:
             cfg, _ = botrun.game_bot.snapshot()
@@ -2526,6 +2666,12 @@ def _suspend_bot_and_detector():
                 detector.det_state["shown"] = {}
             detector.tracker.reset()
             _log("已暂停怪物识别（给测谎模型让出算力）")
+        priority.acquire("lie", 100)
+    # _state_lock 是不可重入锁，而 _suspend_background_resources 自己也会
+    # 取这把锁。必须在释放锁后再停后台资源，否则挂机/检测帧率会永远卡在
+    # “已暂停怪物识别”之后，恢复代码也永远执行不到。
+    if suspend_services:
+        _suspend_background_resources()
 
 
 def _restore_bot_and_detector(restore_bot=True):
@@ -2550,6 +2696,7 @@ def _restore_bot_and_detector_locked(restore_bot):
         was_bot = _state["bot_was_on"]
         was_supply = _state["auto_supply_was_on"]
         was_pick = _state["pick_was_on"]
+    _resume_background_resources()
     _resume_monster_detector()
     if was_supply and restore_bot:
         botrun.game_bot.set_auto_supplies(True)
@@ -2920,6 +3067,10 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
         else:
             _log("测谎过程截图保存已关闭：本局不写取证帧")
 
+        # 取证线程和首帧已经就位，再停止识别、导航等后台消费者。共享抓屏
+        # 线程必须保留：game_shot 模式下测谎和录像都直接消费它的最新帧。
+        _suspend_background_resources()
+
         # 取证必须从测谎启动瞬间开始。模型/core 加载失败也要留下失败前的过程帧，
         # 所以录制线程先启动，再做可能失败或耗时的加载。
         core = _load_track_core()
@@ -3254,6 +3405,7 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
         # 测谎推理已经结束。先把推理线程设置还给怪物检测并唤醒它，再做
         # 取证收尾；录像线程 join/落盘和旧 mover 清理不再挡住 YOLO 恢复。
         lie_live_fusion.restore_cpu_inference()
+        _resume_background_resources()
         _resume_monster_detector()
         _push_ui_notice("测谎结束")
         if recorder is not None:
@@ -3316,6 +3468,7 @@ def _track_loop(abs_box, force=False, skip_start_wait=False,
                 _log("测谎已停止（挂机已恢复到测谎前的状态）")
         finally:
             _close_session_log()
+            priority.release("lie")
 
 
 def _focus_game_for_lie():
@@ -3376,7 +3529,7 @@ def start_tracker(reason="手动启动", abs_box=None, force=False,
         _stop_track.clear()
         _begin_debug_session(reason)
         _log(reason + "：启动测谎 box=" + str(abs_box))
-        _suspend_bot_and_detector()
+        _suspend_bot_and_detector(suspend_services=False)
         with _state_lock:
             _state["forced"] = bool(force)
         # 报警必须在跟踪线程启动前打开。_track_loop 的 finally 会 stop_alarm()；
@@ -3398,7 +3551,10 @@ def start_tracker(reason="手动启动", abs_box=None, force=False,
                 _state["running"] = False
                 _state["stage"] = "idle"
             _push_ui_notice("测谎结束")
-            _restore_bot_and_detector()
+            try:
+                _restore_bot_and_detector()
+            finally:
+                priority.release("lie")
             raise
         return {"ok": True, "running": True}
 
@@ -3519,19 +3675,29 @@ def start():
         _escape_watch_thread.start()
         _log("释放快捷键监听已启动")
     _watch_thread.start(_watch_loop)
+    if os.environ.get("TIMESAVER_HEADLESS") == "1":
+        _preload_state.update(started=True, done=True, ready=False,
+                              elapsed_ms=0.0, error="")
+    elif not _preload_thread.is_alive():
+        _preload_state.update(started=True, done=False, ready=False,
+                              elapsed_ms=0.0, error="")
+        _preload_thread.start(_preload_runtime)
 
 
 def stop():
     global _escape_watch_thread
     try:
-        _watch_thread.stop()
+        _preload_thread.stop()
     finally:
         try:
-            stop_for_profile_switch()
+            _watch_thread.stop()
         finally:
-            _escape_watch_stop.set()
-            if _escape_watch_thread is not None:
-                _escape_watch_thread.join(timeout=10)
-                if _escape_watch_thread.is_alive():
-                    raise RuntimeError("escape watch thread did not stop")
-                _escape_watch_thread = None
+            try:
+                stop_for_profile_switch()
+            finally:
+                _escape_watch_stop.set()
+                if _escape_watch_thread is not None:
+                    _escape_watch_thread.join(timeout=10)
+                    if _escape_watch_thread.is_alive():
+                        raise RuntimeError("escape watch thread did not stop")
+                    _escape_watch_thread = None

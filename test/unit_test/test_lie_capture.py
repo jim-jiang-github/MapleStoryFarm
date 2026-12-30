@@ -5,6 +5,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 import types
 import unittest
 from pathlib import Path
@@ -43,6 +44,138 @@ class _FakePoint:
 
 
 class LieCaptureTest(unittest.TestCase):
+    def test_lie_weights_preload_and_warm_without_changing_detector_threads(self):
+        model = Mock()
+        original = dict(lie._preload_state)
+        self.addCleanup(lambda: lie._preload_state.update(original))
+        lie._preload_state.update(started=True, done=False, ready=False,
+                                  elapsed_ms=0.0, error="")
+        with (
+            patch.object(lie, "_load_model", return_value=model),
+            patch.object(lie, "_model_mode", return_value="cpu"),
+            patch.object(lie, "resolve_model_device", return_value="cpu"),
+            patch.object(lie.lie_live_fusion, "preload_models") as preload,
+            patch.object(lie.lie_live_fusion, "warm_up_models") as warm,
+            patch.object(lie, "_log"),
+        ):
+            lie._preload_runtime()
+        model.predict.assert_called_once()
+        preload.assert_called_once_with(configure_cpu=False)
+        warm.assert_called_once_with()
+        self.assertTrue(lie._preload_state["done"])
+        self.assertTrue(lie._preload_state["ready"])
+        self.assertEqual(lie._preload_state["error"], "")
+
+    def test_lie_preload_failure_is_nonfatal_and_reported(self):
+        original = dict(lie._preload_state)
+        self.addCleanup(lambda: lie._preload_state.update(original))
+        lie._preload_state.update(started=True, done=False, ready=True,
+                                  elapsed_ms=0.0, error="")
+        with (
+            patch.object(lie, "_load_model", side_effect=RuntimeError("坏权重")),
+            patch.object(lie, "_log"),
+        ):
+            lie._preload_runtime()
+        self.assertTrue(lie._preload_state["done"])
+        self.assertFalse(lie._preload_state["ready"])
+        self.assertIn("坏权重", lie._preload_state["error"])
+
+    def test_lie_preload_waits_for_detector_module_import(self):
+        model = Mock()
+        order = []
+        original = dict(lie._preload_state)
+        self.addCleanup(lambda: lie._preload_state.update(original))
+
+        def finish_detector_preload():
+            time.sleep(0.05)
+            order.append("detector_done")
+            detector.det_state["preload_done"] = True
+
+        def load_lie_model():
+            order.append("lie_load")
+            return model
+
+        with (
+            patch.dict(detector.det_state, {
+                "preload_started": True, "preload_done": False,
+            }),
+            patch.object(lie, "_load_model", side_effect=load_lie_model),
+            patch.object(lie, "_model_mode", return_value="cpu"),
+            patch.object(lie, "resolve_model_device", return_value="cpu"),
+            patch.object(lie.lie_live_fusion, "preload_models"),
+            patch.object(lie.lie_live_fusion, "warm_up_models"),
+            patch.object(lie, "_log"),
+        ):
+            thread = threading.Thread(target=finish_detector_preload)
+            thread.start()
+            lie._preload_runtime()
+            thread.join(timeout=1)
+        self.assertEqual(order, ["detector_done", "lie_load"])
+
+    def test_service_start_schedules_lie_preload_worker(self):
+        escape = Mock()
+        escape.is_alive.return_value = True
+        with (
+            patch.dict(os.environ, {"TIMESAVER_HEADLESS": "0"}),
+            patch.object(lie, "_escape_watch_thread", escape),
+            patch.object(lie._watch_thread, "start") as watch,
+            patch.object(lie._preload_thread, "is_alive", return_value=False),
+            patch.object(lie._preload_thread, "start") as preload,
+        ):
+            lie.start()
+        watch.assert_called_once_with(lie._watch_loop)
+        preload.assert_called_once_with(lie._preload_runtime)
+
+    def test_lie_suspends_and_resumes_injected_background_services(self):
+        calls = []
+        original_state = dict(lie._background_resource_state)
+        self.addCleanup(lambda: lie._background_resource_state.update(original_state))
+        self.addCleanup(lie.set_background_resource_control, None, None)
+        lie._background_resource_state.update(suspended=False,
+                                               resources=[], error="")
+        lie.set_background_resource_control(
+            lambda: calls.append("suspend") or ["navigation", "detector"],
+            lambda: calls.append("resume") or ["navigation", "detector"],
+        )
+        lie._suspend_background_resources()
+        self.assertTrue(lie._background_resource_state["suspended"])
+        lie._resume_background_resources()
+        self.assertFalse(lie._background_resource_state["suspended"])
+        self.assertEqual(calls, ["suspend", "resume"])
+
+    def test_suspend_background_resources_does_not_reenter_state_lock(self):
+        calls = []
+        original_state = dict(lie._background_resource_state)
+        self.addCleanup(lambda: lie._background_resource_state.update(original_state))
+        self.addCleanup(lie.set_background_resource_control, None, None)
+        self.addCleanup(lie.priority.release, "lie")
+        lie._background_resource_state.update(suspended=False,
+                                               resources=[], error="")
+        lie.set_background_resource_control(
+            lambda: calls.append("suspend") or ["detector"],
+            lambda: calls.append("resume") or ["detector"],
+        )
+        with (
+            patch.dict(lie._state, {
+                "bot_was_on": False,
+                "auto_supply_was_on": False,
+                "pick_was_on": False,
+                "detector_was_on": False,
+            }),
+            patch.dict(detector.det_state, {"enabled": False}),
+            patch.object(lie.botrun.game_bot, "snapshot", return_value=({}, {})),
+            patch.object(lie, "_log"),
+        ):
+            thread = threading.Thread(
+                target=lie._suspend_bot_and_detector, daemon=True)
+            thread.start()
+            thread.join(timeout=1.0)
+            self.assertFalse(thread.is_alive(), "挂起流程在 _state_lock 上自锁")
+            self.assertEqual(calls, ["suspend"])
+            self.assertTrue(lie._background_resource_state["suspended"])
+            lie._resume_background_resources()
+        self.assertEqual(calls, ["suspend", "resume"])
+
     def test_gc_pause_decorator_restores_collection(self):
         self.assertTrue(gc.isenabled())
 

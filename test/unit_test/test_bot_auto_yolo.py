@@ -23,10 +23,79 @@ def body(response):
 
 
 class BotAutoYoloTest(unittest.TestCase):
+    def test_service_start_warms_official_detection_thread(self):
+        class FakeWorker:
+            def __init__(self):
+                self.started = None
+
+            def start(self, target):
+                self.started = target
+
+        worker = FakeWorker()
+        old_state = dict(detector.det_state)
+        old_worker = detector.det_thread
+        detector.det_state.update(
+            enabled=False,
+            startup_warmup=False,
+            preloaded=True,
+            preload_started=False,
+            preload_done=False,
+            preload_error="旧错误",
+        )
+        detector.det_thread = worker
+        try:
+            with patch.dict(os.environ, {
+                "TIMESAVER_HEADLESS": "0",
+                "TIMESAVER_NO_ADMIN": "0",
+            }):
+                detector.start()
+            self.assertIs(worker.started, detector.detect_loop)
+            self.assertTrue(detector.det_state["startup_warmup"])
+            self.assertTrue(detector.det_state["preload_started"])
+            self.assertFalse(detector.det_state["preload_done"])
+            self.assertFalse(detector.det_state["preloaded"])
+            self.assertEqual(detector.det_state["preload_error"], "")
+        finally:
+            detector.det_state.update(old_state)
+            detector.det_thread = old_worker
+
+    def test_startup_status_reports_lie_model_preload(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from web.routes import status as status_routes
+
+        state = {
+            "started": True,
+            "done": True,
+            "preloaded": True,
+            "elapsed_ms": 1234.0,
+            "error": "",
+        }
+        app = FastAPI()
+        app.include_router(status_routes.router)
+        with patch.object(status_routes.lie, "preload_status", return_value=state):
+            payload = TestClient(app).get("/api/startup").json()
+        self.assertEqual(payload["lie"], state)
+
+    def test_loading_screen_waits_for_lie_model_preload(self):
+        html = (ROOT / "webui" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("const lieDone = backend && backend.lie", html)
+        self.assertIn("rendererReady && detectorDone && lieDone", html)
+        self.assertIn("正在预热测谎模型", html)
+
     def test_no_ui_switch_for_auto_yolo(self):
         html = (ROOT / "webui" / "index.html").read_text(encoding="utf-8")
         self.assertNotIn("autoYoloToggle", html)
         self.assertNotIn("挂机开 YOLO", html)
+
+    def test_togo_reset_endpoint_restarts_cycle_from_now(self):
+        cfg = {"togo_enabled": True, "togo_interval": 60}
+        with patch.object(bot_routes.botrun.game_bot,
+                          "reset_togo_time", return_value=cfg) as reset:
+            response = asyncio.run(bot_routes.bot_togo_reset())
+        reset.assert_called_once_with()
+        self.assertTrue(body(response)["ok"])
+        self.assertEqual(body(response)["cfg"], cfg)
 
     def test_toggle_start_calls_ensure(self):
         cfg = {"on": False}

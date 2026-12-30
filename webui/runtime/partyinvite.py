@@ -388,10 +388,12 @@ def set_leave_below(value):
         _state["leave_below"] = threshold
         _state["error"] = ""
     try:
-        cfg = _load_bot_cfg()
-        cfg["party_leave_below"] = threshold
-        from bot import config
-        config.save_cfg(cfg)
+        # 必须同时更新挂机运行时的配置快照。只改磁盘文件的话，下一次
+        # 其他挂机设置通过 game_bot.update_cfg 保存时，会用旧快照把这两个
+        # 退队参数覆盖回去。
+        from runtime import botrun
+        botrun.game_bot.update_cfg(
+            {"party_leave_below": threshold}, source="party-leave")
     except Exception as e:  # noqa: BLE001
         with _lock:
             _state["error"] = f"自动退队阈值保存失败: {type(e).__name__}: {e}"
@@ -414,10 +416,9 @@ def set_leave_minutes(value):
         _state["auto_leave_low_since"] = None
         _state["error"] = ""
     try:
-        cfg = _load_bot_cfg()
-        cfg["party_leave_minutes"] = minutes
-        from bot import config
-        config.save_cfg(cfg)
+        from runtime import botrun
+        botrun.game_bot.update_cfg(
+            {"party_leave_minutes": minutes}, source="party-leave")
     except Exception as e:  # noqa: BLE001
         with _lock:
             _state["error"] = f"自动退队时长保存失败: {type(e).__name__}: {e}"

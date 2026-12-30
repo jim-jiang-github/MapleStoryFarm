@@ -124,6 +124,12 @@ DEFAULTS = {
     # 没设范围时，范围挂机默认用 DEFAULT_MM_ZONE（整张小地图宽）。
     # 黄点直接取导航定位结果，不再单独保存小地图框。
     "mm_zone": [],
+    # 范围挂机定时回到固定点（吃牧师每分钟的 Buff）：
+    # togo_x 是小地图 HUD 内的归一化 X，0=最左、1=最右；黄线标出这个位置。
+    "togo_enabled": False,
+    "togo_x": 0.5,
+    "togo_interval": 60,   # 每隔多少秒回点一次（1~3600）
+    "togo_stay": 10,       # 到达后停留多少秒（0~300）
 }
 
 # 字符串型配置的合法取值，非法就退回默认，免得写进一个谁都不认识的模式
@@ -148,6 +154,9 @@ CLAMP = {
     "base_w": (0, 8192),
     "party_leave_below": (1, 6),
     "party_leave_minutes": (1, 30),
+    "togo_x": (0.0, 1.0),
+    "togo_interval": (1, 3600),
+    "togo_stay": (0, 300),
     "reconnect_channel": (1, 20),
     "reconnect_account": (1, 5),
     "switch_channel": (1, 30),
@@ -446,6 +455,7 @@ def clamp_cfg(raw):
         out["custom_keys"] = ([{"name": "", "key": legacy_key, "action": "send_once"}]
                               if legacy_key else [])
     for k in ("dy_tol", "base_w", "move_jump_ms", "party_leave_below", "party_leave_minutes",
+              "togo_interval", "togo_stay",
               "reconnect_channel", "reconnect_account"):   # 像素/人数/频道/账号：整数更好读
         out[k] = int(out[k])
     out["pick_ms"] = PICK_INTERVAL_MS

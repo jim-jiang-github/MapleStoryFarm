@@ -1,5 +1,8 @@
 # -*- coding: utf-8 -*-
 """静态页面：主页、手机监控页和页面版本号。"""
+import os
+import time
+
 from fastapi.responses import JSONResponse, HTMLResponse, Response
 from fastapi import APIRouter
 
@@ -11,6 +14,7 @@ router = APIRouter()
 INDEX = apppaths.res_file("index.html")
 PROFILE_CSS = apppaths.res_file("static/profiles.css")
 PROFILE_JS = apppaths.res_file("static/profiles.js")
+_APP_INSTANCE = f"{os.getpid()}-{time.time_ns()}"
 
 
 @router.get("/", response_class=HTMLResponse)
@@ -53,12 +57,13 @@ async def mobile():
 
 @router.get("/api/ver")
 async def html_ver():
-    """主页和引导图片的版本号；任一文件变化都让前端自动刷新。"""
+    """主页版本号和服务实例；前者让改代码后刷新，后者让重启后重连流。"""
     try:
         parts = []
         for path in (INDEX, PROFILE_CSS, PROFILE_JS):
             st = path.stat()
             parts.append(f"{st.st_mtime_ns}-{st.st_size}")
-        return JSONResponse({"ver": "|".join(parts)})
+        return JSONResponse({"ver": "|".join(parts), "instance": _APP_INSTANCE})
     except OSError as e:
-        return JSONResponse({"ver": "", "error": str(e)})
+        return JSONResponse({"ver": "", "instance": _APP_INSTANCE,
+                             "error": str(e)})

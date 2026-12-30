@@ -161,6 +161,13 @@ async def bot_set(payload: dict = Body(...)):
     return JSONResponse({"cfg": cfg, "focus_ok": focus_ok, "focus_msg": focus_msg})
 
 
+@router.post("/api/bot/togo-reset")
+async def bot_togo_reset():
+    """把当前时刻设为 ToGo 固定循环起点（刚吃到 Buff 时点）。"""
+    cfg = botrun.game_bot.reset_togo_time()
+    return JSONResponse({"ok": True, "cfg": cfg})
+
+
 @router.post("/api/bot/reset-pots")
 async def bot_reset_pots(payload: dict | None = Body(default=None)):
     """清零血药/魔法药每格计数；不改配置，也不重置冷却。

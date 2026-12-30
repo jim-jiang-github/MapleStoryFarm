@@ -7,6 +7,8 @@ import time
 FINGERPRINT_SEARCH_LIMIT = 24
 VERIFY_CANDIDATES = 12
 VERIFY_ACCEPT_SCORE = 0.45
+VERIFY_SIBLING_GROUP_LIMIT = 48
+VERIFY_SHORTLIST_LIMIT = 96
 
 
 def content_box_candidates(box):
@@ -108,7 +110,41 @@ def identify_map_fingerprint(frame, box, identifier, top_k=3, map_ids=None):
         return None
 
     shortlist = [map_id for map_id, _ in ordered[:VERIFY_CANDIDATES]]
+    # 宽地图在 HUD 里只露出一段，归一化指纹可能把同一区域里的其他地图
+    # 排在前面，真正匹配的相邻地图甚至进不了前 12 名。粗筛只要命中了某个
+    # 编号区段（例如天空之城的 200000xxx），就把该小规模区段一起送入原尺寸
+    # 模板复核；截图本身仍按像素得分决胜，不会因为同区段而直接采用。
+    try:
+        identifier._ensure_entries()
+        all_ids = [str(value) for value in identifier.mids]
+        names_by_id = {
+            str(mid): name
+            for mid, name in zip(identifier.mids, identifier.names)
+        }
+    except Exception:  # noqa: BLE001 测试替身或旧索引缺少内部表时保持原行为
+        all_ids = []
+        names_by_id = {}
+    if all_ids:
+        seen_prefixes = set()
+        for seed_id in shortlist:
+            prefix = seed_id[:6]
+            if len(prefix) != 6 or prefix in seen_prefixes:
+                continue
+            seen_prefixes.add(prefix)
+            siblings = [mid for mid in all_ids if mid.startswith(prefix)]
+            if len(siblings) < 2 or len(siblings) > VERIFY_SIBLING_GROUP_LIMIT:
+                continue
+            seed_observations = observations.get(seed_id) or ()
+            for sibling in siblings:
+                if sibling not in shortlist:
+                    shortlist.append(sibling)
+                if not observations.get(sibling):
+                    observations.setdefault(sibling, []).extend(seed_observations)
+            if len(shortlist) >= VERIFY_SHORTLIST_LIMIT:
+                break
+        shortlist = shortlist[:VERIFY_SHORTLIST_LIMIT]
     verified = {}
+    verified_meta = {}
     try:
         entries = identifier._subset_entries(shortlist)
     except Exception:  # noqa: BLE001 缺缩略图时退回指纹结果
@@ -132,6 +168,7 @@ def identify_map_fingerprint(frame, box, identifier, top_k=3, map_ids=None):
         if entry is None:
             continue
         best_ncc = None
+        best_box = None
         for crop_box, crop_index in observations.get(map_id, ()):
             crops = crops_for(crop_box)
             if not crops or crop_index < 0 or crop_index >= len(crops):
@@ -140,14 +177,22 @@ def identify_map_fingerprint(frame, box, identifier, top_k=3, map_ids=None):
                 crops[crop_index], entry["canvas"], (1.0,))
             if score is not None and (best_ncc is None or score > best_ncc):
                 best_ncc = float(score)
+                best_box = crop_box
         if best_ncc is not None:
             verified[map_id] = best_ncc
+            previous = best.get(map_id)
+            verified_meta[map_id] = (
+                best_box,
+                previous[2] if previous is not None
+                else names_by_id.get(map_id, ""),
+            )
 
     verified_order = sorted(verified.items(), key=lambda kv: kv[1], reverse=True)
     trusted = [(map_id, score) for map_id, score in verified_order
                if score >= VERIFY_ACCEPT_SCORE]
     if trusted:
-        final = [(map_id, score, best[map_id][1], best[map_id][2])
+        final = [(map_id, score, verified_meta[map_id][0],
+                  verified_meta[map_id][1])
                  for map_id, score in trusted]
     else:
         final = [(map_id, best[map_id][0], best[map_id][1], best[map_id][2])

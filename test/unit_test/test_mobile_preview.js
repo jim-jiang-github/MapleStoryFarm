@@ -689,6 +689,29 @@ test("phone landscape hides unavailable-area masks outside range editing", () =>
     /body\.phone-preview\.bot-area-mode:not\(\.mobile-range-editing\):not\(\.mm-zoom-on\) #tileWrap #maskLayer/);
 });
 
+test("version watcher reloads when the service process is replaced", async () => {
+  const start = html.indexOf("  let pageVer = null;");
+  const source = html.slice(start, html.indexOf("\n  watchVersion();", start));
+  const replies = [
+    { ver: "same", instance: "old" },
+    { ver: "same", instance: "old" },
+    { ver: "same", instance: "new" },
+  ];
+  let reloads = 0;
+  const context = {
+    fetch: async () => ({ json: async () => replies.shift() }),
+    location: { reload() { reloads += 1; } },
+    setInterval() {},
+  };
+  vm.createContext(context);
+  vm.runInContext(source, context);
+  await context.watchVersion();
+  await context.watchVersion();
+  assert.equal(reloads, 0);
+  await context.watchVersion();
+  assert.equal(reloads, 1);
+});
+
 test("mobile hides the navigation panel and starts auto walk after a 1.5 second preview hold", () => {
   assert.match(html,
     /body\.phone-preview #navToggle, body\.phone-preview #navPanel \{ display: none !important; \}/);

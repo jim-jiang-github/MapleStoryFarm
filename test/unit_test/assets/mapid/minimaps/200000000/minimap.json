@@ -1,0 +1,18 @@
+{
+  "file": "minimap.png",
+  "mask_file": "minimap_mask.png",
+  "w": 338.0,
+  "h": 142.0,
+  "src": "bundle",
+  "center_x": 1794.0,
+  "center_y": 1959.0,
+  "mag": 4,
+  "scale": 16.0,
+  "sx": 1.0,
+  "sy": 1.0,
+  "marker_top_offset_px": -7,
+  "view_h": 142,
+  "scroll_max": 0,
+  "map_id": "200000000",
+  "name": "天空之城"
+}

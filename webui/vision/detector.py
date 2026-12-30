@@ -169,6 +169,8 @@ det_state = {
     "preload_started": False,
     "preload_done": False,
     "preload_t0": 0.0,
+    "startup_warmup": False,
+    "startup_synthetic_warmed": False,
     # 预热是静默的（失败不影响点开时再试），但「为什么没预热成」要留痕：
     # 打包成 exe 后最容易缺的就是动态库，没有这条只能靠猜。
     "preload_error": "",
@@ -184,7 +186,6 @@ det_models = {}
 from infra.worker import Worker
 
 det_thread = Worker("detect")
-_preload = Worker("det-preload")
 # 暂停期间检测线程等这个事件，恢复时立即唤醒，不再白等固定的 0.2 秒轮询。
 _detect_wake = threading.Event()
 
@@ -686,37 +687,6 @@ def _ensure_model(mode):
     return det_models[mode]
 
 
-def preload_det():
-    """服务启动后后台预热：导入推理库 + 装模型 + 用一张空图跑通首帧。
-
-    首次点开「识别」原本要从零等 10~15 秒（导入 ultralytics 占一半，OpenVINO
-    首次编译占另一半）。预先跑一遍之后，点开基本是秒出，进度条一闪而过。
-    失败就安静退出：用户点开时检测线程会再试一次，并把自己的报错显示到面板上。
-    """
-    try:
-        mode = det_state["mode"]
-        model = _ensure_model(mode)
-        cfg = MODES[mode]
-        if det_state["enabled"]:
-            return                      # 用户已经点开了，让检测线程自己去跑首帧
-        _det_stage("warmup")
-        # 尺寸无所谓：predict 会按 imgsz 缩放，这里只要把推理引擎建起来
-        model.predict(np.zeros((768, 1366, 3), np.uint8), imgsz=cfg["imgsz"],
-                      conf=min(cfg["conf"], LOW_DETECT_CONF),
-                      verbose=False, device=resolve_device(mode))
-        det_state["preloaded"] = True
-        print(f"detector preloaded ({cfg['dir']})")
-    except Exception as e:  # noqa: BLE001
-        # 预加载失败不影响正常流程，但要把原因留下来：exe 换机器最常见的失败
-        # 就是缺 dll / 模型路径不对，面板和 /api/stats 都能查到。
-        det_state["preload_error"] = f"{type(e).__name__}: {e}"
-        print(f"preload failed: {det_state['preload_error']}")
-    finally:
-        det_state["preload_done"] = True
-        if not det_state["enabled"]:
-            _det_stage("idle")
-
-
 def detect_loop():
     global tracker, drop_tracker
     _det_stage("import")
@@ -725,6 +695,9 @@ def detect_loop():
     except Exception as e:  # noqa: BLE001
         det_state["error"] = f"模型加载失败: {type(e).__name__}: {e}"
         det_state["loading"] = False
+        det_state["startup_warmup"] = False
+        det_state["preload_done"] = True
+        det_state["preload_error"] = det_state["error"]
         _det_stage("error")
         return
     # 模型装好了，但 ready 要等第一帧真的跑出结果——那一步也可能要一两秒，
@@ -733,6 +706,7 @@ def detect_loop():
     print(f"detector loaded ({MODES.get(det_state['mode'], {}).get('dir', '?')})")
 
     n, t0 = 0, time.perf_counter()
+    startup_warmup_deadline = time.monotonic() + 3.0
     prev_small = None   # 相机补偿用：上一帧缩略灰度图
     infer_buf = None    # 推理帧复用缓冲（涂 UI 用）：省掉每帧 ~3MB 的整帧分配
     SMALL_W, SMALL_H = 342, 192
@@ -749,14 +723,25 @@ def detect_loop():
             drop_tracker.next_id = 10000
             prev_small = None
             infer_buf = None
-        if not det_state["enabled"]:
+        if not det_state["enabled"] and not det_state.get("startup_warmup"):
             _detect_wake.wait(0.2)
             _detect_wake.clear()
             continue
         _detect_wake.clear()
+        synthetic_warmup = False
         if not screen.grabber.window_found:
-            time.sleep(0.3)
-            continue
+            can_warm_synthetic = (
+                det_state.get("startup_warmup")
+                and not det_state.get("startup_synthetic_warmed")
+            )
+            if can_warm_synthetic and time.monotonic() >= startup_warmup_deadline:
+                # 没有游戏窗口时也必须把正式检测线程暖起来，否则首屏加载会
+                # 一直等，而且之后首次打开窗口仍会遇到冷启动。窗口出现后
+                # startup_warmup 仍会保留，再用真实抓屏帧跑一次。
+                synthetic_warmup = True
+            else:
+                time.sleep(0.3)
+                continue
 
         frame_generation = profile_generation
         mode = det_state["mode"]
@@ -795,7 +780,8 @@ def detect_loop():
             # 落后太多（推理本身比 period 还慢）就别攒欠账，从当前时刻重新起算
             det_state["next_infer"] = max(nxt + period, now)
 
-        frame = screen.grabber.snapshot()
+        frame = (np.zeros((768, 1366, 3), dtype=np.uint8)
+                 if synthetic_warmup else screen.grabber.snapshot())
         tick = time.perf_counter()
         rects = (masks.fixed_mask_rects() + masks.user_mask_rects()
                  if det_state["mask"] else masks.fixed_mask_rects())
@@ -817,11 +803,54 @@ def detect_loop():
         except Exception as e:  # noqa: BLE001
             det_state["error"] = f"推理失败: {type(e).__name__}: {e}"
             det_state["loading"] = False
+            if det_state.get("startup_warmup"):
+                # 预热失败不能挡住首屏。记录原因后退出静默预热状态，用户
+                # 点开识别时会由正式检测循环重新尝试并继续显示报错。
+                det_state.update(
+                    startup_warmup=False,
+                    startup_synthetic_warmed=True,
+                    preloaded=False,
+                    preload_done=True,
+                    preload_error=det_state["error"],
+                )
             _det_stage("error")
             time.sleep(0.5)
             continue
         if apppaths.PROFILE_SWITCHING or frame_generation != _profile_generation:
             continue
+
+        if det_state.get("startup_warmup"):
+            cfg = MODES.get(mode, {})
+            if synthetic_warmup:
+                det_state.update(
+                    startup_synthetic_warmed=True,
+                    preloaded=True,
+                    preload_done=True,
+                    preload_error="",
+                    ready=True,
+                    loading=False,
+                    error="",
+                    stage="ready",
+                )
+                print(f"detector synthetic warmup in inference thread ({cfg.get('dir', mode)})")
+                if not det_state["enabled"]:
+                    continue
+            else:
+                det_state.update(
+                    startup_warmup=False,
+                    preloaded=True,
+                    preload_done=True,
+                    preload_error="",
+                    ready=True,
+                    loading=False,
+                    error="",
+                    # 停用期间 det_progress 仍会隐藏阶段；保留 ready，用户随后
+                    # 点开识别时不用再等一次空转周期才把面板切到就绪。
+                    stage="ready",
+                )
+                print(f"detector preloaded in inference thread ({cfg.get('dir', mode)})")
+            if not det_state["enabled"]:
+                continue
 
         if not det_state["ready"] or det_state["stage"] == "error":
             # 首帧推理通了才算真的就绪：面板的进度条到这里才走满。
@@ -991,9 +1020,9 @@ def detect_loop():
             det_state["det_fps"], n, t0 = n / dt, 0, time.perf_counter()
 
 
-# 服务一起来就在后台把模型热好（不推理真画面，只把库导入、模型编译、引擎建起来）。
-# 这样用户点「识别」时不用先干等十几秒——等待被挪到了启动阶段，而那个阶段本来
-# 就在等窗口/等页面打开。失败没关系，点开时检测线程会再试一次并显示报错。
+# 服务启动时就让正式检测线程完成导入、加载和首帧推理，然后进入停用等待。
+# OpenVINO 执行器会绑定首次推理线程；如果把暖机放在另一个线程，用户点开
+# 识别后仍要在正式线程里重新初始化一次。
 # TIMESAVER_HEADLESS=1（无头自测）时跳过：测试会注入假 YOLO，不碰真模型。
 # TIMESAVER_NO_ADMIN=1（仅识别调试）同样跳过：不起 YOLO，也就不需要管理员。
 def ensure_enabled() -> dict:
@@ -1038,7 +1067,11 @@ def start():
         det_state["preload_started"] = True
         det_state["preload_done"] = False
         det_state["preload_t0"] = time.perf_counter()
-        _preload.start(preload_det)
+        det_state["startup_warmup"] = True
+        det_state["startup_synthetic_warmed"] = False
+        det_state["preloaded"] = False
+        det_state["preload_error"] = ""
+        det_thread.start(detect_loop)
     else:
         # 自测模式不碰真实模型，首屏加载也不该一直等一个不会启动的任务。
         det_state["preload_done"] = True
@@ -1046,7 +1079,5 @@ def start():
 
 def stop():
     det_state["enabled"] = False
-    try:
-        det_thread.stop()
-    finally:
-        _preload.stop()
+    det_state["startup_warmup"] = False
+    det_thread.stop()

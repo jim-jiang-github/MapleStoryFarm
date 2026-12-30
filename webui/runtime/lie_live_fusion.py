@@ -448,9 +448,10 @@ def _load_models() -> tuple[_TemporalModels, tuple]:
     return models, key
 
 
-def preload_models() -> None:
+def preload_models(*, configure_cpu: bool = True) -> None:
     """Load the temporal model without running an inference pass."""
-    _configure_cpu_inference()
+    if configure_cpu:
+        _configure_cpu_inference()
     _load_models()
 
 

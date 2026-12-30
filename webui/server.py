@@ -148,7 +148,7 @@ def build_services(debug_frames=False):
         )
         navfeature.preload()
 
-    return ApplicationServices((
+    services = ApplicationServices((
         ("capture", start_capture, stop_capture),
         ("bot", botrun.start, botrun.stop),
         ("navigation", start_navigation, navfeature.shutdown),
@@ -168,6 +168,17 @@ def build_services(debug_frames=False):
         ("game-shutdown", gameshutdown.start, gameshutdown.stop),
         ("phone-control", phonecontrol.start, phonecontrol.stop),
     ))
+
+    def suspend_for_lie():
+        # 测谎运行线程自身不能停；bot 持有共享 CH9329 出口。抓屏线程也必须
+        # 保留，测谎和取证都需要持续拿到最新游戏帧，不能把画面冻结。
+        return services.suspend(exclude={"lie", "bot", "capture"})
+
+    def resume_after_lie():
+        return services.resume()
+
+    lie.set_background_resource_control(suspend_for_lie, resume_after_lie)
+    return services
 
 
 def create_app(services, *, auto_start=True):

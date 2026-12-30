@@ -21,6 +21,7 @@ from vision import render
 from vision import statusbars
 from navui import feature as navfeature
 from runtime import loginflow, phonecontrol
+from runtime import priority
 import settings
 
 router = APIRouter()
@@ -241,6 +242,8 @@ async def snapshot(focus: int = 0, fresh: int = 1, bars: int = 0,
     focus=1 先前置游戏窗口，然后等到一帧"前置之后"的新画面再返回——否则拿到的
     是上一秒的旧帧（挡住时的画面），这是最容易踩的坑。
     """
+    while priority.paused():
+        await asyncio.sleep(0.05)
     focus_msg = ""
     focus_ok = False
     if focus:
@@ -318,6 +321,12 @@ async def stream(request: Request, bars: int = 0, w: int = 0, q: int = 0, nav: i
             # 在采帧和 JPEG 编码之前退出，不能继续白算下一帧。
             if await request.is_disconnected():
                 break
+            if priority.paused():
+                while priority.paused():
+                    if await request.is_disconnected():
+                        return
+                    await asyncio.sleep(0.05)
+                nxt = time.perf_counter()
             want_fast, portrait_h = _phone_preview_profile(client)
             if want_fast != fast_profile:
                 if want_fast:

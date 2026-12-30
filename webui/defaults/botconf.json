@@ -75,6 +75,10 @@
   "input": "auto",
   "hid_port": "",
   "mm_zone": [],
+  "togo_enabled": false,
+  "togo_x": 0.5,
+  "togo_interval": 60,
+  "togo_stay": 10,
   "mp_thresholds": [
     30.0,
     30.0,

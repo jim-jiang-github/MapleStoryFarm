@@ -32,7 +32,8 @@ class WideMinimapIdentificationTest(unittest.TestCase):
         self.profile = base / "profile"
         self.profile.mkdir()
         source = ASSETS / "minimaps"
-        required = set()
+        # 宽地图回归夹具：真实天空之城截图与其同区段候选。
+        required = {"200000000", "200000200"}
         for case in CASES:
             required.add(str(case["map_id"]))
             required.update(str(mid) for mid in case.get("forbidden") or ())
@@ -106,6 +107,69 @@ class WideMinimapIdentificationTest(unittest.TestCase):
                 self.assertEqual(result["candidates"][0]["map_id"],
                                  str(case["map_id"]))
                 self.assertGreaterEqual(score, float(case["min_score"]))
+
+    def test_fingerprint_shortlist_expands_verified_map_group(self):
+        class FakeIdentifier:
+            mids = ["900000000", "900000001", "800000001"]
+            names = ["天空之城", "同区候选", "错误区域"]
+
+            def _ensure_entries(self):
+                return None
+
+            def hud_crop(self, frame, box=None, normalize=False):
+                return frame, None
+
+            def fingerprint_matches(self, crop, limit=24, map_ids=None):
+                return {"matches": [
+                    {"map_id": "900000001", "name": "同区候选",
+                     "score": 0.62, "crop_index": 0},
+                    {"map_id": "800000001", "name": "错误区域",
+                     "score": 0.61, "crop_index": 0},
+                ]}
+
+            def _subset_entries(self, map_ids):
+                names = dict(zip(self.mids, self.names))
+                return [{"map_id": mid, "canvas": mid}
+                        for mid in map_ids if mid in names]
+
+            def _preprocess(self, crop):
+                return crop, None
+
+            def _qcrops(self, gray):
+                return [gray]
+
+            def _score_one(self, query, canvas, scales):
+                return {"900000000": 0.95}.get(canvas, 0.20)
+
+        frame = np.zeros((64, 120), dtype=np.uint8)
+        score, _box, result = identify_map_fingerprint(
+            frame, [10, 10, 110, 58], FakeIdentifier())
+        self.assertGreaterEqual(score, 0.9)
+        self.assertEqual(result["candidates"][0]["map_id"], "900000000")
+        self.assertEqual(result["candidates"][0]["name"], "天空之城")
+
+    def test_sky_city_screenshot_recovers_missing_fingerprint_candidate(self):
+        class SeedOnlyIdentifier(mapid.MapIdentifier):
+            def fingerprint_matches(self, crop, limit=24, map_ids=None):
+                # 固定模拟线上出现的漏召回：粗筛只送出同区段的另一个地图，
+                # 正确的 200000000 必须靠同区段扩展进入原尺寸模板复核。
+                return {"matches": [{
+                    "map_id": "200000200", "name": "天空之城公园",
+                    "score": 0.62, "crop_index": 0,
+                }]}
+
+        hud = cv2.imread(str(ASSETS / "sky_city_orbis_hud.png"))
+        self.assertIsNotNone(hud)
+        frame = np.zeros((768, 1366, 3), dtype=np.uint8)
+        frame[:hud.shape[0], :hud.shape[1]] = hud
+        identifier = SeedOnlyIdentifier(quiet=True, fingerprint_only=True)
+        best = identify_map_fingerprint(
+            frame, [6, 72, 190, 184], identifier, top_k=3)
+        self.assertIsNotNone(best)
+        score, _box, result = best
+        self.assertEqual(result["candidates"][0]["map_id"], "200000000")
+        self.assertEqual(result["candidates"][0]["name"], "天空之城")
+        self.assertGreaterEqual(score, 0.8)
 
 
 if __name__ == "__main__":

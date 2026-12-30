@@ -18,7 +18,7 @@ TEST_DATA = tempfile.TemporaryDirectory(prefix="msfarm-party-members-")
 os.environ.setdefault("TIMESAVER_DATA_DIR", TEST_DATA.name)
 sys.path.insert(0, str(ROOT / "webui"))
 
-from runtime import partyinvite  # noqa: E402
+from runtime import botrun, partyinvite  # noqa: E402
 from bot import config as botconfig  # noqa: E402
 from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
@@ -197,14 +197,11 @@ class PartyMembersTest(unittest.TestCase):
             botconfig.clamp_cfg({"party_leave_minutes": 99})["party_leave_minutes"], 30)
 
     def test_set_leave_below_validates_and_saves(self):
-        with (
-            patch.object(partyinvite, "_load_bot_cfg",
-                         return_value={"party_key": "KeyP"}),
-            patch.object(botconfig, "save_cfg") as save,
-        ):
+        with patch.object(botrun.game_bot, "update_cfg") as save:
             data = partyinvite.set_leave_below(4)
         self.assertEqual(data["leave_below"], 4)
-        self.assertEqual(save.call_args.args[0]["party_leave_below"], 4)
+        save.assert_called_once_with(
+            {"party_leave_below": 4}, source="party-leave")
         for value in (-1, 0, 7, 1.5, "bad", True):
             with self.assertRaises(ValueError, msg=value):
                 partyinvite.set_leave_below(value)
@@ -216,15 +213,12 @@ class PartyMembersTest(unittest.TestCase):
     def test_set_leave_minutes_validates_and_saves(self):
         with partyinvite._lock:
             partyinvite._state["auto_leave_low_since"] = 100.0
-        with (
-            patch.object(partyinvite, "_load_bot_cfg",
-                         return_value={"party_key": "KeyP"}),
-            patch.object(botconfig, "save_cfg") as save,
-        ):
+        with patch.object(botrun.game_bot, "update_cfg") as save:
             data = partyinvite.set_leave_minutes(7)
         self.assertEqual(data["leave_minutes"], 7)
         self.assertIsNone(data["auto_leave_low_since"])
-        self.assertEqual(save.call_args.args[0]["party_leave_minutes"], 7)
+        save.assert_called_once_with(
+            {"party_leave_minutes": 7}, source="party-leave")
         for value in (-1, 0, 31, 1.5, "bad", True):
             with self.assertRaises(ValueError, msg=value):
                 partyinvite.set_leave_minutes(value)
@@ -232,6 +226,14 @@ class PartyMembersTest(unittest.TestCase):
     def test_leave_minutes_round_trips_through_bot_config(self):
         partyinvite.set_leave_minutes(6)
         self.assertEqual(botconfig.load_cfg()["party_leave_minutes"], 6)
+
+    def test_leave_settings_survive_later_bot_config_save(self):
+        partyinvite.set_leave_below(4)
+        partyinvite.set_leave_minutes(7)
+        botrun.game_bot.update_cfg({"hp_pct": 55}, source="test")
+        saved = botconfig.load_cfg()
+        self.assertEqual(saved["party_leave_below"], 4)
+        self.assertEqual(saved["party_leave_minutes"], 7)
 
     def test_start_loads_saved_leave_below(self):
         started = []
