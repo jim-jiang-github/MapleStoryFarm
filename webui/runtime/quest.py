@@ -79,6 +79,17 @@ ITEM_NAMES = (
 )
 ITEM_INDEX = {name: index for index, name in enumerate(ITEM_NAMES)}
 
+CATEGORY_SERGEANT_CHARLIE = "sergeant_charlie"
+DEFAULT_CATEGORY = CATEGORY_SERGEANT_CHARLIE
+QUEST_CATEGORIES = (
+    {
+        "id": CATEGORY_SERGEANT_CHARLIE,
+        "name": "查理中士的任务",
+        "items": ITEM_NAMES,
+    },
+)
+_CATEGORY_BY_ID = {item["id"]: item for item in QUEST_CATEGORIES}
+
 # 偏移都以 1366x768 原图为基准，匹配到其它缩放时按匹配比例放大。
 # 模板左上角 -> 人物可点击区域；下项/是模板左上角 -> 按钮中心。
 # 目标人物戴护目镜的头部；旁边白色雪人属于其他玩家宠物，不能点到它身上。
@@ -146,12 +157,46 @@ _state = {
     "last_score": 0.0,
     "last_box": None,
     "click_point": None,
+    "category": DEFAULT_CATEGORY,
     "item": "",
     "loops": 1,
     "completed": 0,
     "human_mouse": True,
     "insufficient": False,
 }
+
+
+def _category_catalog():
+    return [
+        {
+            "id": item["id"],
+            "name": item["name"],
+            "items": list(item["items"]),
+        }
+        for item in QUEST_CATEGORIES
+    ]
+
+
+def _category_by_id(category_id):
+    selected = str(category_id or DEFAULT_CATEGORY).strip()
+    category = _CATEGORY_BY_ID.get(selected)
+    if category is None:
+        raise ValueError("未知的委托大类")
+    return category
+
+
+def _category_for_item(item):
+    selected = str(item)
+    for category in QUEST_CATEGORIES:
+        if selected in category["items"]:
+            return category
+    raise ValueError("未知的任务物品")
+
+
+def _active_category():
+    with _lock:
+        category_id = _state.get("category") or DEFAULT_CATEGORY
+    return _CATEGORY_BY_ID.get(category_id, _CATEGORY_BY_ID[DEFAULT_CATEGORY])
 
 
 class _QuestStopped(Exception):
@@ -574,6 +619,7 @@ def _fresh_state():
         "last_score": 0.0,
         "last_box": None,
         "click_point": None,
+        "category": DEFAULT_CATEGORY,
         "item": "",
         "loops": 1,
         "completed": 0,
@@ -586,7 +632,12 @@ def status():
     with _lock:
         data = dict(_state)
         data["trace"] = [dict(item) for item in _trace]
-    data["items"] = list(ITEM_NAMES)
+    active = _CATEGORY_BY_ID.get(
+        data.get("category"), _CATEGORY_BY_ID[DEFAULT_CATEGORY])
+    data["category"] = active["id"]
+    data["category_name"] = active["name"]
+    data["categories"] = _category_catalog()
+    data["items"] = list(active["items"])
     data["input"] = partyinvite.input_route()
     return data
 
@@ -776,8 +827,9 @@ def _ensure_selection_list():
     raise RuntimeError("没有进入物品选择列表：对话按钮识别或点击未生效")
 
 
-def _scroll_to_item(index):
+def _scroll_to_item(index, item_names=ITEM_NAMES):
     """通过点击滚动条把目标物品滚进可视区域，返回当前帧、锚点和行坐标。"""
+    item_name = item_names[index]
     target_thumb = target_thumb_rel_y(index)
     frame = None
     for attempt in range(7):
@@ -786,7 +838,7 @@ def _scroll_to_item(index):
             frame = screen.grabber.snapshot()
         end_match = match_dialog_end(frame)
         if end_match is None:
-            raise RuntimeError(f"滚动时物品列表消失：{ITEM_NAMES[index]}")
+            raise RuntimeError(f"滚动时物品列表消失：{item_name}")
         thumb = _thumb_center_rel(frame, end_match)
         if thumb is None:
             raise RuntimeError("没有识别到物品列表的滚动条滑块")
@@ -830,7 +882,7 @@ def _scroll_to_item(index):
         if moved_frame is None:
             raise RuntimeError("点击滚动条后滑块位置没有变化")
         frame = moved_frame
-    raise RuntimeError(f"滚动条没有把“{ITEM_NAMES[index]}”滚进列表可视区域")
+    raise RuntimeError(f"滚动条没有把“{item_name}”滚进列表可视区域")
 
 
 def _wait_for_success_dialog():
@@ -855,11 +907,12 @@ def _wait_for_success_dialog():
 
 def _complete_one(item):
     _check_stop()
-    index = ITEM_INDEX[item]
+    item_names = _active_category()["items"]
+    index = item_names.index(item)
     _set_step(f"选择物品：{item}")
     _ensure_selection_list()
 
-    frame, end_match, row_rel_y, thumb = _scroll_to_item(index)
+    frame, end_match, row_rel_y, thumb = _scroll_to_item(index, item_names)
     _record("item",
             f"“{item}”可见：滚动条 y={thumb:.1f}，行 y={row_rel_y:.1f}",
             "ok")
@@ -922,13 +975,19 @@ def _complete_one(item):
         raise RuntimeError("交换完成后无法关闭对话")
 
 
-def run_once(item=None, loops=1, human_mouse=True):
+def run_once(item=None, loops=1, human_mouse=True, category=None):
     """按所选物品执行指定循环次数；每轮结束后会重新点击人物。"""
     global _first_move_pending
-    selected = ITEM_NAMES[0] if item is None else str(item)
+    selected_category = (
+        _category_by_id(category) if category is not None
+        else _category_for_item(item) if item is not None
+        else _category_by_id(DEFAULT_CATEGORY)
+    )
+    item_names = selected_category["items"]
+    selected = item_names[0] if item is None else str(item)
     human = bool(human_mouse)
-    if selected not in ITEM_INDEX:
-        raise ValueError("未知的任务物品")
+    if selected not in item_names:
+        raise ValueError("该委托大类下没有这个任务物品")
     try:
         count = int(loops)
     except (TypeError, ValueError):
@@ -942,6 +1001,7 @@ def run_once(item=None, loops=1, human_mouse=True):
         _stop_event.clear()
         _state.update(_fresh_state())
         _state["running"] = True
+        _state["category"] = selected_category["id"]
         _state["item"] = selected
         _state["loops"] = count
         _state["human_mouse"] = human
@@ -957,6 +1017,7 @@ def run_once(item=None, loops=1, human_mouse=True):
         _focus_game()
         _record("mode", "鼠标移动：模拟人操作" if human else "鼠标移动：瞬间定位",
                 "info")
+        _record("category", f"委托大类：{selected_category['name']}", "info")
         for index in range(count):
             _check_stop()
             with _lock:

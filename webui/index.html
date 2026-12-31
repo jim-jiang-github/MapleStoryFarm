@@ -4533,6 +4533,9 @@
           <span id="gameShutdownStat">未设定</span>
         </div>
         <div class="lierow" id="questRow">
+          <label class="channel-switch" title="选择委托所属的大类；不同大类会显示各自对应的任务物品">大类
+            <select id="questCategory" aria-label="委托大类"><option value="sergeant_charlie">查理中士的任务</option></select>
+          </label>
           <label class="channel-switch" title="选择要提交的任务物品；列表只显示物品名称">任务
             <select id="questItem" aria-label="任务物品"><option value="">加载中…</option></select>
           </label>
@@ -8350,11 +8353,14 @@
   /* ================= 材料委托 ================= */
   const questRunBtn = $("questRunBtn"), questStopBtn = $("questStopBtn"),
     questResetBtn = $("questResetBtn"),
+    questCategory = $("questCategory"),
     questItem = $("questItem"), questLoops = $("questLoops"),
     questHumanMouse = $("questHumanMouse"),
     questStat = $("questStat"), questTrace = $("questTrace");
   const QUEST_HUMAN_MOUSE_KEY = "questHumanMouse";
   let questState = null;
+  let questCategoriesSignature = "";
+  let questItemsSignature = "";
   if (questHumanMouse) {
     let humanMouse = true;
     try {
@@ -8369,23 +8375,65 @@
       } catch (e) { /* 隐私模式 */ }
     });
   }
-  function paintQuest(s) {
-    if (!s) return;
-    questState = s;
-    if (questItem && Array.isArray(s.items) && s.items.length
-        && questItem.options.length !== s.items.length) {
-      const previous = questItem.value;
-      questItem.replaceChildren(...s.items.map((name) => {
+  function selectedQuestCategory() {
+    if (!questCategory || !questState || !Array.isArray(questState.categories)) {
+      return null;
+    }
+    return questState.categories.find((item) =>
+      item && item.id === questCategory.value) || null;
+  }
+  function fillQuestItems(items, preferred = "") {
+    if (!questItem || !Array.isArray(items)) return;
+    const previous = preferred || questItem.value;
+    const signature = items.join("\u001f");
+    if (signature !== questItemsSignature) {
+      questItemsSignature = signature;
+      questItem.replaceChildren(...items.map((name) => {
         const option = document.createElement("option");
         option.value = name;
         option.textContent = name;
         return option;
       }));
-      if (previous && s.items.includes(previous)) questItem.value = previous;
     }
+    if (previous && items.includes(previous)) questItem.value = previous;
+  }
+  function fillQuestCategories(s) {
+    if (!questCategory || !Array.isArray(s.categories)
+        || !s.categories.length) return;
+    const signature = s.categories.map((item) =>
+      String(item && item.id || "") + "\u001e" + String(item && item.name || "")
+    ).join("\u001f");
+    if (signature === questCategoriesSignature) return;
+    questCategoriesSignature = signature;
+    const previous = questCategory.value;
+    questCategory.replaceChildren(...s.categories.map((item) => {
+      const option = document.createElement("option");
+      option.value = String(item.id || "");
+      option.textContent = String(item.name || "");
+      return option;
+    }));
+    const preferred = s.categories.some((item) => item.id === previous)
+      ? previous : s.category;
+    if (preferred) questCategory.value = preferred;
+  }
+  if (questCategory) {
+    questCategory.addEventListener("change", () => {
+      const category = selectedQuestCategory();
+      if (category) fillQuestItems(category.items);
+    });
+  }
+  function paintQuest(s) {
+    if (!s) return;
+    questState = s;
+    fillQuestCategories(s);
+    const category = selectedQuestCategory();
+    const items = category && Array.isArray(category.items) ? category.items : s.items;
+    if (items && items.length) fillQuestItems(items);
     if (questRunBtn) questRunBtn.disabled = !!s.running;
     if (questStopBtn) questStopBtn.disabled = !s.running;
     if (questResetBtn) questResetBtn.disabled = !!s.running;
+    if (questCategory) questCategory.disabled = !!s.running;
+    if (questItem) questItem.disabled = !!s.running;
     if (questHumanMouse) questHumanMouse.disabled = !!s.running;
     if (questStat) {
       let text = "待机";
@@ -8416,21 +8464,28 @@
     }
   }
   if (questRunBtn) questRunBtn.addEventListener("click", async () => {
+    const category = questCategory ? questCategory.value : "";
     const item = questItem ? questItem.value : "";
     const loops = Math.max(1, Math.min(999,
       Math.round(Number(questLoops && questLoops.value) || 1)));
     const humanMouse = questHumanMouse ? questHumanMouse.checked : true;
     if (questLoops) questLoops.value = String(loops);
+    if (!category) {
+      toast("请先选择委托大类", true);
+      return;
+    }
     if (!item) {
       toast("请先选择任务物品", true);
       return;
     }
     questRunBtn.disabled = true;
+    if (questCategory) questCategory.disabled = true;
+    if (questItem) questItem.disabled = true;
     if (questHumanMouse) questHumanMouse.disabled = true;
     if (questStat) questStat.textContent = "正在执行委托流程…";
     try {
       const pending = postJSON("/api/quest/run", {
-        item, loops, human_mouse: humanMouse,
+        category, item, loops, human_mouse: humanMouse,
       });
       // 等服务端真正进入运行态后再启用“停止”，避免启动瞬间的请求竞态。
       pollQuest();
@@ -8443,6 +8498,8 @@
       toast("委托流程失败: " + e.message, true);
     } finally {
       if (questRunBtn) questRunBtn.disabled = !!(questState && questState.running);
+      if (questCategory) questCategory.disabled = !!(questState && questState.running);
+      if (questItem) questItem.disabled = !!(questState && questState.running);
       if (questHumanMouse) questHumanMouse.disabled = !!(questState && questState.running);
     }
   });

@@ -246,6 +246,18 @@ class QuestFlowTest(unittest.TestCase):
     def setUp(self):
         quest.reset()
 
+    def test_status_lists_sergeant_charlie_as_a_quest_category(self):
+        state = quest.status()
+
+        self.assertEqual(state["category"], "sergeant_charlie")
+        self.assertEqual(state["category_name"], "查理中士的任务")
+        self.assertEqual(state["categories"], [{
+            "id": "sergeant_charlie",
+            "name": "查理中士的任务",
+            "items": list(quest.ITEM_NAMES),
+        }])
+        self.assertEqual(state["items"], list(quest.ITEM_NAMES))
+
     def test_run_loops_selected_item_exact_count(self):
         with (
             patch.object(quest, "_bot_running", return_value=False),
@@ -263,9 +275,29 @@ class QuestFlowTest(unittest.TestCase):
         done_sound.assert_called_once_with()
         self.assertFalse(result["insufficient"])
 
+    def test_run_accepts_the_explicit_sergeant_charlie_category(self):
+        with (
+            patch.object(quest, "_bot_running", return_value=False),
+            patch.object(quest, "_focus_game"),
+            patch.object(quest, "_complete_one") as complete,
+            patch.object(quest.partyinvite, "park_cursor"),
+            patch.object(quest, "_play_done_sound"),
+        ):
+            result = quest.run_once(
+                "白狼之尾", 1, category="sergeant_charlie")
+
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["category"], "sergeant_charlie")
+        self.assertEqual(result["category_name"], "查理中士的任务")
+        complete.assert_called_once_with("白狼之尾")
+
     def test_invalid_item_and_loop_count_are_rejected(self):
         with self.assertRaises(ValueError):
             quest.run_once("不存在的物品", 1)
+        with self.assertRaises(ValueError):
+            quest.run_once("白狼之尾", 1, category="不存在的大类")
+        with self.assertRaises(ValueError):
+            quest.run_once("不存在的物品", 1, category="sergeant_charlie")
         with self.assertRaises(ValueError):
             quest.run_once("白狼之尾", 0)
         with self.assertRaises(ValueError):
@@ -692,6 +724,20 @@ class QuestRouteTest(unittest.TestCase):
                 json={"item": "白狼之尾", "loops": 2, "human_mouse": False})
             self.assertEqual(response.status_code, 200)
             run.assert_called_once_with("白狼之尾", 2, False)
+
+    def test_route_forwards_selected_quest_category(self):
+        app = FastAPI()
+        app.include_router(quest_route.router)
+        with TestClient(app) as client, \
+             patch.object(quest_route.quest, "run_once",
+                          return_value={"ok": True}) as run:
+            response = client.post(
+                "/api/quest/run",
+                json={"category": "sergeant_charlie",
+                      "item": "白狼之尾", "loops": 1})
+            self.assertEqual(response.status_code, 200)
+            run.assert_called_once_with(
+                "白狼之尾", 1, True, "sergeant_charlie")
 
     def test_route_converts_validation_failure_to_400(self):
         app = FastAPI()

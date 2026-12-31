@@ -20,10 +20,15 @@ async def quest_status():
 async def quest_run(payload: dict = Body(default={})):
     # 识别和真实点击会等待画面变化，放到线程里，避免阻塞其余 WebUI 接口。
     data = payload or {}
+    arguments = [
+        data.get("item"),
+        data.get("loops", 1),
+        data.get("human_mouse", True),
+    ]
+    if data.get("category") is not None:
+        arguments.append(data.get("category"))
     try:
-        result = await asyncio.to_thread(
-            quest.run_once, data.get("item"), data.get("loops", 1),
-            data.get("human_mouse", True))
+        result = await asyncio.to_thread(quest.run_once, *arguments)
     except ValueError as exc:
         return JSONResponse({"ok": False, "msg": str(exc)}, status_code=400)
     return JSONResponse(result)
