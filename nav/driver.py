@@ -31,7 +31,7 @@ GOAL_X_TOL = 260.0
 LOST_FRAMES = 25          # 连续多少帧定位丢失就松键等待
 MAX_REPLAN = 120          # 最多重规划次数（滚动时域每跳一次都会重规划，要留够）
 DEFAULT_TICK = 0.033      # ~30Hz
-REPLAN_ACTS = ("jump", "climb", "drop")   # 这些动作落点由物理决定，完成后从实际位置重规划
+REPLAN_ACTS = ("jump", "climb", "drop", "fast_route")
 # 连续失焦这么久就停机：真机上用户切走窗口后，安全闸门已经松键，再空转到
 # max_seconds 只会让报告伪装成 "timeout"（看起来像时间不够，其实是没人管了）。
 # 主动报 focus_lost，跑的人一眼知道要重跑、且要把游戏窗口留在前台。
@@ -125,6 +125,11 @@ class AutoRunner:
 
     # ---- 规划 -----------------------------------------------------------
     def _plan_from(self, pw):
+        fast = getattr(self.graph, "fast_route", None)
+        steps = fast(tuple(pw), self.goal) if callable(fast) else None
+        if steps:
+            return steps, {"cost": 0.0, "raw": 1, "steps": 1,
+                           "verified": True}
         ids, acts, cost = self.graph.path(pw, self.goal)
         if ids is None:
             return None, None
@@ -183,8 +188,12 @@ class AutoRunner:
             return {"state": "lost", "lost": self._lost}
         self._lost = 0
 
-        # 3) 到达顶端
-        if self._reached(pw):
+        # 3) 到达顶端。快速路线正在进行时，即使宽松的 CLI 目标带已经
+        # 覆盖上半平台，也必须等组合动作真正落到点击位置才结束。
+        active_fast = bool(
+            self.pilot.step
+            and self.pilot.step.get("action") == "fast_route")
+        if self._reached(pw) and not active_fast:
             self.pilot.release_all()
             return {"state": "reached", "pos": list(pw), "frames": self.frames}
 

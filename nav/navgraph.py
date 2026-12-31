@@ -1372,6 +1372,13 @@ class NavGraph:
         g = self.nearest(*goal_xy)
         return self._astar_nodes(s, g)
 
+    def fast_route(self, start_xy, goal_xy):
+        """返回地图内已验证的连续组合路线；未命中时回退普通 A*。"""
+        from .fast_route import build_fast_route_step
+        step = build_fast_route_step(getattr(self.md, "map_id", ""),
+                                     start_xy, goal_xy)
+        return [step] if step is not None else []
+
     def partial_path(self, start_xy, goal_xy):
         """规划到可达区域里最接近目标的节点，返回不可达区间。
 

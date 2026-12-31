@@ -1860,7 +1860,35 @@ class NavDebugger:
             self.err = "还没定位到人物，等画面出来再点重新规划"
             self._log(self.err)
             return False
-        ids, acts, cost = self.graph.path((float(p[0]), float(p[1])), self.goal)
+        p_xy = (float(p[0]), float(p[1]))
+        fast_route = getattr(self.graph, "fast_route", None)
+        fast_steps = fast_route(p_xy, self.goal) if callable(fast_route) else []
+        if fast_steps:
+            # 已验证的连续组合动作直接交给同一个 Pilot。执行过程中不拆步，
+            # 不触发普通边缘预对齐/停顿，落地后再按最终点击位置完成验收。
+            self.ids = []
+            self.steps = fast_steps
+            self.cost = 0.0
+            self.route = {
+                "counts": {"fast_route": 1},
+                "px": {}, "cost": {}, "verified": True,
+            }
+            self.route_preview = bool(preview)
+            self.route_reachable = True
+            self.route_blocked = None
+            self._force_replan = False
+            self.step_i = 0
+            self.err = ""
+            self.trail.clear()
+            self._auto_plan_done = True
+            self._same_replans = 0
+            self._log(
+                f"重新规划：1 步已验证连续路线，起点 "
+                f"({p_xy[0]:.0f},{p_xy[1]:.0f}) → "
+                f"({self.goal[0]},{self.goal[1]})")
+            return True
+
+        ids, acts, cost = self.graph.path(p_xy, self.goal)
         if ids is None:
             self.err = self._diagnose((float(p[0]), float(p[1])))
             # 失败的新目标不能继续显示或执行上一个目标留下的旧路线。
@@ -1938,11 +1966,16 @@ class NavDebugger:
             s0 = self.steps[0]
             dx0 = float(s0["to"][0]) - float(s0["from"][0])
             dy0 = float(s0["to"][1]) - float(s0["from"][1])
-            self._log(
-                f"  ├ 首步 {s0['action']} {s0['from']}->{s0['to']} "
-                f"dx={dx0:.1f} dy={dy0:.1f} "
-                f"shape={jump_shape(dx0, dy0) or 'None'} "
-                f"可跳={s0.get('feasible')} 落点安全={s0.get('land_safe')}")
+            if s0["action"] == "fast_route":
+                self._log(
+                    f"  ├ 首步 fast_route（连续执行：跑绳→抓绳→爬绳→站台→左跳） "
+                    f"{s0['from']}->{s0['to']}")
+            else:
+                self._log(
+                    f"  ├ 首步 {s0['action']} {s0['from']}->{s0['to']} "
+                    f"dx={dx0:.1f} dy={dy0:.1f} "
+                    f"shape={jump_shape(dx0, dy0) or 'None'} "
+                    f"可跳={s0.get('feasible')} 落点安全={s0.get('land_safe')}")
             d0 = 1 if dx0 > 0.5 else (-1 if dx0 < -0.5 else 0)
             if (self.auto_run and d0 and self._last_move_dir
                     and d0 != self._last_move_dir

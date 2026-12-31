@@ -209,7 +209,7 @@ class Sender:
             except Exception:  # noqa: BLE001
                 pass
 
-    def _hid_keys(self, names, down):
+    def _hid_keys(self, names, down, force=False):
         k = self.hid
         if k is None or not self._hid_alive(k):
             message = self.err or "CH9329 不可用，请检查串口和硬件连接"
@@ -220,7 +220,7 @@ class Sender:
         try:
             if hasattr(k, "set_keys"):
                 try:
-                    k.set_keys(names, down, force=not down)
+                    k.set_keys(names, down, force=(force or not down))
                 except TypeError:
                     k.set_keys(names, down)
             else:
@@ -242,8 +242,8 @@ class Sender:
                 return good, via
             return False, "hid"
 
-    def _hid_key(self, name, down):
-        return self._hid_keys((name,), down)
+    def _hid_key(self, name, down, force=False):
+        return self._hid_keys((name,), down, force=force)
 
     def _soft_keys(self, names, down):
         n = sendinput.send_keys(names, down)
@@ -275,7 +275,7 @@ class Sender:
                 return True, self.active_route()
             route = self.active_route()
             if route == "hid":
-                return self._hid_keys(keys, down)
+                return self._hid_keys(keys, down, force=force)
             return self._soft_keys(keys, down)
 
     def set_hardware_keys(self, names, down, force=False):
@@ -364,7 +364,7 @@ class Sender:
                 return False, self.active_route()
             route = self.active_route()
             if route == "hid":
-                return self._hid_key(name, down)
+                return self._hid_key(name, down, force=force)
             return self._soft_key(name, down)
 
     def mouse_move_abs(self, x, y, width, height, force=False, strict_hid=False):

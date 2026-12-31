@@ -518,6 +518,49 @@ class NavDebuggerStartupTests(unittest.TestCase):
         self.assertFalse(dbg._cruise_active)
         self.assertTrue(any("绿色可达 1 步" in line for line in dbg.log))
 
+    def test_replan_uses_verified_fast_route_before_generic_astar(self):
+        import collections
+
+        route = {
+            "action": "fast_route",
+            "from": [1685.0, 1938.0],
+            "to": [1975.0, 1665.0],
+            "dx": 290.0, "dy": -273.0, "dir": 1,
+            "route": {"rope_x": 2185.0},
+        }
+        path = Mock(side_effect=AssertionError("不应回退普通 A*"))
+        dbg = navdebug.NavDebugger.__new__(navdebug.NavDebugger)
+        dbg.ensure = lambda: True
+        dbg._localization_safe = lambda: True
+        dbg.info = {"feet": [1685.0, 1938.0]}
+        dbg.goal = (1975.0, 1665.0)
+        dbg.auto_run = False
+        dbg.graph = SimpleNamespace(
+            fast_route=lambda _start, _goal: [route],
+            path=path,
+        )
+        dbg.log = collections.deque(maxlen=20)
+        dbg.trail = collections.deque(maxlen=20)
+        dbg.ids = []
+        dbg.steps = []
+        dbg.step_i = 9
+        dbg.cost = None
+        dbg.route = None
+        dbg.route_preview = False
+        dbg.route_reachable = None
+        dbg.route_blocked = None
+        dbg._auto_plan_done = False
+        dbg._force_replan = True
+
+        self.assertTrue(dbg._replan_locked(preview=True))
+        self.assertEqual(dbg.steps, [route])
+        self.assertEqual(dbg.step_i, 0)
+        self.assertEqual(dbg.cost, 0.0)
+        self.assertTrue(dbg.route_reachable)
+        self.assertTrue(dbg.route["verified"])
+        path.assert_not_called()
+        self.assertTrue(any("已验证连续路线" in line for line in dbg.log))
+
     def test_navdbg_polling_routes_return_safely_before_navigation_starts(self):
         dbg = self._unbound_debugger()
         app = FastAPI()

@@ -250,16 +250,18 @@ class HidKeyboard:
     def set_keys(self, names, down, force=False):
         """一次更新多个键并只发一帧；组合键可同时按下或同时松开。
 
-        force=True 用于抬起：即使本地状态里没有这个键，也发一帧全量状态，
-        把目标机上可能残留的按下状态清掉。
+        force=True 会强制重发全量状态：抬起用于清掉机端残留，按下用于覆盖
+        偶发丢失的状态帧。默认 False 仍只在状态变化时发送。
         """
         changes = set(names)
         with self._lock:
             if down:
                 changes.difference_update(self._down)
                 if not changes:
-                    return
-                self._down.update(changes)
+                    if not force:
+                        return
+                else:
+                    self._down.update(changes)
             else:
                 changes.intersection_update(self._down)
                 if not changes and not force:
@@ -267,9 +269,9 @@ class HidKeyboard:
                 self._down.difference_update(changes)
             self._flush_state()
 
-    def __call__(self, name, down):
+    def __call__(self, name, down, force=False):
         """sender 接口：name 见 NAMES（含可配置键名），down=True 按下。"""
-        self.set_keys((name,), down)
+        self.set_keys((name,), down, force=force)
 
     def release_all(self, force=False):
         with self._lock:

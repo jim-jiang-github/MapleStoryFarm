@@ -25,6 +25,7 @@
 """
 from __future__ import annotations
 
+import time
 from collections import deque
 
 from nav.navgraph import VERTICAL_JUMP_DX      # 垂直跳阈值单一来源在规划器
@@ -120,7 +121,8 @@ SPEED_MAX = 260.0        # 速度上限 px/s：超过视为定位跳变/传送�
 BRAKE_LAG_MAX = 0.50     # speed_brake 上限（秒，含输入/画面响应延迟）
 
 # 每类动作的超时（秒），超时即判 stuck
-TIMEOUT = {"walk": 4.0, "jump": 4.0, "climb": 8.0, "drop": 3.0}
+TIMEOUT = {"walk": 4.0, "jump": 4.0, "climb": 8.0, "drop": 3.0,
+           "fast_route": 12.0}
 STUCK_WINDOW = 1.2       # 观察窗口
 STUCK_MOVE = 7.0         # 窗口内最大位移小于这个 = 卡住
 TRACE_MAX = 120          # 执行轨迹环形缓冲条数（20Hz 下约 6 秒窗口）
@@ -143,9 +145,13 @@ class Pilot:
             # status["state"] ∈ running / step_done / plan_done / stuck / lost
     """
 
-    def __init__(self, sender, tol=None):
+    def __init__(self, sender, tol=None, clock=None, sleeper=None):
         self.sender = sender
         self.tol = tol or {}
+        # 连续路线按真实时间控制长按和测速；外层轮询可能因截屏/定位变慢，
+        # 不能把固定 33ms 的逻辑步长当成真实按键时长。普通动作保持原逻辑时钟。
+        self._clock = time.monotonic if clock is None else clock
+        self._sleep = time.sleep if sleeper is None else sleeper
         # tol 以前只是预留口子没接线。walk_lead = 提前松键量：真机松开方向键后
         # 角色还会惯性前冲几像素，每格实际位移比规划目标多一点点、逐步累积
         # 就越走越偏。到达判定提前 walk_lead 触发，正好抵消这段过冲。
@@ -230,20 +236,34 @@ class Pilot:
         self._dismount_t = 0.0
 
     # ---- 键输出 ---------------------------------------------------------
-    def _apply(self, want):
+    def _apply(self, want, resend=()):
         """把 want(集合) 与当前按住状态做差；并把 Alt 脉冲叠加进去。"""
         target = set(want)
         # 脉冲还剩时间的键，这一帧也保持按下
         for name, left in list(self._pulses.items()):
             if left > 0:
                 target.add(name)
+        def send(name, down, force=False):
+            if force:
+                try:
+                    return self.sender(name, down, force=True)
+                except TypeError:
+                    pass
+            return self.sender(name, down)
+
         for name in sorted(self._held - target):
-            self.sender(name, False)
+            # 强制抬起即使本地状态已清也要再发一次，避免 CH9329 偶发漏帧后
+            # 机端仍把方向键或跳跃键当成按住。
+            send(name, False, force=True)
         # 按键顺序硬约束：斜跳必须「先按住方向键，再按跳」——按下顺序
         # 里 jump 永远排最后（_pulse 曾在这里抢先发跳，导致先跳后按方向，
         # 人物朝反方向飞出平台；真机 2026-11-22）。
         for name in sorted(target - self._held, key=lambda k: (k == "jump", k)):
             self.sender(name, True)
+        for name in sorted(set(resend or ()) & target):
+            # 连续路线按帧重发完整状态。普通动作仍只在状态变化时发帧，
+            # 默认行为不受影响。
+            send(name, True, force=True)
         self._held = target
 
     def _pulse(self, name, sec=JUMP_TAP_SEC):
@@ -296,6 +316,17 @@ class Pilot:
         self._double_jump_pending = False
         self._double_jump_used = False
         self.note = ""
+        self._fast_route_state = None
+        if self.step and self.step.get("action") == "fast_route":
+            self._fast_route_state = {
+                "stage": "ground",
+                "rope_y0": player_world[1] if player_world else None,
+                "rope_best_y": player_world[1] if player_world else None,
+                "jump_until": 0.0,
+                "jump_started": None,
+                "y_peak": None,
+                "land_y": deque(maxlen=3),
+            }
         self._nudge_phase = None
         self._nudge_timer = 0.0
         self._nudge_still = 0.0
@@ -485,7 +516,8 @@ class Pilot:
         # 跳跃只有约 0.6s，但全景配准/名字牌在腾空时可能短暂冻结 1s 左右。
         # 把这种「没有新定位」当成 1.2s 原地停滞，会刚起跳就松键重规划。
         # 跳跃改由 2.2s 总超时兜底，定位恢复后仍按真实弧线继续闭环。
-        stuck = (False if self._precision_active or act in ("jump", "drop")
+        stuck = (False if self._precision_active
+                 or act in ("jump", "drop", "fast_route")
                  else self._stuck(self.total_t, x, y))
         if self.t > limit or stuck:
             why = (f"超时>{limit:.0f}s" if self.t > limit
@@ -499,8 +531,23 @@ class Pilot:
             return self.status
 
         done, want = self._control(st, act, x, y, dt)
+        failed = (self._fast_route_state or {}).get("failed")
+        if act == "fast_route" and failed:
+            held = sorted(self._held)
+            self._apply(set())
+            self._trace_add(f"STUCK:{failed}", x, y, "-")
+            self.status = {
+                "state": "stuck", "i": self.i, "n": len(self.plan),
+                "action": act, "pos": [x, y],
+                "t": round(self.t, 2), "why": failed, "keys": held,
+            }
+            return self.status
         self._track_speed(x, act, want)
-        self._apply(want)
+        resend = tuple(want) if act == "fast_route" else ()
+        self._apply(
+            want,
+            resend=resend,
+        )
         self.released = False
 
         if done:
@@ -686,7 +733,94 @@ class Pilot:
         return False, {dirk}
 
     # ---- 每种动作这一帧该按住的键 ---------------------------------------
+    def _fast_route_control(self, st, x, y, dt):
+        """一次连续完成绳梯与跨越平台，中途不交回外层重规划。"""
+        r = st["route"]
+        q = self._fast_route_state
+        now = self._clock()
+        stage = q["stage"]
+
+        if stage == "ground":
+            approach = float(r["approach_x"])
+            if x < approach:
+                self.note = f"fast rope approach {x:.0f}/{approach:.0f}"
+                return False, {RIGHT}
+            q["stage"] = "rope_jump"
+            q["rope_y0"] = y
+            q["rope_best_y"] = y
+            q["jump_until"] = now + 0.10
+            stage = "rope_jump"
+
+        if stage == "rope_jump":
+            rope_x = float(r["rope_x"])
+            want = {UP}
+            if x < float(r["rope_release_x"]):
+                want.add(RIGHT)
+            if now <= float(q["jump_until"]):
+                want.add(JUMP)
+            q["rope_best_y"] = min(float(q["rope_best_y"]), y)
+            rise = float(q["rope_y0"]) - float(q["rope_best_y"])
+            if rise >= 90.0 and abs(x - rope_x) <= 22.0:
+                q["stage"] = "climb"
+                self.note = f"fast rope grabbed rise={rise:.0f}"
+                return False, {UP}
+            self.note = f"fast rope jump rise={rise:.0f} x={x:.0f}"
+            return False, want
+
+        if stage == "climb":
+            rope_x = float(r["rope_x"])
+            platform_y = float(r["platform_y"])
+            if abs(x - rope_x) <= 25.0 and abs(y - platform_y) <= 5.0:
+                q["stage"] = "platform"
+                q["platform_started"] = now
+                self.note = "fast rope topped"
+                return False, {LEFT}
+            self.note = f"fast rope climb y={y:.0f}"
+            return False, {UP}
+
+        if stage == "platform":
+            remaining = (float(r["jump_after_sec"])
+                         - (now - float(q["platform_started"])))
+            if remaining > 0.0:
+                # 左键从绳顶起一直按住；这里只等到预定起跳时刻，角色持续左跑。
+                self._sleep(remaining)
+            now = self._clock()
+            q["stage"] = "jump"
+            q["jump_started"] = now
+            q["jump_until"] = now + float(r["jump_hold_sec"])
+            q["y_peak"] = y
+            q["land_y"].clear()
+            self.note = f"fast cross jump after={max(0.0, remaining):.2f}s"
+            return False, {LEFT, JUMP}
+
+        # 跨越平台：方向键全程按住，跳跃键一次持续按住到底。
+        want = {LEFT}
+        if now <= float(q["jump_until"]):
+            want.add(JUMP)
+        elapsed = now - float(q["jump_started"] or now)
+        q["y_peak"] = y if q["y_peak"] is None else min(q["y_peak"], y)
+        landed = False
+        if (elapsed >= 0.45
+                and abs(y - float(r["upper_y"])) <= 6.0
+                and float(r["upper_x_min"]) <= x <= float(r["upper_x_max"])):
+            q["land_y"].append(y)
+            if (len(q["land_y"]) >= 3
+                    and max(q["land_y"]) - min(q["land_y"]) <= 2.0):
+                landed = True
+        else:
+            q["land_y"].clear()
+        self.note = (f"fast cross air rise={y - q['y_peak']:.0f} "
+                     f"land={int(landed)} x={x:.0f}")
+        if landed and x <= float(st["to"][0]) + 4.0:
+            return True, set()
+        if elapsed > 1.2 and y > float(r["upper_y"]) + 80.0:
+            q["failed"] = f"fast_route 落地失败 x={x:.0f} y={y:.0f}"
+            return False, set()
+        return False, want
+
     def _control(self, st, act, x, y, dt):
+        if act == "fast_route":
+            return self._fast_route_control(st, x, y, dt)
         tx, ty = st["to"]
         dx, dy = st["dx"], st["dy"]
 

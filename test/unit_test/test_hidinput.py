@@ -128,5 +128,13 @@ check("两个键同时松开只发一帧", len(k.frames) == 2, k.frames)
 check("松开后的末帧为空", k.frames[-1] == "57 AB 00 02 08 00 00 00 00 00 00 00 00 0C",
       k.frames[-1])
 
+print("[10] 连续路线可强制重发已按住的键")
+k = Fake()
+k.set_keys(("left", "jump"), True)
+k.set_keys(("left", "jump"), True, force=True)
+check("强制重发产生第二帧", len(k.frames) == 2, len(k.frames))
+check("重发帧仍同时含左方向与跳跃修饰", "50" in k.frames[-1] and " 04 " in k.frames[-1],
+      k.frames[-1])
+
 print(f"\n通过 {ok} / {ok + fail}")
 sys.exit(0 if fail == 0 else 1)
