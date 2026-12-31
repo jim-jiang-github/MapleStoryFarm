@@ -13540,6 +13540,8 @@
   async function stopNavigationNow() {
     if (navStopPending) return;
     navStopPending = true;
+    // 先收起预览上的悬浮急停，避免在等待后台收尾的几十毫秒内继续闪烁。
+    document.body.classList.remove("nav-path-active");
     for (const button of stopNavButtons) {
       button.disabled = true;
       button.textContent = button.id === "navStopBtn" ? "停止中…" : "■ 停止中…";
@@ -13553,10 +13555,16 @@
       if (!res.ok || data.ok === false) {
         throw new Error(data.err || data.msg || "停止失败");
       }
-      if (data.state) paintSetup(data.state);
+      if (data.state) {
+        paintSetup(data.state);
+      } else {
+        const panelStop = document.getElementById("navStopBtn");
+        if (panelStop) panelStop.textContent = "■ 已停止";
+        // 状态清理由服务端后台线程完成；界面先结束等待，随后静默刷新。
+        setTimeout(() => { refreshSetup(); }, 80);
+      }
       disarmGoalPick();
       if (window.toast) window.toast("已停止寻路并松开所有按键");
-      await refreshSetup();
     } catch (e) {
       if (window.toast) window.toast("停止失败：" + (e.message || e), true);
       await refreshSetup();

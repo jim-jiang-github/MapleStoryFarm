@@ -25,6 +25,7 @@
 """
 from __future__ import annotations
 
+import threading
 import time
 from collections import deque
 
@@ -145,13 +146,16 @@ class Pilot:
             # status["state"] ∈ running / step_done / plan_done / stuck / lost
     """
 
-    def __init__(self, sender, tol=None, clock=None, sleeper=None):
+    def __init__(self, sender, tol=None, clock=None, sleeper=None,
+                 cancel=None):
         self.sender = sender
         self.tol = tol or {}
         # 连续路线按真实时间控制长按和测速；外层轮询可能因截屏/定位变慢，
         # 不能把固定 33ms 的逻辑步长当成真实按键时长。普通动作保持原逻辑时钟。
         self._clock = time.monotonic if clock is None else clock
         self._sleep = time.sleep if sleeper is None else sleeper
+        self._cancel = cancel
+        self._io_lock = threading.RLock()
         # tol 以前只是预留口子没接线。walk_lead = 提前松键量：真机松开方向键后
         # 角色还会惯性前冲几像素，每格实际位移比规划目标多一点点、逐步累积
         # 就越走越偏。到达判定提前 walk_lead 触发，正好抵消这段过冲。
@@ -239,8 +243,18 @@ class Pilot:
 
     # ---- 键输出 ---------------------------------------------------------
     def _apply(self, want, resend=()):
+        with self._io_lock:
+            return self._apply_locked(want, resend)
+
+    def _apply_locked(self, want, resend=()):
         """把 want(集合) 与当前按住状态做差；并把 Alt 脉冲叠加进去。"""
         target = set(want)
+        if self._stop_requested():
+            # 急停信号先于调试器总锁置位；当前 tick 即使拿着旧计划，也绝不
+            # 能在取消后又把刚松开的键重新按下。
+            target = set()
+            resend = ()
+            self._pulses.clear()
         # 脉冲还剩时间的键，这一帧也保持按下
         for name, left in list(self._pulses.items()):
             if left > 0:
@@ -268,6 +282,22 @@ class Pilot:
             send(name, True, force=True)
         self._held = target
 
+    def _stop_requested(self):
+        return bool(self._cancel is not None and self._cancel.is_set())
+
+    def _interruptible_sleep(self, seconds):
+        """等待若干秒；存在急停信号时最多 20ms 就会醒来。"""
+        seconds = max(0.0, float(seconds))
+        if self._cancel is None:
+            self._sleep(seconds)
+            return
+        deadline = time.monotonic() + seconds
+        while not self._stop_requested():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.0:
+                return
+            self._cancel.wait(min(0.02, remaining))
+
     def _pulse(self, name, sec=JUMP_TAP_SEC):
         """预约一次点按：本帧由 _apply 按正确顺序按下，sec 秒后自动抬起。"""
         self._pulses[name] = sec
@@ -280,12 +310,13 @@ class Pilot:
                 # 抬起在 _apply 里按集合差自动完成
 
     def release_all(self):
-        for name in sorted(self._held):
-            self.sender(name, False)
-        self._held.clear()
-        self._pulses.clear()
-        self._precision_active = False
-        self.released = True
+        with self._io_lock:
+            for name in sorted(self._held):
+                self.sender(name, False)
+            self._held.clear()
+            self._pulses.clear()
+            self._precision_active = False
+            self.released = True
 
     def _trace_add(self, tag, x=None, y=None, keys=""):
         """往执行轨迹里记一行。keys 传缩写串（如 "DL"=下+左），"-"=已松键。"""
@@ -506,6 +537,13 @@ class Pilot:
         self.total_t += dt
         self._tick_pulses(dt)
 
+        if self._stop_requested():
+            self._apply(set())
+            self.status = {"state": "cancelled", "i": self.i,
+                           "n": len(self.plan), "pos": (list(player_world)
+                           if player_world is not None else None)}
+            return self.status
+
         if player_world is None:
             self._apply(set())
             self._trace_add("lost", keys="-")
@@ -557,6 +595,11 @@ class Pilot:
             return self.status
 
         done, want = self._control(st, act, x, y, dt)
+        if self._stop_requested():
+            self._apply(set())
+            self.status = {"state": "cancelled", "i": self.i,
+                           "n": len(self.plan), "pos": [x, y]}
+            return self.status
         failed = ((self._continuous_route_state or {}).get("failed")
                   or (self._fast_route_state or {}).get("failed"))
         if failed:
@@ -870,7 +913,7 @@ class Pilot:
                          - (now - float(q["platform_started"])))
             if remaining > 0.0:
                 # 左键从绳顶起一直按住；这里只等到预定起跳时刻，角色持续左跑。
-                self._sleep(remaining)
+                self._interruptible_sleep(remaining)
             now = self._clock()
             q["stage"] = "jump"
             q["jump_started"] = now

@@ -550,6 +550,10 @@ class NavDebugger:
         self.last_beat = time.monotonic()
         self.thread = None
         self.stop_evt = threading.Event()
+        # 当前寻路执行代的取消信号。停止接口先置位并直接松键，不等待
+        # self.lock；旧 Pilot 因此不会在后台 tick 尾部把键重新按下去。
+        self._active_cancel = None
+        self._active_stop_reason = ""
         self.calib_thread = None
         self.calib_stop_evt = threading.Event()
         self._prev_t = None
@@ -944,6 +948,37 @@ class NavDebugger:
         if why:
             self._log(f"停机：{why}")
         self.info["last_halt"] = why
+        # 若本次由取消信号触发，旧 Pilot 自己仍持有已经置位的 Event；这里只
+        # 清掉当前代引用，下一次启动会创建全新的 Event，不会误取消新路线。
+        self._active_cancel = None
+
+    def _current_run_cancelled(self):
+        event = getattr(self, "_active_cancel", None)
+        return bool(event is not None and event.is_set())
+
+    def _release_control_inputs_now(self):
+        """停止请求入口使用：不等 debugger 总锁，立即释放寻路按过的键。"""
+        pilot = getattr(self, "pilot", None)
+        if pilot is not None:
+            try:
+                pilot.release_all()
+            except Exception:                               # noqa: BLE001
+                pass
+        release = getattr(self, "release", None)
+        if release is not None:
+            try:
+                release()
+            except Exception:                               # noqa: BLE001
+                pass
+        # 全局出口包了一层“只释放寻路自己按过的键”；急停再补一次底层
+        # 全零帧，覆盖极窄并发窗口里 CH9329 残留的按下状态。
+        base = getattr(getattr(self, "sender", None), "sender", None)
+        base_release = getattr(base, "release_all", None)
+        if callable(base_release):
+            try:
+                base_release()
+            except Exception:                               # noqa: BLE001
+                pass
 
     def _finish_arrival(self, msg="自动寻路：到达目标，停机 ✅"):
         """到达后释放按键，并把本轮路线/目标/轨迹从画面上清干净。"""
@@ -2606,6 +2641,9 @@ class NavDebugger:
                               f"建议先「按当前位置重新规划」。仍按你的要求执行")
             # walk_lead / jump_lead / speed_brake 是执行层参数：下一步即时生效
             # （单步调试不巡航，cruise 不传 = 每步松键停下）
+            cancel = threading.Event()
+            self._active_cancel = cancel
+            self._active_stop_reason = ""
             self.pilot = Pilot(self.sender,
                                tol={"walk_lead": self.cfg["walk_lead"],
                                     "walk_speed": self.cfg.get("walk_speed", 0.0),
@@ -2619,7 +2657,8 @@ class NavDebugger:
                                     "edge_slow": self.cfg["edge_slow"],
                                     "rope_jump_dx": self.cfg["rope_jump_dx"],
                                     "speed_brake": self.cfg["speed_brake"],
-                                    "goal_eps": GOAL_ARRIVE_X})
+                                    "goal_eps": GOAL_ARRIVE_X},
+                               cancel=cancel)
             self.pilot.set_plan([st])
             self.pilot.begin(feet)
             self._last_pilot_tick = 0.0
@@ -2680,6 +2719,13 @@ class NavDebugger:
         # 就完全不碰抓屏缓存和定位管线；帧也没更新的话同样跳过。
         now = time.monotonic()
         with self.lock:
+            if self._current_run_cancelled():
+                why = (getattr(self, "_active_stop_reason", "")
+                       or "寻路已停止")
+                self.auto_run = False
+                self._auto_next = False
+                self._halt(why)
+                return
             busy = (self.mode in ("running", "settling")
                     or self.auto_run
                     or now - self._force_refresh_t < 2.0
@@ -2712,6 +2758,13 @@ class NavDebugger:
             return
         with self.lock:
             now = time.monotonic()
+            if self._current_run_cancelled():
+                why = (getattr(self, "_active_stop_reason", "")
+                       or "寻路已停止")
+                self.auto_run = False
+                self._auto_next = False
+                self._halt(why)
+                return
             if is_dark_transition(frame):
                 self._dark_frames += 1
                 self.info["dark"] = True
@@ -2925,6 +2978,14 @@ class NavDebugger:
                                          min(0.2, tick_now - last_tick)))
                     self._last_pilot_tick = tick_now
                     res = self.pilot.tick(feet, pilot_dt)
+                    if (res.get("state") == "cancelled"
+                            or self._current_run_cancelled()):
+                        why = (getattr(self, "_active_stop_reason", "")
+                               or "寻路已停止")
+                        self.auto_run = False
+                        self._auto_next = False
+                        self._halt(why)
+                        return
                     self.info["last_res"] = res
                     note = getattr(self.pilot, "note", "") or ""
                     if ("prewalk-back" in note or "backoff" in note) and (
@@ -3369,6 +3430,13 @@ class NavDebugger:
         自动纠错续跑（原地连续失败超限才真正停机）。
         """
         try:
+            if self._current_run_cancelled():
+                why = (getattr(self, "_active_stop_reason", "")
+                       or "寻路已停止")
+                self.auto_run = False
+                self._auto_next = False
+                self._halt(why)
+                return
             if self._at_goal(feet):
                 self._finish_arrival()
                 return
@@ -3483,6 +3551,9 @@ class NavDebugger:
             # 保持按住方向键，speed_brake 决定自动提前松键量）
             self._pilot_trace_prev = list(getattr(self.pilot, "trace", [])
                                           if self.pilot else [])
+            cancel = threading.Event()
+            self._active_cancel = cancel
+            self._active_stop_reason = ""
             self.pilot = Pilot(self.sender,
                                tol={"walk_lead": self.cfg["walk_lead"],
                                     "walk_speed": self.cfg.get("walk_speed", 0.0),
@@ -3497,7 +3568,8 @@ class NavDebugger:
                                     "rope_jump_dx": self.cfg["rope_jump_dx"],
                                     "speed_brake": self.cfg["speed_brake"],
                                     "goal_eps": GOAL_ARRIVE_X,
-                                    "cruise": self._cruise_active})
+                                    "cruise": self._cruise_active},
+                               cancel=cancel)
             self.pilot.set_plan(seg)
             self.pilot.begin(feet)
             self._last_pilot_tick = 0.0
@@ -4933,14 +5005,48 @@ async def skip():
 
 @router.post("/api/navdbg/stop")
 async def stop():
-    dbg.touch()
-    with dbg.lock:
-        dbg._halt("页面上点了急停")
-        dbg.auto_run = False
-        dbg._auto_next = False
-        dbg.settle_deadline = 0.0
-        dbg.settle_until = 0.0
-    return JSONResponse({"ok": True, "state": dbg.state()})
+    target_dbg = dbg
+    target_dbg.touch()
+    reason = "页面上点了急停"
+    # 先走无锁快路径：置取消信号并立刻发全键释放。后台 tick 可能正拿着
+    # debugger 总锁做导航等待/规划，停止响应不能排在它后面。
+    target_dbg._active_stop_reason = reason
+    cancel = getattr(target_dbg, "_active_cancel", None)
+    running = (getattr(target_dbg, "mode", "") in ("running", "settling")
+               or bool(getattr(target_dbg, "auto_run", False)))
+    if cancel is not None:
+        cancel.set()
+    elif running:
+        cancel = threading.Event()
+        cancel.set()
+        target_dbg._active_cancel = cancel
+        pilot = getattr(target_dbg, "pilot", None)
+        if pilot is not None:
+            pilot._cancel = cancel
+    target_dbg._release_control_inputs_now()
+
+    def finalize():
+        with target_dbg.lock:
+            target_dbg._halt(reason)
+            target_dbg.auto_run = False
+            target_dbg._auto_next = False
+            target_dbg.settle_deadline = 0.0
+            target_dbg.settle_until = 0.0
+            target_dbg.err = ""
+            info = getattr(target_dbg, "info", None)
+            if isinstance(info, dict):
+                previous = info.get("last_res")
+                cancelled = (dict(previous)
+                             if isinstance(previous, dict) else {})
+                cancelled.update({"state": "cancelled",
+                                  "why": "用户急停"})
+                info["last_res"] = cancelled
+
+    threading.Thread(target=finalize, daemon=True,
+                     name="navdbg-stop").start()
+    # 取消信号和全键释放已经同步完成。状态清理不再阻塞 HTTP 响应，
+    # 即使后台恰好在规划或定位，页面也不会卡在“停止中”。
+    return JSONResponse({"ok": True, "pending": True})
 
 
 @router.post("/api/navdbg/init")

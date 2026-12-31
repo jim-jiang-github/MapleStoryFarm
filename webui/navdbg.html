@@ -595,6 +595,8 @@ function render(d) {
     : d.auto_run ? '⏩ 自动寻路中…（急停可停）'
                  : '⏩ 自动走到目标（点图选目标后按这个）';
   $('btnAuto').style.borderColor = d.auto_run ? '#35d07f' : '';
+  $('btnStopTop').textContent = '■ 停止';
+  $('btnStop').textContent = '急停 / 松开所有键';
   const g = d.goal;
   $('goallbl').textContent = g ? ('目标: (' + Math.round(g[0]) + ',' +
                                   Math.round(g[1]) + ')') : '目标: 未设';
@@ -655,7 +657,10 @@ async function post(path, body) {
     d = await r.json();
     if (!d.ok) $('err').textContent = d.msg || d.err || '操作失败';
     if (d.state) render(d.state);
-    else await poll();
+    else if (path === '/api/navdbg/stop') {
+      $('btnStopTop').textContent = '■ 已停止';
+      $('btnStop').textContent = '已发送急停 / 正在松开按键';
+    } else await poll();
   } catch (e) {
     $('err').textContent = '请求失败：' + e;
   } finally { busy = false; }

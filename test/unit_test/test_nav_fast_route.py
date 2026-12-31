@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """已验证连续路线的规划与状态机回归。"""
 import unittest
+import threading
+import time
 from types import SimpleNamespace
 
 from nav.driver import AutoRunner
@@ -282,6 +284,34 @@ class FastRouteTest(unittest.TestCase):
         self.assertIn("up", sender.held)
         self.assertIn("left", sender.held)
         self.assertNotIn("right", sender.held)
+
+    def test_cancel_interrupts_fast_route_platform_wait_and_releases_keys(self):
+        route = build_fast_route_step(
+            102000000, (1700.0, 1938.0), (1975.0, 1665.0))
+        cancel = threading.Event()
+        sender = Recorder()
+        pilot = Pilot(sender, cancel=cancel)
+        pilot.set_plan([route])
+        pilot.begin((2180.0, 1725.0))
+        pilot._apply({"left"})
+        pilot._fast_route_state.update({
+            "stage": "platform",
+            "platform_started": time.monotonic(),
+            "jump_until": 0.0,
+        })
+        timer = threading.Timer(0.035, cancel.set)
+        timer.start()
+
+        started = time.monotonic()
+        status = pilot.tick((2180.0, 1725.0), 0.033)
+        elapsed = time.monotonic() - started
+        timer.cancel()
+
+        self.assertEqual(status["state"], "cancelled")
+        self.assertLess(elapsed, 0.15)
+        self.assertEqual(sender.held, set())
+        pilot.tick((2180.0, 1725.0), 0.033)
+        self.assertEqual(sender.held, set())
 
     def test_continuous_route_chains_precise_walks_without_releasing(self):
         first = {

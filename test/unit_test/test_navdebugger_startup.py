@@ -6,6 +6,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -956,6 +957,58 @@ class NavDebuggerStartupTests(unittest.TestCase):
 
         self.assertEqual([s["action"] for s in shown], ["walk", "drop"])
         self.assertEqual(shown_i, 1)
+
+    def test_stop_request_releases_input_before_waiting_for_debug_lock(self):
+        cancel = threading.Event()
+        fake = navdebug.NavDebugger.__new__(navdebug.NavDebugger)
+        fake.lock = threading.Lock()
+        fake.lock.acquire()                 # 模拟后台 tick 仍持有总锁
+        fake.mode = "running"
+        fake.auto_run = True
+        fake._auto_next = True
+        fake._active_cancel = cancel
+        fake._active_stop_reason = ""
+        fake._halt = Mock()
+        fake.state = Mock(return_value={"mode": "idle"})
+        fake.touch = Mock()
+        fake.release = Mock()
+        base_release = Mock()
+        fake.sender = SimpleNamespace(sender=SimpleNamespace(
+            release_all=base_release))
+        fake.pilot = SimpleNamespace(release_all=Mock())
+        result = []
+
+        def call_stop():
+            result.append(asyncio.run(navdebug.stop()))
+
+        with patch.object(navdebug, "dbg", fake):
+            worker = threading.Thread(target=call_stop)
+            worker.start()
+            try:
+                self.assertTrue(cancel.wait(0.2),
+                                "停止信号必须在等待总锁前立即置位")
+                deadline = time.monotonic() + 0.2
+                while (not fake.pilot.release_all.called
+                       and time.monotonic() < deadline):
+                    time.sleep(0.005)
+                self.assertTrue(fake.pilot.release_all.called)
+                self.assertTrue(fake.release.called)
+                self.assertTrue(base_release.called)
+                worker.join(0.2)
+                self.assertFalse(worker.is_alive(),
+                                 "停止接口不能在等待总锁时阻塞响应")
+                self.assertTrue(result)
+                self.assertEqual(result[0].status_code, 200)
+            finally:
+                if fake.lock.locked():
+                    fake.lock.release()
+                worker.join(1.0)
+
+        self.assertFalse(worker.is_alive())
+        deadline = time.monotonic() + 0.2
+        while not fake._halt.called and time.monotonic() < deadline:
+            time.sleep(0.005)
+        fake._halt.assert_called_once_with("页面上点了急停")
 
     def test_navigation_pages_expose_always_visible_stop_button(self):
         index = (ROOT / "webui" / "index.html").read_text(encoding="utf-8")
