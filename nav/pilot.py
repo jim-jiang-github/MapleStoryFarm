@@ -122,7 +122,7 @@ BRAKE_LAG_MAX = 0.50     # speed_brake 上限（秒，含输入/画面响应延�
 
 # 每类动作的超时（秒），超时即判 stuck
 TIMEOUT = {"walk": 4.0, "jump": 4.0, "climb": 8.0, "drop": 3.0,
-           "fast_route": 12.0}
+           "fast_route": 12.0, "continuous_route": 120.0}
 STUCK_WINDOW = 1.2       # 观察窗口
 STUCK_MOVE = 7.0         # 窗口内最大位移小于这个 = 卡住
 TRACE_MAX = 120          # 执行轨迹环形缓冲条数（20Hz 下约 6 秒窗口）
@@ -224,6 +224,8 @@ class Pilot:
         # 几帧就知道卡住时人物在哪、按着什么键、动作进行到哪一步。
         self.trace = deque(maxlen=TRACE_MAX)
         self.note = ""               # 本帧动作进度摘要（_control 里填）
+        self._fast_route_state = None
+        self._continuous_route_state = None
         self._nudge_phase = None     # None / pressing / settling
         self._nudge_timer = 0.0
         self._nudge_still = 0.0
@@ -308,7 +310,8 @@ class Pilot:
         # 一次，让 CLIMB 能判断「起步已在绳上」并直接锁存对齐。
         self._begin_step(player_world)
 
-    def _begin_step(self, player_world):
+    def _begin_step(self, player_world, step=None, keep_journey=False):
+        control_step = self.step if step is None else step
         self.t = 0.0
         self.jumped = False
         self.last_jump_t = -99.0
@@ -317,7 +320,9 @@ class Pilot:
         self._double_jump_used = False
         self.note = ""
         self._fast_route_state = None
-        if self.step and self.step.get("action") == "fast_route":
+        if not keep_journey:
+            self._continuous_route_state = None
+        if control_step and control_step.get("action") == "fast_route":
             self._fast_route_state = {
                 "stage": "ground",
                 "rope_y0": player_world[1] if player_world else None,
@@ -326,6 +331,25 @@ class Pilot:
                 "jump_started": None,
                 "y_peak": None,
                 "land_y": deque(maxlen=3),
+                "rope_prev_x": None,
+                "rope_vx": 0.0,
+                "cross_released": False,
+                "cross_prev_x": None,
+                "cross_step": 8.0,
+                "cross_xs": deque(maxlen=3),
+            }
+        if (control_step
+                and control_step.get("action") == "continuous_route"):
+            substeps = [dict(st, _continuous=True)
+                        for st in control_step.get("steps") or []]
+            self._continuous_route_state = {
+                "substeps": substeps,
+                "index": 0,
+                "primed": False,
+                "started": self._clock(),
+                "sub_started": self._clock(),
+                "current_action": (substeps[0]["action"]
+                                   if substeps else "continuous_route"),
             }
         self._nudge_phase = None
         self._nudge_timer = 0.0
@@ -358,10 +382,11 @@ class Pilot:
         # 起步就在绳上：CLIMB 步开始时脚底已在 rope x/y 范围内，直接锁存
         # 对齐并开始爬。否则定位 x 的一次抖动会被当成「还没抓绳」，反复
         # 触发斜跳抓绳，把本来应该按上爬的一步耗到超时。
-        if (player_world and self.step["action"] == "climb"
-                and self.step.get("rope_x") is not None):
-            rx = float(self.step["rope_x"])
-            ya, yb = self.step.get("rope") or (None, None)
+        if (player_world and control_step
+                and control_step["action"] == "climb"
+                and control_step.get("rope_x") is not None):
+            rx = float(control_step["rope_x"])
+            ya, yb = control_step.get("rope") or (None, None)
             x0, y0 = player_world[0], player_world[1]
             if (ya is not None and abs(x0 - rx) <= ROPE_ALIGN_X
                     and min(ya, yb) + 8 <= y0 <= max(ya, yb) - 8):
@@ -517,7 +542,8 @@ class Pilot:
         # 把这种「没有新定位」当成 1.2s 原地停滞，会刚起跳就松键重规划。
         # 跳跃改由 2.2s 总超时兜底，定位恢复后仍按真实弧线继续闭环。
         stuck = (False if self._precision_active
-                 or act in ("jump", "drop", "fast_route")
+                 or act in ("jump", "drop", "fast_route",
+                            "continuous_route")
                  else self._stuck(self.total_t, x, y))
         if self.t > limit or stuck:
             why = (f"超时>{limit:.0f}s" if self.t > limit
@@ -531,8 +557,9 @@ class Pilot:
             return self.status
 
         done, want = self._control(st, act, x, y, dt)
-        failed = (self._fast_route_state or {}).get("failed")
-        if act == "fast_route" and failed:
+        failed = ((self._continuous_route_state or {}).get("failed")
+                  or (self._fast_route_state or {}).get("failed"))
+        if failed:
             held = sorted(self._held)
             self._apply(set())
             self._trace_add(f"STUCK:{failed}", x, y, "-")
@@ -542,8 +569,13 @@ class Pilot:
                 "t": round(self.t, 2), "why": failed, "keys": held,
             }
             return self.status
-        self._track_speed(x, act, want)
-        resend = tuple(want) if act == "fast_route" else ()
+        track_act = act
+        if act == "continuous_route":
+            track_act = ((self._continuous_route_state or {}).get(
+                "current_action") or act)
+        self._track_speed(x, track_act, want)
+        resend = (tuple(want) if act in ("fast_route", "continuous_route")
+                  else ())
         self._apply(
             want,
             resend=resend,
@@ -733,6 +765,41 @@ class Pilot:
         return False, {dirk}
 
     # ---- 每种动作这一帧该按住的键 ---------------------------------------
+    def _continuous_route_control(self, st, x, y, dt):
+        """在同一计划步里连续推进 A* 子动作，不向页面交回中间停顿。"""
+        q = self._continuous_route_state
+        if not q or not q.get("substeps"):
+            return True, set()
+        if not q.get("primed"):
+            self._begin_step((x, y), q["substeps"][0], keep_journey=True)
+            q["primed"] = True
+        while q["index"] < len(q["substeps"]):
+            sub = q["substeps"][q["index"]]
+            act = sub["action"]
+            q["current_action"] = act
+            if self._clock() - float(q["sub_started"]) > (
+                    12.0 if act == "fast_route" else 20.0):
+                q["failed"] = f"continuous_route 子动作超时 {act}"
+                return False, set()
+            done, want = self._control(sub, act, x, y, dt)
+            fast_state = self._fast_route_state or {}
+            if fast_state.get("failed"):
+                q["failed"] = fast_state["failed"]
+                return False, set()
+            if not done:
+                self.note = (f"连续 {q['index'] + 1}/{len(q['substeps'])} "
+                             f"{act} {self.note}")
+                return False, want
+            q["index"] += 1
+            if q["index"] >= len(q["substeps"]):
+                q["current_action"] = "continuous_route"
+                return True, set()
+            q["sub_started"] = self._clock()
+            q["current_action"] = q["substeps"][q["index"]]["action"]
+            self._begin_step((x, y), q["substeps"][q["index"]],
+                             keep_journey=True)
+        return True, set()
+
     def _fast_route_control(self, st, x, y, dt):
         """一次连续完成绳梯与跨越平台，中途不交回外层重规划。"""
         r = st["route"]
@@ -749,13 +816,33 @@ class Pilot:
             q["rope_y0"] = y
             q["rope_best_y"] = y
             q["jump_until"] = now + 0.10
+            q["rope_prev_x"] = x
+            q["rope_vx"] = 0.0
             stage = "rope_jump"
 
         if stage == "rope_jump":
             rope_x = float(r["rope_x"])
             want = {UP}
+            prev_x = q.get("rope_prev_x")
+            if prev_x is not None:
+                step_x = x - float(prev_x)
+                dt_safe = max(0.01, float(dt))
+                measured_vx = step_x / dt_safe
+                # 单帧定位跳变不参与惯性预测；正常抓绳横速约 150~300px/s。
+                if abs(step_x) <= 24.0 and abs(measured_vx) <= 500.0:
+                    old_vx = float(q.get("rope_vx") or 0.0)
+                    q["rope_vx"] = old_vx * 0.55 + measured_vx * 0.45
+            q["rope_prev_x"] = x
             if x < float(r["rope_release_x"]):
                 want.add(RIGHT)
+            else:
+                # 画面位置有延迟；接近绳心仍继续向右飘时，原地只松开右键
+                # 往往已经晚了一帧。按实测横速预测滑行：会越过绳子才短按左
+                # 制动，并持续按上，既不原地停，也不再冲出绳心。
+                lag = max(0.14, self.brake_lag)
+                projected_x = x + max(0.0, float(q.get("rope_vx") or 0.0)) * lag
+                if projected_x > rope_x + 16.0:
+                    want.add(LEFT)
             if now <= float(q["jump_until"]):
                 want.add(JUMP)
             q["rope_best_y"] = min(float(q["rope_best_y"]), y)
@@ -793,12 +880,34 @@ class Pilot:
             self.note = f"fast cross jump after={max(0.0, remaining):.2f}s"
             return False, {LEFT, JUMP}
 
-        # 跨越平台：方向键全程按住，跳跃键一次持续按住到底。
-        want = {LEFT}
+        # 跨越平台：方向键全速跑向目标，接近目标时按当前一帧的实际位移提前
+        # 松开，利用自然惯性恰好滑到点击点。若像旧逻辑那样越过目标才松键，
+        # 会因画面定位滞后再滑出几到十几像素，外层不得不补一条小碎步重规划。
+        target_x = float(st["to"][0])
+        elapsed = now - float(q["jump_started"] or now)
+        prev_x = q.get("cross_prev_x")
+        if elapsed >= 0.45 and prev_x is not None:
+            frame_step = abs(float(prev_x) - x)
+            # 忽略落地瞬间的定位跳变；正常全速约为一帧 5~15px。
+            if 2.0 <= frame_step <= 18.0:
+                q["cross_step"] = frame_step
+        q["cross_prev_x"] = x
+        if not q.get("cross_released"):
+            # 真机落台后松左键仍会沿水平方向滑约 3 帧（30Hz 下 130ms）。
+            # 使用本动作实测的一帧位移，而不是行走的 speed_brake：跨平台是
+            # 同向连续按键，不能把普通停稳标定值硬套进空中。
+            stop_margin = min(
+                42.0,
+                max(12.0, 3.0 * float(q.get("cross_step") or 8.0)))
+            if x <= target_x + stop_margin:
+                q["cross_released"] = True
+                q["cross_release_x"] = x
+        want = set() if q.get("cross_released") else {LEFT}
         if now <= float(q["jump_until"]):
             want.add(JUMP)
-        elapsed = now - float(q["jump_started"] or now)
         q["y_peak"] = y if q["y_peak"] is None else min(q["y_peak"], y)
+        if q.get("cross_released") and elapsed >= 0.45:
+            q["cross_xs"].append(x)
         landed = False
         if (elapsed >= 0.45
                 and abs(y - float(r["upper_y"])) <= 6.0
@@ -811,18 +920,29 @@ class Pilot:
             q["land_y"].clear()
         self.note = (f"fast cross air rise={y - q['y_peak']:.0f} "
                      f"land={int(landed)} x={x:.0f}")
-        if landed and x <= float(st["to"][0]) + 4.0:
+        xs = list(q["cross_xs"])
+        stopped = (len(xs) >= 3 and max(xs) - min(xs) <= 4.0)
+        near_goal = abs(x - target_x) <= self.precision_goal_eps
+        if landed and q.get("cross_released") and stopped and near_goal:
             return True, set()
+        if stopped and not near_goal:
+            q["failed"] = (f"fast_route 惯性落点偏差 x={x:.0f} "
+                            f"target={target_x:.0f} "
+                            f"release={q.get('cross_release_x', x):.0f}")
+            return False, set()
         if elapsed > 1.2 and y > float(r["upper_y"]) + 80.0:
             q["failed"] = f"fast_route 落地失败 x={x:.0f} y={y:.0f}"
             return False, set()
         return False, want
 
     def _control(self, st, act, x, y, dt):
+        if act == "continuous_route":
+            return self._continuous_route_control(st, x, y, dt)
         if act == "fast_route":
             return self._fast_route_control(st, x, y, dt)
         tx, ty = st["to"]
         dx, dy = st["dx"], st["dy"]
+        continuous = bool(st.get("_continuous"))
 
         if act == "walk":
             delta = tx - x
@@ -863,7 +983,7 @@ class Pilot:
             edge_precision = to_jump or (to_climb and not jump_climb)
             precision_limit = (PRECISION_JUMP_MAX if edge_precision
                                else PRECISION_TAIL_MAX)
-            if (abs(delta) <= precision_limit
+            if (not continuous and abs(delta) <= precision_limit
                     and (precise
                          or (edge_precision
                              and (not self.cruise or to_climb)))):
@@ -871,7 +991,8 @@ class Pilot:
                                             edge_precision)
             # 边缘降速区：跳板接近步 + 人已离行走方向侧平台边缘 ≤ edge_slow
             # → 短脉冲点按低速微调，松键时速度本就低、惯性过冲自然小。
-            slow = precise_near or (to_jump and self._near_edge(st, x, delta))
+            slow = (not continuous and (
+                precise_near or (to_jump and self._near_edge(st, x, delta))))
             if jump_climb:
                 # 给下一帧 CLIMB 留出提前斜跳窗口；不需要走到绳心。
                 ax = self.rope_jump_dx
@@ -885,8 +1006,9 @@ class Pilot:
                 # 因定位抖动发生）。保留一帧的实际位移，宁可早停 1~2px，
                 # 也不跨过安全起跳点掉下平台。
                 frame_step = self.speed * max(0.0, float(dt))
-                ax = max(WALK_NUDGE_EPS + 3.0,
-                         frame_step + 2.0) + brake_speed * self.brake_lag
+                ax = max(WALK_NUDGE_EPS + 3.0, frame_step + 2.0)
+                if not continuous:
+                    ax += brake_speed * self.brake_lag
             elif nudge:
                 ax = WALK_NUDGE_EPS + brake_speed * self.brake_lag
             else:
@@ -903,7 +1025,8 @@ class Pilot:
             self.note = (f"d={delta:.0f} ax={ax:.0f}"
                          + (" N" if nudge else "") + (" J" if to_jump else "")
                          + (" C" if to_climb else "")
-                         + (" S" if slow else "") + (" P" if precise else ""))
+                         + (" S" if slow else "")
+                         + (" P" if precise and not continuous else ""))
             if not done:
                 dirk = RIGHT if delta > 0 else LEFT
                 want = self._slow_keys(dirk, slow)
@@ -940,7 +1063,7 @@ class Pilot:
                 past = (jdir != 0 and pdx * jdir < 0)
                 align = (min(self.jump_align, WALK_NUDGE_EPS)
                          if st.get("takeoff_wall") else self.jump_align)
-                if (align > 0 and abs(pdx) > align
+                if (not continuous and align > 0 and abs(pdx) > align
                         and not past):
                     # prewalk 就在贴边起跳点附近，同样走慢速脉冲微调，
                     # 别让最后这几像素又全速冲出边缘。
@@ -950,7 +1073,8 @@ class Pilot:
                     self._prejump_walked = True
                     self._jump_settle_n = 0
                     return False, self._slow_keys(_dir_key(pdx), pslow)
-                if (st.get("takeoff_edge") and jdir and past
+                if (not continuous and st.get("takeoff_edge")
+                        and jdir and past
                         and not st.get("takeoff_wall")
                         and abs(pdx) > 2.0):
                     # 贴边跳且人已越过「内移起跳点」：先向平台内侧走回去
@@ -968,7 +1092,8 @@ class Pilot:
                 # 的惯性，垂直跳即使松了方向键也会沿惯性飞出去几十 px
                 # （真机 2026-11-22：(2430,1681) 垂直上跳落到了 2384）。
                 # 斜跳仍保持「先方向后跳」的既有按键时序不变。
-                if st.get("takeoff_wall") and abs(pdx) > WALK_NUDGE_EPS:
+                if (not continuous and st.get("takeoff_wall")
+                        and abs(pdx) > WALK_NUDGE_EPS):
                     # 墙前起跳不允许提前跳：先连续按住方向走到墙前半宽边界
                     # （不用慢速脉冲，几 px 的脉冲 CH9329/游戏可能完全丢掉）。
                     self.note = f"prewalk-wall d={pdx:.0f}"
@@ -981,7 +1106,7 @@ class Pilot:
                 # 垂直跳，或刚刚做过起跳前横移对齐时，必须等地面惯性归零。
                 # 对齐命令发出后画面会晚几帧才动；若立刻起跳，这段尚未显示
                 # 的滑行速度会带进整个空中弧线，把人物直接送过整段平台。
-                if (abs(tx - x) < VERTICAL_JUMP_DX
+                if ((not continuous and abs(tx - x) < VERTICAL_JUMP_DX)
                         or getattr(self, "_prejump_walked", False)):
                     settled = getattr(self, "_jump_settle_n",
                                       self.jump_settle_frames)

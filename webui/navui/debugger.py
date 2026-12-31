@@ -559,6 +559,7 @@ class NavDebugger:
         self._dir_flip_count = 0
         self._last_edge_note_log = 0.0
         self._last_edge_t = 0.0
+        self._edge_recovery_active = False
         self._settle_step = None
         self.map_id = MAP_ID             # 当前流水线用的地图
         self._last_anchor_replan = 0.0
@@ -612,6 +613,16 @@ class NavDebugger:
                 x_tol=GROUND_X_TOL) is not None
         except Exception:                                  # noqa: BLE001
             return False
+
+    def _pilot_action(self):
+        """返回当前真实执行的子动作；连续路线外层本身不表示物理状态。"""
+        step = getattr(getattr(self, "pilot", None), "step", None) or {}
+        action = step.get("action")
+        if action == "continuous_route":
+            state = (getattr(self.pilot, "_continuous_route_state", None)
+                     or {})
+            return state.get("current_action") or action
+        return action
 
     def _repair_grounded_source(self, st, active_action=None):
         """名牌脚底悬空而小地图黄点落地时，回退到小地图坐标。
@@ -909,7 +920,9 @@ class NavDebugger:
 
     # ---- 日志 / 停机 -----------------------------------------------------
     def _log(self, msg):
-        self.log.append(f"{time.strftime('%H:%M:%S')} {msg}")
+        log = getattr(self, "log", None)
+        if log is not None:
+            log.append(f"{time.strftime('%H:%M:%S')} {msg}")
 
     def _halt(self, why=""):
         """松掉所有键并回到 idle。任何异常路径都必须走这里。"""
@@ -1639,11 +1652,28 @@ class NavDebugger:
 
     # ---- 规划 -----------------------------------------------------------
     def _localization_safe(self):
-        return (
+        if (
             bool(self.info.get("loc_ok"))
             and not self.info.get("stab_bad")
             and self._last_localization_at > 0
             and time.monotonic() - self._last_localization_at <= 0.5
+        ):
+            return True
+        # 名字牌消失不等于人物位置未知。人物贴在地图边界、已经走出画面时，
+        # 小地图黄点仍能给出世界坐标；只要本帧新鲜且稳定器接受了黄点，就允许
+        # 规划回程，不能因为全景配准/名牌缺失一帧就把角色永久停在边缘。
+        s = getattr(self, "_last_st", None) or {}
+        mini = s.get("mini") or {}
+        source = self.info.get("source") or s.get("player_source")
+        fresh = (0.0 < float(getattr(self, "_last_frame_at", 0.0) or 0.0)
+                 and time.monotonic() - self._last_frame_at <= 0.5)
+        return bool(
+            fresh
+            and source == "minimap"
+            and self.info.get("feet") is not None
+            and mini.get("ok")
+            and not self.info.get("stab_bad")
+            and not self.info.get("dark")
         )
 
     def _localization_safe_for_run(self):
@@ -1664,23 +1694,22 @@ class NavDebugger:
         # 「步间校对期间闸门不满足」。
         action_t = max(float(getattr(self, "_climb_done_t", 0.0) or 0.0),
                        float(getattr(self, "_action_done_t", 0.0) or 0.0))
-        pilot_step = getattr(getattr(self, "pilot", None), "step", None) or {}
-        active_action = pilot_step.get("action")
+        active_action = NavDebugger._pilot_action(self)
         in_physical_action = active_action in ("jump", "drop", "climb")
+        frame_at = float(getattr(self, "_last_frame_at", 0.0) or 0.0)
         if in_physical_action or now - action_t <= 2.5:
-            s = self._last_st or {}
+            s = getattr(self, "_last_st", None) or {}
             mini = s.get("mini") or {}
-            fresh = (0.0 < self._last_frame_at
-                     and now - self._last_frame_at <= 0.5)
+            fresh = 0.0 < frame_at and now - frame_at <= 0.5
             if fresh and bool(mini.get("ok")) and not self.info.get("dark"):
                 return True
-        s = self._last_st or {}
+        s = getattr(self, "_last_st", None) or {}
         cam = s.get("cam") or {}
         mini = s.get("mini") or {}
-        fresh = (0.0 < self._last_frame_at
-                 and now - self._last_frame_at <= 0.5)
+        fresh = 0.0 < frame_at and now - frame_at <= 0.5
         stab_bad = bool(self.info.get("stab_bad"))
         cam_lost = cam.get("ok") is False
+        cam_lost_since = float(getattr(self, "_cam_lost_since", 0.0) or 0.0)
         usable = (
             fresh
             and (cam_lost or stab_bad)
@@ -1691,13 +1720,14 @@ class NavDebugger:
             and not self.stab.teleport
         )
         if usable:
-            if self._cam_lost_since <= 0.0:
+            if cam_lost_since <= 0.0:
+                cam_lost_since = now
                 self._cam_lost_since = now
                 self._log_loc_state(
                     "稳定器短暂拒绝，沿用稳定坐标继续" if stab_bad
                     else "全景短暂丢失，沿用稳定坐标继续", s)
             limit = 2.0 if (stab_bad and not cam_lost) else 0.35
-            if now - self._cam_lost_since <= limit:
+            if now - cam_lost_since <= limit:
                 return True
         self._cam_lost_since = 0.0
         return False
@@ -1708,11 +1738,13 @@ class NavDebugger:
         if now - float(getattr(self, "_last_loc_log", 0.0)) < throttle:
             return
         self._last_loc_log = now
-        s = st or self._last_st or {}
+        s = st or getattr(self, "_last_st", None) or {}
         cam = s.get("cam") or {}
         mini = s.get("mini") or {}
-        age = (now - self._last_localization_at
-               if self._last_localization_at > 0 else -1.0)
+        localized_at = float(getattr(self, "_last_localization_at", 0.0) or 0.0)
+        age = now - localized_at if localized_at > 0 else -1.0
+        step_i = int(getattr(self, "step_i", 0) or 0)
+        steps = getattr(self, "steps", []) or []
         self._log(
             f"[loc] {why} cam_ok={cam.get('ok')} "
             f"cam_conf={cam.get('conf')} cam_mode={cam.get('mode')} "
@@ -1726,7 +1758,7 @@ class NavDebugger:
             f"consistent={self.info.get('consistent')} "
             f"mini_world={mini.get('world')} "
             f"fg={self.info.get('fg')} "
-            f"age={age:.2f}s step={self.step_i + 1}/{len(self.steps)} "
+            f"age={age:.2f}s step={step_i + 1}/{len(steps)} "
             f"feet={self.info.get('feet')} pw={self.info.get('player_world')}")
 
     def _auto_correct_anchor(self, st, pw, feet):
@@ -1861,34 +1893,19 @@ class NavDebugger:
             self._log(self.err)
             return False
         p_xy = (float(p[0]), float(p[1]))
-        fast_route = getattr(self.graph, "fast_route", None)
-        fast_steps = fast_route(p_xy, self.goal) if callable(fast_route) else []
-        if fast_steps:
-            # 已验证的连续组合动作直接交给同一个 Pilot。执行过程中不拆步，
-            # 不触发普通边缘预对齐/停顿，落地后再按最终点击位置完成验收。
-            self.ids = []
-            self.steps = fast_steps
-            self.cost = 0.0
-            self.route = {
-                "counts": {"fast_route": 1},
-                "px": {}, "cost": {}, "verified": True,
-            }
-            self.route_preview = bool(preview)
-            self.route_reachable = True
-            self.route_blocked = None
-            self._force_replan = False
-            self.step_i = 0
-            self.err = ""
-            self.trail.clear()
-            self._auto_plan_done = True
-            self._same_replans = 0
+        plan_goal = self.goal
+        recovery = getattr(self.graph, "edge_recovery", None)
+        edge = recovery(p_xy) if callable(recovery) else None
+        if edge is not None:
+            direction, safe_point = edge
+            inward = (float(plan_goal[0]) - float(p_xy[0])) * direction
+            edge = ((direction, safe_point) if inward > 120.0 else None)
+        if edge is not None:
+            _direction, plan_goal = edge
             self._log(
-                f"重新规划：1 步已验证连续路线，起点 "
-                f"({p_xy[0]:.0f},{p_xy[1]:.0f}) → "
-                f"({self.goal[0]},{self.goal[1]})")
-            return True
-
-        ids, acts, cost = self.graph.path(p_xy, self.goal)
+                f"已到地图边缘，先从 ({p_xy[0]:.0f},{p_xy[1]:.0f}) "
+                f"走回安全节点 ({plan_goal[0]:.0f},{plan_goal[1]:.0f})")
+        ids, acts, cost = self.graph.path(p_xy, plan_goal)
         if ids is None:
             self.err = self._diagnose((float(p[0]), float(p[1])))
             # 失败的新目标不能继续显示或执行上一个目标留下的旧路线。
@@ -1902,12 +1919,12 @@ class NavDebugger:
             self.route_blocked = None
             if preview and self.graph is not None:
                 ids, acts, cost, blocked = self.graph.partial_path(
-                    (float(p[0]), float(p[1])), self.goal)
+                    (float(p[0]), float(p[1])), plan_goal)
                 if ids is not None:
                     self.ids = list(ids)
                     self.steps = (self.graph.steps(
                         ids, acts, start_xy=(float(p[0]), float(p[1])),
-                        goal_xy=self.goal)
+                        goal_xy=plan_goal, continuous=True)
                         if acts else [])
                     self.cost = round(float(cost), 1)
                     self.route = self._route_breakdown(ids, acts or [])
@@ -1926,7 +1943,7 @@ class NavDebugger:
         self.ids = list(ids)
         self.steps = self.graph.steps(
             ids, acts, start_xy=(float(p[0]), float(p[1])),
-            goal_xy=self.goal)
+            goal_xy=plan_goal, continuous=True)
         self.cost = round(float(cost), 1)
         self.route = self._route_breakdown(ids, acts)
         self.route_preview = bool(preview)
@@ -2736,9 +2753,7 @@ class NavDebugger:
             if not st.get("ok") and self.mode == "running":
                 self._log_loc_state("全景配准失败", st)
 
-            pilot_step = (getattr(getattr(self, "pilot", None), "step", None)
-                          or {})
-            active_action = pilot_step.get("action")
+            active_action = NavDebugger._pilot_action(self)
             st, grounded_fallback = self._repair_grounded_source(
                 st, active_action)
             if grounded_fallback and now - self._last_ground_fallback_log >= 0.4:
@@ -2883,8 +2898,22 @@ class NavDebugger:
                     self._halt("定位不可靠或画面已过期")
                     self._log_loc_state("运行期安全闸门不满足")
                 else:
-                    tick_action = (getattr(self.pilot, "step", None)
-                                   or {}).get("action")
+                    recovery = getattr(self.graph, "edge_recovery", None)
+                    edge = recovery(feet) if callable(recovery) else None
+                    if edge is None:
+                        self._edge_recovery_active = False
+                    elif not self._edge_recovery_active:
+                        self.pilot.release_all()
+                        if not self._replan_locked(feet):
+                            self._halt(self.err or "地图边缘回程规划失败")
+                        else:
+                            # 先让 A* 走到图网内部的安全节点；本轮立即续跑，
+                            # 不在边缘等待用户再点一次。到内部后正常重规划回原目标。
+                            self._edge_recovery_active = True
+                            self._continue_auto(feet)
+                            return
+                        return
+                    tick_action = NavDebugger._pilot_action(self)
                     # Pilot 的速度辨识与预测刹车必须用真实帧间隔。抓屏未更新
                     # 时后台循环会提前 return，循环 dt 每次都被重置；直接传
                     # dt 会把 0.12s 的画面位移算成 0.03s，速度飙到三四百，

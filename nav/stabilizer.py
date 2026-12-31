@@ -66,7 +66,7 @@ class ViewStabilizer:
         self.teleport = True
 
     # ---- 内部 -----------------------------------------------------------
-    def _bad(self, st, rp, rm):
+    def _bad(self, st, rp, rm, mini_only=False):
         """这一帧是否可信。只在已有基准时做跳变判定（首帧无条件接纳）。"""
         mini = st.get("mini") or {}
         conf = mini.get("conf")
@@ -76,7 +76,7 @@ class ViewStabilizer:
         # 当坏帧：移动中黄点会短暂落后约 50px，而全景高置信时名牌才是
         # 精确且连续的控制坐标。单帧大跳变仍由下面的 player_jump/cam_jump
         # 和调用方的 foothold 落地校验把关。
-        if (st.get("cam") or {}).get("ok") is False:
+        if (st.get("cam") or {}).get("ok") is False and not mini_only:
             return True
         if self.pw is None:
             return False
@@ -84,8 +84,10 @@ class ViewStabilizer:
             return False
         if float(np.hypot(rp[0] - self.pw[0], rp[1] - self.pw[1])) > self.player_jump:
             return True
-        if float(np.hypot(rm[0, 2] - self.M[0, 2],
-                          rm[1, 2] - self.M[1, 2])) > self.cam_jump:
+        if (rm is not None and self.M is not None
+                and float(np.hypot(rm[0, 2] - self.M[0, 2],
+                                   rm[1, 2] - self.M[1, 2]))
+                > self.cam_jump):
             return True
         return False
 
@@ -104,24 +106,35 @@ class ViewStabilizer:
 
         if self.pw is None:
             # 还没建立基准，先接纳，否则页面一直空白
-            self.pw, self.M = rp.copy(), rm.copy()
+            self.pw = rp.copy()
+            if rm is not None:
+                self.M = np.asarray(rm, float).reshape(2, 3).copy()
             self.hold, self.cand, self.cand_n = 0, None, 0
             return self._out()
 
         if (self.cand is not None
                 and float(np.hypot(rp[0] - self.cand[0][0],
                                   rp[1] - self.cand[0][1])) < self.cand_tol
-                and float(np.hypot(rm[0, 2] - self.cand[1][0, 2],
-                                  rm[1, 2] - self.cand[1][1, 2])) < CAND_TOL):
+                and ((rm is None and self.cand[1] is None)
+                     or (rm is not None and self.cand[1] is not None
+                         and float(np.hypot(
+                             rm[0, 2] - self.cand[1][0, 2],
+                             rm[1, 2] - self.cand[1][1, 2])) < CAND_TOL))):
             self.cand_n += 1
             # 候选也做轻微平滑，避免传送落点抖
+            cand_m = (None if rm is None else
+                      (1 - self.ema) * self.cand[1] + self.ema * rm)
             self.cand = ((1 - self.ema) * self.cand[0] + self.ema * rp,
-                         (1 - self.ema) * self.cand[1] + self.ema * rm)
+                         cand_m)
         else:
-            self.cand, self.cand_n = (rp.copy(), rm.copy()), 1
+            cand_m = (None if rm is None else
+                      np.asarray(rm, float).reshape(2, 3).copy())
+            self.cand, self.cand_n = (rp.copy(), cand_m), 1
 
         if self.cand_n >= self.switch_frames:
-            self.pw, self.M = self.cand[0].copy(), self.cand[1].copy()
+            self.pw = self.cand[0].copy()
+            if self.cand[1] is not None:
+                self.M = self.cand[1].copy()
             self.cand, self.cand_n = None, 0
             self.hold = 0
             self.teleport = True
@@ -138,6 +151,15 @@ class ViewStabilizer:
         self.enabled = bool(enabled)
         raw = st.get("player_world")
         rm_raw = (st.get("cam") or {}).get("M")
+        mini = st.get("mini") or {}
+        # 人物走出画面后，名字牌必然消失；小地图黄点仍能看到人物已经到哪。
+        # 全景相机偶尔也会因为边缘遮挡失败，此时不能让稳定器连黄点坐标一起
+        # 丢掉，否则控制闭环看不到角色，只会停在边缘或继续沿着旧路线乱走。
+        if (raw is None and bool(mini.get("ok"))
+                and mini.get("world") is not None):
+            raw = mini["world"]
+        mini_only = (raw is not None and rm_raw is None
+                     and bool(mini.get("ok")))
 
         if not self.enabled:
             self.pw = self.M = self.cand = None
@@ -145,33 +167,42 @@ class ViewStabilizer:
             return ((tuple(raw) if raw else None),
                     np.asarray(rm_raw, float).reshape(2, 3) if rm_raw else None)
 
-        if raw is None or rm_raw is None:
+        if raw is None or (rm_raw is None and not mini_only):
             return self._reject()
 
         rp = np.asarray(raw, dtype=float).reshape(2)
-        rm = np.asarray(rm_raw, dtype=float).reshape(2, 3)
-        if self._bad(st, rp, rm):
+        rm = (np.asarray(rm_raw, dtype=float).reshape(2, 3)
+              if rm_raw is not None else self.M)
+        if self._bad(st, rp, rm, mini_only=mini_only):
             return self._reject(rp, rm)
         # 好帧：清掉传送候选，做 EMA 平滑
         self.hold = 0
         self.cand, self.cand_n = None, 0
         if self.pw is None:
-            self.pw, self.M = rp.copy(), rm.copy()
+            self.pw = rp.copy()
+            if rm is not None:
+                self.M = np.asarray(rm, float).reshape(2, 3).copy()
         else:
-            cam_step = float(np.hypot(rm[0, 2] - self.M[0, 2],
-                                      rm[1, 2] - self.M[1, 2]))
+            cam_step = (float("inf") if rm is not None and self.M is None
+                        else 0.0 if rm is None or self.M is None
+                        else float(np.hypot(rm[0, 2] - self.M[0, 2],
+                                            rm[1, 2] - self.M[1, 2])))
             player_step = float(np.hypot(rp[0] - self.pw[0],
                                          rp[1] - self.pw[1]))
-            if cam_step < self.cam_dead_zone:
-                rm = self.M.copy()
-            else:
-                # 全景相机是每帧绝对配准值，正常移动直接跟随，别用 EMA
-                # 拖慢相机 —— 否则走路时地形/绳梯标注会持续落后真实画面。
-                self.M = rm.copy()
+            if rm is not None:
+                if self.M is None:
+                    self.M = np.asarray(rm, float).reshape(2, 3).copy()
+                elif cam_step < self.cam_dead_zone:
+                    rm = self.M.copy()
+                else:
+                    # 全景相机是每帧绝对配准值，正常移动直接跟随，别用 EMA
+                    # 拖慢相机 —— 否则走路时地形/绳梯标注会持续落后真实画面。
+                    self.M = np.asarray(rm, float).reshape(2, 3).copy()
             motion = max(cam_step, player_step)
             alpha = max(self.ema, min(1.0, motion / CAM_FOLLOW_SPEED))
             self.pw = (1 - alpha) * self.pw + alpha * rp
-            self.M = (1 - alpha) * self.M + alpha * rm
+            if rm is not None and self.M is not None:
+                self.M = (1 - alpha) * self.M + alpha * rm
         return self._out()
 
 

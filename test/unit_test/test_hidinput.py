@@ -136,5 +136,14 @@ check("强制重发产生第二帧", len(k.frames) == 2, len(k.frames))
 check("重发帧仍同时含左方向与跳跃修饰", "50" in k.frames[-1] and " 04 " in k.frames[-1],
       k.frames[-1])
 
+print("[11] release_all 同时清硬件鼠标按键")
+k = Fake()
+k.send_mouse_button(True, "left")
+k.release_all()
+check("鼠标末帧为全松",
+      k.frames[-1] == H.relative_mouse_frame(buttons=0).hex(" ").upper(),
+      k.frames[-1])
+check("鼠标内部状态清空", k._mouse_buttons == 0, k._mouse_buttons)
+
 print(f"\n通过 {ok} / {ok + fail}")
 sys.exit(0 if fail == 0 else 1)

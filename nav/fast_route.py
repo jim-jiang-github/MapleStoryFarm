@@ -23,7 +23,9 @@ WARRIOR_ROCK_ROUTE = {
     "upper_x_min": 1777.0,
     "upper_x_max": 2093.0,
     "goal_x_min": 1777.0,
-    "goal_x_max": 2075.0,
+    # 起跳和落地期间持续向左；比自然落点更靠右的目标需要转身，不能塞进
+    # 这个单向跨平台动作。留给普通 A* 从落点步过去。
+    "goal_x_max": 2058.0,
     # 绳顶站定即开始左跑。30Hz 画面位置会滞后，不能在快贴边时才按画面
     # 坐标临时算时间；从首次站定起持续左跑，在预定时刻直接发跳。
     "jump_after_sec": 0.405,
@@ -59,3 +61,41 @@ def build_fast_route_step(map_id, start, goal):
         "dir": 1 if gx > sx else -1,
         "route": dict(r),
     }
+
+
+def fast_route_cost(step, climb_cost=1.9):
+    """把组合动作折算成 A* 成本，让规划器能与普通细步骤比较。"""
+    r = step["route"]
+    sx = float(step["from"][0])
+    gx = float(step["to"][0])
+    ground_run = abs(float(r["approach_x"]) - sx)
+    rope_height = (float(r["ground_y"])
+                   - float(r["platform_y"]))
+    climb = rope_height * max(0.0, float(climb_cost))
+    platform_cross = max(0.0, float(r["rope_x"])
+                         - float(r["upper_x_max"]))
+    finish = abs(gx - 2050.0)
+    return ground_run + climb + platform_cross + finish
+
+
+def iter_fast_route_edges(map_id, nodes, climb_cost=1.9):
+    """产出 (源节点, 目标节点, step, cost)，供 NavGraph 安装组合边。"""
+    r = WARRIOR_ROCK_ROUTE
+    sources = []
+    targets = []
+    for index, node in enumerate(nodes):
+        try:
+            x, y = float(node[0]), float(node[1])
+        except (TypeError, ValueError, IndexError):
+            continue
+        if (abs(y - r["ground_y"]) <= 25.0
+                and r["start_x_min"] <= x <= r["start_x_max"]):
+            sources.append((index, x, y))
+        if (abs(y - r["upper_y"]) <= 15.0
+                and r["goal_x_min"] <= x <= r["goal_x_max"]):
+            targets.append((index, x, y))
+    for source, sx, sy in sources:
+        for target, gx, gy in targets:
+            step = build_fast_route_step(map_id, (sx, sy), (gx, gy))
+            if step is not None:
+                yield source, target, step, fast_route_cost(step, climb_cost)

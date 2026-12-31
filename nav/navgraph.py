@@ -1206,6 +1206,14 @@ class NavGraph:
                                    dy * 0.30 + abs(dx) * 0.5 + DROP_COST,
                                    "drop")
 
+        # 5) 已验证的连续组合动作。它不是绕过 A* 的专用分支，而是图中
+        # 真正有代价的有向边：从地面起点连到上层平台落点，A* 会和普通
+        # walk/jump/climb/drop 路线一起比较，选总成本更低的一条。
+        from .fast_route import iter_fast_route_edges
+        for source, target, _step, cost in iter_fast_route_edges(
+                getattr(md, "map_id", ""), self.nodes, self.climb_cost):
+            self._link(source, target, cost, "fast_route")
+
         self.stats = {
             "nodes": len(self.nodes),
             "edges": sum(len(e) for e in self.edges),
@@ -1372,6 +1380,37 @@ class NavGraph:
         g = self.nearest(*goal_xy)
         return self._astar_nodes(s, g)
 
+    def edge_recovery(self, position, margin=60.0):
+        """人物被惯性带出图网时，返回 (向内方向, 安全图节点坐标)。
+
+        小地图黄点在角色走出画面后仍会贴着 HUD 边缘移动；此时坐标可能已经
+        超过导航节点范围。单靠最近节点可能把人物继续吸向外侧，所以先选一个
+        明确位于图网内部的节点作为临时目标。落在正常图网范围时返回 None。
+        """
+        try:
+            x, y = float(position[0]), float(position[1])
+        except (TypeError, ValueError, IndexError):
+            return None
+        if not self.nodes:
+            return None
+        xs = [float(n[0]) for n in self.nodes]
+        lo, hi = min(xs), max(xs)
+        edge_margin = max(1.0, float(margin))
+        if lo + edge_margin <= x <= hi - edge_margin:
+            return None
+        direction = 1 if x < lo + edge_margin else -1
+        inside = []
+        for node in self.nodes:
+            nx, ny = float(node[0]), float(node[1])
+            if ((direction > 0 and nx >= lo + edge_margin)
+                    or (direction < 0 and nx <= hi - edge_margin)):
+                # 优先保持当前高度所在的路线；横向选离边缘最近的安全节点。
+                inside.append((abs(ny - y) * 3.0 + abs(nx - x), nx, ny))
+        if not inside:
+            return None
+        _score, nx, ny = min(inside)
+        return direction, (nx, ny)
+
     def fast_route(self, start_xy, goal_xy):
         """返回地图内已验证的连续组合路线；未命中时回退普通 A*。"""
         from .fast_route import build_fast_route_step
@@ -1417,7 +1456,8 @@ class NavGraph:
         return ids, acts, cost, blocked
 
     # ---- 结构化步骤（给执行器消费） --------------------------------------
-    def steps(self, ids, acts, start_xy=None, goal_xy=None):
+    def steps(self, ids, acts, start_xy=None, goal_xy=None,
+              continuous=False):
         """把 A* 结果压成执行器要的 step 列表；顺手丢掉零长度的接缝 walk。
 
         每个 step: {action, from, to, dx, dy, ...}
@@ -1456,6 +1496,17 @@ class NavGraph:
             fx, fy = a[0], a[1]
             tx, ty = b[0], b[1]
             dx, dy = tx - fx, ty - fy
+            if act == "fast_route":
+                from .fast_route import build_fast_route_step
+                step_from = (start_xy if k == 0 and start_xy is not None
+                             else (fx, fy))
+                step_goal = (goal_xy if goal_xy is not None
+                             else (tx, ty))
+                route_step = build_fast_route_step(
+                    getattr(self.md, "map_id", ""), step_from, step_goal)
+                if route_step is not None:
+                    out.append(route_step)
+                continue
             if abs(dx) < 0.5 and abs(dy) < 0.5:
                 continue                       # prev/next 接缝的零位移步，跳过
             st = {"action": act,
@@ -1562,16 +1613,16 @@ class NavGraph:
                 hit0 = self.md.ground_at(sx, sy, tol=45.0)
                 hit1 = self.md.ground_at(fx, fy, tol=15.0)
                 if hit0 is not None and hit1 is not None:
-                    continuous = True
+                    ground_continuous = True
                     for k in range(1, 5):
                         p = k / 4.0
                         px = sx + (fx - sx) * p
                         py = float(hit0[1]) + (float(hit1[1]) - float(hit0[1])) * p
                         hit = self.md.ground_at(px, py, tol=10.0)
                         if hit is None or abs(float(hit[1]) - py) > 6.0:
-                            continuous = False
+                            ground_continuous = False
                             break
-                    if continuous:
+                    if ground_continuous:
                         fid = int(hit0[0]["id"])
                         bounds = self.platform_bounds.get(fid)
                         if bounds is None:
@@ -1719,13 +1770,13 @@ class NavGraph:
                     # 必须整段都能在点击目标所在高度上找到连续地面，不能凭
                     # 相同 y 跨过一条 20px 的坑硬走。
                     samples = (lx + gdx * k / 4.0 for k in (1, 2, 3, 4))
-                    continuous = True
+                    ground_continuous = True
                     for sx in samples:
                         hit = self.md.ground_at(sx, (ly + gy) / 2.0, tol=10.0)
                         if hit is None or abs(float(hit[1]) - gy) > 5.0:
-                            continuous = False
+                            ground_continuous = False
                             break
-                    if continuous:
+                    if ground_continuous:
                         if (out and out[-1]["action"] == "walk"
                                 and abs(float(out[-1]["to"][1]) - gy) <= 5.0):
                             st = out[-1]
@@ -1770,6 +1821,21 @@ class NavGraph:
                 and out[k + 1]["action"] == "drop"
                 and out[k + 1].get("through")
             )
+        if continuous and out:
+            first = out[0]
+            last = out[-1]
+            dx = float(last["to"][0]) - float(first["from"][0])
+            dy = float(last["to"][1]) - float(first["from"][1])
+            return [{
+                "action": "continuous_route",
+                "from": list(first["from"]),
+                "to": list(last["to"]),
+                "dx": round(dx, 1), "dy": round(dy, 1),
+                "dir": 1 if dx > 0.5 else (-1 if dx < -0.5 else 0),
+                "steps": out,
+                "verified": any(st.get("action") == "fast_route"
+                                for st in out),
+            }]
         return out
 
     def describe(self, ids, acts):

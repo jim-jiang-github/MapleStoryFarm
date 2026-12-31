@@ -153,6 +153,7 @@ class HidKeyboard:
                                  else (DEFAULT_BAUD, FALLBACK_BAUD))
         self.baud = self._baud_candidates[0]
         self._down = set()
+        self._mouse_buttons = 0
         self._lock = threading.Lock()
         self._ser = None
         self._write_count = 0
@@ -206,6 +207,7 @@ class HidKeyboard:
             try:
                 if self.alive:
                     self._write(keyboard_frame(0, ()))   # 先松开一切再关，别让键卡住
+                    self._write(relative_mouse_frame(buttons=0))
                     try:
                         self._ser.flush()
                     except Exception:  # noqa: BLE001
@@ -215,6 +217,7 @@ class HidKeyboard:
                 pass
             self._ser = None
             self._down.clear()
+            self._mouse_buttons = 0
 
     # ---- 发送 ----
     def _write(self, data):
@@ -275,10 +278,15 @@ class HidKeyboard:
 
     def release_all(self, force=False):
         with self._lock:
-            if not self._down and not force:
+            mouse_held = int(getattr(self, "_mouse_buttons", 0) or 0)
+            if not self._down and not mouse_held and not force:
                 return
             self._down.clear()
+            self._mouse_buttons = 0
             self._flush_state()
+            if mouse_held or force:
+                # 键盘全零帧不会清鼠标按键；CH9329 的鼠标状态是独立的。
+                self._write(relative_mouse_frame(buttons=0))
 
     def hold(self, name, ms=60):
         self(name, True)
@@ -304,8 +312,10 @@ class HidKeyboard:
     def send_mouse_button(self, down=True, button="left"):
         """按下或松开硬件鼠标键，不改变坐标；button 支持 left / right。"""
         mask = MOUSE_BTN_RIGHT if button == "right" else MOUSE_BTN_LEFT
-        buttons = mask if down else 0
         with self._lock:
+            buttons = int(getattr(self, "_mouse_buttons", 0) or 0)
+            buttons = ((buttons | mask) if down else (buttons & ~mask)) & 0x1F
+            self._mouse_buttons = buttons
             self._write(relative_mouse_frame(buttons=buttons))
 
     def info(self):

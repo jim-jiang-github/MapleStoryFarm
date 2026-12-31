@@ -4,7 +4,8 @@ import unittest
 from types import SimpleNamespace
 
 from nav.driver import AutoRunner
-from nav.fast_route import build_fast_route_step
+from nav.fast_route import (build_fast_route_step, fast_route_cost,
+                            iter_fast_route_edges)
 from nav.navgraph import NavGraph
 from nav.pilot import Pilot
 
@@ -39,30 +40,93 @@ class FastRouteTest(unittest.TestCase):
         steps = graph.fast_route((1685.0, 1938.0), (1975.0, 1665.0))
         self.assertEqual(['fast_route' for _ in steps], ["fast_route"])
 
-    def test_autorunner_uses_fast_route_without_calling_astar(self):
+    def test_verified_route_is_a_costed_graph_edge(self):
+        nodes = [(1685.0, 1938.0, 1), (1975.0, 1665.0, 2),
+                 (500.0, 1938.0, 3), (1975.0, 1700.0, 4)]
+        edges = list(iter_fast_route_edges(102000000, nodes, 1.9))
+        self.assertEqual(len(edges), 1)
+        source, target, step, cost = edges[0]
+        self.assertEqual((source, target), (0, 1))
+        self.assertEqual(step["action"], "fast_route")
+        self.assertEqual(cost, fast_route_cost(step, 1.9))
+        self.assertGreater(cost, 0.0)
+
+    def test_graph_returns_an_inward_target_when_character_leaves_network(self):
+        graph = NavGraph.__new__(NavGraph)
+        graph.nodes = [(-200.0, 1995.0, 1), (-100.0, 1995.0, 2),
+                       (0.0, 1995.0, 3), (200.0, 1995.0, 4)]
+
+        left = graph.edge_recovery((-350.0, 1995.0), margin=60.0)
+        self.assertEqual(left[0], 1)
+        self.assertGreaterEqual(left[1][0], -140.0)
+        self.assertIsNone(graph.edge_recovery((0.0, 1995.0), margin=60.0))
+
+        right = graph.edge_recovery((350.0, 1995.0), margin=60.0)
+        self.assertEqual(right[0], -1)
+        self.assertLessEqual(right[1][0], 140.0)
+
+    def test_autorunner_plans_to_safe_node_before_original_goal_at_edge(self):
+        calls = []
+
+        class Graph:
+            def edge_recovery(self, _start):
+                return 1, (0.0, 1995.0)
+
+            def path(self, start, goal):
+                calls.append(goal)
+                return [0, 1], ["walk"], 100.0
+
+            def steps(self, ids, acts, start_xy=None, goal_xy=None,
+                      continuous=False):
+                self.goal = goal_xy
+                return [{"action": "continuous_route"}]
+
+        runner = AutoRunner(Graph(), lambda: None, lambda *_: None,
+                            goal=(688.0, 1667.0))
+        _steps, info = runner._plan_from((-350.0, 1995.0))
+
+        self.assertEqual(calls, [(0.0, 1995.0)])
+        self.assertEqual(info["recovery"], [0.0, 1995.0])
+
+    def test_autorunner_uses_fast_route_returned_by_astar(self):
         route = build_fast_route_step(
             102000000, (1685.0, 1938.0), (1975.0, 1665.0))
 
         class Graph:
-            def fast_route(self, start, goal):
+            def path(self, start, goal):
+                return [0, 1], ["fast_route"], 912.5
+
+            def steps(self, ids, acts, start_xy=None, goal_xy=None,
+                      continuous=False):
+                self.assert_path(ids, acts, start_xy, goal_xy, continuous)
                 return [route]
 
-            def path(self, start, goal):
-                raise AssertionError("命中已验证路线时不应回退 A*")
+            @staticmethod
+            def assert_path(ids, acts, start_xy, goal_xy, continuous):
+                assert ids == [0, 1]
+                assert acts == ["fast_route"]
+                assert start_xy == (1685.0, 1938.0)
+                assert goal_xy == (1975.0, 1665.0)
+                assert continuous is True
 
         runner = AutoRunner(Graph(), lambda: None, lambda *_: None,
                             goal=(1975.0, 1665.0))
         steps, info = runner._plan_from((1685.0, 1938.0))
         self.assertEqual(len(steps), 1)
         self.assertEqual(steps[0]["action"], "fast_route")
-        self.assertTrue(info["verified"])
+        self.assertEqual(info["raw"], 1)
+        self.assertEqual(info["cost"], 912.5)
 
     def test_autorunner_does_not_finish_while_fast_route_is_still_active(self):
         route = build_fast_route_step(
             102000000, (1685.0, 1938.0), (1975.0, 1665.0))
 
         class Graph:
-            def fast_route(self, start, goal):
+            def path(self, start, goal):
+                return [0, 1], ["fast_route"], 912.5
+
+            def steps(self, ids, acts, start_xy=None, goal_xy=None,
+                      continuous=False):
                 return [route]
 
         sender = Recorder()
@@ -76,6 +140,33 @@ class FastRouteTest(unittest.TestCase):
         state = runner.step_once(pw=(2075.0, 1660.0), dt=0.033)
         self.assertNotEqual(state["state"], "reached")
         self.assertIn("left", sender.held)
+
+    def test_autorunner_finishes_when_fast_child_has_handed_off_to_final_walk(self):
+        route = build_fast_route_step(
+            102000000, (1685.0, 1938.0), (1975.0, 1665.0))
+
+        class Graph:
+            def path(self, start, goal):
+                return [0, 1], ["walk"], 10.0
+
+            def steps(self, ids, acts, start_xy=None, goal_xy=None,
+                      continuous=False):
+                return [route]
+
+        sender = Recorder()
+        runner = AutoRunner(Graph(), lambda: None, sender,
+                            goal=(1975.0, 1665.0),
+                            goal_tolerance=(8.0, 8.0))
+        outer = {"action": "continuous_route", "steps": [route]}
+        runner.pilot.set_plan([outer])
+        runner.pilot._continuous_route_state.update({
+            "current_action": "walk", "primed": True,
+        })
+
+        state = runner.step_once(pw=(1975.0, 1667.0), dt=0.033)
+
+        self.assertEqual(state["state"], "reached")
+        self.assertEqual(sender.held, set())
 
     def test_pilot_runs_whole_route_without_stopping(self):
         route = build_fast_route_step(
@@ -129,16 +220,97 @@ class FastRouteTest(unittest.TestCase):
         self.assertEqual(pilot._fast_route_state["stage"], "jump")
         self.assertIn("left", sender.held)
         result = None
+        coast_frames = 1
         while pilot.step is not None:
-            x -= 4.0
+            if "left" in sender.held:
+                x -= 4.0
+            elif coast_frames:
+                x -= 4.0                 # 松键后的自然惯性
+                coast_frames -= 1
             result = tick(x, 1667.0)
             if pilot.step is not None:
                 self.assertEqual(result["state"], "running")
             self.assertLess(pilot.total_t, 9.0)
         self.assertEqual(result["state"], "plan_done")
-        self.assertLessEqual(x, 1983.0)
+        self.assertLessEqual(x, 1990.0)
         self.assertEqual(pilot.i, 1)
         self.assertEqual(sender.held, set())
+
+    def test_fast_route_releases_before_target_so_inertia_finishes_route(self):
+        route = build_fast_route_step(
+            102000000, (1700.0, 1938.0), (1975.0, 1665.0))
+        sender = Recorder()
+        pilot = Pilot(sender, clock=lambda: pilot.total_t)
+        pilot.set_plan([route])
+        pilot.begin((1700.0, 1938.0))
+        pilot._fast_route_state.update({
+            "stage": "jump", "jump_started": -1.0,
+            "jump_until": 0.0, "y_peak": 1650.0,
+        })
+
+        # 30Hz 真机跨平台时约每帧移动 10px。到目标前 18px 就应松左键，
+        # 后续自然滑行到验收带内；不能越过目标再触发外层碎步修正。
+        for x in (2030.0, 2020.0, 2010.0):
+            status = pilot.tick((x, 1667.0), 0.033)
+            self.assertEqual(status["state"], "running")
+        self.assertFalse(pilot._fast_route_state["cross_released"])
+        self.assertIn("left", sender.held)
+
+        status = pilot.tick((1990.0, 1667.0), 0.033)
+        self.assertEqual(status["state"], "running")
+        self.assertNotIn("left", sender.held)
+        for x in (1982.0, 1978.0, 1978.0, 1978.0):
+            status = pilot.tick((x, 1667.0), 0.033)
+        self.assertEqual(status["state"], "plan_done")
+
+    def test_fast_route_brakes_late_rightward_momentum_at_rope(self):
+        route = build_fast_route_step(
+            102000000, (1700.0, 1938.0), (1975.0, 1665.0))
+        sender = Recorder()
+        pilot = Pilot(sender, clock=lambda: pilot.total_t)
+        pilot.set_plan([route])
+        pilot.begin((1700.0, 1938.0))
+        pilot._fast_route_state.update({
+            "stage": "rope_jump", "rope_y0": 1938.0,
+            "rope_best_y": 1860.0, "jump_until": 0.0,
+            "rope_prev_x": 2165.0, "rope_vx": 300.0,
+        })
+
+        status = pilot.tick((2175.0, 1860.0), 0.033)
+
+        self.assertEqual(status["state"], "running")
+        self.assertIn("up", sender.held)
+        self.assertIn("left", sender.held)
+        self.assertNotIn("right", sender.held)
+
+    def test_continuous_route_chains_precise_walks_without_releasing(self):
+        first = {
+            "action": "walk", "from": [0.0, 1938.0],
+            "to": [10.0, 1938.0], "dx": 10.0, "dy": 0.0,
+            "dir": 1, "precise": True,
+        }
+        second = {
+            "action": "walk", "from": [10.0, 1938.0],
+            "to": [80.0, 1938.0], "dx": 70.0, "dy": 0.0,
+            "dir": 1,
+        }
+        route = {
+            "action": "continuous_route", "from": [0.0, 1938.0],
+            "to": [80.0, 1938.0], "dx": 80.0, "dy": 0.0,
+            "dir": 1, "steps": [first, second],
+        }
+        sender = Recorder()
+        pilot = Pilot(sender, clock=lambda: pilot.total_t)
+        pilot.set_plan([route])
+        pilot.begin((0.0, 1938.0))
+
+        status = pilot.tick((0.0, 1938.0), 0.033)
+
+        self.assertEqual(status["state"], "running")
+        self.assertEqual(sender.held, {"right"})
+        self.assertFalse(pilot._precision_active)
+        self.assertEqual(pilot._continuous_route_state["index"], 0)
+        self.assertEqual(pilot.step["action"], "continuous_route")
 
     def test_pilot_stops_and_releases_keys_when_crossing_lands_low(self):
         route = build_fast_route_step(

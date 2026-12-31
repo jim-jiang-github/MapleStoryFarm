@@ -218,6 +218,48 @@ class NavDebuggerStartupTests(unittest.TestCase):
         self.assertFalse(stab.last_rejected)
         self.assertGreater(pw[0], 100.0)
 
+    def test_stabilizer_tracks_yellow_dot_when_nameplate_and_camera_are_lost(self):
+        from nav.stabilizer import ViewStabilizer
+
+        stab = ViewStabilizer()
+
+        def minimap_only(x):
+            return {
+                "player_world": [x, 1995.0],
+                "player_source": "minimap",
+                "nameplate": {"ok": False},
+                "cam": {"ok": False, "M": None},
+                "mini": {"ok": True, "conf": 0.90},
+            }
+
+        pw, M = stab.update(minimap_only(-420.0))
+        self.assertEqual(pw, (-420.0, 1995.0))
+        self.assertIsNone(M)
+        self.assertFalse(stab.last_rejected)
+
+        pw, M = stab.update(minimap_only(-416.0))
+        self.assertIsNone(M)
+        self.assertFalse(stab.last_rejected)
+        self.assertGreater(pw[0], -420.0)
+        self.assertLess(pw[0], -416.0)
+
+    def test_minimap_fallback_keeps_runtime_localization_gate_open(self):
+        dbg = navdebug.NavDebugger.__new__(navdebug.NavDebugger)
+        dbg.info = {"loc_ok": False, "stab_bad": False,
+                    "feet": [-420.0, 1995.0], "source": "minimap",
+                    "dark": False}
+        dbg._last_st = {"mini": {"ok": True},
+                        "player_source": "minimap"}
+        dbg._last_frame_at = 10.0
+        dbg._last_localization_at = 0.0
+
+        with patch("navui.debugger.time.monotonic", return_value=10.2):
+            self.assertTrue(dbg._localization_safe())
+
+        dbg._last_frame_at = 9.0
+        with patch("navui.debugger.time.monotonic", return_value=10.2):
+            self.assertFalse(dbg._localization_safe())
+
     def test_preview_goal_uses_resized_image_coordinates_and_starts_auto(self):
         class GoalDebugger:
             def __init__(self, to_world_result=(100.0, 200.0), view_m=None):
@@ -489,7 +531,8 @@ class NavDebuggerStartupTests(unittest.TestCase):
             path=lambda _start, _goal: (None, None, float("inf")),
             partial_path=lambda _start, _goal: (
                 [0, 1], ["walk"], 1.0, blocked),
-            steps=lambda _ids, _acts, start_xy=None, goal_xy=None: [walk],
+            steps=lambda _ids, _acts, start_xy=None, goal_xy=None,
+                           continuous=False: [walk],
         )
         dbg._diagnose = lambda _pos: "不可达：测试目标"
         dbg._route_breakdown = lambda _ids, _acts: {
@@ -518,7 +561,7 @@ class NavDebuggerStartupTests(unittest.TestCase):
         self.assertFalse(dbg._cruise_active)
         self.assertTrue(any("绿色可达 1 步" in line for line in dbg.log))
 
-    def test_replan_uses_verified_fast_route_before_generic_astar(self):
+    def test_replan_uses_fast_route_selected_by_astar(self):
         import collections
 
         route = {
@@ -528,7 +571,7 @@ class NavDebuggerStartupTests(unittest.TestCase):
             "dx": 290.0, "dy": -273.0, "dir": 1,
             "route": {"rope_x": 2185.0},
         }
-        path = Mock(side_effect=AssertionError("不应回退普通 A*"))
+        path = Mock(return_value=([0, 1], ["fast_route"], 912.5))
         dbg = navdebug.NavDebugger.__new__(navdebug.NavDebugger)
         dbg.ensure = lambda: True
         dbg._localization_safe = lambda: True
@@ -536,8 +579,11 @@ class NavDebuggerStartupTests(unittest.TestCase):
         dbg.goal = (1975.0, 1665.0)
         dbg.auto_run = False
         dbg.graph = SimpleNamespace(
-            fast_route=lambda _start, _goal: [route],
             path=path,
+            steps=Mock(return_value=[route]),
+            edges=[{1: (912.5, "fast_route")}, {}],
+            nodes=[(1685.0, 1938.0, 1), (1975.0, 1665.0, 2)],
+            climb_cost=1.9,
         )
         dbg.log = collections.deque(maxlen=20)
         dbg.trail = collections.deque(maxlen=20)
@@ -555,11 +601,14 @@ class NavDebuggerStartupTests(unittest.TestCase):
         self.assertTrue(dbg._replan_locked(preview=True))
         self.assertEqual(dbg.steps, [route])
         self.assertEqual(dbg.step_i, 0)
-        self.assertEqual(dbg.cost, 0.0)
+        self.assertEqual(dbg.cost, 912.5)
         self.assertTrue(dbg.route_reachable)
-        self.assertTrue(dbg.route["verified"])
-        path.assert_not_called()
-        self.assertTrue(any("已验证连续路线" in line for line in dbg.log))
+        self.assertEqual(dbg.route["counts"], {"fast_route": 1})
+        path.assert_called_once_with((1685.0, 1938.0), (1975.0, 1665.0))
+        dbg.graph.steps.assert_called_once_with(
+            [0, 1], ["fast_route"],
+            start_xy=(1685.0, 1938.0), goal_xy=(1975.0, 1665.0),
+            continuous=True)
 
     def test_navdbg_polling_routes_return_safely_before_navigation_starts(self):
         dbg = self._unbound_debugger()

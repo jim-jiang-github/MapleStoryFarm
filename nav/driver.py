@@ -31,7 +31,7 @@ GOAL_X_TOL = 260.0
 LOST_FRAMES = 25          # 连续多少帧定位丢失就松键等待
 MAX_REPLAN = 120          # 最多重规划次数（滚动时域每跳一次都会重规划，要留够）
 DEFAULT_TICK = 0.033      # ~30Hz
-REPLAN_ACTS = ("jump", "climb", "drop", "fast_route")
+REPLAN_ACTS = ("jump", "climb", "drop", "fast_route", "continuous_route")
 # 连续失焦这么久就停机：真机上用户切走窗口后，安全闸门已经松键，再空转到
 # max_seconds 只会让报告伪装成 "timeout"（看起来像时间不够，其实是没人管了）。
 # 主动报 focus_lost，跑的人一眼知道要重跑、且要把游戏窗口留在前台。
@@ -125,17 +125,27 @@ class AutoRunner:
 
     # ---- 规划 -----------------------------------------------------------
     def _plan_from(self, pw):
-        fast = getattr(self.graph, "fast_route", None)
-        steps = fast(tuple(pw), self.goal) if callable(fast) else None
-        if steps:
-            return steps, {"cost": 0.0, "raw": 1, "steps": 1,
-                           "verified": True}
-        ids, acts, cost = self.graph.path(pw, self.goal)
+        plan_goal = self.goal
+        recovery = getattr(self.graph, "edge_recovery", None)
+        edge = recovery(pw) if callable(recovery) else None
+        if edge is not None:
+            direction, safe_point = edge
+            inward = (float(plan_goal[0]) - float(pw[0])) * direction
+            edge = ((direction, safe_point) if inward > 120.0 else None)
+        if edge is not None:
+            # 先走回最近的图内节点，再从正常 A* 继续。这个临时目标只用于
+            # 脱困；_reached 仍对比用户原目标，因此到安全点后会自动续规划。
+            _direction, plan_goal = edge
+        ids, acts, cost = self.graph.path(pw, plan_goal)
         if ids is None:
             return None, None
         steps = self.graph.steps(
-            ids, acts, start_xy=tuple(pw), goal_xy=self.goal)
-        return steps, {"cost": cost, "raw": len(acts), "steps": len(steps)}
+            ids, acts, start_xy=tuple(pw), goal_xy=plan_goal,
+            continuous=True)
+        info = {"cost": cost, "raw": len(acts), "steps": len(steps)}
+        if edge is not None:
+            info["recovery"] = list(plan_goal)
+        return steps, info
 
     def _reached(self, pw):
         gx, gy = self.goal
@@ -190,9 +200,12 @@ class AutoRunner:
 
         # 3) 到达顶端。快速路线正在进行时，即使宽松的 CLI 目标带已经
         # 覆盖上半平台，也必须等组合动作真正落到点击位置才结束。
-        active_fast = bool(
-            self.pilot.step
-            and self.pilot.step.get("action") == "fast_route")
+        step_action = (self.pilot.step or {}).get("action")
+        active_fast = step_action == "fast_route"
+        if step_action == "continuous_route":
+            continuous_state = (getattr(
+                self.pilot, "_continuous_route_state", None) or {})
+            active_fast = continuous_state.get("current_action") == "fast_route"
         if self._reached(pw) and not active_fast:
             self.pilot.release_all()
             return {"state": "reached", "pos": list(pw), "frames": self.frames}
