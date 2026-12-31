@@ -1062,7 +1062,8 @@ class NavDebuggerStartupTests(unittest.TestCase):
             preview.index('id="navFloatingStop"'), preview.index('id="bgBtn"'))
         self.assertRegex(
             index,
-            r"#navFloatingStop \{\s*display:none; width:26px; height:26px;")
+            r"#navFloatingStop \{\s*display:none; width:26px; height:26px;"
+            r"[\s\S]*?pointer-events:auto;[\s\S]*?\}")
         stop_start = index.index("async function stopNavigationNow")
         stop_source = index[stop_start:
                             index.index('document.addEventListener("keydown"',

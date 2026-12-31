@@ -23,10 +23,13 @@ from vision.chat import crop_chat_text
 
 
 HISTORY_LIMIT = 300
-HISTORY_VERSION = 6
+HISTORY_VERSION = 7
 CACHE_TTL_SECONDS = 60.0
 CACHE_MAX_ENTRIES = 256
 STABLE_FRAMES = 2
+WHITE_TEXT_MIN_CHANNEL = 165
+WHITE_TEXT_MAX_CHROMA = 38
+WHITE_TEXT_MIN_PIXELS = 24
 CHAT_MAX_CHARS = 200
 CHAT_KEY_HOLD_MS = 80
 CHAT_PASTE_HOLD_SECONDS = 0.08
@@ -68,27 +71,38 @@ class ChatSendError(RuntimeError):
 
 
 def is_target_chat_image(image):
-    """识别目标灰色消息条，排除粉红聊天、彩色横幅和其他场景消息。"""
+    """只保留灰色消息条上的白色文字，排除彩色系统消息和场景横幅。"""
     if image is None or getattr(image, "ndim", 0) != 3:
         return False
     b, g, r = (int(round(value)) for value in np.median(
         image.reshape(-1, 3), axis=0))
     # 目标样式是约 BGR(127,127,127) 的灰色消息条。粉红普通聊天、
     # 红色/橙黄色横幅和高亮白色横幅都不满足这个窄范围。
-    return (
+    gray_banner = (
         105 <= b <= 150
         and 105 <= g <= 150
         and 105 <= r <= 150
         and max(b, g, r) - min(b, g, r) <= 12
     )
+    if not gray_banner:
+        return False
+    white_pixels = int(np.count_nonzero(_white_text_mask(image)))
+    return white_pixels >= WHITE_TEXT_MIN_PIXELS
+
+
+def _white_text_mask(image):
+    pixels = image.astype(np.int16, copy=False)
+    minimum = pixels.min(axis=2)
+    chroma = pixels.max(axis=2) - minimum
+    return (minimum >= WHITE_TEXT_MIN_CHANNEL) & (chroma <= WHITE_TEXT_MAX_CHROMA)
 
 
 def _text_mask(image):
-    """用局部顶帽提取亮色文字，避免半透明背景里的场景运动影响去重。"""
+    """用局部顶帽提取白字，避免半透明背景里的场景运动影响去重。"""
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 5))
     bright = cv2.morphologyEx(gray, cv2.MORPH_TOPHAT, kernel)
-    return (bright > 45).astype(np.uint8)
+    return ((bright > 45) & _white_text_mask(image)).astype(np.uint8)
 
 
 def _fingerprint(mask):
@@ -173,7 +187,7 @@ class ChatHistoryService:
                 if version < 2:
                     changed = (
                         self._normalize_legacy_image(item["file"]) or changed)
-        if version < 5:
+        if version < HISTORY_VERSION:
             kept = []
             for item in self._entries:
                 path = self.history_dir / item["file"]

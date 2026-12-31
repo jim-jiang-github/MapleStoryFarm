@@ -25,18 +25,33 @@ sys.path.insert(0, str(ROOT / "webui"))
 from runtime import chat  # noqa: E402
 
 
-def _chat_frame(marker, cursor=False):
+def _chat_frame(marker, cursor=False, text_color=(245, 245, 245)):
     frame = np.full((768, 1366, 3), 40, dtype=np.uint8)
     frame[695:718, 0:680] = (127, 127, 127)
     left = 20 + marker * 70
     for offset in range(0, 48, 8):
-        frame[705:714, left + offset:left + offset + 2] = (40, 225, 250)
+        frame[705:714, left + offset:left + offset + 2] = text_color
     if cursor:
         frame[696:717, 0:4] = 20
     return frame
 
 
 class ChatHistoryTest(unittest.TestCase):
+    def test_gray_banner_accepts_only_white_text(self):
+        cases = (
+            ((245, 245, 245), True),
+            ((40, 225, 250), False),   # 黄色
+            ((230, 170, 210), False),  # 粉色
+            ((250, 200, 40), False),   # 蓝色
+        )
+        for color, expected in cases:
+            with self.subTest(color=color):
+                image = np.full((10, 672, 3), (127, 127, 127), np.uint8)
+                for offset in range(24, 144, 8):
+                    image[1:9, offset:offset + 2] = color
+                self.assertEqual(
+                    chat.is_target_chat_image(image), expected)
+
     def test_stable_text_changes_are_cached_and_persisted(self):
         with tempfile.TemporaryDirectory() as tmp:
             service = chat.ChatHistoryService(history_dir=tmp)
@@ -95,6 +110,22 @@ class ChatHistoryTest(unittest.TestCase):
 
             self.assertEqual(notify_chat.call_count, 2)
 
+    def test_colored_system_messages_are_not_saved_or_pushed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            service = chat.ChatHistoryService(history_dir=tmp)
+            with patch.object(chat.push_service, "notify_chat") as notify_chat:
+                for marker, color in enumerate((
+                    (40, 225, 250),   # 黄色
+                    (230, 170, 210),  # 粉色
+                    (250, 200, 40),   # 蓝色
+                ), start=1):
+                    frame = _chat_frame(marker, text_color=color)
+                    self.assertIsNone(service.process_frame(frame, marker * 2))
+                    self.assertIsNone(service.process_frame(frame, marker * 2 + 1))
+
+            self.assertEqual(service.total_count(), 0)
+            notify_chat.assert_not_called()
+
     def test_dark_transparent_chat_is_not_saved(self):
         with tempfile.TemporaryDirectory() as tmp:
             service = chat.ChatHistoryService(history_dir=tmp)
@@ -114,7 +145,7 @@ class ChatHistoryTest(unittest.TestCase):
             entry_id = "1700000000000000000"
             filename = f"{entry_id}.png"
             legacy = np.full((46, 1360, 3), (127, 127, 127), dtype=np.uint8)
-            legacy[18:40, 30:300] = (40, 225, 250)
+            legacy[18:40, 30:300] = (245, 245, 245)
             cv2.imwrite(str(root / filename), legacy)
             (root / "history.json").write_text(json.dumps({
                 "version": 1,
@@ -140,7 +171,7 @@ class ChatHistoryTest(unittest.TestCase):
             entry_id = "1700000000000000001"
             filename = f"{entry_id}.png"
             previous = np.full((17, 672, 3), (127, 127, 127), dtype=np.uint8)
-            previous[5:14, 40:120] = (40, 225, 250)
+            previous[5:14, 40:120] = (245, 245, 245)
             cv2.imwrite(str(root / filename), previous)
             (root / "history.json").write_text(json.dumps({
                 "version": 3,
@@ -163,7 +194,7 @@ class ChatHistoryTest(unittest.TestCase):
             entry_id = "1700000000000000002"
             filename = f"{entry_id}.png"
             previous = np.full((12, 672, 3), (127, 127, 127), dtype=np.uint8)
-            previous[:9, 40:120] = (40, 225, 250)
+            previous[:9, 40:120] = (245, 245, 245)
             previous[10:, 40:120] = (10, 10, 10)
             cv2.imwrite(str(root / filename), previous)
             (root / "history.json").write_text(json.dumps({
@@ -181,6 +212,29 @@ class ChatHistoryTest(unittest.TestCase):
             trimmed = cv2.imread(str(root / filename))
             self.assertEqual(trimmed.shape, (10, 672, 3))
             np.testing.assert_array_equal(trimmed, previous[:10])
+
+    def test_old_colored_history_is_removed_on_load(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            entry_id = "1700000000000000003"
+            filename = f"{entry_id}.png"
+            previous = np.full((10, 672, 3), (127, 127, 127), dtype=np.uint8)
+            previous[1:9, 40:120] = (40, 225, 250)
+            cv2.imwrite(str(root / filename), previous)
+            (root / "history.json").write_text(json.dumps({
+                "version": 6,
+                "entries": [{
+                    "id": entry_id,
+                    "file": filename,
+                    "timestamp": 1700000000.0,
+                    "fingerprint": "00" * 16,
+                }],
+            }), encoding="utf-8")
+
+            service = chat.ChatHistoryService(history_dir=tmp)
+
+            self.assertEqual(service.total_count(), 0)
+            self.assertFalse((root / filename).exists())
 
     def test_send_uses_shortcut_paste_and_enter_in_order(self):
         events = []

@@ -1932,7 +1932,8 @@
     border:1px solid #ef6678; background:rgba(135,29,47,.94); color:#fff;
     font:700 10px/1 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;
     font-size:0;
-    box-shadow:0 3px 12px rgba(0,0,0,.42); cursor:pointer; touch-action:manipulation;
+    box-shadow:0 3px 12px rgba(0,0,0,.42); cursor:pointer;
+    pointer-events:auto; touch-action:manipulation;
   }
   #navFloatingStop::before { content:"■"; font-size:10px; line-height:1; }
   body.nav-path-active #navFloatingStop { display:inline-flex; }
