@@ -115,6 +115,7 @@ def _find_available_port(host, start_port):
 def build_services(debug_frames=False):
     def start_minimap():
         minimap.set_map_check_callback(r_minimap.dynamic_check)
+        minimap.set_black_clear_callback(r_minimap.clear_minimap)
         minimap.start()
         # 第一次打开页面时地图指纹已经就绪，刷新不必再等待全量索引。
         r_minimap.warm_map_identifier()
@@ -192,6 +193,7 @@ def create_app(services, *, auto_start=True):
     app.state.set_launch_mode(app.state.launch_mode)
     if navfeature.available:
         r_minimap.set_hud_box_listener(navfeature.sync_hud_box)
+        r_minimap.set_hud_box_clear_listener(navfeature.clear_hud_box)
     for router in navfeature.routers():
         app.include_router(router)
     for module in (

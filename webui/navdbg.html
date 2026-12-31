@@ -380,6 +380,11 @@
             自动反推精确起跳点，不再出现 30° 斜跳、歪 12px 的伪垂直；改了会重建导航图）
           </label>
           <label class="full" style="flex-direction:row;align-items:center;gap:8px">
+            <input type="checkbox" id="doublejump" style="width:auto">
+            <b>启用二段跳</b>（角色能在空中再按一次跳跃键时勾选；规划器可用它跨过
+            单跳够不到的楼梯缺口，执行时会保持方向并自动补第二次点跳；改了会重建导航图）
+          </label>
+          <label class="full" style="flex-direction:row;align-items:center;gap:8px">
             <input type="checkbox" id="showframe" checked style="width:auto">
             主页预览显示游戏画面（关掉 = 只保留标注，省 JPEG 编码 CPU）
           </label>
@@ -602,6 +607,7 @@ function render(d) {
     $('ropeanchor').checked = d.cfg.rope_anchor !== false;
     $('ropethru').checked = d.cfg.drop_through !== false;
     $('jumpshape').checked = d.cfg.jump_shape !== false;
+    $('doublejump').checked = d.cfg.double_jump === true;
     $('cruise').checked = d.cfg.cruise !== false;
     $('showframe').checked = d.cfg.show_frame !== false;
     $('showannot').checked = d.cfg.show_annot !== false;
@@ -650,6 +656,7 @@ function cfgPayload() {
     rope_anchor: $('ropeanchor').checked,
     drop_through: $('ropethru').checked,
     jump_shape: $('jumpshape').checked,
+    double_jump: $('doublejump').checked,
     cruise: $('cruise').checked,
     show_frame: $('showframe').checked,
     show_annot: $('showannot').checked,
@@ -688,6 +695,7 @@ $('nameon').onchange = () => applyCfg();
 $('ropeanchor').onchange = () => applyCfg();
 $('ropethru').onchange = () => applyCfg();
 $('jumpshape').onchange = () => applyCfg();
+$('doublejump').onchange = () => applyCfg();
 $('cruise').onchange = () => applyCfg();
 $('showframe').onchange = () => applyCfg();
 $('showannot').onchange = () => applyCfg();

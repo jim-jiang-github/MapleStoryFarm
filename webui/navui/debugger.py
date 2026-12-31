@@ -50,7 +50,8 @@ from nav import (NavPipeline, NavGraph, Overlay, Pilot, wincap,    # noqa: E402
                  NAME_DX, NAME_DY)
 from nav.minilocator import minimap_view_norm  # noqa: E402
 from nav.minidata import navigation_root  # noqa: E402
-from nav.navgraph import (jump_dx_limit, jump_up_for, jump_shape,    # noqa: E402
+from nav.navgraph import (double_jump_dx_limit, jump_dx_limit,       # noqa: E402
+                          jump_up_for, jump_shape,
                           JUMP_MIN_UP, LAND_INSET, SAMPLE, CLIMB_COST)
 from nav.pipeline import MINI_JUMP_MAX                               # noqa: E402
 from nav.locator import normalize_patch_count                        # noqa: E402
@@ -133,7 +134,7 @@ def _noise_vert_lim(lim, ddx, ddy, up_eff):
 # DATA_DIR 下实际存在的那份，没有就用代码里的默认值（自测零回归）。
 CFG_FILE = apppaths.DATA_DIR / "navdbg.json"
 CFG_FLOATS = ("anchor_dy", "mini_anchor_dy",
-              "jump_up", "jump_up_dx", "jump_dx",
+              "jump_up", "jump_up_dx", "jump_dx", "double_jump_dx",
               "jump_air_speed", "jump_airtime", "jump_lead_trim",
               "jump_gravity",
               "jump_takeoff_vy", "walk_speed", "jump_min_up",
@@ -146,6 +147,7 @@ CFG_FLOATS = ("anchor_dy", "mini_anchor_dy",
               "cam_dead_zone", "cam_dx", "cam_dy", "locate_patches")
 CFG_BOOLS = ("stab_on", "name_on", "show_frame", "show_annot",
              "rope_anchor", "cruise", "drop_through", "jump_shape",
+             "double_jump",
              "mini_edge_on",
              "stab_limits_on", "terrain_log_on", "nav_enabled",
              "input_choice_v2")
@@ -167,6 +169,8 @@ def _clamp_cfg(cfg):
         cfg.get("mini_anchor_dy", cfg["anchor_dy"]))))
     cfg["jump_air_speed"] = min(400.0, max(
         0.0, float(cfg.get("jump_air_speed", 0.0) or 0.0)))
+    cfg["double_jump_dx"] = min(400.0, max(
+        cfg["jump_dx"], float(cfg.get("double_jump_dx", 190.0) or 190.0)))
     cfg["jump_airtime"] = min(2.0, max(
         0.0, float(cfg.get("jump_airtime", 0.0) or 0.0)))
     cfg["jump_gravity"] = min(10000.0, max(
@@ -374,6 +378,32 @@ def _save_cfg(path, cfg):
 router = APIRouter()
 
 
+def _jump_limit_detail(dbg, ddx, ddy, st):
+    """按本步是一段跳还是二段跳，返回共用的可及上限。"""
+    if int(st.get("air_jumps", 1) or 1) > 1 and dbg.graph is not None:
+        return (float(dbg.graph.jump_up),
+                double_jump_dx_limit(
+                    ddy, dbg.graph.jump_up, dbg.graph.double_jump_dx),
+                None, False)
+    up_eff = (dbg.graph.jump_up_for_link(ddx) if dbg.graph is not None
+              else jump_up_for(ddx, dbg.cfg["jump_up"],
+                               dbg.cfg.get("jump_up_dx",
+                                           dbg.cfg["jump_up"])))
+    shp = jump_shape(ddx, ddy)
+    shape_eff = bool(dbg.cfg.get("jump_shape", True) and shp is not None)
+    min_up = (dbg.graph.jump_min_up if dbg.graph is not None
+              else dbg.cfg.get("jump_min_up", 0.0))
+    lim = jump_dx_limit(ddy, up_eff, dbg.cfg["jump_dx"],
+                        min_up, dx=ddx,
+                        shape=shape_eff,
+                        air_speed=dbg.cfg.get("jump_air_speed"),
+                        airtime=dbg.cfg.get("jump_airtime"))
+    lim = _noise_vert_lim(lim, ddx, ddy, up_eff)
+    bad_shape = (bool(dbg.cfg.get("jump_shape", True))
+                 and shp is None)
+    return up_eff, lim, shp, bad_shape
+
+
 class NavDebugger:
     def __init__(self):
         self.lock = threading.RLock()
@@ -422,7 +452,8 @@ class NavDebugger:
         #   落到正下方，不必走到平台端点。改了会重建导航图。
         self.cfg = {"anchor_dy": 96.0, "mini_anchor_dy": 96.0,
                     "jump_up": 78.0, "jump_up_dx": 58.0,
-                    "jump_dx": 105.0, "jump_air_speed": 0.0,
+                    "jump_dx": 105.0, "double_jump_dx": 190.0,
+                    "double_jump": False, "jump_air_speed": 0.0,
                     "jump_airtime": 0.0, "jump_gravity": 0.0,
                     "jump_takeoff_vy": 0.0, "walk_speed": 0.0,
                     "jump_min_up": JUMP_MIN_UP if JUMP_MIN_UP > 0 else 30.0,
@@ -655,6 +686,8 @@ class NavDebugger:
                               jump_dx=self.cfg["jump_dx"],
                               jump_air_speed=self.cfg["jump_air_speed"],
                               jump_airtime=self.cfg["jump_airtime"],
+                              double_jump=self.cfg["double_jump"],
+                              double_jump_dx=self.cfg["double_jump_dx"],
                               jump_min_up=self.cfg["jump_min_up"],
                               land_inset=self.cfg["land_inset"],
                               step_len=self.cfg["step_len"],
@@ -676,6 +709,51 @@ class NavDebugger:
         box = self.cfg.get("hud_box_manual")
         if box and self.nav is not None:
             self.nav.set_hud_box(box)
+
+    def clear_hud_box(self):
+        """删除小地图框选和地图匹配，等待黑屏恢复后重新识别。"""
+        with self.lock:
+            for key in ("hud_box_manual", "hud_box_frame",
+                        "hud_seed_point", "hud_seed_frame",
+                        "hud_box_refined"):
+                self.cfg[key] = None
+            self.cfg["map_id"] = ""
+            for key in ("mini_hud", "mini_dot_px", "mini_dot_norm",
+                        "mini_view_norm", "mini_world", "player_world", "feet"):
+                self.info[key] = None
+            self.info["mini_ok"] = False
+            self.info["mini_conf"] = None
+            self.info["loc_ok"] = False
+            self.info["loc_conf"] = None
+            self.info["source"] = None
+            self.info["cam_mode"] = None
+            self.map_id = ""
+            self._halt("删除小地图区域，等待刷新")
+            self._last_st = None
+            self._last_pw = None
+            self._last_pw_source = None
+            self._last_feet = None
+            self._mini_view_stable = None
+            self._last_localization_at = 0.0
+            self.nav = None
+            self.graph = None
+            self.ov = None
+            self.stab = None
+            self.steps = []
+            self.ids = []
+            self.step_i = 0
+            self.route = None
+            self.trail.clear()
+            self._auto_plan_done = False
+            self.goal = None
+            self.err = "已删除小地图区域，请点击刷新小地图"
+            msg = "已删除小地图区域，请点击刷新小地图"
+        err = ""
+        try:
+            _save_cfg(self._cfg_file, self.cfg)
+        except OSError as e:                                  # noqa: BLE001
+            err = f"小地图区域保存失败：{e}"
+        return not err, err or msg
 
     def sync_hud_box(self, box, frame_size=None, map_id=None):
         """同步基础小地图刷新出来的框，已知地图号时直接应用，避免清空匹配。"""
@@ -1394,6 +1472,8 @@ class NavDebugger:
                                           jump_dx=self.cfg["jump_dx"],
                                           jump_air_speed=self.cfg["jump_air_speed"],
                                           jump_airtime=self.cfg["jump_airtime"],
+                                          double_jump=self.cfg["double_jump"],
+                                          double_jump_dx=self.cfg["double_jump_dx"],
                                           jump_min_up=self.cfg["jump_min_up"],
                                           land_inset=self.cfg["land_inset"],
                                           step_len=self.cfg["step_len"],
@@ -2130,22 +2210,9 @@ class NavDebugger:
         margin = JUMP_REDO_MARGIN if margin is None else margin
         ddx = float(st["to"][0]) - float(feet[0])
         ddy = float(st["to"][1]) - float(feet[1])
-        up_eff = (self.graph.jump_up_for_link(ddx) if self.graph is not None
-                  else jump_up_for(ddx, self.cfg["jump_up"],
-                                   self.cfg.get("jump_up_dx",
-                                                self.cfg["jump_up"])))
-        shp = jump_shape(ddx, ddy)
-        shape_eff = bool(self.cfg.get("jump_shape", True) and shp is not None)
-        lim = jump_dx_limit(ddy, up_eff, self.cfg["jump_dx"],
-                            self.graph.jump_min_up, dx=ddx,
-                            shape=shape_eff,
-                            air_speed=self.cfg.get("jump_air_speed"),
-                            airtime=self.cfg.get("jump_airtime"))
-        lim = _noise_vert_lim(lim, ddx, ddy, up_eff)
+        up_eff, lim, shp, bad_shape = _jump_limit_detail(self, ddx, ddy, st)
         # 执行闸门用宽容差 jump_shape()；严格两档只约束规划连边。
         # 实际站位有 2~4px 抖动，拿严格 45°/小漂移去复核会把能跳的步拦死。
-        bad_shape = (bool(self.cfg.get("jump_shape", True))
-                     and shp is None)
         over = abs(ddx) > lim + margin
         if bad_shape:
             why = "shape"
@@ -2183,27 +2250,14 @@ class NavDebugger:
         st = self.steps[self.step_i]
         ddx = st["to"][0] - float(feet[0])
         ddy = st["to"][1] - float(feet[1])
-        up_eff = (self.graph.jump_up_for_link(ddx) if self.graph is not None
-                  else jump_up_for(ddx, self.cfg["jump_up"],
-                                   self.cfg.get("jump_up_dx",
-                                                self.cfg["jump_up"])))
-        shape_eff = bool(self.cfg.get("jump_shape", True)
-                         and jump_shape(ddx, ddy) is not None)
-        lim = jump_dx_limit(ddy, up_eff, self.cfg["jump_dx"],
-                            self.graph.jump_min_up, dx=ddx,
-                            shape=shape_eff,
-                            air_speed=self.cfg.get("jump_air_speed"),
-                            airtime=self.cfg.get("jump_airtime"))
-        lim = _noise_vert_lim(lim, ddx, ddy, up_eff)
-        shp = jump_shape(ddx, ddy)
+        up_eff, lim, shp, bad_shape = _jump_limit_detail(self, ddx, ddy, st)
         beyond = self._jump_reach(feet, st) is not None
         tight = (not beyond) and lim >= 0 and abs(ddx) > lim
         return {"dx": round(ddx, 1), "dy": round(ddy, 1),
                 "lim": round(lim, 1) if lim >= 0 else None,
                 "margin": round(lim - abs(ddx), 1) if lim >= 0 else None,
                 "shape": shp,
-                "bad_shape": (bool(self.cfg.get("jump_shape", True))
-                              and shp is None),
+                "bad_shape": bad_shape,
                 "beyond": bool(beyond), "tight": bool(tight)}
 
     def _route_breakdown(self, ids, acts):
@@ -2245,6 +2299,8 @@ class NavDebugger:
                 "land_inset": self.graph.land_inset,
                 "step_len": self.graph.step_len,
                 "jump_safety": self.graph.jump_safety,
+                "double_jump": self.graph.double_jump,
+                "double_jump_dx": self.graph.double_jump_dx,
                 "takeoff_inset": self.graph.takeoff_inset}
         d = self.graph.reach(p, self.goal)
         lines = [f"不可达：可达 {d['reachable']}/{d['total']} 节点"]
@@ -2276,6 +2332,9 @@ class NavDebugger:
             ({"jump_shape": False},
              "关闭「垂直或45°」姿态约束（允许任意斜率跳边）"),
         ]
+        if not base["double_jump"]:
+            singles.append(({"double_jump": True},
+                            "启用二段跳（空中再点一次跳跃）"))
         combos = [
             ({"jump_min_up": 0.0, "land_inset": 0.0}, "min_up→0 + land_inset→0"),
             ({"jump_up": up + 40, "jump_dx": dx + 60},
@@ -2292,6 +2351,10 @@ class NavDebugger:
                               jump_dx=kw.get("jump_dx", dx),
                               jump_air_speed=self.graph.jump_air_speed,
                               jump_airtime=self.graph.jump_airtime,
+                              double_jump=kw.get("double_jump",
+                                                 base["double_jump"]),
+                              double_jump_dx=kw.get("double_jump_dx",
+                                                    base["double_jump_dx"]),
                               jump_min_up=kw.get("jump_min_up", mu),
                               land_inset=kw.get("land_inset", ins),
                               step_len=kw.get("step_len", ln),
@@ -3487,6 +3550,8 @@ class NavDebugger:
     def _act_txt(s):
         """步骤的动作缩写；垂直跳标 JUMP^（原地上跳，不按方向键）。"""
         t = s["action"].upper()
+        if s["action"] == "jump" and int(s.get("air_jumps", 1) or 1) > 1:
+            return "JUMP2"
         if s["action"] == "jump" and abs(s.get("dx", 0.0)) < VERTICAL_JUMP_DX:
             t += "^"
         return t
@@ -3598,19 +3663,9 @@ class NavDebugger:
                 # jump_up_dx（必然更低，贴着垂直上限的斜跳真机跳不上去）。
                 ddx = s["to"][0] - feet[0]
                 ddy = s["to"][1] - feet[1]
-                up_eff = self.graph.jump_up_for_link(ddx)
-                shape_eff = bool(self.cfg.get("jump_shape", True)
-                                 and jump_shape(ddx, ddy) is not None)
                 # 与规划器同一份判据（含垂直跳豁免 min_up + 45° 姿态约束），
                 # 判据不一致就会出现「规划器连了边、画面却标红跳不到」的错位。
-                lim = jump_dx_limit(ddy, up_eff, self.cfg["jump_dx"],
-                                    self.graph.jump_min_up, dx=ddx,
-                                    shape=shape_eff,
-                                    air_speed=self.cfg.get("jump_air_speed"),
-                                    airtime=self.cfg.get("jump_airtime"))
-                lim = _noise_vert_lim(lim, ddx, ddy, up_eff)
-                bad_shape = (bool(self.cfg.get("jump_shape", True))
-                             and jump_shape(ddx, ddy) is None)
+                _, lim, _, bad_shape = _jump_limit_detail(self, ddx, ddy, s)
                 out_reach = (lim < 0 or bad_shape
                              or abs(ddx) > lim + JUMP_REDO_MARGIN)
                 tight = not out_reach and abs(ddx) > lim
@@ -4505,14 +4560,15 @@ async def config(request: Request):
     d = await _body(request)
     with dbg.lock:
         # step_len / climb_cost 改了要重建图；walk_lead/step_gap 是执行层，下一步即生效
-        keys = ("jump_up", "jump_up_dx", "jump_dx", "jump_air_speed",
+        keys = ("jump_up", "jump_up_dx", "jump_dx", "double_jump_dx",
+                "double_jump", "jump_air_speed",
                 "jump_airtime", "jump_min_up",
                 "land_inset", "step_len", "climb_cost", "jump_safety",
                 "rope_jump_dx", "rope_anchor", "drop_dx", "drop_through",
                 "jump_shape", "takeoff_inset")
         old = {k: dbg.cfg[k] for k in keys}
         floats = ("anchor_dy", "mini_anchor_dy",
-                  "jump_up", "jump_up_dx", "jump_dx",
+                  "jump_up", "jump_up_dx", "jump_dx", "double_jump_dx",
                   "jump_air_speed", "jump_airtime", "jump_lead_trim",
                   "jump_gravity", "jump_takeoff_vy", "walk_speed",
                   "jump_min_up",
@@ -4571,6 +4627,8 @@ async def config(request: Request):
                                  jump_dx=dbg.cfg["jump_dx"],
                                  jump_air_speed=dbg.cfg["jump_air_speed"],
                                  jump_airtime=dbg.cfg["jump_airtime"],
+                                 double_jump=dbg.cfg["double_jump"],
+                                 double_jump_dx=dbg.cfg["double_jump_dx"],
                                  jump_min_up=dbg.cfg["jump_min_up"],
                                  land_inset=dbg.cfg["land_inset"],
                                  step_len=dbg.cfg["step_len"],
@@ -4872,30 +4930,10 @@ async def navdbg_set_hud_box(request: Request):
     err = ""
     with dbg.lock:
         if box is None:
-            dbg.cfg["hud_box_manual"] = None
-            dbg.cfg["hud_box_frame"] = None
-            dbg.cfg["hud_seed_point"] = None
-            dbg.cfg["hud_seed_frame"] = None
-            dbg.cfg["map_id"] = ""
-            for key in ("mini_hud", "mini_dot_px", "mini_dot_norm",
-                        "mini_view_norm", "mini_world"):
-                dbg.info[key] = None
-            dbg.info["mini_ok"] = False
-            dbg.map_id = ""
-            dbg._halt("删除小地图区域，等待刷新")
-            dbg.nav = None
-            dbg.graph = None
-            dbg.ov = None
-            dbg.stab = None
-            dbg.steps = []
-            dbg.ids = []
-            dbg.step_i = 0
-            dbg.route = None
-            dbg.trail.clear()
-            dbg._auto_plan_done = False
-            dbg.goal = None
-            dbg.err = "已删除小地图区域，请点击刷新小地图"
-            msg = "已删除小地图区域，请点击刷新小地图"
+            ok, msg = dbg.clear_hud_box()
+            state = dbg.state()
+            return JSONResponse({"ok": ok, "msg": msg,
+                                 "cfg": state.get("cfg")})
         else:
             try:
                 x0, y0, x1, y1 = [int(v) for v in box]

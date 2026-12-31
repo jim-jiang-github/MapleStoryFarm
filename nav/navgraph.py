@@ -44,6 +44,8 @@ JUMP_DX = 165.0
 JUMP_COST = 55.0       # 起跳固定代价
 JUMP_SLACK = 12.0      # 采样/落地容差
 JUMP_FALL_GAIN = 0.45  # 往下跳时滞空更久，每像素下落追加的水平距离
+DOUBLE_JUMP_DX = 190.0  # 二段跳平地水平距离；垂直上限仍沿用 jump_up
+DOUBLE_JUMP_COST = 35.0  # 二段跳额外代价：普通单跳能到时不抢路
 
 # 真机手感约束（离线默认 0 = 不启用，保证 test_nav_autopilot 零回归）：
 #  1) 最小起跳高度：按一下跳键至少腾空 JUMP_MIN_UP，没法「轻点小跳」，
@@ -239,6 +241,21 @@ def jump_feasible(dx, dy, up=JUMP_UP, dxmax=JUMP_DX, min_up=JUMP_MIN_UP,
     return lim >= 0.0 and abs(dx) <= lim
 
 
+def double_jump_dx_limit(dy, up=JUMP_UP, dxmax=DOUBLE_JUMP_DX):
+    """二段跳在该高度上的保守水平上限。
+
+    空中第二次点跳主要延长水平滞空，不能借它越过单跳的垂直上限。
+    60px 高差时仍可跨越一段楼梯缺口，再高逐渐收紧；向下沿用单跳的
+    滞空增量。
+    """
+    if dy < 0.0:
+        rise = -float(dy)
+        if rise > float(up):
+            return -1.0
+        return max(0.0, float(dxmax) - 0.25 * max(0.0, rise - 40.0))
+    return float(dxmax) + min(max(0.0, float(dy)), 200.0) * JUMP_FALL_GAIN
+
+
 class NavGraph:
     def __init__(self, md, jump_up=None, jump_dx=None,
                  jump_min_up=None, land_inset=None, step_len=None,
@@ -246,7 +263,8 @@ class NavGraph:
                  rope_jump_dx=None, drop_dx=None, drop_through=False,
                  jump_safety=None, jump_shape=False, takeoff_inset=None,
                  body_half_w=None, jump_air_speed=None,
-                 jump_airtime=None):
+                 jump_airtime=None, double_jump=False,
+                 double_jump_dx=None):
         self.md = md
         self.body_half_w = (float(getattr(md, "body_half_w", 0.0))
                             if body_half_w is None else float(body_half_w))
@@ -311,6 +329,10 @@ class NavGraph:
         # 包络取代经验椭圆；旧地图/旧配置缺省为 0 保持兼容。
         self.jump_air_speed = max(0.0, float(jump_air_speed or 0.0))
         self.jump_airtime = max(0.0, float(jump_airtime or 0.0))
+        # 二段跳默认关闭，避免没有空中跳技能的角色被规划到不可达路线。
+        self.double_jump = bool(double_jump)
+        self.double_jump_dx = (DOUBLE_JUMP_DX if double_jump_dx is None
+                               else max(self.jump_dx, float(double_jump_dx)))
         # 最小起跳高度：跳跃是固定腾空高度，rise 落在 (0, min_up) 的「一小格
         # 矮台阶」跳起来会越过、落不稳，规划器不该连这种边（只能隔着跳）。
         self.jump_min_up_raw = (JUMP_MIN_UP if jump_min_up is None
@@ -354,6 +376,7 @@ class NavGraph:
         self.climbs = []                   # 新：完整绳梯元数据 dict
         self._climb_by_ids = {}            # (from_id,to_id) -> climb dict
         self._endpoint_nodes = set()
+        self._double_jump_edges = set()    # (from,to)：该 jump 需要空中再点一次
         self._build()
         # 竖直 foothold 是碰撞边，不是能站人的平台。它们保留在图里兼容
         # 旧诊断，但起点/终点吸附不能选到这些永远没有入边的节点。
@@ -670,6 +693,13 @@ class NavGraph:
                             airtime=self.jump_airtime)
         return abs(dx) <= lim - self.jump_safety
 
+    def _double_jump_link_ok(self, dx, dy):
+        """二段跳边：水平更长，但仍受单跳垂直上限和规划安全余量约束。"""
+        if not self.double_jump:
+            return False
+        lim = double_jump_dx_limit(dy, self.jump_up, self.double_jump_dx)
+        return lim >= 0.0 and abs(dx) <= lim - self.jump_safety
+
     def _slope_takeoff_ok(self, fid, jdir):
         """站在斜坡上能不能起跳（用户 2026-11-22 真机规则）。
 
@@ -694,16 +724,26 @@ class NavGraph:
             return grade >= 0
         return False
 
-    def _link(self, i, j, cost, action, both=False):
+    def _link(self, i, j, cost, action, both=False, double=False):
         if i == j:
             return
         e = self.edges[i]
         if j not in e or cost < e[j][0]:
             e[j] = (cost, action)
+            if action == "jump":
+                if double:
+                    self._double_jump_edges.add((i, j))
+                else:
+                    self._double_jump_edges.discard((i, j))
         if both:
             e2 = self.edges[j]
             if i not in e2 or cost < e2[i][0]:
                 e2[i] = (cost, action)
+                if action == "jump":
+                    if double:
+                        self._double_jump_edges.add((j, i))
+                    else:
+                        self._double_jump_edges.discard((j, i))
 
     def drop_dx_limit(self, dy):
         """dy 高度下落、按住方向键能漂移的水平距离（斜落边唯一判据）。
@@ -1090,9 +1130,15 @@ class NavGraph:
 
         # 4) 跳 / 落：空间网格找候选，只在不同地面段之间连
         #    搜索框水平半径要罩住最大斜落漂移（drop_dx 开启时随高度缩放）
-        _drop_rx = (max(self.drop_dx_limit(DROP_MAX) + 10.0,
-                        self.jump_dx + 90)
-                    if self.drop_dx is not None else self.jump_dx + 90)
+        _jump_rx = max(
+            self.jump_dx,
+            self.double_jump_dx if self.double_jump else 0.0,
+        )
+        _drop_rx = max(
+            _jump_rx + 90,
+            (self.drop_dx_limit(DROP_MAX) + 10.0
+             if self.drop_dx is not None else DROP_DX + 10.0),
+        )
         for i, (x, y, fid) in enumerate(self.nodes):
             for j in self._near(x, y, _drop_rx, max(self.jump_up, DROP_MAX)):
                 if j == i:
@@ -1121,6 +1167,14 @@ class NavGraph:
                         self._link(i, j, math.hypot(dx, dy) + JUMP_COST
                                    + pen + self._long_jump_penalty(dx),
                                    "jump")
+                    elif self._double_jump_link_ok(dx, dy):
+                        self._link(
+                            i, j,
+                            math.hypot(dx, dy) + JUMP_COST
+                            + DOUBLE_JUMP_COST + pen
+                            + self._long_jump_penalty(dx),
+                            "jump", double=True,
+                        )
                 elif dy <= 40:                    # 齐平/微下跳：双向（跨小缝）
                     # 反向是「往上跳」，包络不对称（往下滞空更久、能跨更远），
                     # 必须两个方向都复核；否则降低 jump_up 校准时，A* 会选到
@@ -1164,6 +1218,8 @@ class NavGraph:
             "jump_safety": self.jump_safety,
             "takeoff_inset": self.takeoff_inset,
             "jump_shape": self.jump_shape,
+            "double_jump": self.double_jump,
+            "double_jump_edges": len(self._double_jump_edges),
             "rope_jump_dx": self.rope_jump_dx,
             "drop_dx": self.drop_dx,
             "drop_through": self.drop_through,
@@ -1359,7 +1415,8 @@ class NavGraph:
 
         每个 step: {action, from, to, dx, dy, ...}
           walk : dir (-1/0/1)
-          jump : dir, feasible（一定为 True，规划器只连可行边）
+          jump : dir, feasible（一定为 True，规划器只连可行边），
+                 air_jumps=1/2（2 表示离地后还要再点一次跳）
           drop : dir
           climb: rope_x, rope(ya,yb), climb_dir(up/down), need_jump, height
         """
@@ -1425,22 +1482,25 @@ class NavGraph:
                     "height": info.get("height", abs(dy)),
                 })
             elif act == "jump":
-                up = self.jump_up_for_link(dx)
-                shape_eff = (self.jump_shape
-                             and jump_shape_strict(dx, dy) is not None)
-                st["feasible"] = jump_feasible(dx, dy, up=up,
-                                               dxmax=self.jump_dx,
-                                               min_up=self.jump_min_up,
-                                               shape=shape_eff,
-                                               air_speed=self.jump_air_speed,
-                                               airtime=self.jump_airtime)
-                st["dx_max"] = round(jump_dx_limit(dy, up,
-                                                   self.jump_dx,
-                                                   self.jump_min_up,
-                                                   dx=dx,
-                                                   shape=shape_eff,
-                                                   air_speed=self.jump_air_speed,
-                                                   airtime=self.jump_airtime), 1)
+                is_double = (ids[k], ids[k + 1]) in self._double_jump_edges
+                st["air_jumps"] = 2 if is_double else 1
+                if is_double:
+                    st["feasible"] = self._double_jump_link_ok(dx, dy)
+                    st["dx_max"] = round(double_jump_dx_limit(
+                        dy, self.jump_up, self.double_jump_dx), 1)
+                else:
+                    up = self.jump_up_for_link(dx)
+                    shape_eff = (self.jump_shape
+                                 and jump_shape_strict(dx, dy) is not None)
+                    st["feasible"] = jump_feasible(
+                        dx, dy, up=up, dxmax=self.jump_dx,
+                        min_up=self.jump_min_up, shape=shape_eff,
+                        air_speed=self.jump_air_speed,
+                        airtime=self.jump_airtime)
+                    st["dx_max"] = round(jump_dx_limit(
+                        dy, up, self.jump_dx, self.jump_min_up, dx=dx,
+                        shape=shape_eff, air_speed=self.jump_air_speed,
+                        airtime=self.jump_airtime), 1)
                 # 起跳点离所在平台端点多远；< takeoff_inset = 「危险贴边跳」。
                 # 写进 step 本身，执行层（巡航分段/单步页）据此禁止快续、
                 # 强制松键站稳后再起跳 —— 脚下 0px 余量时带着惯性进 jump
@@ -1536,6 +1596,8 @@ class NavGraph:
         # 平台间距离不远时不该贴边极限起跳，早点跳、稳一点（用户 2026-11-22）。
         for k, st in enumerate(out):
             if st["action"] != "jump":
+                continue
+            if st.get("air_jumps", 1) > 1:
                 continue
             jdir = st.get("dir", 0)
             if jdir == 0 or abs(st.get("dx", 0.0)) > JUMP_SHORT_DX:
@@ -1710,9 +1772,12 @@ class NavGraph:
         out = []
         for k, act in enumerate(acts or []):
             a, b = self.nodes[ids[k]], self.nodes[ids[k + 1]]
-            out.append({"action": act, "from": (round(a[0]), round(a[1])),
-                        "to": (round(b[0]), round(b[1])),
-                        "dx": round(b[0] - a[0]), "dy": round(b[1] - a[1])})
+            row = {"action": act, "from": (round(a[0]), round(a[1])),
+                   "to": (round(b[0]), round(b[1])),
+                   "dx": round(b[0] - a[0]), "dy": round(b[1] - a[1])}
+            if (ids[k], ids[k + 1]) in self._double_jump_edges:
+                row["air_jumps"] = 2
+            out.append(row)
         return out
 
     def path_ok(self, ids, acts):
@@ -1722,6 +1787,10 @@ class NavGraph:
                 continue
             a, b = self.nodes[ids[k]], self.nodes[ids[k + 1]]
             dx, dy = b[0] - a[0], b[1] - a[1]
+            if (ids[k], ids[k + 1]) in self._double_jump_edges:
+                if not self._double_jump_link_ok(dx, dy):
+                    return False
+                continue
             shape_eff = (self.jump_shape
                          and jump_shape_strict(dx, dy) is not None)
             if (not self.link_shape_ok(dx, dy)

@@ -54,6 +54,7 @@ DEFAULTS = {
     # 开启后只在人物走到掉落物上/旁边时按拾取键，且要求 YOLO 检测已开启。
     "pick_detect": False,
     "party_key": "KeyP",        # 打开/关闭社区功能面板的组队键
+    "ability_key": "KeyS",      # 打开/关闭角色能力面板，启动挂机时读取速度/跳跃力
     "party_leave_below": 2,      # 队伍有效人数连续多少分钟小于等于此值时自动退出
     "party_leave_minutes": 2,    # 自动退队持续时间（分钟，1~30）
     "mobile_key": "",            # 手机快捷按钮发送的快捷键，空 = 未设置
@@ -138,6 +139,7 @@ _KEY_NAMES = tuple(keymap.CODE_VK) + keymap.POT_KEYS
 ENUMS = {"pot_key": _KEY_NAMES, "mp_key": _KEY_NAMES,
          "jump_key": tuple(keymap.CODE_VK),
          "pick_key": tuple(keymap.CODE_VK),
+         "ability_key": tuple(keymap.CODE_VK),
          "party_key": tuple(keymap.CODE_VK),
          "reconnect_server": ("蓝蜗牛", "蘑菇仔", "绿水晶",
                               "漂漂猪", "小白兔", "红螃蟹"),

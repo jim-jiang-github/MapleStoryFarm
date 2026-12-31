@@ -535,8 +535,9 @@ test("shortcut dock is left of Buff and owns the action key settings", () => {
   assert.equal((html.match(/id="pickKey"/g) || []).length, 1);
   assert.equal((html.match(/id="jumpKey"/g) || []).length, 1);
   assert.equal((html.match(/id="partyKey"/g) || []).length, 1);
+  assert.equal((html.match(/id="abilityKey"/g) || []).length, 1);
   const keyDock = html.slice(keyDockAt, buffDockAt);
-  assert.equal((keyDock.match(/class="shortcut-group"/g) || []).length, 3);
+  assert.equal((keyDock.match(/class="shortcut-group"/g) || []).length, 4);
   const pickupStart = keyDock.indexOf('aria-label="拾取设置"');
   const pickup = keyDock.slice(pickupStart, keyDock.indexOf('</section>', pickupStart));
   assert.match(pickup, /id="pickKey"/);
@@ -553,6 +554,10 @@ test("shortcut dock is left of Buff and owns the action key settings", () => {
   const party = keyDock.slice(partyStart, keyDock.indexOf('</section>', partyStart));
   assert.match(party, /id="partyKey"[^>]*data-cfg="party_key"[^>]*data-def="KeyP"/);
   assert.doesNotMatch(party, /id="pickDetectSwitch"/);
+  const abilityStart = keyDock.indexOf('aria-label="能力面板设置"');
+  const ability = keyDock.slice(abilityStart, keyDock.indexOf('</section>', abilityStart));
+  assert.match(ability, /id="abilityKey"[^>]*data-cfg="ability_key"[^>]*data-def="KeyS"/);
+  assert.match(ability, /移动速度和跳跃力/);
   assert.doesNotMatch(html, /#keyPopover \.shortcut-row/);
   assert.doesNotMatch(html, /#keyPopover \.shortcut-note/);
   const groupStyle = html.match(/#keyPopover \.shortcut-group \{([^}]*)\}/);

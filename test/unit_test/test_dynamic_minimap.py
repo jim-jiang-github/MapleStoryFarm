@@ -38,6 +38,7 @@ def _frame(lines):
 class DynamicMinimapChangeTest(unittest.TestCase):
     def setUp(self):
         self.calls = []
+        self.clears = []
         self.match = {"ok": True, "map_id": "101030400"}
 
         def check(frame):
@@ -45,6 +46,7 @@ class DynamicMinimapChangeTest(unittest.TestCase):
             return self.match
 
         minimap.set_map_check_callback(check)
+        minimap.set_black_clear_callback(lambda: self.clears.append(True))
         apppaths.DATA_DIR.mkdir(parents=True, exist_ok=True)
         (apppaths.DATA_DIR / "navdbg.json").write_text(
             json.dumps({"map_id": "101030400"}), encoding="utf-8")
@@ -60,6 +62,7 @@ class DynamicMinimapChangeTest(unittest.TestCase):
         self.settle.start()
         self.addCleanup(self.settle.stop)
         self.addCleanup(minimap.set_map_check_callback, None)
+        self.addCleanup(minimap.set_black_clear_callback, None)
         self.addCleanup(minimap.reset_profile_state)
         self.same = _frame(["金银岛", "历史部落东入口"])
         self.changed = _frame(["金银岛", "废弃都市"])
@@ -86,11 +89,47 @@ class DynamicMinimapChangeTest(unittest.TestCase):
         minimap._check_map_change(black)
         minimap._check_map_change(black)
         self.assertEqual(len(self.calls), 0)
+        self.assertEqual(len(self.clears), 1)
         minimap._check_map_change(self.changed)
         self.assertEqual(len(self.calls), 1)
         self.assertIs(self.calls[0], self.changed)
         minimap._check_map_change(self.changed)
         self.assertEqual(len(self.calls), 1)
+        self.assertEqual(len(self.clears), 1)
+
+    def test_black_frame_clears_published_detection_and_runtime_cache(self):
+        cfg = {
+            "map_id": "101030400",
+            "hud_box_manual": [6, 72, 216, 201],
+            "hud_box_refined": [6, 72, 137, 217],
+            "hud_box_frame": [1366, 768],
+        }
+        (apppaths.DATA_DIR / "navdbg.json").write_text(
+            json.dumps(cfg), encoding="utf-8")
+        minimap._publish_detection({
+            "dot": [0.5, 0.5], "px": [100.0, 140.0],
+            "hud": [6, 72, 137, 217], "view": [0.1, 0.2, 0.3, 0.4],
+            "conf": 0.9, "map_id": "101030400", "source": "minimap",
+            "frame_size": [1366, 768],
+        })
+        self.assertIsNotNone(minimap._profile_runtime_cfg()["map_id"])
+
+        black = np.zeros((768, 1366, 3), dtype=np.uint8)
+        self.assertTrue(minimap._check_map_change(black))
+        self.assertEqual(len(self.clears), 1)
+        self.assertIsNone(minimap.mm_state["dot"])
+        self.assertIsNone(minimap.mm_state["px"])
+        self.assertIsNone(minimap.mm_state["view"])
+        self.assertIsNone(minimap.mm_state["hud"])
+        self.assertIsNone(minimap.mm_state["map_id"])
+        self.assertEqual(minimap.mm_state["ts"], 0.0)
+        self.assertIsNone(minimap._runtime["locator"])
+        self.assertIsNone(minimap._runtime["config_cache"])
+        self.assertIsNone(minimap._change_state["name_sig"])
+
+        self.assertFalse(minimap._check_map_change(self.changed))
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(len(self.clears), 1)
 
     def test_real_name_bars_separate_two_maps(self):
         def with_bar(name):
@@ -193,6 +232,45 @@ class DynamicMinimapChangeTest(unittest.TestCase):
         self.assertEqual(dbg.map_id, "")
         self.assertEqual(dbg.err, "小地图已刷新，等待重新匹配")
         halt.assert_called_once()
+
+    def test_clear_hud_box_clears_nav_match_and_overlay_state(self):
+        dbg = navdebug.NavDebugger.__new__(navdebug.NavDebugger)
+        dbg.lock = threading.RLock()
+        dbg._cfg_file = apppaths.DATA_DIR / "navdbg.json"
+        dbg.cfg = {
+            "map_id": "101030400",
+            "hud_box_manual": [6, 72, 216, 201],
+            "hud_box_refined": [6, 72, 137, 217],
+            "hud_box_frame": [1366, 768],
+            "hud_seed_point": [100, 110],
+            "hud_seed_frame": [1366, 768],
+        }
+        dbg.map_id = "101030400"
+        dbg.info = {"mini_hud": [6, 72, 137, 217], "mini_ok": True,
+                    "mini_dot_px": [80, 120]}
+        dbg.log = []
+        dbg.pilot = None
+        dbg.release = None
+        for attr in ("nav", "graph", "ov", "stab", "route", "goal"):
+            setattr(dbg, attr, object())
+        dbg.steps, dbg.ids, dbg.trail = [1], [2], [3]
+        dbg.step_i = 1
+        dbg._auto_plan_done = True
+        dbg.err = ""
+        with patch.object(navdebug, "_save_cfg"):
+            ok, err = dbg.clear_hud_box()
+        self.assertTrue(ok, err)
+        self.assertEqual(dbg.cfg["map_id"], "")
+        self.assertIsNone(dbg.cfg["hud_box_manual"])
+        self.assertIsNone(dbg.cfg["hud_box_refined"])
+        self.assertIsNone(dbg.cfg["hud_box_frame"])
+        self.assertIsNone(dbg.cfg["hud_seed_point"])
+        self.assertIsNone(dbg.cfg["hud_seed_frame"])
+        self.assertFalse(dbg.info["mini_ok"])
+        self.assertIsNone(dbg.info["mini_hud"])
+        self.assertIsNone(dbg.nav)
+        self.assertEqual(dbg.map_id, "")
+        self.assertIn("已删除小地图区域", dbg.err)
 
 
 if __name__ == "__main__":

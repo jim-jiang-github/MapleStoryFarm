@@ -6,6 +6,7 @@
   jump   按住 朝向方向 + 点一下 Alt（起跳），空中按 x 反馈松/续方向，落地判完成
           —— 只有 NavGraph.jump_feasible() 判为可行的跳才会进计划，够不到的距离
              规划器根本不会连边（「自己判断哪些跳得上去」）
+         二段跳步（air_jumps=2）在确认离地后会保持方向再点一次 Alt
   climb  向上抓绳时在 rope_jump_dx 窗口内提前朝绳心斜跳并按 上 抓绳；
          已站在绳心附近才直接按 上，绳底悬空时原地起跳。下绳按 下
   drop   按住 朝向方向 + 下，走出平台边缘自然落下
@@ -92,7 +93,11 @@ CLIMB_TOP_BAND = 60.0      # 站稳完成只认绳顶附近：绳顶自动翻平
                            # 可比端点多出几十像素，但不能把半空短暂停顿当成
                            # 已经爬到顶（那会提前松上键滑回绳底）。
 CLIMB_TOP_FRAMES = 3       # 绳顶连续命中才松上键：真机松键后还会自动翻上平台
+CLIMB_TOP_DISMOUNT_BAND = 22.0  # 卡在绳顶下方十几像素时主动朝下一跳方向翻台
 JUMP_TAP_SEC = 0.06      # Alt 点按时长
+DOUBLE_JUMP_SECOND_DELAY = 0.11  # 首次点跳后再次点跳的最早间隔
+DOUBLE_JUMP_RETRY = 0.22         # 首次点跳完全没离地时重新点跳
+DOUBLE_JUMP_LEAD = 60.0          # 二段跳横速大，目标前这么久就松方向防冲过头
 ROPE_JUMP_RETRY = 0.55   # 抓绳够不到时，隔多久补一次跳
 JUMP_AIR_GLIDE = 0.12    # 空中松方向后的残余漂移时间（秒）：实测速度越快
                          # 提前量越大，避免落窄平台时惯性滑出边缘。
@@ -220,6 +225,9 @@ class Pilot:
         self._precision_active = False
         self._drop_still_n = 0
         self._climb_top_n = 0
+        self._dismount_sent = False
+        self._dismount_dir = 0
+        self._dismount_t = 0.0
 
     # ---- 键输出 ---------------------------------------------------------
     def _apply(self, want):
@@ -284,6 +292,9 @@ class Pilot:
         self.t = 0.0
         self.jumped = False
         self.last_jump_t = -99.0
+        self._jump_started_t = None
+        self._double_jump_pending = False
+        self._double_jump_used = False
         self.note = ""
         self._nudge_phase = None
         self._nudge_timer = 0.0
@@ -326,7 +337,9 @@ class Pilot:
                 self._rope_aligned = True
                 self._rope_y0 = y0
                 self._rope_best_y = y0
-                self._rope_started_on = True
+                # 只确认了“人在绳的几何范围内”，还不能证明已经抓住绳。
+                # 需要先观察到净上升，才能把 _rope_started_on 锁成 True；
+                # 否则经过绳身但没抓牢时，会永久跳过补跳分支，直到 STUCK。
         if player_world:
             self.hist.append((self.total_t, player_world[0], player_world[1]))
 
@@ -402,6 +415,19 @@ class Pilot:
         self.note = (f"jumpgrab n={self._grab_n} d={abs(delta):.0f} "
                      f"rise={rised:.0f}")
         return False, want
+
+    def _rope_dismount_dir(self, st):
+        """绳顶翻台方向：优先跟下一步走/跳的方向，缺省选平台余量更大的一侧。"""
+        rx = float(st.get("rope_x", self.step.get("to", (0.0, 0.0))[0]))
+        for nxt in self.plan[self.i + 1:self.i + 3]:
+            if nxt.get("action") not in ("walk", "jump", "drop"):
+                continue
+            target_x = float(nxt.get("to", (rx, 0.0))[0])
+            if abs(target_x - rx) > 4.0:
+                return 1 if target_x > rx else -1
+        lo = float(st.get("edge_lo", rx - 60.0))
+        hi = float(st.get("edge_hi", rx + 60.0))
+        return -1 if rx - lo > hi - rx else 1
 
     # ---- 卡住检测 -------------------------------------------------------
     def _stuck(self, now, x, y):
@@ -833,11 +859,27 @@ class Pilot:
                 self._pulse(JUMP)
                 self.jumped = True
                 self.last_jump_t = self.t
+                self._jump_started_t = self.t
+                self._double_jump_pending = st.get("air_jumps", 1) > 1
+                self._double_jump_used = False
             if self._y0 is None:
                 self._y0 = y
             self.rise = max(self.rise, self._y0 - y)   # 离地高度
             self._peak_y = (y if self._peak_y is None
                             else min(self._peak_y, y))
+            if self._double_jump_pending:
+                since_jump = self.t - float(self._jump_started_t or self.t)
+                if self.rise >= 3.0 and since_jump >= DOUBLE_JUMP_SECOND_DELAY:
+                    # 第一跳已经确认离地，空中再点一次；方向键仍由下方
+                    # 的闭环逻辑保持，不能用松键重按的方式把横移打断。
+                    self._pulse(JUMP)
+                    self._double_jump_used = True
+                    self._double_jump_pending = False
+                    self.last_jump_t = self.t
+                elif self.rise < 3.0 and since_jump >= DOUBLE_JUMP_RETRY:
+                    # 第一次输入被游戏吞掉时，把没离地的重试也算作首跳。
+                    self._pulse(JUMP)
+                    self._jump_started_t = self.t
             # 两种跳分开执行：目标几乎在正上方（|dx| 很小，上楼梯那种）是
             # 垂直跳，按住方向键会斜着飞出去；只有水平分量够大才是按方向键
             # 的斜跳。垂直跳空中也不打方向，落点就是起跳点正上方。
@@ -857,6 +899,9 @@ class Pilot:
                 air_speed * JUMP_RISE_GLIDE + self.jump_lead_trim,
                 (0.0 if rising else self.jump_lead + self.jump_lead_trim),
             )
+            if st.get("air_jumps", 1) > 1 and self._double_jump_used:
+                raw_lead = max(raw_lead, DOUBLE_JUMP_LEAD
+                               + self.jump_lead_trim)
             remaining = abs(tx - x) if dirk else 0.0
             # 很短的剩余位移（≤12px）直接原地跳，偏差仍在下一段可接受带内；
             # 12px 以上若提前量比全程还大，至少保留 8px 的可见转向区，避免
@@ -872,8 +917,8 @@ class Pilot:
             # 但起跳瞬间人必然在目标下方，斜跳又必须先按方向再按跳 ——
             # 只在起跳 0.3s（已过上升主力段）后才允许按 y 判定松键。
             y_ok = (y - ty) <= LAND_Y
-            air_t = ((self.t - self.last_jump_t)
-                     if self.last_jump_t is not None else -1.0)
+            air_t = ((self.t - self._jump_started_t)
+                     if self._jump_started_t is not None else -1.0)
             if dirk:
                 direction = 1 if dirk == RIGHT else -1
                 signed_rem = (tx - x) * direction
@@ -897,7 +942,8 @@ class Pilot:
             landed = (self.t > 0.35 and jumped_up and stable
                       and (y - self._peak_y >= 8.0
                            or self._y_stable_t >= JUMP_PLATEAU_SEC))
-            self.note = f"rise={self.rise:.0f} land={int(landed)}"
+            self.note = (f"rise={self.rise:.0f} land={int(landed)}"
+                         + (" dj2" if self._double_jump_used else ""))
             # 已经落到目标平台附近，或起跳后落地 → 都算这一步完成；
             # 但掉到目标平台下方不算（那是掉落事故，交给超时重规划）。
             # 提前完成必须同时满足 x 贴目标 + y 站稳：上跳弧线在半空中
@@ -921,6 +967,13 @@ class Pilot:
             rx = st["rope_x"]
             ya, yb = st["rope"]
             up = st["climb_dir"] == "up"
+            if up and self._dismount_sent:
+                want = {RIGHT if self._dismount_dir > 0 else LEFT}
+                grounded = (self._y_stable(y, dt)
+                            and self.t - self._dismount_t >= 0.25)
+                done = grounded or self.t - self._dismount_t > 1.2
+                self.note = "dismount done" if done else "dismount"
+                return done, want
             # 滑行检测：快续/巡航冲进爬绳步时人还带着水平惯性，
             # 此时锁存对齐或起跳 = 朝着惯性方向飞出去（真机 2026-11-22
             # 「在绳子下面往外跳」）。位移 >2px/帧 视为仍在滑行。
@@ -1080,6 +1133,19 @@ class Pilot:
                 rised = self._rope_y0 - self._rope_best_y
                 if rised >= CLIMB_SETTLE_RISE and self._y_stable(y, dt):
                     done = True
+            if (not done and up and self.t > CLIMB_SETTLE_SEC
+                    and edge - 20.0 <= y <= edge + CLIMB_TOP_DISMOUNT_BAND
+                    and self._y_stable(y, dt)):
+                # 真机绳顶可能停在 edge+16 左右：继续按住上不动，单靠松键
+                # 后 walk 也不生效。朝下一步方向点一次跳，主动翻上平台，
+                # 等重新落稳后再把 climb 步判完成。
+                self._dismount_dir = self._rope_dismount_dir(st)
+                self._dismount_sent = True
+                self._dismount_t = self.t
+                self._ys.clear()
+                self._pulse(JUMP)
+                self.note = "dismount jump"
+                return False, {RIGHT if self._dismount_dir > 0 else LEFT}
             rise_n = ((self._rope_y0 - self._rope_best_y)
                       if self._rope_y0 is not None else 0.0)
             self.note = (f"al={int(self._rope_aligned)} "

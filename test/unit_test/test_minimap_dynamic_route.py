@@ -77,6 +77,40 @@ class DynamicMapRouteTest(unittest.TestCase):
         listener.assert_called_once_with(
             [6, 72, 137, 217], [1366, 768], map_id="101030400")
 
+    def test_clear_minimap_removes_box_and_match_and_notifies_listener(self):
+        clear_listener = Mock()
+        route.set_hud_box_clear_listener(clear_listener)
+        self.addCleanup(
+            lambda: route._hud_box_clear_listeners.remove(clear_listener)
+            if clear_listener in route._hud_box_clear_listeners else None)
+        with patch.object(route.minimap, "reload_profile") as reload_profile:
+            route.clear_minimap()
+        self.assertEqual(reload_profile.call_count, 1)
+        cfg = json.loads((self.profile / "navdbg.json").read_text(encoding="utf-8"))
+        for key in ("hud_box_manual", "hud_box_refined", "hud_box_frame",
+                    "hud_seed_point", "hud_seed_frame"):
+            self.assertIsNone(cfg[key])
+        self.assertEqual(cfg["map_id"], "")
+        clear_listener.assert_called_once_with()
+
+    def test_clear_then_dynamic_check_reidentifies_and_restores_box(self):
+        found = {"map_id": "101030401", "name": "废弃都市", "score": 0.98}
+        listener = Mock()
+        route.set_hud_box_listener(listener)
+        self.addCleanup(lambda: route._hud_box_listeners.remove(listener)
+                        if listener in route._hud_box_listeners else None)
+        route.clear_minimap()
+        with patch.object(route, "_identify_basic_map", return_value=found):
+            data = route.dynamic_check(self.frame)
+        self.assertIsNotNone(data)
+        self.assertEqual(data["map_id"], "101030401")
+        cfg = json.loads((self.profile / "navdbg.json").read_text(encoding="utf-8"))
+        self.assertEqual(cfg["map_id"], "101030401")
+        self.assertEqual(cfg["hud_box_manual"], [6, 72, 137, 217])
+        self.assertEqual(cfg["hud_box_refined"], [6, 72, 137, 217])
+        listener.assert_called_once_with(
+            [6, 72, 137, 217], [1366, 768], map_id="101030401")
+
 
 if __name__ == "__main__":
     unittest.main()

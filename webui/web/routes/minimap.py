@@ -35,14 +35,41 @@ _identifier_lock = threading.Lock()
 _identify_lock = threading.Lock()
 _identifier_state = {"signature": None, "identifier": None}
 _hud_box_listeners = []
+_hud_box_clear_listeners = []
 _warm_lock = threading.Lock()
 _warm_started = False
+_HUD_CLEAR_KEYS = ("map_id", "hud_box_manual", "hud_box_refined",
+                   "hud_box_frame", "hud_seed_point", "hud_seed_frame")
 
 
 def set_hud_box_listener(fn):
     """注册小地图框刷新通知；基础路由不直接依赖完整寻路模块。"""
     if fn is not None and fn not in _hud_box_listeners:
         _hud_box_listeners.append(fn)
+
+
+def set_hud_box_clear_listener(fn):
+    """注册小地图框清理通知；黑屏或删除框选时同步寻路状态。"""
+    if fn is not None and fn not in _hud_box_clear_listeners:
+        _hud_box_clear_listeners.append(fn)
+
+
+def clear_minimap():
+    """黑屏时清掉已保存的小地图框选和地图匹配，恢复后由 dynamic_check 重新识别。"""
+    with _identify_lock:
+        cfg = _load_cfg()
+        cfg.update({key: ("" if key == "map_id" else None)
+                    for key in _HUD_CLEAR_KEYS})
+        try:
+            _save_cfg(cfg)
+        except OSError as exc:
+            print(f"[minimap] 黑屏清理配置失败：{exc}", flush=True)
+        minimap.reload_profile()
+        for listener in tuple(_hud_box_clear_listeners):
+            try:
+                listener()
+            except Exception as exc:                           # noqa: BLE001
+                print(f"[minimap] 同步导航清理失败：{exc}", flush=True)
 
 
 def _as_box(value):
@@ -395,25 +422,27 @@ def dynamic_check(frame):
 @router.post("/api/mm/hud_box")
 async def mm_set_hud_box(body: dict = Body(...)):
     """Save or clear the basic minimap HUD box."""
-    cfg = _load_cfg()
     raw_box = body.get("box")
     if raw_box is None:
-        cfg.update({
-            "hud_box_manual": None,
-            "hud_box_refined": None,
-            "hud_box_frame": None,
-            "hud_seed_point": None,
-            "hud_seed_frame": None,
-            "map_id": "",
-        })
-        try:
-            _save_cfg(cfg)
-        except OSError as exc:
-            return JSONResponse({"ok": False, "msg": f"保存失败：{exc}"}, status_code=500)
-        minimap.reload_profile()
-        return JSONResponse({"ok": True, "cfg": cfg,
-                             "msg": "已删除小地图设置"})
+        with _identify_lock:
+            cfg = _load_cfg()
+            cfg.update({key: ("" if key == "map_id" else None)
+                        for key in _HUD_CLEAR_KEYS})
+            try:
+                _save_cfg(cfg)
+            except OSError as exc:
+                return JSONResponse({"ok": False, "msg": f"保存失败：{exc}"},
+                                    status_code=500)
+            minimap.reload_profile()
+            for listener in tuple(_hud_box_clear_listeners):
+                try:
+                    listener()
+                except Exception as exc:                       # noqa: BLE001
+                    print(f"[minimap] 同步导航清理失败：{exc}", flush=True)
+            return JSONResponse({"ok": True, "cfg": cfg,
+                                 "msg": "已删除小地图设置"})
 
+    cfg = _load_cfg()
     frame = _current_frame()
     source_size = _as_size(body.get("frame"))
     box = _scale_box(raw_box, frame, source_size) if frame is not None else _as_box(raw_box)

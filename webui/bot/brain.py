@@ -40,7 +40,8 @@ class Bot:
     TOGO_MIN_SPEED_U_S = 0.02
     TOGO_MAX_SPEED_U_S = 0.50
     TOGO_MARGIN_S = 0.5           # 倒推出发时刻的额外余量
-    def __init__(self, get_state, sender=None, defer_sender=False):
+    def __init__(self, get_state, sender=None, defer_sender=False,
+                 startup_hook=None):
         self.get_state = get_state
         self.cfg = config.load_cfg()
         # sender 传进来时是测试用的假出口（只记录事件，不发真按键）；
@@ -51,9 +52,14 @@ class Bot:
         self._input_override = None
         self._status = {"act": "空闲", "target": "", "hp": None, "face": 0,
                         "atk": 0, "pot": 0, "mpot": 0, "buff": 0,
-                        "pick": 0, "jmp": 0, "err": ""}
+                        "pick": 0, "jmp": 0, "err": "", "ability": None}
         self._thread = None
         self._stop_event = threading.Event()
+        # 挂机启动前的运行时步骤（当前用于打开/读取/关闭能力面板）。
+        # 单测和纯决策调用不传时保持旧行为。
+        self._startup_hook = startup_hook
+        self._startup_pending = False
+        self._ability = None
         self._held = 0            # 当前按住的左右方向：-1 / 0 / 1
         self._down = set()        # 当前真的按住没松的键（别对没按的键发抬起）
         self._face = 0            # 上一次转向的方向（攻击朝这一侧）
@@ -272,13 +278,20 @@ class Bot:
             patch["auto_hp"] = True
             patch["auto_mp"] = True
             patch["pick"] = True
+            self._ability = None
+            self._set_status(ability=None)
         self.update_cfg(patch, save=save, source=source)
         if on:
             self.release_all()        # 启动时清掉所有残留按键状态，重发第一帧
             self._reset_togo(self.cfg)
-            # 定点范围很小，启动时按方向+跳会直接跳出目标位置；只有范围模式才下绳。
-            if self.cfg.get("bot_mode") in ("area", "patrol"):
-                self._jump_off_rope()  # 绳子上必须按住左/右再跳一下才能下来
+            if self._startup_hook is not None:
+                self._startup_pending = True
+                begin = getattr(self._startup_hook, "begin", None)
+                if callable(begin):
+                    begin()
+            else:
+                self._startup_pending = False
+                self._after_startup(self.cfg)
             self._reset_face()        # 刚开：不知道角色现在朝哪，第一下必须转身
             self._t_turn = 0.0
             self._patrol_last_u = None
@@ -825,11 +838,64 @@ class Bot:
         with self._lock:
             self._status[key] += 1
 
+    def _after_startup(self, cfg):
+        # 定点范围很小，启动时按方向+跳会直接跳出目标位置；只有范围模式才下绳。
+        if cfg.get("bot_mode") in ("area", "patrol"):
+            self._jump_off_rope()  # 绳子上必须按住左/右再跳一下才能下来
+
+    def _poll_startup(self, cfg):
+        """推进挂机启动前的运行时步骤，成功后仍必须再过一轮才进入决策。"""
+        if not self._startup_pending:
+            return "done"
+        if self._startup_hook is None:
+            self._startup_pending = False
+            self._after_startup(cfg)
+            return "done"
+        result = self._startup_hook.step(
+            self._tap, cfg.get("ability_key") or config.DEFAULTS["ability_key"])
+        state = str((result or {}).get("state") or "running")
+        if state == "done":
+            metrics = dict((result or {}).get("metrics") or {})
+            self._startup_pending = False
+            self._ability = metrics
+            self._set_status(
+                act=(f"能力读取完成：移动速度 {metrics.get('move_speed')}% / "
+                     f"跳跃力 {metrics.get('jump_power')}%"),
+                err="", ability=metrics)
+            self._after_startup(cfg)
+            return "done"
+        if state == "error":
+            message = str((result or {}).get("message") or "能力面板读取失败")
+            self._startup_pending = False
+            self.release_all()
+            # 启动动作未完成时不能继续自动补给，也不能让角色进入打怪决策。
+            self.update_cfg({"on": False, "auto_supplies": False,
+                             "auto_hp": False, "auto_mp": False},
+                            save=False, source="ability-panel")
+            self._set_status(act="能力面板读取失败", err=message, ability=None)
+            return "error"
+        self._set_status(
+            act=str((result or {}).get("message") or "读取能力面板"), err="")
+        return "running"
+
     # ---- 主循环 ----
     def _loop(self):
         while not self._stop_event.is_set():
             with self._lock:
                 cfg = dict(self.cfg)
+            # 用户中途关挂机时，先把已经由我们打开的能力面板关掉。
+            if (self._startup_pending and not cfg.get("on")
+                    and self._startup_hook is not None):
+                result = self._startup_hook.abort_step(
+                    self._tap,
+                    cfg.get("ability_key") or config.DEFAULTS["ability_key"])
+                message = str((result or {}).get("message") or "已停止")
+                if str((result or {}).get("state") or "") == "idle":
+                    self._startup_pending = False
+                self.release_all()
+                self._set_status(act=message, err="")
+                self._stop_event.wait(self.TICK)
+                continue
             active = bool(cfg.get("on")) or bool(cfg.get("auto_supplies"))
             if not active:
                 self.release_all()
@@ -839,6 +905,10 @@ class Bot:
                     self._watch_face(st["char"])
                 self._set_status(act="已停止")
                 self._stop_event.wait(0.1)
+                continue
+            if cfg.get("on") and self._startup_pending:
+                self._poll_startup(cfg)
+                self._stop_event.wait(self.TICK)
                 continue
             try:
                 self._step(cfg)

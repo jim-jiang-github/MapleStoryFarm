@@ -10,7 +10,7 @@
                不碰窗口、不发系统按键，任何时候都能跑，用来做提交前自测。
 3) (默认) 真机 连游戏窗口，用 bot/hidinput 发真键。默认走**软件注入 SendInput**，
                 **必须以管理员身份启动**（游戏是管理员进程，UIPI 会丢弃低权限注入），
-                scripts\go_top.bat会先 UAC 提权，额外参数原样透传。
+                scripts/go_top.bat 会先 UAC 提权，额外参数原样透传。
                 CH9329F 小板当前没应答；若插好小板可 --input hid（硬件 HID 不需管理员）。
 
 安全（和 bot.Bot / AutoRunner 同一套前提）：
@@ -136,7 +136,9 @@ def run_once(args):
                      drop_through=args.drop_through,
                      jump_safety=args.jump_safety,
                      takeoff_inset=getattr(args, "takeoff_inset", 0.0),
-                     jump_shape=args.jump_shape)
+                     jump_shape=args.jump_shape,
+                     double_jump=getattr(args, "double_jump", False),
+                     double_jump_dx=getattr(args, "double_jump_dx", None))
     goal = tuple(args.goal) if args.goal else graph.top_goal()
 
     pw = st.get("player_world")            # 人物中心（小地图黄点/名牌）
@@ -211,7 +213,9 @@ def run_dry(args):
                      drop_through=args.drop_through,
                      jump_safety=args.jump_safety,
                      takeoff_inset=getattr(args, "takeoff_inset", 0.0),
-                     jump_shape=args.jump_shape)
+                     jump_shape=args.jump_shape,
+                     double_jump=getattr(args, "double_jump", False),
+                     double_jump_dx=getattr(args, "double_jump_dx", None))
     goal = tuple(args.goal) if args.goal else graph.top_goal()
     world = SimWorld(md, start=tuple(args.start), noise=args.noise,
                      anchor_dy=args.anchor_dy)
@@ -386,6 +390,8 @@ def _write_report(rec, res, args, graph, admin, desc):
         "jump_safety": getattr(args, "jump_safety", None),
         "takeoff_inset": getattr(args, "takeoff_inset", None),
         "jump_shape": getattr(args, "jump_shape", False),
+        "double_jump": getattr(args, "double_jump", False),
+        "double_jump_dx": getattr(args, "double_jump_dx", None),
         "land_inset": getattr(args, "land_inset", None),
         "step_len": getattr(args, "step_len", None),
         "walk_lead": getattr(args, "walk_lead", None),
@@ -451,7 +457,9 @@ def run_live(args):
                      drop_through=args.drop_through,
                      jump_safety=args.jump_safety,
                      takeoff_inset=getattr(args, "takeoff_inset", 0.0),
-                     jump_shape=args.jump_shape)
+                     jump_shape=args.jump_shape,
+                     double_jump=getattr(args, "double_jump", False),
+                     double_jump_dx=getattr(args, "double_jump_dx", None))
     goal = tuple(args.goal) if args.goal else graph.top_goal()
     print(f"[地图] {graph.stats} | 目标 {tuple(round(v,1) for v in goal)}", flush=True)
 
@@ -583,6 +591,12 @@ def main(argv=None):
                          "(|dx|≈落差) 两种边，并按目标落点反推精确起跳点补进"
                          "采样序列，避免 30° 斜跳/歪一点点的伪垂直（默认关 = "
                          "旧行为；真机建议开）")
+    ap.add_argument("--double-jump", action="store_true",
+                    help="允许规划并执行二段跳（角色能在空中再点一次跳跃时启用；"
+                         "默认关，避免把无空中跳技能的角色规划到不可达路线）")
+    ap.add_argument("--double-jump-dx", type=float, default=None,
+                    help="二段跳平地水平距离（默认 190px；60px 左右的上跳会"
+                         "自动收紧，并继续扣 jump_safety 余量）")
     ap.add_argument("--cruise", action="store_true",
                     help="连续巡航：连续同向 walk 段内换步不松方向键（默认关）。"
                          "真机走长平路更连贯，离线闭环默认关保证零回归")

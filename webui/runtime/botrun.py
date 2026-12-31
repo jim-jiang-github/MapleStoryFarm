@@ -11,6 +11,7 @@ from vision import charfinder
 from vision import detector
 from vision import minimap
 from vision import statusbars
+from runtime.ability_probe import AbilityPanelProbe
 import bot as botmod
 
 
@@ -122,7 +123,10 @@ def _char_screen_x():
         return None
 
 
-game_bot = botmod.Bot(_bot_state, defer_sender=True)
+ability_probe = AbilityPanelProbe(
+    screen.grabber.wait_for_frame, _game_foreground)
+game_bot = botmod.Bot(_bot_state, defer_sender=True,
+                      startup_hook=ability_probe)
 # 上次关着/开着都不自动续跑：重启服务器就自己开始按键盘太吓人了。
 # 参数（血线、距离…）照旧从 botconf.json 读，只有开关强制回关。
 game_bot.update_cfg({

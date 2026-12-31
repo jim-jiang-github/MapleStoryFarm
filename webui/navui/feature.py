@@ -138,6 +138,13 @@ def sync_hud_box(box, frame_size=None, map_id=None):
     return navdbg.dbg.sync_hud_box(box, frame_size, map_id=map_id)
 
 
+def clear_hud_box():
+    """基础小地图因黑屏或删除框选而清空时，同步清掉导航运行时状态。"""
+    if not available:
+        return False, "完整寻路不可用"
+    return navdbg.dbg.clear_hud_box()
+
+
 def nameplate():
     """当前寻路流水线使用的名牌校准偏移；没有全局模板定位器。"""
     if not available or navdbg.dbg.nav is None:

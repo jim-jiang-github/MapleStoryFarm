@@ -398,11 +398,12 @@ class BasicMinimapRouteTest(unittest.TestCase):
         self.addCleanup(lambda: route._hud_box_listeners.__setitem__(
             slice(None), old_listeners))
         calls = []
-        route.set_hud_box_listener(lambda box, size: calls.append((box, size)))
+        route.set_hud_box_listener(
+            lambda box, size, map_id=None: calls.append((box, size, map_id)))
 
         response = self.client.post("/api/mm/detect_hud_box", json={})
         self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(calls, [([6, 72, 225, 143], [1366, 768])])
+        self.assertEqual(calls, [([6, 72, 225, 143], [1366, 768], "")])
 
     def test_known_target_refresh_skips_full_map_identification(self):
         from web.routes import minimap as route

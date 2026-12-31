@@ -21,12 +21,14 @@ import math
 
 from .mapdata import MapData
 
-# 模拟器物理常数（刻意与 navgraph 的椭圆参数不同，避免"自己验自己"）
-WALK = 123.4        # 地面水平速度 px/s（真机 2 次标定中位数）
+# 默认模拟器物理常数（刻意与 navgraph 的椭圆参数不同，避免"自己验自己"）。
+# 它们用于约束级闭环验收，应当比默认规划包络宽松；真机标定值由
+# SimWorld.from_calibration() 注入，不能拿默认仿真值替代当前角色。
+WALK = 190.0        # 地面水平速度 px/s
 CLIMB = 165.0       # 绳梯竖直速度 px/s
-GRAV = 1735.0       # 重力 px/s²（真机方向跳抛物线拟合）
-V0 = 517.5          # 起跳初速 → 最大高度 ≈ V0²/(2g) ≈ 77px
-AIR_SPEED = 124.9   # 空中水平速度 px/s（真机方向跳拟合）
+GRAV = 1400.0       # 重力 px/s²
+V0 = 648.0          # 起跳初速 → 最大高度 ≈ V0²/(2g) ≈ 150px
+AIR_SPEED = 205.0   # 空中水平速度 px/s
 HMAX = V0 * V0 / (2 * GRAV)
 ALIGN = 18.0        # 绳梯 x 对齐容差
 REACH = 40.0        # 站在地面能直接抓住绳梯底端的最大落差
@@ -63,7 +65,8 @@ class SimWorld:
                  anchor_dy=0.0, air_physics=False, walk_inertia=False,
                  walk_speed=None, climb_speed=None, gravity=None,
                  takeoff_v0=None, air_speed=None, walk_decel=None,
-                 air_glide_sec=None):
+                 air_glide_sec=None, double_jump=True,
+                 double_jump_speed_scale=1.45):
         """start 是「脚底」坐标（与 NavGraph 节点同一系）。
 
         anchor_dy：模拟真实流水线里 player_world 是「人物中心/小地图黄点」而非
@@ -79,6 +82,9 @@ class SimWorld:
         # 既有手动测试零回归；精确落点验收开启，空中左右键逐帧控制。
         self.air_physics = bool(air_physics)
         self.walk_inertia = bool(walk_inertia)
+        self.double_jump = bool(double_jump)
+        self.double_jump_speed_scale = max(
+            1.0, float(double_jump_speed_scale or 1.0))
         # 角色装备会改变基础移动参数。None / 非正数沿用模块标定值；
         # from_calibration() 可以把当前角色的一键标定结果注入模拟器。
         self.walk_speed = self._physics_value(walk_speed, WALK)
@@ -98,6 +104,8 @@ class SimWorld:
         self.air = None              # (target_x, target_y, t, T)
         self.vy = 0.0
         self.vx = 0.0
+        self._air_jumps_used = 0
+        self._air_speed_scale = 1.0
         self._air_coast_t = 0.0
         self._standing_layer = None
         self._drop_ignore_y = None
@@ -338,11 +346,19 @@ class SimWorld:
                         self.x = float(r["x"])
                         self.y = max(ya, min(yb, self.y))
                         self.vx = self.vy = 0.0
+                        self._air_jumps_used = 0
+                        self._air_speed_scale = 1.0
                         return
 
             old_x, old_y = self.x, self.y
+            if (jump_edge and self.double_jump
+                    and self._air_jumps_used == 1):
+                # 空中二段跳（Flash Jump 一类）会提高水平推进；垂直轨迹
+                # 不再额外抬高，避免规划器把二段跳误当成两次垂直跳。
+                self._air_jumps_used = 2
+                self._air_speed_scale = self.double_jump_speed_scale
             if direction:
-                self.vx = direction * self.air_speed
+                self.vx = direction * self.air_speed * self._air_speed_scale
                 self._air_coast_t = 0.0
             elif self.vx and self._air_coast_t < self.air_glide_sec:
                 self._air_coast_t += dt
@@ -379,6 +395,8 @@ class SimWorld:
                     self.mode, self.air = "ground", None
                     self._standing_layer = hit[0].get("layer")
                     self.vx = self.vy = 0.0
+                    self._air_jumps_used = 0
+                    self._air_speed_scale = 1.0
                     self._drop_ignore_y = None
             return
 
@@ -409,6 +427,8 @@ class SimWorld:
             # 起跳当帧先开始上升，后续每帧才根据左右键改变水平速度。
             self.mode = "air"
             self.vy = -self.takeoff_v0
+            self._air_jumps_used = 1
+            self._air_speed_scale = 1.0
             self.vx = direction * self.air_speed
             self._air_coast_t = 0.0
             self._drop_ignore_y = None

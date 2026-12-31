@@ -55,11 +55,13 @@ _frame_source = [lambda: None]
 _frame_waiter = [None]
 _player_screen_x_source = [lambda: None]
 _map_check_callback = [None]
+_black_clear_callback = [None]
 _runtime_lock = threading.RLock()
 _runtime = {"locator": None, "key": None, "box": None,
             "config_cache": None, "failed_key": None}
 _change_state = {"name_sig": None, "size": None,
                  "pending_after_black": False, "black_at": 0.0,
+                 "black_cleared": False,
                  "last_check": 0.0, "frame_count": 0,
                  "retry_pending": False, "checking": False,
                  "startup_checked": False}
@@ -88,6 +90,37 @@ def set_player_screen_x_source(fn):
 def set_map_check_callback(fn):
     """注入切图复检函数，接收共享帧；由装配层提供，避免直接写配置。"""
     _map_check_callback[0] = fn
+
+
+def set_black_clear_callback(fn):
+    """注入黑屏清理函数；由装配层清掉已保存的框选和匹配配置。"""
+    _black_clear_callback[0] = fn
+
+
+def _clear_for_black():
+    """黑屏时清掉小地图的识别缓存，并通知装配层清掉框选配置。"""
+    global _last_direct_dot
+    with _runtime_lock:
+        _runtime["locator"] = None
+        _runtime["key"] = None
+        _runtime["box"] = None
+        _runtime["config_cache"] = None
+        _runtime["failed_key"] = None
+        _change_state["name_sig"] = None
+    _last_direct_dot = None
+    with mm_lock:
+        for key, value in (
+            ("dot", None), ("px", None), ("view", None), ("hud", None),
+            ("ts", 0.0), ("conf", 0.0), ("map_id", None), ("source", None),
+            ("frame_size", None),
+        ):
+            mm_state[key] = value
+    cb = _black_clear_callback[0]
+    if cb is not None:
+        try:
+            cb()
+        except Exception as exc:                              # noqa: BLE001
+            print(f"[minimap] 黑屏清理小地图失败：{exc}", flush=True)
 
 
 def _name_signature(frame):
@@ -122,14 +155,18 @@ def _is_black_frame(frame):
 
 
 def _check_map_change(frame):
-    """基于地图名变化和黑屏闪帧触发一次正式的小地图重匹配。"""
+    """基于地图名变化和黑屏闪帧触发一次正式的小地图重匹配。
+
+    返回当前帧是否为黑屏，供调用方跳过旧框识别。
+    """
     cb = _map_check_callback[0]
-    if cb is None or frame is None or _change_state["checking"]:
+    if frame is None:
         return
     size = (frame.shape[1], frame.shape[0])
     if _change_state["size"] != size:
         _change_state.update(name_sig=None, size=size,
                              pending_after_black=False, black_at=0.0,
+                             black_cleared=False,
                              frame_count=0, retry_pending=False,
                              startup_checked=_change_state.get("startup_checked", False))
     _change_state["frame_count"] += 1
@@ -139,7 +176,13 @@ def _check_map_change(frame):
     if black:
         _change_state["pending_after_black"] = True
         _change_state["black_at"] = now
-        return
+        if not _change_state["black_cleared"]:
+            _change_state["black_cleared"] = True
+            _clear_for_black()
+        return True
+    _change_state["black_cleared"] = False
+    if cb is None or _change_state["checking"]:
+        return False
     eligible = False
     sig = None
     if _change_state["pending_after_black"]:
@@ -148,7 +191,7 @@ def _check_map_change(frame):
     elif _change_state["frame_count"] % MAP_CHECK_FRAME_STRIDE == 0:
         sig = _name_signature(frame)
         if sig is None:
-            return
+            return False
         if not _change_state["startup_checked"]:
             # 服务启动时磁盘里可能有上次的 map_id，但不能把它当成本局已验证。
             _change_state["startup_checked"] = True
@@ -168,11 +211,11 @@ def _check_map_change(frame):
                 eligible = True
             else:
                 _change_state["name_sig"] = sig
-                return
+                return False
     if not eligible:
-        return
+        return False
     if not _change_state["pending_after_black"] and now - _change_state["last_check"] < MAP_CHECK_MIN_INTERVAL:
-        return
+        return False
     _change_state["checking"] = True
     _change_state["last_check"] = now
     try:
@@ -189,6 +232,7 @@ def _check_map_change(frame):
     else:
         # 识别失败或上一次识别还在占用时保留旧基线，下个周期继续重试。
         _change_state["retry_pending"] = True
+    return False
 
 
 def _player_screen_x(frame):
@@ -595,7 +639,8 @@ def mm_loop():
                 frame = _frame_source[0]()
                 if _worker.stopping.wait(0.1):
                     break
-            _check_map_change(frame)
+            if _check_map_change(frame):
+                continue
             _publish_detection({} if frame is None
                                else _detect_independent(frame))
         except Exception:
@@ -620,6 +665,7 @@ def reset_profile_state():
         _runtime["failed_key"] = None
         _change_state.update(name_sig=None, size=None,
                              pending_after_black=False, black_at=0.0,
+                             black_cleared=False,
                              last_check=0.0, frame_count=0,
                              retry_pending=False, checking=False,
                              startup_checked=False)

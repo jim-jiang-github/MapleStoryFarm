@@ -4231,6 +4231,13 @@
                 <button id="partyKey" class="slot" data-hint="P" aria-label="组队快捷键" title="打开或关闭社区功能面板的按键。点格子后按一个键即可设置" data-cfg="party_key" data-def="KeyP"></button>
               </div>
             </section>
+            <section class="shortcut-group" aria-label="能力面板设置">
+              <div class="shortcut-group-head">
+                <span class="shortcut-group-title">能力面板</span>
+                <button id="abilityKey" class="slot" data-hint="S" aria-label="能力面板快捷键" title="挂机启动时打开角色属性读取移动速度和跳跃力，再按一次关闭。点格子后按一个键即可设置" data-cfg="ability_key" data-def="KeyS"></button>
+              </div>
+              <div class="shortcut-help">每次启动挂机：先打开能力面板，读取移动速度和跳跃力，再关闭面板后开始打怪</div>
+            </section>
           </div>
         </div>
         <div id="buffDock" aria-label="Buff 配置">
@@ -9236,7 +9243,8 @@
   const ACTION_SLOTS = {};
   [["jumpKey", "jump_key", "AltLeft"],
    ["pickKey", "pick_key", "KeyZ"],
-   ["partyKey", "party_key", "KeyP"]].forEach(([id, cfgKey, dflt]) => {
+   ["partyKey", "party_key", "KeyP"],
+   ["abilityKey", "ability_key", "KeyS"]].forEach(([id, cfgKey, dflt]) => {
     const el = $(id);
     if (!el) return;
     ACTION_SLOTS[cfgKey] = makeSlot(
