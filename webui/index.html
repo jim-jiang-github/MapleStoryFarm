@@ -1903,6 +1903,20 @@
   }
 
   .navlocked { opacity:.45 !important; filter:saturate(.35); cursor:not-allowed !important; }
+  #navStopBtn {
+    background:#7d2433; border:1px solid #da4a60; color:#fff;
+    border-radius:7px; padding:6px 10px; cursor:pointer; font-weight:600;
+  }
+  #navStopBtn:hover:not(:disabled) { background:#a92f43; }
+  #navStopBtn:disabled { opacity:.38; cursor:default; }
+  #navFloatingStop {
+    display:none; position:absolute; right:8px; top:8px; z-index:70;
+    align-items:center; gap:4px; padding:6px 10px; border-radius:999px;
+    border:1px solid #ef6678; background:rgba(135,29,47,.94); color:#fff;
+    font:600 12px/1.2 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;
+    box-shadow:0 3px 12px rgba(0,0,0,.42); cursor:pointer; touch-action:manipulation;
+  }
+  body.nav-path-active #navFloatingStop { display:inline-flex; }
   /* 已保存的小地图框选遮罩：常驻显示区域和当前匹配地图 */
   /* 遮罩常驻只为让「刷新小地图」图标第一次加载就可见；绿框等识别结果出来才显示 */
   #navHudMask { position:absolute; inset:0; z-index:30; pointer-events:none; display:block; }
@@ -4030,6 +4044,7 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="7" r="2.4"/><path d="M12 9.4v5M9 14.4h6l2 3.6H7l2-3.6Z"/></svg>
           </button>
         </div>
+        <button id="navFloatingStop" class="navStopButton" type="button" title="立即停止自动寻路并松开所有按键" aria-label="停止自动寻路" disabled>■ 停止寻路</button>
         <div class="lie-mobile-hud" id="lieMobileHud" title="测谎成功与失败次数" aria-label="测谎成功与失败次数">
           <span class="r"><span class="k">成功</span><span class="v ok" id="lieMobileSuccess">0</span></span>
           <span class="r"><span class="k">失败</span><span class="v bad" id="lieMobileFail">0</span></span>
@@ -4479,6 +4494,7 @@
       <b style="color:#dbe6f0">自动寻路 · 已整合</b>
       <div style="display:flex;align-items:center;gap:8px">
         <button id="navPickGoalBtn" type="button" title="左键点击目标会自动寻路；电脑端也可在预览画面右键长按 1.5 秒，只预览路线和可达性" style="background:#173c2d;border:1px solid #2c815e;color:#9af0c4;border-radius:7px;padding:6px 10px;cursor:pointer">预览点选目标</button>
+        <button id="navStopBtn" class="navStopButton" type="button" title="立即停止自动寻路并松开所有按键" disabled>■ 停止寻路</button>
         <button id="navClose" type="button" style="background:#243141;border:1px solid #37506b;color:#dbe6f0;border-radius:7px;padding:6px 10px;cursor:pointer">收起</button>
       </div>
     </div>
@@ -13473,6 +13489,13 @@
     window.navSetupReady = ready && !navOff;
     window.navPathActive = !navOff && (d?.auto_run === true
       || d?.mode === "running" || d?.mode === "settling");
+    document.body.classList.toggle("nav-path-active", window.navPathActive === true);
+    for (const stopBtn of document.querySelectorAll(".navStopButton")) {
+      stopBtn.disabled = window.navPathActive !== true;
+      stopBtn.textContent = stopBtn.id === "navStopBtn"
+        ? (window.navPathActive === true ? "■ 停止寻路" : "■ 停止")
+        : "■ 停止寻路";
+    }
     window.navAnnotReady = !navOff && ready && d?.setup?.ready !== false &&
                            cfg.show_annot !== false && cfg.show_frame !== false;
     syncNavStream();
@@ -13512,6 +13535,38 @@
     toast("请在预览画面点击目标点，人物会自动寻路过去");
   }
   pickGoalBtn?.addEventListener("click", armGoalPick);
+  const stopNavButtons = Array.from(document.querySelectorAll(".navStopButton"));
+  let navStopPending = false;
+  async function stopNavigationNow() {
+    if (navStopPending) return;
+    navStopPending = true;
+    for (const button of stopNavButtons) {
+      button.disabled = true;
+      button.textContent = button.id === "navStopBtn" ? "停止中…" : "■ 停止中…";
+    }
+    try {
+      const res = await fetch("/api/navdbg/stop", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: "{}", cache: "no-store",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.ok === false) {
+        throw new Error(data.err || data.msg || "停止失败");
+      }
+      if (data.state) paintSetup(data.state);
+      disarmGoalPick();
+      if (window.toast) window.toast("已停止寻路并松开所有按键");
+      await refreshSetup();
+    } catch (e) {
+      if (window.toast) window.toast("停止失败：" + (e.message || e), true);
+      await refreshSetup();
+    } finally {
+      navStopPending = false;
+    }
+  }
+  for (const button of stopNavButtons) {
+    button.addEventListener("click", stopNavigationNow);
+  }
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && window.navPickGoalArmed) disarmGoalPick();
   });

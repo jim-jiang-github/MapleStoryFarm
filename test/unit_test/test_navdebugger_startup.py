@@ -914,6 +914,61 @@ class NavDebuggerStartupTests(unittest.TestCase):
             (3, 3, "jump", [160.0, 0.0]),
         ])
 
+    def test_route_preview_expands_continuous_route_children(self):
+        outer = {
+            "action": "continuous_route",
+            "from": [10.0, 20.0], "to": [160.0, 0.0],
+            "steps": [
+                {"action": "walk", "dir": 1,
+                 "from": [10.0, 20.0], "to": [70.0, 20.0]},
+                {"action": "drop", "dir": 1,
+                 "from": [70.0, 20.0], "to": [90.0, 60.0]},
+                {"action": "fast_route", "dir": 1,
+                 "from": [90.0, 60.0], "to": [160.0, 0.0]},
+            ],
+        }
+
+        spans = list(navdebug._route_display_spans(
+            [outer], step_i=0, active_child=1))
+
+        self.assertEqual(
+            [(first["action"], done) for _a, _b, first, _last, done in spans],
+            [("walk", True), ("drop", False), ("fast_route", False)])
+        self.assertEqual(spans[-1][3]["to"], [160.0, 0.0])
+
+    def test_continuous_route_display_uses_active_child_index(self):
+        steps = [{
+            "action": "continuous_route",
+            "steps": [
+                {"action": "walk", "from": [0.0, 0.0], "to": [40.0, 0.0]},
+                {"action": "drop", "from": [40.0, 0.0], "to": [60.0, 40.0]},
+            ],
+        }]
+        dbg = SimpleNamespace(
+            steps=steps, step_i=0,
+            pilot=SimpleNamespace(
+                step=steps[0],
+                _continuous_route_state={"index": 1}),
+        )
+
+        shown, shown_i = navdebug._route_display_plan(
+            steps, 0, navdebug._active_continuous_child(dbg))
+
+        self.assertEqual([s["action"] for s in shown], ["walk", "drop"])
+        self.assertEqual(shown_i, 1)
+
+    def test_navigation_pages_expose_always_visible_stop_button(self):
+        index = (ROOT / "webui" / "index.html").read_text(encoding="utf-8")
+        nav = (ROOT / "webui" / "navdbg.html").read_text(encoding="utf-8")
+
+        self.assertIn('id="navStopBtn"', index)
+        self.assertIn('id="navFloatingStop"', index)
+        self.assertIn('class="navStopButton"', index)
+        self.assertIn("nav-path-active", index)
+        self.assertIn('/api/navdbg/stop', index)
+        self.assertIn('id="btnStopTop"', nav)
+        self.assertIn("$('btnStopTop').onclick = stopNavigation", nav)
+
     def test_to_climb_walk_ends_at_early_jump_window(self):
         from nav.pilot import Pilot
         step = {"action": "walk", "from": [900.0, 365.0],

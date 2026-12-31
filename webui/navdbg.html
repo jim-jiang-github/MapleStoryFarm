@@ -44,6 +44,7 @@
   .step .act { font-weight: 700; letter-spacing: .4px; }
   .act.walk { color: #59a6ff; } .act.jump { color: #ffb454; }
   .act.climb { color: #c792ea; } .act.drop { color: #9aa7b6; }
+  .act.fast_route { color: #35d07f; }
   .step .xy { color: #9aa7b6; margin-top: 2px; }
   .step .tag { margin-left: auto; font-size: 11px; color: #f0b429; }
 
@@ -55,6 +56,9 @@
   button.primary { grid-column: 1 / -1; background: #b4324a; color: #fff; font-size: 15px; padding: 13px; }
   button.primary:hover { background: #cf3b57; }
   button.warn { background: #4a3520; color: #ffd08a; }
+  button.stop-top { background: #7d2433; color: #fff; padding: 6px 11px;
+    border: 1px solid #da4a60; font-size: 12px; }
+  button.stop-top:hover { background: #a92f43; }
   button:disabled:hover { background: #232c36; }
 
   .cfg { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; font-size: 12px; }
@@ -98,6 +102,7 @@
     <span class="kv">名字牌 <b id="name">—</b></span>
     <span class="kv">一格 <b id="grid">—</b></span>
     <div class="right">
+      <button class="stop-top" id="btnStopTop" type="button" title="立即停止寻路并松开所有按键">■ 停止</button>
       <span class="kv">出口 <b id="sender">—</b></span>
       <span class="kv">步 <b id="stepno">—</b></span>
     </div>
@@ -485,12 +490,23 @@ function render(d) {
   $('stab').style.color = sb.on ? (sb.bad ? '#f0b429' : '#35d07f') : '#9aa7b6';
   $('stab').title = sb.on ? '已挡下 ' + (sb.rejected || 0) + ' 帧识别跳变'
                           : '防抖已关闭（画面会跟着单帧识别结果跳）';
-  const nstep = d.steps.length;
-  $('stepno').textContent = Math.min(d.step_i + 1, nstep) + ' / ' + nstep;
+  const shownSteps = Array.isArray(d.route_steps) && d.route_steps.length
+    ? d.route_steps : (d.steps || []);
+  const shownStepI = Number.isInteger(d.route_step_i)
+    ? d.route_step_i : d.step_i;
+  const nstep = shownSteps.length;
+  $('stepno').textContent = Math.min(shownStepI + 1, nstep) + ' / ' + nstep;
   const rt = d.route;
-  const br = rt ? (' · 走' + (rt.counts.walk||0) + ' 跳' + (rt.counts.jump||0)
-                   + ' 爬' + (rt.counts.climb||0) + ' 落' + (rt.counts.drop||0)) : '';
-  $('stepsum').textContent = d.steps.length + ' 步 · 代价 ' + (d.cost ?? '—') + br;
+  const actionCounts = shownSteps.reduce((out, s) => {
+    const key = s.action || 'unknown';
+    out[key] = (out[key] || 0) + 1;
+    return out;
+  }, {});
+  const br = Object.keys(actionCounts).map(k =>
+    ({walk:'走', jump:'跳', climb:'爬', drop:'落', fast_route:'连续跨台'}[k] || k)
+      + actionCounts[k]).join(' · ');
+  $('stepsum').textContent = nstep + ' 个动作 · 代价 ' + (d.cost ?? '—')
+    + (br ? ' · ' + br : '');
   $('stepsum').title = rt
     ? ('代价构成：' + Object.keys(rt.cost).map(k =>
         k + '=' + rt.cost[k]).join(' / ') + '；爬绳每像素 ' + rt.climb_cost
@@ -542,9 +558,9 @@ function render(d) {
     : '';
 
   const box = $('steps');
-  box.innerHTML = d.steps.map((s, i) => {
-    const cls = i < d.step_i ? 'done' : (i === d.step_i ? 'cur' : '');
-    const tag = i < d.step_i ? '✓' : (i === d.step_i ? '◀ 当前' : '');
+  box.innerHTML = shownSteps.map((s, i) => {
+    const cls = i < shownStepI ? 'done' : (i === shownStepI ? 'cur' : '');
+    const tag = i < shownStepI ? '✓' : (i === shownStepI ? '◀ 当前' : '');
     return `<div class="step ${cls}" data-i="${i}">
       <div class="hd"><span class="no">#${i + 1}</span>
         <span class="act ${esc(s.action)}">${esc(s.action.toUpperCase())}</span>
@@ -557,10 +573,10 @@ function render(d) {
     </div>`;
   }).join('') || '<div class="note">还没有计划，点「按当前位置重新规划」。</div>';
 
-  if (d.step_i !== lastStep) {
+  if (shownStepI !== lastStep) {
     const cur = box.querySelector('.step.cur');
     if (cur) cur.scrollIntoView({block: 'nearest'});
-    lastStep = d.step_i;
+    lastStep = shownStepI;
   }
 
   $('log').textContent = (d.log || []).slice(-14).join('\n');
@@ -677,7 +693,9 @@ $('btnAuto').onclick = async () => {
 $('btnTop').onclick = () => post('/api/navdbg/goal_top');
 $('btnReplan').onclick = () => post('/api/navdbg/replan');
 $('btnSkip').onclick = () => post('/api/navdbg/skip');
-$('btnStop').onclick = () => post('/api/navdbg/stop');
+const stopNavigation = () => post('/api/navdbg/stop');
+$('btnStop').onclick = stopNavigation;
+$('btnStopTop').onclick = stopNavigation;
 $('btnCalib').onclick = async () => {
   if (!lastCfg || $('input').value !== lastCfg.input) await applyCfg();
   const r = await post('/api/navdbg/calibrate');

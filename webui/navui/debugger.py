@@ -3682,9 +3682,12 @@ class NavDebugger:
                             cv2.FONT_HERSHEY_SIMPLEX, 0.5, (60, 130, 255), 2,
                             cv2.LINE_AA)
 
-        # 连续同向 walk 合并成整段；A* 的内部网格节点只在执行层保留。
+        # 连续路线在执行层是一步，展示层要展开成真实动作。连续同向 walk
+        # 再合并成整段；A* 的内部网格节点不把画面涂满。
+        display_steps, display_i = _route_display_plan(
+            self.steps, self.step_i, _active_continuous_child(self))
         for k, _end, first, last, done in _route_display_spans(
-                self.steps, self.step_i):
+                display_steps, display_i):
             a, b = p(*first["from"]), p(*last["to"])
             if not (a and b):
                 continue
@@ -3693,7 +3696,7 @@ class NavDebugger:
             cv2.line(out, a, b, col, thick, cv2.LINE_AA)
             if done:
                 cv2.circle(out, b, 4, (60, 235, 95), -1)
-            elif k > self.step_i:
+            elif k > display_i:
                 cv2.circle(out, b, 3, COLOR_NODE, -1)
 
         blocked = getattr(self, "route_blocked", None)
@@ -3712,8 +3715,8 @@ class NavDebugger:
         # 分两档：橙色 TIGHT = 只超线但在闸门裕量内（仍会尝试，失败自动
         # 纠错）；红色 OUT OF REACH = 连裕量也超出（执行前闸门会自动从
         # 当前位置重规划）。一眼区分「危险」和「必然失败」。
-        if self.step_i < len(self.steps):
-            s = self.steps[self.step_i]
+        if display_i < len(display_steps):
+            s = display_steps[display_i]
             a, b = p(*s["from"]), p(*s["to"])
             col = COLOR_NEXT
             out_reach, need = False, None
@@ -3746,7 +3749,7 @@ class NavDebugger:
                 cv2.circle(out, b, 3, col, -1)
                 label = ("OUT OF REACH " if out_reach
                          else ("TIGHT " if tight else "NEXT ")) \
-                        + f"#{self.step_i + 1} {self._act_txt(s)}"
+                        + f"#{display_i + 1} {self._act_txt(s)}"
                 cv2.putText(out, label, (b[0] + 18, b[1] - 14),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.55, col, 2, cv2.LINE_AA)
                 cv2.putText(out, f"({s['to'][0]:.0f},{s['to'][1]:.0f})",
@@ -3789,6 +3792,8 @@ class NavDebugger:
         except (TypeError, ValueError):
             log_limit = 40
         with self.lock:
+            route_steps, route_step_i = _route_display_plan(
+                self.steps, self.step_i, _active_continuous_child(self))
             return {
                 "available": True,
                 "ok": self.nav is not None,
@@ -3832,6 +3837,8 @@ class NavDebugger:
                            "gap": self.cfg.get("step_gap", 0.45)},
                 "steps": self.steps,
                 "step_i": self.step_i,
+                "route_steps": route_steps,
+                "route_step_i": route_step_i,
                 "reach": self._cur_reach(),
                 "pilot_trace": list(getattr(self.pilot, "trace", [])),
                 "pilot_trace_prev": list(getattr(self, "_pilot_trace_prev", [])),
@@ -4062,13 +4069,56 @@ def _draw_goal_arrow(out, q):
     cv2.circle(out, (x, y), 8, (60, 130, 255), 2, cv2.LINE_AA)
 
 
-def _route_display_spans(steps, step_i=0):
+def _active_continuous_child(owner):
+    """返回 continuous_route 当前执行到第几个子动作；其他计划返回 None。"""
+    pilot = getattr(owner, "pilot", None)
+    step = getattr(pilot, "step", None) or {}
+    if step.get("action") != "continuous_route":
+        return None
+    state = getattr(pilot, "_continuous_route_state", None) or {}
+    try:
+        return max(0, int(state.get("index", 0) or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _route_display_plan(steps, step_i=0, active_child=None):
+    """把执行用 continuous_route 展开成给玩家看的逐动作路线。
+
+    执行层仍保留一个外层动作，保证步间不松键。展示层必须展开子步骤，
+    否则只画外层起终点会得到一条横穿整张地图的假直线，步骤列表也只剩
+    一个 continuous_route。返回值中的 step_i 是展开后的当前动作下标。
+    """
+    source = list(steps or ())
+    leaves = []
+    active = None
+    for outer_i, step in enumerate(source):
+        action = step.get("action")
+        children = (list(step.get("steps") or ())
+                    if action == "continuous_route" else [step])
+        if not children:
+            children = [step]
+        start = len(leaves)
+        leaves.extend(children)
+        if outer_i < int(step_i or 0):
+            continue
+        if outer_i == int(step_i or 0) and active is None:
+            child_i = 0 if active_child is None else int(active_child)
+            active = start + max(0, min(child_i, len(children)))
+    if active is None:
+        active = len(leaves)
+    return leaves, active
+
+
+def _route_display_spans(steps, step_i=0, active_child=None):
     """把视觉上连续的 walk 微步合并成一条线段。
 
     A* 仍保留 40px 左右的小步，执行时也靠这些节点逐帧闭环；但预览不应
     把每个内部网格节点都画成一段。相邻 walk 只要方向一致、首尾相接、
     斜率一致且完成状态相同，就合并成一条展示线。
     """
+    steps, step_i = _route_display_plan(
+        steps, step_i=step_i, active_child=active_child)
     i = 0
     n = len(steps)
     while i < n:
@@ -4113,7 +4163,9 @@ def _draw_route_preview(out, nav_dbg, overlay):
     if (not steps and not blocked) or overlay is None:
         return out
     step_i = int(getattr(nav_dbg, "step_i", 0) or 0)
-    for k, _end, first, last, done in _route_display_spans(steps, step_i):
+    active_child = _active_continuous_child(nav_dbg)
+    for k, _end, first, last, done in _route_display_spans(
+            steps, step_i, active_child):
         a = overlay._p(first["from"][0], first["from"][1])
         b = overlay._p(last["to"][0], last["to"][1])
         if not (a and b):
@@ -4294,8 +4346,10 @@ def _nav_terrain_overlay_full(frame):
                 out[y0:y1, x0:x1] = pixels
             _draw_route_preview(out, dbg, overlay)
             active = bool(dbg.auto_run or dbg.mode in ("running", "settling"))
-            if active and 0 <= dbg.step_i < len(dbg.steps):
-                step = dbg.steps[dbg.step_i]
+            display_steps, display_i = _route_display_plan(
+                dbg.steps, dbg.step_i, _active_continuous_child(dbg))
+            if active and 0 <= display_i < len(display_steps):
+                step = display_steps[display_i]
                 a = overlay._p(step["from"][0], step["from"][1])
                 b = overlay._p(step["to"][0], step["to"][1])
                 if a and b:
@@ -4305,7 +4359,7 @@ def _nav_terrain_overlay_full(frame):
                     cv2.arrowedLine(out, a, b, color, 3,
                                     cv2.LINE_AA, tipLength=0.18)
                     cv2.circle(out, b, 12, color, 2, cv2.LINE_AA)
-                    label = (f"NEXT #{dbg.step_i + 1} "
+                    label = (f"NEXT #{display_i + 1} "
                              f"{NavDebugger._act_txt(step)}")
                     cv2.putText(out, label, (b[0] + 16, b[1] - 10),
                                 cv2.FONT_HERSHEY_SIMPLEX, 0.55,
@@ -4344,6 +4398,7 @@ def nav_terrain_overlay(frame):
     with dbg.lock:
         active = bool(dbg.auto_run or dbg.mode in ("running", "settling"))
         step_i = int(dbg.step_i)
+        route_child = _active_continuous_child(dbg)
         goal = getattr(dbg, "goal", None)
         steps = list(getattr(dbg, "steps", ()) or ())
         route_key = tuple(
@@ -4373,7 +4428,7 @@ def nav_terrain_overlay(frame):
                          and len(view_m) >= 2 else None)
     key = (frame.shape, id(dbg.ov), id(getattr(dbg, "nav", None)),
            bool(cfg.get("nav_enabled", False)),
-           active, step_i, route_key, route_state, loc_m_key,
+           active, step_i, route_child, route_key, route_state, loc_m_key,
            (round(float(goal[0]), 1), round(float(goal[1]), 1))
            if goal else None,
            tuple(box) if isinstance(box, (list, tuple)) else None)
