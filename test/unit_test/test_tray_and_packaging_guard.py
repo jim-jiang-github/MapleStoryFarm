@@ -48,6 +48,15 @@ class TrayControlTest(unittest.TestCase):
 
 
 class PackagingGuardTest(unittest.TestCase):
+    def test_server_and_start_script_only_open_browser_when_requested(self):
+        source = (ROOT / "webui" / "server.py").read_text(encoding="utf-8")
+        self.assertIn('want_open = "--open" in sys.argv', source)
+        self.assertNotIn('getattr(sys, "frozen", False) and not mode_restart', source)
+
+        start_script = (ROOT / "start.bat").read_text(encoding="utf-8")
+        self.assertIn('"webui\\server.py" %*', start_script)
+        self.assertNotIn('"webui\\server.py" --open %*', start_script)
+
     def test_running_old_version_is_reported_before_rename(self):
         with (
             patch.object(build_exe, "DIST", ROOT / "dist"),

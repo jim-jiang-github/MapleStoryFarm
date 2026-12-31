@@ -937,6 +937,30 @@ class NavDebuggerStartupTests(unittest.TestCase):
             [("walk", True), ("drop", False), ("fast_route", False)])
         self.assertEqual(spans[-1][3]["to"], [160.0, 0.0])
 
+    def test_fast_route_preview_shows_rope_and_platform_segments(self):
+        step = {
+            "action": "fast_route",
+            "from": [1685.0, 1938.0],
+            "to": [1975.0, 1665.0],
+            "route": {
+                "ground_y": 1935.0,
+                "approach_x": 2125.0,
+                "rope_x": 2185.0,
+                "rope_top_y": 1725.0,
+                "platform_y": 1725.0,
+            },
+        }
+
+        points = navdebug._fast_route_display_points(step)
+
+        self.assertEqual(points, [
+            [1685.0, 1938.0],
+            [2125.0, 1935.0],
+            [2185.0, 1845.0],
+            [2185.0, 1725.0],
+            [1975.0, 1665.0],
+        ])
+
     def test_continuous_route_display_uses_active_child_index(self):
         steps = [{
             "action": "continuous_route",

@@ -10,7 +10,7 @@
 产物：
 
     dist/TimeSaver/
-        TimeSaver.exe      <- 双击运行，浏览器开 http://127.0.0.1:8765
+        TimeSaver.exe      <- 双击启动服务，访问 http://127.0.0.1:8765
         TimeSaverSimulator.exe <- 调试输入模拟器（运行时合并进 _internal）
         _internal/              <- 运行时、torch、openvino（模型走独立资源包）
         data/                   <- 第一次运行自动生成：标定/配置/人物模板

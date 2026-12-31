@@ -3760,12 +3760,16 @@ class NavDebugger:
             self.steps, self.step_i, _active_continuous_child(self))
         for k, _end, first, last, done in _route_display_spans(
                 display_steps, display_i):
-            a, b = p(*first["from"]), p(*last["to"])
-            if not (a and b):
+            route_points = (_fast_route_display_points(first)
+                            if first.get("action") == "fast_route"
+                            else [first["from"], last["to"]])
+            screen_points = _map_route_points(route_points, p)
+            if len(screen_points) < 2:
                 continue
+            b = screen_points[-1]
             col, thick = ((COLOR_DONE, 2) if done
                           else (COLOR_REACHABLE, 3))
-            cv2.line(out, a, b, col, thick, cv2.LINE_AA)
+            _draw_route_segments(out, screen_points, col, thick)
             if done:
                 cv2.circle(out, b, 4, (60, 235, 95), -1)
             elif k > display_i:
@@ -3812,10 +3816,14 @@ class NavDebugger:
                 elif tight:
                     col = (0, 150, 255)    # BGR 橙
             if a and b:
-                cv2.arrowedLine(out, a, b, (0, 0, 0), 9, cv2.LINE_AA,
-                                tipLength=0.18)
-                cv2.arrowedLine(out, a, b, col, 4, cv2.LINE_AA,
-                                tipLength=0.18)
+                route_points = _fast_route_display_points(s)
+                screen_points = _map_route_points(route_points, p)
+                if len(screen_points) >= 2:
+                    _draw_route_segments(
+                        out, screen_points, (0, 0, 0), 9, arrowed=True)
+                    _draw_route_segments(
+                        out, screen_points, col, 4, arrowed=True)
+                    b = screen_points[-1]
             if b:
                 cv2.circle(out, b, 15, col, 3)
                 cv2.circle(out, b, 3, col, -1)
@@ -4154,6 +4162,63 @@ def _active_continuous_child(owner):
         return 0
 
 
+def _fast_route_display_points(step):
+    """把连续快速路线展开成可读的地面、抓绳、爬绳和跨台路线。"""
+    if str(step.get("action") or "") != "fast_route":
+        return [step["from"], step["to"]]
+    route = step.get("route") or {}
+    try:
+        ground_y = float(route["ground_y"])
+        platform_y = float(route["platform_y"])
+        approach_x = float(route["approach_x"])
+        rope_x = float(route["rope_x"])
+        start = [float(step["from"][0]), float(step["from"][1])]
+        goal = [float(step["to"][0]), float(step["to"][1])]
+    except (KeyError, TypeError, ValueError, IndexError):
+        return [step["from"], step["to"]]
+
+    # 抓绳时人物先从地面斜跳约 90px；之后沿同一根绳子爬到平台高度，
+    # 最后从这里向左跨台到目标。画成这四段，避免把组合动作显示成瞬移。
+    rope_attach_y = max(platform_y, ground_y - 90.0)
+    points = [
+        start,
+        [approach_x, ground_y],
+        [rope_x, rope_attach_y],
+        [rope_x, platform_y],
+        goal,
+    ]
+    compact = [points[0]]
+    for point in points[1:]:
+        if (abs(point[0] - compact[-1][0]) > 0.5
+                or abs(point[1] - compact[-1][1]) > 0.5):
+            compact.append(point)
+    return compact
+
+
+def _draw_route_segments(out, points, color, thickness, *, arrowed=False):
+    """按给定颜色画一条显示路线；短到看不见的重复点直接跳过。"""
+    for start, end in zip(points, points[1:]):
+        a = (int(round(start[0])), int(round(start[1])))
+        b = (int(round(end[0])), int(round(end[1])))
+        if abs(a[0] - b[0]) + abs(a[1] - b[1]) < 2:
+            continue
+        if arrowed:
+            cv2.arrowedLine(out, a, b, color, thickness, cv2.LINE_AA,
+                            tipLength=0.18)
+        else:
+            cv2.line(out, a, b, color, thickness, cv2.LINE_AA)
+
+
+def _map_route_points(points, mapper):
+    """把世界坐标路线映射成可直接交给 OpenCV 的整数屏幕坐标。"""
+    mapped = []
+    for point in points:
+        q = mapper(point[0], point[1])
+        if q:
+            mapped.append((int(round(q[0])), int(round(q[1]))))
+    return mapped
+
+
 def _route_display_plan(steps, step_i=0, active_child=None):
     """把执行用 continuous_route 展开成给玩家看的逐动作路线。
 
@@ -4238,16 +4303,17 @@ def _draw_route_preview(out, nav_dbg, overlay):
     active_child = _active_continuous_child(nav_dbg)
     for k, _end, first, last, done in _route_display_spans(
             steps, step_i, active_child):
-        a = overlay._p(first["from"][0], first["from"][1])
-        b = overlay._p(last["to"][0], last["to"][1])
-        if not (a and b):
+        route_points = (_fast_route_display_points(first)
+                        if first.get("action") == "fast_route"
+                        else [first["from"], last["to"]])
+        screen_points = _map_route_points(route_points, overlay._p)
+        if len(screen_points) < 2:
             continue
-        a = (int(round(a[0])), int(round(a[1])))
-        b = (int(round(b[0])), int(round(b[1])))
+        b = screen_points[-1]
         color = COLOR_DONE if done else COLOR_REACHABLE
         thick = 2 if done else 3
-        cv2.line(out, a, b, (15, 15, 15), thick + 3, cv2.LINE_AA)
-        cv2.line(out, a, b, color, thick, cv2.LINE_AA)
+        _draw_route_segments(out, screen_points, (15, 15, 15), thick + 3)
+        _draw_route_segments(out, screen_points, color, thick)
         if not done:
             cv2.circle(out, b, 3, COLOR_NODE, -1, cv2.LINE_AA)
             action = str(first.get("action") or "")
@@ -4426,10 +4492,15 @@ def _nav_terrain_overlay_full(frame):
                 b = overlay._p(step["to"][0], step["to"][1])
                 if a and b:
                     color = (0, 210, 255)
-                    cv2.arrowedLine(out, a, b, (0, 0, 0), 8,
-                                    cv2.LINE_AA, tipLength=0.18)
-                    cv2.arrowedLine(out, a, b, color, 3,
-                                    cv2.LINE_AA, tipLength=0.18)
+                    route_points = _fast_route_display_points(step)
+                    screen_points = _map_route_points(
+                        route_points, overlay._p)
+                    if len(screen_points) >= 2:
+                        _draw_route_segments(
+                            out, screen_points, (0, 0, 0), 8, arrowed=True)
+                        _draw_route_segments(
+                            out, screen_points, color, 3, arrowed=True)
+                        b = screen_points[-1]
                     cv2.circle(out, b, 12, color, 2, cv2.LINE_AA)
                     label = (f"NEXT #{display_i + 1} "
                              f"{NavDebugger._act_txt(step)}")

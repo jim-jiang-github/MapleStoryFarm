@@ -31,7 +31,7 @@ echo Service: http://127.0.0.1:8765
 echo Close this window to stop the service.
 echo.
 
-"%PICKED%" "webui\server.py" --open %*
+"%PICKED%" "webui\server.py" %*
 set "RC=%errorlevel%"
 
 rem A selected launch mode may retire this starter process on purpose.

@@ -5,16 +5,16 @@
 ## 本地预览
 
 ```
-start.bat               # 双击启动 WebUI；或  python webui/server.py --open
+start.bat               # 双击启动服务；或  python webui/server.py
 ```
 
-默认 http://127.0.0.1:8765 。本地直连走 MJPEG（最省 CPU），画面、检测框、状态条读数都在同一个页面里。
+默认 http://127.0.0.1:8765 。服务启动后不会自动打开浏览器，需要查看页面时请手动访问；调试时也可显式传 `--open`。本地直连走 MJPEG（最省 CPU），画面、检测框、状态条读数都在同一个页面里。
 
 根目录只放一个 `start.bat` 启动入口，双击直接启动 WebUI；CH9329F 硬件输入、软件模拟键鼠、调试三种模式在启动页里选择。打包请运行 `scripts\build.bat`。
 
 | 入口 | 用途 |
 |---|---|
-| `start.bat` | 启动 WebUI 并打开页面 |
+| `start.bat` | 启动 WebUI 服务，不自动打开页面 |
 | `scripts\build.bat` | 运行 PyInstaller 生成 exe |
 
 `start.bat` 也接受 `webui/server.py` 的参数，例如 `start.bat --debug-frames`，用于手工诊断。寻路和校准脚本仍可从 `scripts\` 单独运行。

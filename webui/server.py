@@ -238,12 +238,8 @@ if __name__ == "__main__":
 
 
 if __name__ == "__main__":
-    # 打包成 exe 之后用户就是双击运行的，不会记得加 --open；
-    # 不自动开页面的话，双击只会看到一块黑框，还得自己去浏览器敲地址。
-    mode_restart = any(arg.startswith("--launch-mode=") for arg in sys.argv)
-    want_open = ("--open" in sys.argv) or (
-        getattr(sys, "frozen", False) and not mode_restart
-    )
+    # 默认只启动服务，页面由用户按需打开；`--open` 保留为显式调试入口。
+    want_open = "--open" in sys.argv
 
     # 走到这里才是真正要起服务。CH9329F 硬件输入默认无需管理员权限，避免 UAC。
     # 只有确实需要 SendInput 软件注入时，才在 WebUI 启动页选择软件模拟键鼠。

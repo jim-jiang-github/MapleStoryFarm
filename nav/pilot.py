@@ -96,10 +96,10 @@ CLIMB_TOP_BAND = 60.0      # 站稳完成只认绳顶附近：绳顶自动翻平
                            # 已经爬到顶（那会提前松上键滑回绳底）。
 CLIMB_TOP_FRAMES = 3       # 绳顶连续命中才松上键：真机松键后还会自动翻上平台
 CLIMB_TOP_DISMOUNT_BAND = 22.0  # 卡在绳顶下方十几像素时主动朝下一跳方向翻台
-JUMP_TAP_SEC = 0.06      # Alt 点按时长
-DOUBLE_JUMP_SECOND_DELAY = 0.11  # 首次点跳后再次点跳的最早间隔
+JUMP_TAP_SEC = 0.18      # 真机约 15 FPS 时至少覆盖两到三帧，避免短脉冲被漏掉
+DOUBLE_JUMP_SECOND_DELAY = 0.24  # 首跳按住 180ms，再留约 60ms 释放间隔
 DOUBLE_JUMP_RETRY = 0.22         # 首次点跳完全没离地时重新点跳
-DOUBLE_JUMP_LEAD = 60.0          # 二段跳横速大，目标前这么久就松方向防冲过头
+DOUBLE_JUMP_LEAD = 8.0           # 只留最后几像素余量，不能提前松键停在缝里
 ROPE_JUMP_RETRY = 0.55   # 抓绳够不到时，隔多久补一次跳
 JUMP_AIR_GLIDE = 0.12    # 空中松方向后的残余漂移时间（秒）：实测速度越快
                          # 提前量越大，避免落窄平台时惯性滑出边缘。
@@ -249,16 +249,22 @@ class Pilot:
     def _apply_locked(self, want, resend=()):
         """把 want(集合) 与当前按住状态做差；并把 Alt 脉冲叠加进去。"""
         target = set(want)
+        resend_names = set(resend or ())
         if self._stop_requested():
             # 急停信号先于调试器总锁置位；当前 tick 即使拿着旧计划，也绝不
             # 能在取消后又把刚松开的键重新按下。
             target = set()
             resend = ()
+            resend_names.clear()
             self._pulses.clear()
         # 脉冲还剩时间的键，这一帧也保持按下
         for name, left in list(self._pulses.items()):
             if left > 0:
                 target.add(name)
+                # 真机 15 FPS 的定位周期里，单帧 HID 状态可能被游戏漏掉。
+                # 已验证脚本会在点跳时立即重发一次完整状态；跳跃脉冲同样
+                # 纳入强制重发，不能只重发持续按住的方向键。
+                resend_names.add(name)
         def send(name, down, force=False):
             if force:
                 try:
@@ -276,7 +282,7 @@ class Pilot:
         # 人物朝反方向飞出平台；真机 2026-11-22）。
         for name in sorted(target - self._held, key=lambda k: (k == "jump", k)):
             self.sender(name, True)
-        for name in sorted(set(resend or ()) & target):
+        for name in sorted(resend_names & target):
             # 连续路线按帧重发完整状态。普通动作仍只在状态变化时发帧，
             # 默认行为不受影响。
             send(name, True, force=True)

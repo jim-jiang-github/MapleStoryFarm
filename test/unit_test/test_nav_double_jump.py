@@ -40,6 +40,32 @@ class DoubleJumpGraphTest(unittest.TestCase):
         self.assertTrue(jump["feasible"])
         self.assertGreaterEqual(jump["dx_max"] - abs(jump["dx"]), 12.0)
 
+    def test_level_gap_can_use_double_jump_from_platform_edge(self):
+        md = MapData.__new__(MapData)
+        left = {"id": 1, "x1": 0.0, "y1": 100.0, "x2": 100.0, "y2": 100.0,
+                "prev": 0, "next": 0, "layer": 1}
+        right = {"id": 2, "x1": 144.0, "y1": 100.0, "x2": 244.0, "y2": 100.0,
+                 "prev": 0, "next": 0, "layer": 1}
+        md.map_id = 1
+        md.footholds = [left, right]
+        md._by_id = {1: left, 2: right}
+        md.ropes = []
+        md.ladders = []
+        md.body_half_w = 0.0
+
+        normal = NavGraph(md, jump_up=78.0, jump_dx=50.0,
+                          land_inset=20.0)
+        self.assertIsNone(normal.path((100.0, 100.0), (244.0, 100.0))[0])
+
+        graph = NavGraph(md, jump_up=78.0, jump_dx=50.0,
+                         double_jump=True, double_jump_dx=190.0,
+                         land_inset=20.0)
+        ids, acts, _cost = graph.path((100.0, 100.0), (244.0, 100.0))
+        self.assertEqual(acts[0], "jump")
+        steps = graph.steps(ids, acts, start_xy=(100.0, 100.0),
+                            goal_xy=(244.0, 100.0))
+        self.assertEqual(steps[0]["air_jumps"], 2)
+
 
 class DoubleJumpPilotTest(unittest.TestCase):
     class Recorder:
@@ -59,11 +85,17 @@ class DoubleJumpPilotTest(unittest.TestCase):
         }
         pilot.set_plan([step])
         pilot.begin((100.0, 100.0))
-        for k in range(7):
+        for k in range(10):
             pilot.tick((108.0 + 4.0 * k, 95.0 - 5.0 * k), 0.033)
 
-        downs = [i for i, event in enumerate(send.events)
-                 if event == ("jump", True)]
+        downs = []
+        jump_held = False
+        for index, event in enumerate(send.events):
+            if event[0] != "jump":
+                continue
+            if event[1] and not jump_held:
+                downs.append(index)
+            jump_held = event[1]
         self.assertEqual(len(downs), 2)
         self.assertTrue(any(event == ("right", True)
                             for event in send.events[:downs[0]]),

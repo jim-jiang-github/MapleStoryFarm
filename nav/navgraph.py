@@ -1175,19 +1175,26 @@ class NavGraph:
                             + self._long_jump_penalty(dx),
                             "jump", double=True,
                         )
-                elif dy <= 40:                    # 齐平/微下跳：双向（跨小缝）
-                    # 反向是「往上跳」，包络不对称（往下滞空更久、能跨更远），
-                    # 必须两个方向都复核；否则降低 jump_up 校准时，A* 会选到
-                    # 一条正向能跳、反向根本跳不回去的边（实测 dx=187,dy=32）。
+                elif dy <= 40:                    # 齐平/微下跳：跨小缝
+                    # 普通单跳仍要求两个方向都可行，避免轻微下坡的单向边。
+                    # 二段跳按当前方向判断：从左平台右缘跳到右平台内部是
+                    # 合法单向边；反向会另从右侧节点连到左侧内部落点，不能
+                    # 因为同一对节点的反向落点贴边，就把正向捷径一起删掉。
                     if (self._jump_link_ok(dx, dy, up, mu)
                             and self._jump_link_ok(-dx, -dy, up, mu)):
                         c = (math.hypot(dx, dy) + JUMP_COST + pen
                              + self._long_jump_penalty(dx))
-                        # 双向边的「反向」落点是 i，必须单独复核内缩；
-                        # 用 both=True 会绕过上面只对 j 做的检查。
                         self._link(i, j, c, "jump")
                         if self._safe_landing(i):
                             self._link(j, i, c, "jump")
+                    elif self._double_jump_link_ok(dx, dy):
+                        self._link(
+                            i, j,
+                            math.hypot(dx, dy) + JUMP_COST
+                            + DOUBLE_JUMP_COST + pen
+                            + self._long_jump_penalty(dx),
+                            "jump", double=True,
+                        )
                 else:                             # 明显往下：落
                     # 斜落（walk-off 漂移）：端点走出去下落时按住方向键，
                     # 漂移上限随高度 sqrt 增长（drop_dx None = 恒定 DROP_DX）
