@@ -58,8 +58,10 @@ from capture import screen, window  # noqa: E402
 from infra import bootstrap  # noqa: E402
 from infra import launcher, resources, simulator_launcher, tray as service_tray  # noqa: E402
 from infra.lifecycle import ApplicationServices  # noqa: E402
-from runtime import (autounlock, botrun, channelswitch, loginflow,  # noqa: E402,F401
+from runtime import (autounlock, botrun, channelswitch, chat as chat_runtime,  # noqa: E402,F401
+                     loginflow,
                      friendrequest, gameshutdown, navbridge, partyinvite, phonecontrol,
+                     push_service,
                      reconnect, revive, uistate, upgrade)
 from runtime import lie  # noqa: E402,F401
 from vision import (charfinder, detector, explog, masks, minimap,  # noqa: E402,F401
@@ -70,6 +72,7 @@ from web.routes import autounlock as r_autounlock  # noqa: E402
 from web.routes import bot as r_bot  # noqa: E402
 from web.routes import char as r_char  # noqa: E402
 from web.routes import channelswitch as r_channelswitch  # noqa: E402
+from web.routes import chat as r_chat  # noqa: E402
 from web.routes import debug as r_debug  # noqa: E402
 from web.routes import detect as r_detect  # noqa: E402
 from web.routes import friendrequest as r_friendrequest  # noqa: E402
@@ -81,6 +84,7 @@ from web.routes import masks as r_masks  # noqa: E402
 from web.routes import onboarding as r_onboarding  # noqa: E402
 from web.routes import partyinvite as r_partyinvite  # noqa: E402
 from web.routes import phonecontrol as r_phonecontrol  # noqa: E402
+from web.routes import push as r_push  # noqa: E402
 from web.routes import quest as r_quest  # noqa: E402
 from web.routes import upgrade as r_upgrade  # noqa: E402
 from web.routes import minimap as r_minimap  # noqa: E402
@@ -168,6 +172,8 @@ def build_services(debug_frames=False):
         ("autounlock", autounlock.start, autounlock.stop),
         ("game-shutdown", gameshutdown.start, gameshutdown.stop),
         ("phone-control", phonecontrol.start, phonecontrol.stop),
+        ("push", push_service.start, push_service.stop),
+        ("chat-history", chat_runtime.start, chat_runtime.stop),
     ))
 
     def suspend_for_lie():
@@ -198,11 +204,12 @@ def create_app(services, *, auto_start=True):
         app.include_router(router)
     for module in (
         r_pages, r_status, r_bars, r_detect, r_input_test, r_launcher, r_bot, r_minimap,
+        r_chat,
         r_masks, r_char, r_stream, r_debug, r_lie, r_profiles, r_partyinvite,
         r_friendrequest, r_upgrade,
         r_channelswitch, r_onboarding,
         r_resources, r_revive, r_autounlock, r_gameshutdown, r_phonecontrol,
-        r_quest,
+        r_quest, r_push,
     ):
         app.include_router(module.router)
     return app

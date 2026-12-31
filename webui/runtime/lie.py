@@ -32,6 +32,7 @@ from runtime import botrun
 from runtime import lie_live_fusion
 from runtime import lie_reticle
 from runtime import priority
+from runtime import push_service
 from runtime.lie_mouse import HumanMouseController, TargetInterpolator
 from runtime.lie_viterbi import START as VITERBI_START
 from vision import detector
@@ -3525,6 +3526,10 @@ def start_tracker(reason="手动启动", abs_box=None, force=False,
             _state["roi_frame"] = None
             _state["last_start"] = time.time()
         _push_ui_notice("测谎开始")
+        try:
+            push_service.notify_lie(reason)
+        except Exception as exc:  # noqa: BLE001 推送失败不能阻止测谎启动
+            _log(f"测谎推送入队失败: {type(exc).__name__}: {exc}")
         stop_alarm()
         _stop_track.clear()
         _begin_debug_session(reason)

@@ -33,6 +33,8 @@ class Bot:
     CHASE_STALL_PX = 4.0           # 距离至少缩短这么多像素才算有推进
     CHASE_RECOVER_COOLDOWN_SEC = 1.8  # 脱困动作之间的最短间隔
     BUFF_SEND_RETRY_SEC = 0.5      # 按键发送失败后的重试间隔
+    BUFF_REPEAT_COUNT = 5          # 到期后连续重发：单次容易被其他动作卡掉
+    BUFF_REPEAT_INTERVAL_SEC = 0.1 # 两次按键之间的间隔
     MM_RETURN_BLIND_SEC = 3.0      # 已确认越界后黄点短暂丢失时，最多盲走回程多久
     MM_WALL_BLIND_SEC = 0.5       # 黄点刚丢失时，最后确认的边界墙继续封锁多久
     TOGO_TOL_U = 0.025            # 回到定点的小地图横向容差（HUD 宽度占比）
@@ -49,6 +51,8 @@ class Bot:
         self.sender = sender or Sender(self.cfg["input"], self.cfg["hid_port"],
                                        defer_start=defer_sender)
         self._lock = threading.Lock()
+        self._activity_lock = threading.RLock()
+        self._input_pause_owner = ""
         self._input_override = None
         self._status = {"act": "空闲", "target": "", "hp": None, "face": 0,
                         "atk": 0, "pot": 0, "mpot": 0, "buff": 0,
@@ -90,6 +94,7 @@ class Bot:
         self._chase_stuck_since = None  # 目标距离停止缩短的起点
         self._chase_recover_at = 0.0  # 下次允许脱困的时刻
         self._buff_retry_at = {}    # 每个 Buff 发送失败后的重试时刻
+        self._buff_bursts = {}      # 正在进行的到期连发：格位 -> 次数/下次时刻
         self._jcast = None      # 跳放待续段：(待按动作, 按键, 到期时刻)。负数延迟先跳、
                                 # 后补技能；正数延迟先放技能、后补跳；到期后清空。
         self._patrol_dir = 1
@@ -269,8 +274,35 @@ class Bot:
                 "route": route,
                 "port": s.hid.port if s.hid is not None else s.req_port}
 
+    def begin_input_pause(self, owner):
+        """等待当前决策帧结束，释放按键并阻止后续自动输入。"""
+        owner = str(owner or "").strip()
+        if not owner:
+            raise ValueError("暂停输入必须有所有者")
+        with self._activity_lock:
+            with self._lock:
+                current = self._input_pause_owner
+                if current and current != owner:
+                    return False
+                self._input_pause_owner = owner
+            # 当前决策帧已结束，此时释放可确保没有旧动作和聊天按键交错。
+            self.release_all()
+            self._set_status(act="聊天中", target="", err="")
+        return True
+
+    def end_input_pause(self, owner):
+        """恢复自动决策；下一次决策线程节拍会继续原来的挂机/补给状态。"""
+        owner = str(owner or "").strip()
+        with self._activity_lock:
+            with self._lock:
+                if self._input_pause_owner == owner:
+                    self._input_pause_owner = ""
+                    return True
+        return False
+
     def set_on(self, on, save=True, source="bot"):
         on = bool(on)
+        self._buff_bursts.clear()
         patch = {"on": on}
         if on:
             # 挂机打开时自动补血/补魔，并单独开启自动拾取。
@@ -881,42 +913,49 @@ class Bot:
     # ---- 主循环 ----
     def _loop(self):
         while not self._stop_event.is_set():
-            with self._lock:
-                cfg = dict(self.cfg)
-            # 用户中途关挂机时，先把已经由我们打开的能力面板关掉。
-            if (self._startup_pending and not cfg.get("on")
-                    and self._startup_hook is not None):
-                result = self._startup_hook.abort_step(
-                    self._tap,
-                    cfg.get("ability_key") or config.DEFAULTS["ability_key"])
-                message = str((result or {}).get("message") or "已停止")
-                if str((result or {}).get("state") or "") == "idle":
-                    self._startup_pending = False
-                self.release_all()
-                self._set_status(act=message, err="")
-                self._stop_event.wait(self.TICK)
-                continue
-            active = bool(cfg.get("on")) or bool(cfg.get("auto_supplies"))
-            if not active:
-                self.release_all()
-                # 全停时也继续观测朝向：画面上的身前技能框得跟着你手动转向翻
-                st = self.get_state() or {}
-                if st.get("char"):
-                    self._watch_face(st["char"])
-                self._set_status(act="已停止")
-                self._stop_event.wait(0.1)
-                continue
-            if cfg.get("on") and self._startup_pending:
-                self._poll_startup(cfg)
-                self._stop_event.wait(self.TICK)
-                continue
-            try:
-                self._step(cfg)
-            except Exception as e:  # noqa: BLE001
-                # 单帧出错不能让整个线程死掉：松键、记下来、下一轮继续
-                self.release_all()
-                self._set_status(act="出错", err=f"{type(e).__name__}: {e}")
+            with self._activity_lock:
+                with self._lock:
+                    cfg = dict(self.cfg)
+                    paused = bool(self._input_pause_owner)
+                if paused:
+                    self.release_all()
+                    self._set_status(act="聊天中", target="", err="")
+                else:
+                    self._loop_tick(cfg)
             self._stop_event.wait(self.TICK)
+
+    def _loop_tick(self, cfg):
+        """执行一次自动决策；调用方持有 activity 锁，聊天可整帧暂停。"""
+        # 用户中途关挂机时，先把已经由我们打开的能力面板关掉。
+        if (self._startup_pending and not cfg.get("on")
+                and self._startup_hook is not None):
+            result = self._startup_hook.abort_step(
+                self._tap,
+                cfg.get("ability_key") or config.DEFAULTS["ability_key"])
+            message = str((result or {}).get("message") or "已停止")
+            if str((result or {}).get("state") or "") == "idle":
+                self._startup_pending = False
+            self.release_all()
+            self._set_status(act=message, err="")
+            return
+        active = bool(cfg.get("on")) or bool(cfg.get("auto_supplies"))
+        if not active:
+            self.release_all()
+            # 全停时也继续观测朝向：画面上的身前技能框得跟着你手动转向翻
+            st = self.get_state() or {}
+            if st.get("char"):
+                self._watch_face(st["char"])
+            self._set_status(act="已停止")
+            return
+        if cfg.get("on") and self._startup_pending:
+            self._poll_startup(cfg)
+            return
+        try:
+            self._step(cfg)
+        except Exception as e:  # noqa: BLE001
+            # 单帧出错不能让整个线程死掉：松键、记下来、下一轮继续
+            self.release_all()
+            self._set_status(act="出错", err=f"{type(e).__name__}: {e}")
 
     POT_COOLDOWN_MS = 1000   # 每格药水按下后，这一格 1 秒内不再按
 
@@ -1013,7 +1052,8 @@ class Bot:
     def _buff_step(self, cfg, hp, mp, now):
         """按每个 Buff 自己的间隔和 HP/MP 下限释放，完全不看怪物坐标。
 
-        只在挂机运行时按间隔释放；间隔到点且条件满足就点一下按键，
+        只在挂机运行时按间隔释放；间隔到点且条件满足就开始连发，
+        每隔 100ms 按一次，共 5 次，避免一次按键被其他动作卡住。
         HP/MP 下限为 0 表示不限制。
         条件设了但血量/魔法读不到时保守跳过，免得误放。诊断里保留每个
         Buff 的放行原因，方便从调试包判断是条件没到还是冷却没到。
@@ -1021,8 +1061,16 @@ class Bot:
         with self._lock:
             enabled = bool(self.cfg.get("on", False))
         if not enabled:
+            self._buff_bursts.clear()
             self._set_diag(buffs=[])
             return
+        configured = set()
+        for index, buff in enumerate(cfg.get("buffs") or []):
+            if isinstance(buff, dict) and buff.get("key") in keymap.CODE_VK:
+                configured.add((index, buff.get("key")))
+        for stamp_key in tuple(self._buff_bursts):
+            if stamp_key not in configured:
+                self._buff_bursts.pop(stamp_key, None)
         rows = []
         fired = []
         for index, buff in enumerate(cfg.get("buffs") or []):
@@ -1054,6 +1102,41 @@ class Bot:
                    "fired": False, "reason": ""}
             rows.append(row)
 
+            # 一旦进入连发，HP/MP 条件只负责决定是否开始。中途被其他动作
+            # 干扰时仍完成剩余次数；停止挂机才会立即取消。
+            stamp_key = (index, key)
+            burst = self._buff_bursts.get(stamp_key)
+            if burst is not None:
+                next_at = float(burst.get("next_at") or 0.0)
+                if now + 1e-6 < next_at:
+                    row["reason"] = f"连续释放等待({next_at - now:.1f}s)"
+                    continue
+                with self._lock:
+                    if not bool(self.cfg.get("on", False)):
+                        self._buff_bursts.clear()
+                        row["reason"] = "挂机已停止"
+                        break
+                attempts = int(burst.get("attempts") or 1) + 1
+                ok = self._tap(key)
+                if ok:
+                    self._buff_counts[stamp_key] = (
+                        self._buff_counts.get(stamp_key, 0) + 1)
+                    self._count("buff")
+                    fired.append(key)
+                    row["fired"] = True
+                else:
+                    err = getattr(self.sender, "err", "")
+                    if err:
+                        self._set_status(err=f"Buff 按键失败: {err}")
+                row["reason"] = (
+                    f"连续释放 {attempts}/{self.BUFF_REPEAT_COUNT}")
+                if attempts >= self.BUFF_REPEAT_COUNT:
+                    self._buff_bursts.pop(stamp_key, None)
+                else:
+                    burst["attempts"] = attempts
+                    burst["next_at"] = now + self.BUFF_REPEAT_INTERVAL_SEC
+                continue
+
             if hp_min > 0:
                 try:
                     hp_value = None if hp is None else float(hp)
@@ -1071,7 +1154,6 @@ class Bot:
                     row["reason"] = "魔法不足或未识别"
                     continue
 
-            stamp_key = (index, key)
             last = self._t_buffs.get(stamp_key)
             if last is not None:
                 left = interval - (now - last)
@@ -1105,6 +1187,13 @@ class Bot:
             self._count("buff")
             fired.append(key)
             row["fired"] = True
+            row["reason"] = f"连续释放 1/{self.BUFF_REPEAT_COUNT}"
+            if self.BUFF_REPEAT_COUNT > 1:
+                self._buff_bursts[stamp_key] = {
+                    "key": key,
+                    "attempts": 1,
+                    "next_at": now + self.BUFF_REPEAT_INTERVAL_SEC,
+                }
 
         self._set_diag(buffs=rows)
         if fired:
@@ -1205,6 +1294,7 @@ class Bot:
         # 调试包采样时硬件出口不靠本机焦点，允许继续跑完这 10 秒复现问题。
         if not st.get("fg") and not export_capture:
             self.release_all()
+            self._buff_bursts.clear()
             self._was_fg = False
             self._set_status(act="游戏不在前台", target="", err="")
             return

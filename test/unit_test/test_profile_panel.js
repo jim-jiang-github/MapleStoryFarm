@@ -535,9 +535,10 @@ test("shortcut dock is left of Buff and owns the action key settings", () => {
   assert.equal((html.match(/id="pickKey"/g) || []).length, 1);
   assert.equal((html.match(/id="jumpKey"/g) || []).length, 1);
   assert.equal((html.match(/id="partyKey"/g) || []).length, 1);
+  assert.equal((html.match(/id="allChatKey"/g) || []).length, 1);
   assert.equal((html.match(/id="abilityKey"/g) || []).length, 1);
   const keyDock = html.slice(keyDockAt, buffDockAt);
-  assert.equal((keyDock.match(/class="shortcut-group"/g) || []).length, 4);
+  assert.equal((keyDock.match(/class="shortcut-group"/g) || []).length, 5);
   const pickupStart = keyDock.indexOf('aria-label="拾取设置"');
   const pickup = keyDock.slice(pickupStart, keyDock.indexOf('</section>', pickupStart));
   assert.match(pickup, /id="pickKey"/);
@@ -554,6 +555,10 @@ test("shortcut dock is left of Buff and owns the action key settings", () => {
   const party = keyDock.slice(partyStart, keyDock.indexOf('</section>', partyStart));
   assert.match(party, /id="partyKey"[^>]*data-cfg="party_key"[^>]*data-def="KeyP"/);
   assert.doesNotMatch(party, /id="pickDetectSwitch"/);
+  const allChatStart = keyDock.indexOf('aria-label="对所有人说话设置"');
+  const allChat = keyDock.slice(allChatStart, keyDock.indexOf('</section>', allChatStart));
+  assert.match(allChat, /class="shortcut-group-title">对所有人说话<\/span>/);
+  assert.match(allChat, /id="allChatKey"[^>]*data-cfg="all_chat_key"[^>]*data-def="KeyT"/);
   const abilityStart = keyDock.indexOf('aria-label="能力面板设置"');
   const ability = keyDock.slice(abilityStart, keyDock.indexOf('</section>', abilityStart));
   assert.match(ability, /id="abilityKey"[^>]*data-cfg="ability_key"[^>]*data-def="KeyS"/);

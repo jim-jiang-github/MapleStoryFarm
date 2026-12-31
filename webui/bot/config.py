@@ -14,7 +14,8 @@ CONF_FILE = apppaths.data_file("botconf.json")
 # 红药/蓝药各 3 格；链、阈值、冷却都按这个长度。
 POT_SLOTS = 3
 # 技能顺序就是使用顺序；数量不设上限。
-# Buff 不参与目标判定：挂机关闭时也会按间隔释放；HP/MP 下限满足才按键。
+# Buff 不参与目标判定：挂机时按间隔释放；到期后每隔 100ms 连按 5 次，
+# HP/MP 下限满足才开始。
 BUFF_DFLT = {"key": "", "interval_ms": 60000, "hp_min_pct": 0.0, "mp_min_pct": 0.0}
 # 自定义按键：数量不限。当前先支持“发送一次按键”，以后增加动作时沿用同一结构。
 CUSTOM_KEY_ACTIONS = ("send_once",)
@@ -54,6 +55,7 @@ DEFAULTS = {
     # 开启后只在人物走到掉落物上/旁边时按拾取键，且要求 YOLO 检测已开启。
     "pick_detect": False,
     "party_key": "KeyP",        # 打开/关闭社区功能面板的组队键
+    "all_chat_key": "KeyT",     # 游戏内对所有人说话的按键
     "ability_key": "KeyS",      # 打开/关闭角色能力面板，启动挂机时读取速度/跳跃力
     "party_leave_below": 2,      # 队伍有效人数连续多少分钟小于等于此值时自动退出
     "party_leave_minutes": 2,    # 自动退队持续时间（分钟，1~30）
@@ -141,6 +143,7 @@ ENUMS = {"pot_key": _KEY_NAMES, "mp_key": _KEY_NAMES,
          "pick_key": tuple(keymap.CODE_VK),
          "ability_key": tuple(keymap.CODE_VK),
          "party_key": tuple(keymap.CODE_VK),
+         "all_chat_key": tuple(keymap.CODE_VK),
          "reconnect_server": ("蓝蜗牛", "蘑菇仔", "绿水晶",
                               "漂漂猪", "小白兔", "红螃蟹"),
          "revive_mode": ("town", "here"),

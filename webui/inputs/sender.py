@@ -163,6 +163,15 @@ class Sender:
                 return True
             return False
 
+    def _exclusive_block_message(self, *, mouse=False):
+        noun = "自动鼠标" if mouse else "自动输入"
+        owner = self._exclusive_owner
+        if owner == "autounlock":
+            return f"{noun}已暂停：正在解锁屏幕"
+        if owner == "chat":
+            return f"{noun}已暂停：正在发送聊天"
+        return f"{noun}已暂停：{owner or '其他操作'}正在使用输入"
+
     def configure(self, mode, port):
         """切换出口；配置没变时不重连串口。"""
         port = port or ""
@@ -265,7 +274,7 @@ class Sender:
         """同一输入出口批量按下/松开多个键；CH9329 与 SendInput 都只发一帧。"""
         with self._exclusive_lock:
             if down and self._exclusive_owner and not force:
-                self.err = "自动输入已暂停：正在解锁屏幕"
+                self.err = self._exclusive_block_message()
                 return False, self.active_route()
             keys = []
             for name in names:
@@ -282,7 +291,7 @@ class Sender:
         """只通过 CH9329 批量按下/松开键盘，失败也不回退软件注入。"""
         with self._exclusive_lock:
             if down and self._exclusive_owner and not force:
-                self.err = "自动输入已暂停：正在解锁屏幕"
+                self.err = self._exclusive_block_message()
                 return False, "hid"
             k = self.hid
             if k is None or not self._hid_alive(k):
@@ -308,7 +317,7 @@ class Sender:
                 self._drop_hid(f"CH9329 键盘输入失败: {e}")
                 return False, "hid"
 
-    def pulse(self, name, ms=20):
+    def pulse(self, name, ms=20, force=False):
         """精确短按一个键：在同一个出口内完成按下→等待→强制抬起。
 
         控制循环的帧周期通常 40~70ms，靠上下两帧做“微调”会让角色滑出
@@ -320,8 +329,8 @@ class Sender:
             return False, self.active_route()
         wait = max(0.005, min(0.12, float(ms) / 1000.0))
         with self._exclusive_lock:
-            if self._exclusive_owner:
-                self.err = "自动输入已暂停：正在解锁屏幕"
+            if self._exclusive_owner and not force:
+                self.err = self._exclusive_block_message()
                 return False, self.active_route()
             route = self.active_route()
             if route == "hid":
@@ -360,7 +369,7 @@ class Sender:
     def __call__(self, name, down, force=False):
         with self._exclusive_lock:
             if down and self._exclusive_owner and not force:
-                self.err = "自动输入已暂停：正在解锁屏幕"
+                self.err = self._exclusive_block_message()
                 return False, self.active_route()
             route = self.active_route()
             if route == "hid":
@@ -371,7 +380,7 @@ class Sender:
         """把光标移到屏幕绝对坐标。"""
         with self._exclusive_lock:
             if self._exclusive_owner and not force:
-                raise RuntimeError("自动鼠标已暂停：正在解锁屏幕")
+                raise RuntimeError(self._exclusive_block_message(mouse=True))
             route = self.active_route()
             if route == "hid":
                 k = self.hid
@@ -413,7 +422,7 @@ class Sender:
         dx, dy = int(dx), int(dy)
         with self._exclusive_lock:
             if self._exclusive_owner and not force:
-                raise RuntimeError("自动鼠标已暂停：正在解锁屏幕")
+                raise RuntimeError(self._exclusive_block_message(mouse=True))
             route = self.active_route()
             if route == "hid":
                 k = self.hid
@@ -446,7 +455,7 @@ class Sender:
             raise ValueError("鼠标按键只支持 left / right")
         with self._exclusive_lock:
             if down and self._exclusive_owner and not force:
-                raise RuntimeError("自动鼠标已暂停：正在解锁屏幕")
+                raise RuntimeError(self._exclusive_block_message(mouse=True))
             route = self.active_route()
             if route == "hid":
                 k = self.hid

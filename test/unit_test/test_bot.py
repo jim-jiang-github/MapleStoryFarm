@@ -1300,16 +1300,23 @@ check("范围启动仍按一侧方向键并跳",
       JUMP in pressed and bool(pressed & {"left", "right"}), calls)
 b.set_on(False, save=False)
 
-print("[32] Buff：只按间隔和 HP/MP 下限释放")
+print("[32] Buff：到期连按 5 次，并遵守间隔和 HP/MP 下限")
 b = make(mode="fixed")
 b.cfg["buffs"] = [{"key": "KeyQ", "interval_ms": 60000,
                    "hp_min_pct": 0, "mp_min_pct": 0}]
 c = step(b, now=1.0, hp=100.0, mp=100.0)
-check("到点释放 Buff", "KeyQ" in down_keys(c), c)
-c = step(b, now=2.0, hp=100.0, mp=100.0)
-check("间隔未到不重复", "KeyQ" not in down_keys(c), c)
+check("到点释放第一次 Buff", "KeyQ" in down_keys(c), c)
+c = step(b, now=1.05, hp=100.0, mp=100.0)
+check("距离上一次不足 100ms 不发送", "KeyQ" not in down_keys(c), c)
+repeats = []
+for press_time in (1.1, 1.2, 1.3, 1.4):
+    c = step(b, now=press_time, hp=100.0, mp=100.0)
+    repeats.append("KeyQ" in down_keys(c))
+check("之后每隔 100ms 再按一次，总计 5 次", repeats == [True] * 4, repeats)
+c = step(b, now=1.5, hp=100.0, mp=100.0)
+check("连续 5 次结束后停止重发", "KeyQ" not in down_keys(c), c)
 c = step(b, now=61.0, hp=100.0, mp=100.0)
-check("间隔到了再次释放", "KeyQ" in down_keys(c), c)
+check("满间隔后再次开始 5 次释放", "KeyQ" in down_keys(c), c)
 
 b = make(mode="fixed")
 b.cfg["buffs"] = [{"key": "KeyE", "interval_ms": 1000,
@@ -1321,7 +1328,12 @@ check("魔法低于下限不放 Buff", "KeyE" not in down_keys(c), c)
 c = step(b, now=10.0, hp=50.0, mp=60.0)
 check("HP/MP 都满足才释放", "KeyE" in down_keys(c), c)
 c = step(b, now=10.1, hp=100.0, mp=100.0)
-check("条件满足但间隔未到也不重复", "KeyE" not in down_keys(c), c)
+check("已经开始连发后 100ms 再次发送", "KeyE" in down_keys(c), c)
+for press_time in (10.2, 10.3, 10.4):
+    c = step(b, now=press_time, hp=100.0, mp=100.0)
+    check("连发按 100ms 间隔继续", "KeyE" in down_keys(c), c)
+c = step(b, now=10.5, hp=100.0, mp=100.0)
+check("5 次连发完成后、间隔未到不重复", "KeyE" not in down_keys(c), c)
 
 b = make(mode="fixed")
 b.cfg["on"] = False

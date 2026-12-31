@@ -33,6 +33,10 @@ class ConfigDefaultsTest(unittest.TestCase):
         self.assertEqual(template, config.DEFAULTS)
         self.assertEqual(config.DEFAULTS["bot_mode"], "area")
         self.assertEqual(config.DEFAULTS["mm_zone"], [])
+        self.assertEqual(config.DEFAULTS["all_chat_key"], "KeyT")
+        self.assertIn("KeyT", config.ENUMS["all_chat_key"])
+        self.assertEqual(
+            config.clamp_cfg({"all_chat_key": "KeyT"})["all_chat_key"], "KeyT")
 
     def test_new_profile_uses_skill_one_defaults(self):
         expected = {

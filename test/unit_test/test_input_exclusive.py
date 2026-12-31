@@ -54,6 +54,8 @@ class InputExclusiveTest(unittest.TestCase):
         self.assertEqual(self.sender("KeyA", True), (False, "soft"))
         self.assertEqual(
             self.sender.set_keys(("KeyA", "KeyB"), True), (False, "soft"))
+        self.assertEqual(self.sender.pulse("KeyC", 5), (False, "soft"))
+        self.assertIn("正在解锁屏幕", self.sender.err)
         self.assertEqual(self.calls, [])
 
         self.assertEqual(
@@ -61,6 +63,8 @@ class InputExclusiveTest(unittest.TestCase):
         self.assertEqual(
             self.sender.set_keys(("KeyA", "KeyB"), True, force=True),
             (True, "soft"))
+        self.assertEqual(
+            self.sender.pulse("KeyC", 5, force=True), (True, "soft"))
         self.assertEqual(
             self.sender("KeyA", False), (True, "soft"))
 
@@ -81,6 +85,12 @@ class InputExclusiveTest(unittest.TestCase):
         self.assertEqual(self.sender("KeyB", True), (True, "soft"))
         self.assertEqual(
             self.calls, [("key", "KeyB", True)])
+
+    def test_chat_owner_sees_chat_error_instead_of_unlock_error(self):
+        self.assertTrue(self.sender.begin_exclusive("chat"))
+        self.assertEqual(self.sender("KeyA", True), (False, "soft"))
+        self.assertEqual(self.sender.err, "自动输入已暂停：正在发送聊天")
+        self.assertTrue(self.sender.end_exclusive("chat"))
 
 
 if __name__ == "__main__":

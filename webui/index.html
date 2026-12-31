@@ -1763,6 +1763,8 @@
   }
   .app-icon[data-app="profile"] .app-tile { background: linear-gradient(145deg, #334155, #0f172a); }
   .app-icon[data-app="detect"] .app-tile { background: linear-gradient(145deg, #38bdf8, #2563eb); }
+  .app-icon[data-app="chat"] .app-tile { background: linear-gradient(145deg, #38bdf8, #0369a1); }
+  .app-icon[data-app="push"] .app-tile { background: linear-gradient(145deg, #a78bfa, #6d28d9); }
   .app-icon[data-app="lie"] .app-tile { background: linear-gradient(145deg, #fb7185, #dc2626); }
   .app-icon[data-app="skill"] .app-tile { background: linear-gradient(145deg, #34d399, #059669); }
   .app-icon[data-app="buff"] .app-tile { background: linear-gradient(145deg, #a78bfa, #7c3aed); }
@@ -2410,6 +2412,87 @@
     border-radius:9px; background:#fafaf9; color:#57534e; font-size:18px; line-height:1;
   }
   #customKeyAddButton:hover { background:#fdf2f8; border-color:#db2777; color:#be185d; }
+
+  /* 聊天：APP 图标内集中显示历史截图，并把文字发送到游戏。 */
+  #chatPanel { display:none; flex-direction:column; gap:8px; color:#1c1917; }
+  .app-pane #chatPanel { display:flex; }
+  #chatPanel .chat-compose {
+    display:grid; grid-template-columns:minmax(0,1fr) auto; gap:7px;
+  }
+  #chatPanel .chat-compose input {
+    min-width:0; height:34px; padding:0 10px;
+    border:1px solid #d6d3d1; border-radius:8px; outline:0;
+    background:#fff; color:#1c1917; font:600 12px/1.2 inherit;
+  }
+  #chatPanel .chat-compose input:focus {
+    border-color:#0ea5e9; box-shadow:0 0 0 2px rgba(14,165,233,.12);
+  }
+  #chatPanel .chat-compose button {
+    height:34px; padding:0 14px; border:1px solid #0284c7; border-radius:8px;
+    background:#0369a1; color:#fff; font:700 12px/1 inherit; cursor:pointer;
+  }
+  #chatPanel .chat-compose button:hover:not(:disabled) { background:#075985; }
+  #chatPanel .chat-compose button:disabled { opacity:.5; cursor:progress; }
+  #chatPanel .chat-help { color:#78716c; font-size:10px; line-height:1.45; }
+  #chatPanel .chat-history-head {
+    display:flex; align-items:center; justify-content:space-between;
+    margin-top:2px; color:#57534e; font-size:11px; font-weight:800;
+  }
+  #chatStatus {
+    color:#0369a1; font-size:10px; font-weight:700;
+  }
+  #chatHistoryList {
+    display:flex; flex-direction:column; gap:1px;
+    max-height:42vh; overflow:auto; padding-right:2px;
+  }
+  #chatPanel .chat-history-item {
+    flex:0 0 auto; padding:0; border:0; background:transparent;
+  }
+  #chatPanel .chat-history-image {
+    display:block; width:100%; padding:0; border:0; background:transparent;
+    overflow-x:auto; overflow-y:hidden; text-align:left; cursor:zoom-in;
+  }
+  #chatPanel .chat-history-image img {
+    display:block; width:auto; max-width:none; height:12px;
+  }
+  #chatPanel .chat-history-empty {
+    padding:22px 10px; border:1px dashed #d6d3d1; border-radius:9px;
+    color:#78716c; font-size:11px; text-align:center;
+  }
+  #pushPanel { display:none; flex-direction:column; gap:10px; color:#1c1917; }
+  .app-pane #pushPanel { display:flex; }
+  #pushPanel .push-field { display:flex; flex-direction:column; gap:5px; }
+  #pushPanel .push-field span { color:#57534e; font-size:11px; font-weight:800; }
+  #pushPanel input[type="password"] {
+    width:100%; height:34px; padding:0 10px; border:1px solid #d6d3d1;
+    border-radius:8px; outline:0; background:#fff; color:#1c1917;
+    font:600 12px/1.2 system-ui, sans-serif;
+  }
+  #pushPanel input[type="password"]:focus {
+    border-color:#7c3aed; box-shadow:0 0 0 2px rgba(124,58,237,.12);
+  }
+  #pushPanel .push-toggle-list { display:flex; flex-direction:column; gap:7px; }
+  #pushPanel .push-toggle {
+    display:flex; align-items:center; gap:8px; padding:8px 9px;
+    border:1px solid #e7e5e4; border-radius:9px; background:#fafaf9;
+    color:#44403c; font-size:12px; font-weight:700; cursor:pointer;
+  }
+  #pushPanel .push-toggle input { width:16px; height:16px; accent-color:#7c3aed; }
+  #pushPanel .push-save-row {
+    display:flex; align-items:center; gap:9px;
+  }
+  #pushPanel .push-save-row button {
+    height:32px; padding:0 14px; border:1px solid #6d28d9; border-radius:8px;
+    background:#7c3aed; color:#fff; font:700 12px/1 system-ui, sans-serif;
+    cursor:pointer;
+  }
+  #pushPanel .push-save-row button:disabled { opacity:.5; cursor:progress; }
+  #pushStatus { color:#6d28d9; font-size:11px; font-weight:700; }
+  #pushPanel .push-help { color:#78716c; font-size:10px; line-height:1.5; }
+  /* iOS/Safari 聚焦小于 16px 的输入框会放大整个页面。 */
+  @media (max-width:760px), (hover:none) and (pointer:coarse) {
+    #chatPanel .chat-compose input, #pushPanel input[type="password"] { font-size:16px; }
+  }
 
   #skillModal {
     position:fixed; z-index:90; display:none;
@@ -3977,6 +4060,8 @@
   <symbol id="ico-lie" viewBox="0 0 24 24"><path d="M3 12h3l2-5 3 10 3-13 2 8h5"/></symbol>
   <symbol id="ico-key" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="M7 10h.01M11 10h.01M15 10h.01M7.5 14h9"/></symbol>
   <symbol id="ico-custom-key" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="11" rx="2.5"/><path d="M7 11h.01M11 11h.01M15 11h.01M7.5 15h9M18 3v5M15.5 5.5h5"/></symbol>
+  <symbol id="ico-chat" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4V5Z"/><path d="M8 9h8M8 12.5h5"/></symbol>
+  <symbol id="ico-push" viewBox="0 0 24 24"><path d="M6 17h12c1.7 0 3-1.3 3-3V9a3 3 0 0 0-3-3H6a3 3 0 0 0-3 3v5c0 1.7 1.3 3 3 3Z"/><path d="M9 21h6M12 17v4M8 10.5h8M8 13.5h5"/></symbol>
   <symbol id="ico-auto-hp" viewBox="0 0 24 24"><path d="M12 20s-7-4.3-7-9.4A4.1 4.1 0 0 1 12 8a4.1 4.1 0 0 1 7 2.6c0 5.1-7 9.4-7 9.4Z"/><path d="M7.5 13h3l1.2-2.2 1.8 4 1.3-1.8h1.8"/></symbol>
   <symbol id="ico-auto-mp" viewBox="0 0 24 24"><path d="M12 3.5c3.1 4 5.5 6.8 5.5 10.1A5.5 5.5 0 0 1 12 19a5.5 5.5 0 0 1-5.5-5.4C6.5 10.3 8.9 7.5 12 3.5Z"/><path d="M9 13.5c.7 1.4 1.7 2 3 2.1"/></symbol>
   <symbol id="ico-buff" viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.4 3 8.2 7 10 4-1.8 7-5.6 7-10V6l-7-3Z"/><path d="M12 16V9M9 12l3-3 3 3"/></symbol>
@@ -4246,6 +4331,12 @@
                 <button id="partyKey" class="slot" data-hint="P" aria-label="组队快捷键" title="打开或关闭社区功能面板的按键。点格子后按一个键即可设置" data-cfg="party_key" data-def="KeyP"></button>
               </div>
             </section>
+            <section class="shortcut-group" aria-label="对所有人说话设置">
+              <div class="shortcut-group-head">
+                <span class="shortcut-group-title">对所有人说话</span>
+                <button id="allChatKey" class="slot" data-hint="T" aria-label="对所有人说话快捷键" title="游戏内对所有人说话的按键。点格子后按一个键即可设置" data-cfg="all_chat_key" data-def="KeyT"></button>
+              </div>
+            </section>
             <section class="shortcut-group" aria-label="能力面板设置">
               <div class="shortcut-group-head">
                 <span class="shortcut-group-title">能力面板</span>
@@ -4331,6 +4422,32 @@
       </div>
 
       <div class="side">
+        <section id="chatPanel" class="chat-panel" aria-label="聊天">
+          <div class="chat-compose">
+            <input id="chatMessageInput" type="text" maxlength="200" autocomplete="off" placeholder="输入要对所有人说的话" aria-label="聊天内容">
+            <button id="chatSendButton" type="button">发送</button>
+          </div>
+          <div class="chat-help">发送时会暂停挂机和自动补给并释放按键，回车后自动继续。</div>
+          <div class="chat-history-head"><span>历史截图</span><span id="chatStatus">0 条记录</span></div>
+          <div id="chatHistoryList" aria-live="polite">
+            <div class="chat-history-empty">正在读取聊天记录…</div>
+          </div>
+        </section>
+        <section id="pushPanel" aria-label="Bark 推送设置">
+          <label class="push-field">
+            <span>Bark Device Key</span>
+            <input id="barkDeviceKey" type="password" maxlength="128" autocomplete="off" placeholder="填写 iPhone 上 Bark 的 Device Key">
+          </label>
+          <div class="push-toggle-list">
+            <label class="push-toggle"><input id="pushLie" type="checkbox">测谎的时候推送</label>
+            <label class="push-toggle"><input id="pushChat" type="checkbox">有人说话的时候推送</label>
+          </div>
+          <div class="push-save-row">
+            <button id="pushSave" type="button">保存设置</button>
+            <span id="pushStatus">未配置</span>
+          </div>
+          <div class="push-help">通过 Bark 推送到 iPhone。测谎开始和新聊天消息可在后台分别开启或关闭。</div>
+        </section>
         <div class="app-menu" id="appMenu">
           <div class="app-grid" id="appGrid" aria-label="功能入口"></div>
           <div class="app-panes" id="appPanes"></div>
@@ -4552,7 +4669,7 @@
       <button class="sm-close" id="buffModalClose" type="button" aria-label="关闭 Buff 配置" title="关闭">×</button>
     </header>
     <div class="sm-host" id="buffModalHost">
-      <div class="sm-hint" id="buffModalHint">只需要设置快捷键、释放间隔、血量下限和魔法下限；0% 表示不限制。挂机运行时按间隔释放。</div>
+      <div class="sm-hint" id="buffModalHint">只需要设置快捷键、释放间隔、血量下限和魔法下限；0% 表示不限制。到期后每隔 100ms 连按 5 次。</div>
     </div>
   </div>
 </div>
@@ -9260,6 +9377,7 @@
   [["jumpKey", "jump_key", "AltLeft"],
    ["pickKey", "pick_key", "KeyZ"],
    ["partyKey", "party_key", "KeyP"],
+   ["allChatKey", "all_chat_key", "KeyT"],
    ["abilityKey", "ability_key", "KeyS"]].forEach(([id, cfgKey, dflt]) => {
     const el = $(id);
     if (!el) return;
@@ -12988,6 +13106,8 @@
       { id: "bot", label: "挂机", icon: "#ico-bot", direct: true },
       { id: "profile", label: "角色", icon: "#ico-profile", blocks: ["profileDock"], status: "profileSelectedName" },
       { id: "detect", label: "识别", icon: "#ico-scan", blocks: ["detDock"] },
+      { id: "chat", label: "聊天", icon: "#ico-chat", blocks: ["chatPanel"], status: "chatStatus" },
+      { id: "push", label: "推送", icon: "#ico-push", blocks: ["pushPanel"], status: "pushStatus" },
       { id: "lie", label: "测谎", icon: "#ico-lie", blocks: ["lieDock"], badges: ["lieDockBadges"] },
       { id: "skill", label: "技能", icon: "#ico-skill", blocks: ["skillDock"], badges: ["skillDockCount"] },
       { id: "buff", label: "Buff", icon: "#ico-buff", blocks: ["buffDock"], badges: ["buffDockCount"] },
@@ -13175,6 +13295,177 @@
     syncAppStatus();
     setInterval(syncAppStatus, 1000);
   })();
+</script>
+<script>
+(() => {
+  const input = document.getElementById("chatMessageInput");
+  const sendButton = document.getElementById("chatSendButton");
+  const historyList = document.getElementById("chatHistoryList");
+  const status = document.getElementById("chatStatus");
+  if (!input || !sendButton || !historyList || !status) return;
+
+  const escapeHtml = (value) => String(value ?? "").replace(/[<>&"]/g, (char) => ({
+    "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;",
+  }[char]));
+  let signature = "";
+  let refreshing = false;
+
+  function paintHistory(entries) {
+    if (!entries.length) {
+      historyList.innerHTML = '<div class="chat-history-empty">还没有捕获到聊天内容</div>';
+      return;
+    }
+    historyList.innerHTML = entries.map((entry) => {
+      const image = String(entry.image || "");
+      return '<div class="chat-history-item">'
+        + '<button class="chat-history-image" type="button" data-chat-image="'
+        + escapeHtml(image) + '" title="点击在新窗口查看完整截图">'
+        + '<img loading="lazy" src="' + escapeHtml(image) + '" alt="聊天历史截图">'
+        + '</button></div>';
+    }).join("");
+  }
+
+  async function refreshHistory() {
+    if (refreshing) return;
+    refreshing = true;
+    try {
+      const response = await fetch("/api/chat/history?limit=120", { cache: "no-store" });
+      const data = await response.json();
+      if (!response.ok || data.ok === false) {
+        throw new Error(data.msg || "聊天记录读取失败");
+      }
+      const entries = Array.isArray(data.entries) ? data.entries : [];
+      status.textContent = `共 ${Number(data.count || entries.length)} 条`;
+      const nextSignature = entries.map((entry) => entry.id).join(",");
+      if (nextSignature !== signature) {
+        signature = nextSignature;
+        paintHistory(entries);
+      }
+    } catch (error) {
+      status.textContent = "读取失败";
+    } finally {
+      refreshing = false;
+    }
+  }
+
+  historyList.addEventListener("click", (event) => {
+    const button = event.target.closest?.("[data-chat-image]");
+    if (!button) return;
+    window.open(button.dataset.chatImage, "_blank", "noopener,noreferrer");
+  });
+
+  async function sendMessage() {
+    const text = String(input.value || "").trim();
+    if (!text || sendButton.disabled) return;
+    sendButton.disabled = true;
+    sendButton.textContent = "发送中";
+    try {
+      const response = await fetch("/api/chat/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text }),
+        cache: "no-store",
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || data.ok === false) {
+        throw new Error(data.msg || "聊天发送失败");
+      }
+      input.value = "";
+      window.toast?.("已发送到游戏");
+    } catch (error) {
+      window.toast?.(error.message || String(error), true, 3200);
+    } finally {
+      sendButton.disabled = false;
+      sendButton.textContent = "发送";
+      input.focus();
+    }
+  }
+
+  sendButton.addEventListener("click", sendMessage);
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      sendMessage();
+    }
+  });
+
+  refreshHistory();
+  setInterval(refreshHistory, 2000);
+})();
+</script>
+<script>
+(() => {
+  const keyInput = document.getElementById("barkDeviceKey");
+  const lieInput = document.getElementById("pushLie");
+  const chatInput = document.getElementById("pushChat");
+  const saveButton = document.getElementById("pushSave");
+  const status = document.getElementById("pushStatus");
+  if (!keyInput || !lieInput || !chatInput || !saveButton || !status) return;
+
+  function paint(data) {
+    const cfg = data?.cfg || {};
+    keyInput.value = cfg.bark_key || "";
+    lieInput.checked = Boolean(cfg.push_lie);
+    chatInput.checked = Boolean(cfg.push_chat);
+    if (!cfg.bark_key) {
+      status.textContent = "未配置";
+      return;
+    }
+    const enabled = [lieInput.checked, chatInput.checked].filter(Boolean).length;
+    status.textContent = enabled ? `已开启 ${enabled} 项` : "已关闭";
+  }
+
+  async function loadPush() {
+    try {
+      const response = await fetch("/api/push", { cache: "no-store" });
+      const data = await response.json();
+      if (!response.ok || data.ok === false) {
+        throw new Error(data.msg || "读取推送设置失败");
+      }
+      paint(data);
+    } catch (error) {
+      status.textContent = "读取失败";
+    }
+  }
+
+  async function savePush() {
+    if (saveButton.disabled) return;
+    saveButton.disabled = true;
+    saveButton.textContent = "保存中";
+    try {
+      const response = await fetch("/api/push/set", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          bark_key: keyInput.value,
+          push_lie: lieInput.checked,
+          push_chat: chatInput.checked,
+        }),
+        cache: "no-store",
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || data.ok === false) {
+        throw new Error(data.msg || "保存推送设置失败");
+      }
+      paint(data);
+      window.toast?.("Bark 推送设置已保存");
+    } catch (error) {
+      window.toast?.(error.message || String(error), true, 3200);
+    } finally {
+      saveButton.disabled = false;
+      saveButton.textContent = "保存设置";
+    }
+  }
+
+  saveButton.addEventListener("click", savePush);
+  keyInput.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      savePush();
+    }
+  });
+  loadPush();
+})();
 </script>
 <script>
 (() => {
