@@ -263,13 +263,15 @@ test("phone preview places picture and FPS controls together on the right", () =
     html.indexOf('<div class="lie-mobile-hud"'),
   );
   assert.ok(controls.indexOf('id="bgBtn"') >= 0);
+  assert.ok(controls.indexOf('id="navFloatingStop"') >= 0);
+  assert.ok(controls.indexOf('id="navFloatingStop"') < controls.indexOf('id="bgBtn"'));
   assert.ok(controls.indexOf('id="fpsBadge"') > controls.indexOf('id="bgBtn"'));
   assert.ok(controls.indexOf('id="phonePadToggle"') > controls.indexOf('id="fpsBadge"'));
   const fpsStart = controls.indexOf('id="fpsBadge"');
   const fpsEnd = controls.indexOf("</button>", fpsStart);
   assert.doesNotMatch(controls.slice(fpsStart, fpsEnd), /phonePadToggle/);
   assert.match(html, /\.preview-controls \{[\s\S]*?display:\s*flex;[\s\S]*?right:\s*8px;[\s\S]*?top:\s*50%;[\s\S]*?flex-direction:\s*column;[\s\S]*?align-items:\s*flex-end/);
-  assert.match(html, /\.preview-controls > #bgBtn,[\s\S]*?\.preview-controls > #phonePadToggle \{\s*position:\s*static; left:\s*auto; right:\s*auto; top:\s*auto; transform:\s*none;/);
+  assert.match(html, /\.preview-controls > #bgBtn,[\s\S]*?\.preview-controls > #phonePadToggle,\s*\.preview-controls > #navFloatingStop \{\s*position:\s*static; left:\s*auto; right:\s*auto; top:\s*auto; transform:\s*none;/);
   assert.match(html, /body\.phone-preview \.preview-controls \{[\s\S]*?position:\s*absolute;\s*right:\s*8px;\s*top:\s*50%;[\s\S]*?flex-direction:\s*column;[\s\S]*?align-items:\s*flex-end/);
 });
 
@@ -647,8 +649,8 @@ test("normal minimap view has no manual refresh control", () => {
 });
 
 test("preview picture controls fade while minimap refresh stays visible", () => {
-  assert.match(html, /#tile #bgBtn,\s*#tile #fpsBadge,\s*#tile #phoneKeyboardBtn,\s*#tile #phonePadToggle \{[\s\S]*?opacity: \.3;/);
-  assert.match(html, /#tileWrap\.controls-awake #tile #bgBtn,[\s\S]*?#tileWrap\.controls-awake #tile #phonePadToggle \{ opacity: 1; \}/);
+  assert.match(html, /#tile #bgBtn,\s*#tile #fpsBadge,\s*#tile #phoneKeyboardBtn,\s*#tile #phonePadToggle,\s*#tile #navFloatingStop \{[\s\S]*?opacity: \.3;/);
+  assert.match(html, /#tileWrap\.controls-awake #tile #bgBtn,[\s\S]*?#tileWrap\.controls-awake #tile #phonePadToggle,\s*#tileWrap\.controls-awake #tile #navFloatingStop \{ opacity: 1; \}/);
   assert.doesNotMatch(html, /#tile #bgBtn,\s*#tile #fpsBadge,\s*#tile #navHudMask \.nh-refresh/);
 
   const source = html.slice(
@@ -971,7 +973,7 @@ test("app icons stay visible, bot toggles directly, and other app details open i
   for (const id of ["detDock", "lieDock", "skillDock", "keyDock", "buffDock",
                     "profileDock", "partyRow", "friendRow",
                     "reconnectRow", "channelSwitchRow", "gameShutdownRow", "customKeyDock",
-                    "questRow", "questTrace", "qualityRow"]) {
+                    "questTaskCard", "qualityRow"]) {
     assert.ok(launcher.includes('"' + id + '"'), "missing app block " + id);
   }
   assert.match(launcher, /panes\.classList\.toggle\("open", !!activeApp\)/);
@@ -1004,7 +1006,7 @@ test("app icons stay visible, bot toggles directly, and other app details open i
   assert.match(html, /postJSON\("\/api\/quest\/run"/);
   assert.match(html, /human_mouse: humanMouse/);
   assert.match(html, /postJSON\("\/api\/quest\/stop"/);
-  assert.match(html, /questItem\.replaceChildren\(\.\.\.s\.items\.map/);
+  assert.match(html, /function fillQuestItems\(items/);
 });
 
 test("phone landscape touch input streams moves and keeps tap gestures distinct", async () => {

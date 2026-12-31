@@ -19,8 +19,16 @@ test("chat app exposes deduplicated history and sends through the game", () => {
   assert.match(html, /id="chatMessageInput"[^>]*maxlength="200"/);
   assert.match(html, /id="chatSendButton"[^>]*>发送<\/button>/);
   assert.match(html, /id="chatHistoryList"/);
-  assert.match(html, /#chatHistoryList \{\s*display:flex; flex-direction:column; gap:1px;/);
-  assert.match(html, /#chatPanel \.chat-history-image img \{\s*display:block; width:auto; max-width:none; height:12px;/);
+  assert.match(
+    html,
+    /#chatHistoryList \{\s*display:flex; flex-direction:column; gap:1px;\s*max-height:42vh; overflow-x:hidden; overflow-y:auto;\s*scrollbar-gutter:stable;/,
+  );
+  assert.match(
+    html,
+    /#chatPanel \.chat-history-image \{\s*display:block; width:100%; padding:0; border:0; background:transparent;\s*border-radius:0;/,
+  );
+  assert.match(html, /#chatPanel \.chat-history-image img \{\s*display:block; width:auto; max-width:none; height:10px; border-radius:0;/);
+  assert.match(html, /APP_PANE_WIDTHS = \{ profile: 280, chat: 760 \}/);
   assert.match(
     html,
     /#chatPanel \.chat-compose input,[^{]*\{\s*font-size:16px;\s*\}/,

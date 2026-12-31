@@ -16,11 +16,13 @@ async def channel_switch_status():
 
 @router.post("/api/channel-switch/set")
 async def channel_switch_set(payload: dict = Body(...)):
-    channel = (payload or {}).get("channel")
-    if channel is None:
-        return JSONResponse({"ok": False, "msg": "缺少 channel"}, status_code=400)
+    data = payload or {}
+    channel = data.get("channel")
+    human_mouse = data.get("human_mouse")
+    if channel is None and human_mouse is None:
+        return JSONResponse({"ok": False, "msg": "缺少频道设置"}, status_code=400)
     try:
-        updated = channelswitch.configure(channel)
+        updated = channelswitch.configure(channel, human_mouse)
     except ValueError as e:
         return JSONResponse({"ok": False, "msg": str(e)}, status_code=400)
     return JSONResponse({"ok": True, **updated})
@@ -28,7 +30,14 @@ async def channel_switch_set(payload: dict = Body(...)):
 
 @router.post("/api/channel-switch/switch")
 async def channel_switch_switch(payload: dict = Body(default={})):
-    channel = (payload or {}).get("channel")
-    return JSONResponse(channelswitch.switch_once(channel))
+    data = payload or {}
+    arguments = []
+    if "channel" in data:
+        arguments.append(data.get("channel"))
+    if "human_mouse" in data:
+        if not arguments:
+            arguments.append(None)
+        arguments.append(data.get("human_mouse"))
+    return JSONResponse(channelswitch.switch_once(*arguments))
 
 

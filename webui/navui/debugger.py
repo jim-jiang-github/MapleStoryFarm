@@ -5095,6 +5095,10 @@ async def stop():
         if pilot is not None:
             pilot._cancel = cancel
     target_dbg._release_control_inputs_now()
+    cfg = getattr(target_dbg, "cfg", None)
+    # 急停后同时关闭「寻路 / 地形标注」总开关；不抢总锁，保持急停立即响应。
+    if isinstance(cfg, dict):
+        cfg["nav_enabled"] = False
 
     def finalize():
         with target_dbg.lock:
@@ -5112,6 +5116,16 @@ async def stop():
                 cancelled.update({"state": "cancelled",
                                   "why": "用户急停"})
                 info["last_res"] = cancelled
+            if isinstance(cfg, dict):
+                cfg["nav_enabled"] = False
+                cfg_file = getattr(target_dbg, "_cfg_file", None)
+                if cfg_file is not None:
+                    try:
+                        _save_cfg(cfg_file, cfg)
+                    except OSError as e:  # noqa: BLE001 急停状态不能被配置落盘失败挡住
+                        log = getattr(target_dbg, "_log", None)
+                        if callable(log):
+                            log(f"急停后关闭寻路开关保存失败：{e}")
 
     threading.Thread(target=finalize, daemon=True,
                      name="navdbg-stop").start()

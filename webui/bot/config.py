@@ -67,6 +67,7 @@ DEFAULTS = {
     "reconnect_account": 1,      # 断线重连登录时选择第几个已保存账号（1~5）
     "revive_mode": "town",       # 死亡复活：town=回城(取消)，here=原地(确定)
     "switch_channel": 1,         # 游戏内切换频道的目标频道（1~30）
+    "switch_channel_human_mouse": True,  # 切换频道时是否模拟人鼠标移动
     # 技能列表：数量不限，顺序 = 技能使用顺序（面板上拖动排序）。
     #   key    快捷键（KeyboardEvent.code 名，空 = 还没录，决策时跳过）
     #   type   aoe 群攻 / single 单体：保留为技能类型标记，不再抢列表顺序

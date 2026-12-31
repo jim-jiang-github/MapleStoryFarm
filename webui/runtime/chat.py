@@ -23,7 +23,7 @@ from vision.chat import crop_chat_text
 
 
 HISTORY_LIMIT = 300
-HISTORY_VERSION = 5
+HISTORY_VERSION = 6
 CACHE_TTL_SECONDS = 60.0
 CACHE_MAX_ENTRIES = 256
 STABLE_FRAMES = 2
@@ -191,6 +191,10 @@ class ChatHistoryService:
             for item in self._entries:
                 changed = (
                     self._tighten_twelve_pixel_image(item["file"]) or changed)
+        if version < 6 and self._entries:
+            for item in self._entries:
+                changed = (
+                    self._trim_bottom_two_pixels(item["file"]) or changed)
         if changed or version < HISTORY_VERSION:
             jsonstore.write_json(
                 self.index_file,
@@ -236,6 +240,21 @@ class ChatHistoryService:
             return False
         normalized = image[4:16]
         ok, encoded = cv2.imencode(".png", normalized)
+        if not ok:
+            return False
+        temporary = target.with_suffix(".png.tmp")
+        temporary.write_bytes(encoded.tobytes())
+        os.replace(temporary, target)
+        return True
+
+    def _trim_bottom_two_pixels(self, filename):
+        """把旧版 672x12 历史图裁掉底部 2px，收紧为 672x10。"""
+        target = self.history_dir / filename
+        image = cv2.imread(str(target))
+        if image is None or image.shape[:2] != (12, 672):
+            return False
+        trimmed = image[:10]
+        ok, encoded = cv2.imencode(".png", trimmed)
         if not ok:
             return False
         temporary = target.with_suffix(".png.tmp")

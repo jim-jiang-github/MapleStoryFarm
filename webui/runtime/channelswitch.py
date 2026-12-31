@@ -47,6 +47,7 @@ CONFIRM_WAIT_S = 2.0
 _lock = threading.RLock()
 _state = {
     "channel": 1,
+    "human_mouse": True,
     "busy": False,
     "last_action": "",
     "last_score": 0.0,
@@ -65,6 +66,14 @@ def _load_saved_channel():
     except Exception:  # noqa: BLE001 配置损坏时仍用默认频道
         return 1
     return min(MAX_CHANNEL, max(1, value))
+
+
+def _load_saved_human_mouse():
+    try:
+        from bot import config
+        return bool(config.load_cfg().get("switch_channel_human_mouse", True))
+    except Exception:  # noqa: BLE001 配置损坏时保持拟人鼠标
+        return True
 
 
 def _load_template(name, path):
@@ -180,21 +189,32 @@ def status():
     return data
 
 
-def configure(channel=None):
-    """保存目标频道；切换频道按钮也会用这个频道。"""
-    try:
-        value = int(channel)
-    except (TypeError, ValueError):
-        raise ValueError(f"频道必须是 1~{MAX_CHANNEL} 的整数")
-    if not 1 <= value <= MAX_CHANNEL:
-        raise ValueError(f"频道必须是 1~{MAX_CHANNEL} 的整数")
+def configure(channel=None, human_mouse=None):
+    """保存目标频道和是否模拟人鼠标；切换频道按钮也会用这些设置。"""
+    value = None
+    if channel is not None:
+        try:
+            value = int(channel)
+        except (TypeError, ValueError):
+            raise ValueError(f"频道必须是 1~{MAX_CHANNEL} 的整数") from None
+        if not 1 <= value <= MAX_CHANNEL:
+            raise ValueError(f"频道必须是 1~{MAX_CHANNEL} 的整数")
+    human = None if human_mouse is None else bool(human_mouse)
+    if value is None and human is None:
+        raise ValueError("没有需要保存的设置")
     with _lock:
-        _state["channel"] = value
+        if value is not None:
+            _state["channel"] = value
+        if human is not None:
+            _state["human_mouse"] = human
         _state["error"] = ""
     try:
         from bot import config
         cfg = config.load_cfg()
-        cfg["switch_channel"] = value
+        if value is not None:
+            cfg["switch_channel"] = value
+        if human is not None:
+            cfg["switch_channel_human_mouse"] = human
         config.save_cfg(cfg)
     except Exception as e:  # noqa: BLE001
         with _lock:
@@ -208,7 +228,7 @@ def _channel_relative(channel):
             CHANNEL_ROWS[index // len(CHANNEL_COLS)])
 
 
-def _click_match(frame, match, relative, kind, park=True):
+def _click_match(frame, match, relative, kind, park=True, human_mouse=True):
     score, x, y, width, height, scale = match
     cx = x + relative[0] * scale
     cy = y + relative[1] * scale
@@ -217,7 +237,7 @@ def _click_match(frame, match, relative, kind, park=True):
         raise RuntimeError(f"无法把 {kind} 映射到屏幕坐标")
     route = partyinvite.click_point(
         point, f"channel-switch-{kind}", frame_point=(cx, cy), frame=frame,
-        park=park)
+        park=park, snap_first=not bool(human_mouse))
     with _lock:
         _state["clicks"] += 1
         _state["last_click"] = time.time()
@@ -275,7 +295,7 @@ def _focus_game():
     raise RuntimeError(f"无法前置游戏窗口：{last_message}")
 
 
-def switch_once(channel=None):
+def switch_once(channel=None, human_mouse=None):
     """执行一遍切换频道流程，返回最新状态。
 
     这一步是用户点按钮触发的手动操作，不启动后台线程；真实点击只走当前选择的
@@ -287,11 +307,14 @@ def switch_once(channel=None):
         _state["busy"] = True
         _state["error"] = ""
         selected = _state["channel"] if channel is None else channel
+        selected_human = (
+            bool(human_mouse) if human_mouse is not None
+            else bool(_state.get("human_mouse", True)))
     clicked = False
     parked = False
     try:
-        if channel is not None:
-            configure(channel)
+        if channel is not None or human_mouse is not None:
+            configure(channel, human_mouse)
         selected = int(selected)
         if not 1 <= selected <= MAX_CHANNEL:
             raise ValueError(f"频道必须是 1~{MAX_CHANNEL} 的整数")
@@ -311,27 +334,31 @@ def switch_once(channel=None):
                 button = match_menu_button(frame)
                 if button is None:
                     raise RuntimeError("没找到菜单按钮、游戏菜单或切换频道弹窗")
-                _click_match(frame, button, MENU_BUTTON_REL, "menu-button", park=False)
+                _click_match(frame, button, MENU_BUTTON_REL, "menu-button",
+                             park=False, human_mouse=selected_human)
                 clicked = True
                 time.sleep(STEP_DELAY_S)
                 frame, menu = _wait_for_match("game_menu", GAME_MENU_FILE)
                 if menu is None:
                     raise RuntimeError("点击菜单后没有出现游戏菜单")
-            _click_match(frame, menu, MENU_SWITCH_REL, "menu-switch", park=False)
+            _click_match(frame, menu, MENU_SWITCH_REL, "menu-switch",
+                         park=False, human_mouse=selected_human)
             clicked = True
             time.sleep(STEP_DELAY_S)
             frame, dialog = _wait_for_match("dialog", DIALOG_FILE)
             if dialog is None:
                 raise RuntimeError("点击切换频道后没有出现频道弹窗")
 
-        _click_match(frame, dialog, _channel_relative(selected), "channel", park=False)
+        _click_match(frame, dialog, _channel_relative(selected), "channel",
+                     park=False, human_mouse=selected_human)
         clicked = True
         time.sleep(STEP_DELAY_S)
         # 选中频道后必须再点橙色“切换频道”按钮。光标要留在按钮上等游戏
         # 处理点击，不能刚抬起就归位；弹窗没关时再点确认按钮，最多 3 次。
         for attempt in range(CONFIRM_ATTEMPTS):
             _click_match(
-                frame, dialog, CONFIRM_REL, "confirm", park=False)
+                frame, dialog, CONFIRM_REL, "confirm", park=False,
+                human_mouse=selected_human)
             clicked = True
             time.sleep(0.2)
             if _dialog_closed(timeout=CONFIRM_WAIT_S):
@@ -345,7 +372,10 @@ def switch_once(channel=None):
                 f"点击切换频道按钮后弹窗没有关闭（已重试 {CONFIRM_ATTEMPTS} 次）")
         parked = True
         try:
-            partyinvite.park_cursor()
+            if selected_human:
+                partyinvite.park_cursor()
+            else:
+                partyinvite.park_cursor(direct=True)
         except Exception as e:  # noqa: BLE001 频道已切换成功，归位失败不回滚
             print(f"[channel] 光标归位失败: {type(e).__name__}: {e}",
                   flush=True)
@@ -361,7 +391,10 @@ def switch_once(channel=None):
     finally:
         if clicked and not parked:
             try:
-                partyinvite.park_cursor()
+                if selected_human:
+                    partyinvite.park_cursor()
+                else:
+                    partyinvite.park_cursor(direct=True)
             except Exception as e:  # noqa: BLE001
                 print(f"[channel] 光标归位失败: {type(e).__name__}: {e}",
                       flush=True)
@@ -370,4 +403,5 @@ def switch_once(channel=None):
 
 
 _state["channel"] = _load_saved_channel()
+_state["human_mouse"] = _load_saved_human_mouse()
 

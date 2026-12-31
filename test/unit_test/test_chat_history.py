@@ -129,12 +129,12 @@ class ChatHistoryTest(unittest.TestCase):
             service = chat.ChatHistoryService(history_dir=tmp)
 
             normalized = cv2.imread(str(root / filename))
-            self.assertEqual(normalized.shape, (12, 672, 3))
+            self.assertEqual(normalized.shape, (10, 672, 3))
             self.assertEqual(service.total_count(), 1)
             saved = json.loads((root / "history.json").read_text(encoding="utf-8"))
             self.assertEqual(saved["version"], chat.HISTORY_VERSION)
 
-    def test_previous_17_pixel_history_is_cropped_to_12(self):
+    def test_previous_17_pixel_history_is_cropped_to_10(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             entry_id = "1700000000000000001"
@@ -155,7 +155,32 @@ class ChatHistoryTest(unittest.TestCase):
             chat.ChatHistoryService(history_dir=tmp)
 
             tightened = cv2.imread(str(root / filename))
-            self.assertEqual(tightened.shape, (12, 672, 3))
+            self.assertEqual(tightened.shape, (10, 672, 3))
+
+    def test_previous_12_pixel_history_loses_bottom_two_pixels(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            entry_id = "1700000000000000002"
+            filename = f"{entry_id}.png"
+            previous = np.full((12, 672, 3), (127, 127, 127), dtype=np.uint8)
+            previous[:9, 40:120] = (40, 225, 250)
+            previous[10:, 40:120] = (10, 10, 10)
+            cv2.imwrite(str(root / filename), previous)
+            (root / "history.json").write_text(json.dumps({
+                "version": 5,
+                "entries": [{
+                    "id": entry_id,
+                    "file": filename,
+                    "timestamp": 1700000000.0,
+                    "fingerprint": "00" * 16,
+                }],
+            }), encoding="utf-8")
+
+            chat.ChatHistoryService(history_dir=tmp)
+
+            trimmed = cv2.imread(str(root / filename))
+            self.assertEqual(trimmed.shape, (10, 672, 3))
+            np.testing.assert_array_equal(trimmed, previous[:10])
 
     def test_send_uses_shortcut_paste_and_enter_in_order(self):
         events = []

@@ -2,6 +2,7 @@
 """导航调试接口在服务尚未绑定抓屏器时必须安全返回。"""
 
 import asyncio
+import json
 import os
 import sys
 import tempfile
@@ -992,6 +993,11 @@ class NavDebuggerStartupTests(unittest.TestCase):
         fake._auto_next = True
         fake._active_cancel = cancel
         fake._active_stop_reason = ""
+        fake.cfg = {"nav_enabled": True}
+        temp_dir = tempfile.TemporaryDirectory(prefix="nav-stop-config-")
+        self.addCleanup(temp_dir.cleanup)
+        fake._cfg_file = Path(temp_dir.name) / "navdbg.json"
+        fake._log = Mock()
         fake._halt = Mock()
         fake.state = Mock(return_value={"mode": "idle"})
         fake.touch = Mock()
@@ -1033,6 +1039,13 @@ class NavDebuggerStartupTests(unittest.TestCase):
         while not fake._halt.called and time.monotonic() < deadline:
             time.sleep(0.005)
         fake._halt.assert_called_once_with("页面上点了急停")
+        deadline = time.monotonic() + 0.5
+        while (not fake._cfg_file.exists()
+               and time.monotonic() < deadline):
+            time.sleep(0.005)
+        self.assertFalse(fake.cfg["nav_enabled"])
+        saved = json.loads(fake._cfg_file.read_text(encoding="utf-8"))
+        self.assertFalse(saved["nav_enabled"])
 
     def test_navigation_pages_expose_always_visible_stop_button(self):
         index = (ROOT / "webui" / "index.html").read_text(encoding="utf-8")
@@ -1043,6 +1056,19 @@ class NavDebuggerStartupTests(unittest.TestCase):
         self.assertIn('class="navStopButton"', index)
         self.assertIn("nav-path-active", index)
         self.assertIn('/api/navdbg/stop', index)
+        preview = index[index.index('<div class="preview-controls">'):
+                        index.index('<div class="lie-mobile-hud"')]
+        self.assertLess(
+            preview.index('id="navFloatingStop"'), preview.index('id="bgBtn"'))
+        self.assertRegex(
+            index,
+            r"#navFloatingStop \{\s*display:none; width:26px; height:26px;")
+        stop_start = index.index("async function stopNavigationNow")
+        stop_source = index[stop_start:
+                            index.index('document.addEventListener("keydown"',
+                                        stop_start)]
+        self.assertIn("window.setNavEnabledUi(false)", stop_source)
+        self.assertIn("window.navEnabled = false", stop_source)
         self.assertIn('id="btnStopTop"', nav)
         self.assertIn("$('btnStopTop').onclick = stopNavigation", nav)
 

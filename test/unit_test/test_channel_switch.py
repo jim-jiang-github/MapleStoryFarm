@@ -44,6 +44,7 @@ class ChannelSwitchTest(unittest.TestCase):
             channelswitch._state.clear()
             channelswitch._state.update({
                 "channel": 1,
+                "human_mouse": True,
                 "busy": False,
                 "last_action": "",
                 "last_score": 0.0,
@@ -144,7 +145,9 @@ class ChannelSwitchTest(unittest.TestCase):
 
     def test_config_default_and_clamp(self):
         self.assertEqual(botconfig.DEFAULTS["switch_channel"], 1)
+        self.assertTrue(botconfig.DEFAULTS["switch_channel_human_mouse"])
         self.assertEqual(botconfig.clamp_cfg({})["switch_channel"], 1)
+        self.assertTrue(botconfig.clamp_cfg({})["switch_channel_human_mouse"])
         self.assertEqual(botconfig.clamp_cfg({"switch_channel": 99})["switch_channel"], 30)
         self.assertEqual(botconfig.clamp_cfg({"switch_channel": 0})["switch_channel"], 1)
 
@@ -153,12 +156,19 @@ class ChannelSwitchTest(unittest.TestCase):
             data = channelswitch.configure(12)
         self.assertEqual(data["channel"], 12)
         self.assertEqual(save.call_args.args[0]["switch_channel"], 12)
+        self.assertTrue(save.call_args.args[0]["switch_channel_human_mouse"])
+        with patch.object(botconfig, "save_cfg") as save:
+            data = channelswitch.configure(human_mouse=False)
+        self.assertFalse(data["human_mouse"])
+        self.assertFalse(save.call_args.args[0]["switch_channel_human_mouse"])
         with self.assertRaises(ValueError):
             channelswitch.configure(31)
 
     def test_switch_from_open_dialog_clicks_channel_and_confirm(self):
         frame = _image("channel_dialog_frame.png")
         blank = np.zeros((768, 1366, 3), dtype=np.uint8)
+        with channelswitch._lock:
+            channelswitch._state["human_mouse"] = False
         with ExitStack() as stack:
             stack.enter_context(patch.object(
                 channelswitch.screen.grabber, "window_found", True))
@@ -190,7 +200,9 @@ class ChannelSwitchTest(unittest.TestCase):
         bring_front.assert_called_once()
         self.assertFalse(click.call_args_list[0].kwargs["park"])
         self.assertFalse(click.call_args_list[1].kwargs["park"])
-        park.assert_called_once_with()
+        self.assertTrue(click.call_args_list[0].kwargs["snap_first"])
+        self.assertTrue(click.call_args_list[1].kwargs["snap_first"])
+        park.assert_called_once_with(direct=True)
 
     def test_full_flow_focuses_game_and_keeps_menu_open_between_clicks(self):
         frames = [
@@ -306,22 +318,29 @@ class ChannelSwitchTest(unittest.TestCase):
         with patch.object(botconfig, "save_cfg"):
             got = client.get("/api/channel-switch/status")
             saved = client.post("/api/channel-switch/set", json={"channel": 7})
+            mode = client.post(
+                "/api/channel-switch/set", json={"human_mouse": False})
             bad = client.post("/api/channel-switch/set", json={"channel": 99})
         self.assertEqual(got.status_code, 200)
         self.assertTrue(saved.json()["ok"])
         self.assertEqual(saved.json()["channel"], 7)
+        self.assertFalse(mode.json()["human_mouse"])
         self.assertEqual(bad.status_code, 400)
         with patch.object(channelswitch, "switch_once",
-                          return_value={"ok": True, "channel": 7}):
-            switched = client.post("/api/channel-switch/switch", json={"channel": 7})
+                          return_value={"ok": True, "channel": 7}) as switch_once:
+            switched = client.post(
+                "/api/channel-switch/switch",
+                json={"channel": 7, "human_mouse": False})
         self.assertEqual(switched.status_code, 200)
         self.assertTrue(switched.json()["ok"])
+        switch_once.assert_called_once_with(7, False)
 
     def test_frontend_and_server_wire_up(self):
         html = (ROOT / "webui" / "index.html").read_text(encoding="utf-8")
         for token in (
             'id="channelSwitchRow"', 'id="switchChannel"',
             'id="channelSwitchBtn"', 'id="channelSwitchStat"',
+            'id="channelSwitchHumanMouse"', '模拟人鼠标',
             '<option value="30">30</option>',
             "/api/channel-switch/status", "/api/channel-switch/set",
             "/api/channel-switch/switch",

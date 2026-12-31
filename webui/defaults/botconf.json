@@ -41,6 +41,7 @@
   "reconnect_account": 1,
   "revive_mode": "town",
   "switch_channel": 1,
+  "switch_channel_human_mouse": true,
   "skills": [
     {
       "key": "ControlLeft",

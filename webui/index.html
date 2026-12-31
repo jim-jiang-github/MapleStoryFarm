@@ -203,7 +203,8 @@
   .preview-controls > #bgBtn,
   .preview-controls > #fpsBadge,
   .preview-controls > #phoneKeyboardBtn,
-  .preview-controls > #phonePadToggle {
+  .preview-controls > #phonePadToggle,
+  .preview-controls > #navFloatingStop {
     position: static; left: auto; right: auto; top: auto; transform: none;
   }
   #bgBtn {
@@ -247,14 +248,16 @@
   #tile #bgBtn,
   #tile #fpsBadge,
   #tile #phoneKeyboardBtn,
-  #tile #phonePadToggle {
+  #tile #phonePadToggle,
+  #tile #navFloatingStop {
     opacity: .3;
     transition: opacity .2s ease, background .12s, border-color .12s;
   }
   #tileWrap.controls-awake #tile #bgBtn,
   #tileWrap.controls-awake #tile #fpsBadge,
   #tileWrap.controls-awake #tile #phoneKeyboardBtn,
-  #tileWrap.controls-awake #tile #phonePadToggle { opacity: 1; }
+  #tileWrap.controls-awake #tile #phonePadToggle,
+  #tileWrap.controls-awake #tile #navFloatingStop { opacity: 1; }
   body.phone-preview .preview-controls {
     display: flex; position: absolute; right: 8px; top: 50%;
     transform: translateY(-50%); z-index: 60; flex-direction: column;
@@ -264,7 +267,8 @@
   body.phone-preview .preview-controls > #bgBtn,
   body.phone-preview .preview-controls > #fpsBadge,
   body.phone-preview .preview-controls > #phoneKeyboardBtn,
-  body.phone-preview .preview-controls > #phonePadToggle {
+  body.phone-preview .preview-controls > #phonePadToggle,
+  body.phone-preview .preview-controls > #navFloatingStop {
     position: static; left: auto; right: auto; top: auto; transform: none;
   }
   .fpsbadge {
@@ -1543,6 +1547,17 @@
   .lierow .quest-human-mouse {
     display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
   }
+  .quest-task-card {
+    margin-top: 10px; padding: 10px;
+    border: 1px solid #d6d3d1; border-radius: 10px; background: #fafaf9;
+  }
+  .quest-task-card + .quest-task-card { margin-top: 8px; }
+  .quest-task-heading {
+    display: flex; align-items: center; gap: 7px; margin-bottom: 8px;
+    color: #44403c; font-size: 12px; font-weight: 800;
+  }
+  .quest-task-card .lierow { margin-top: 0; margin-bottom: 8px; }
+  .quest-task-card .unlock-trace { margin: 0; }
   .lierow .game-shutdown {
     display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
   }
@@ -1912,12 +1927,14 @@
   #navStopBtn:hover:not(:disabled) { background:#a92f43; }
   #navStopBtn:disabled { opacity:.38; cursor:default; }
   #navFloatingStop {
-    display:none; position:absolute; right:8px; top:8px; z-index:70;
-    align-items:center; gap:4px; padding:6px 10px; border-radius:999px;
+    display:none; width:26px; height:26px; padding:0; border-radius:50%;
+    align-items:center; justify-content:center; overflow:hidden;
     border:1px solid #ef6678; background:rgba(135,29,47,.94); color:#fff;
-    font:600 12px/1.2 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;
+    font:700 10px/1 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;
+    font-size:0;
     box-shadow:0 3px 12px rgba(0,0,0,.42); cursor:pointer; touch-action:manipulation;
   }
+  #navFloatingStop::before { content:"■"; font-size:10px; line-height:1; }
   body.nav-path-active #navFloatingStop { display:inline-flex; }
   /* 已保存的小地图框选遮罩：常驻显示区域和当前匹配地图 */
   /* 遮罩常驻只为让「刷新小地图」图标第一次加载就可见；绿框等识别结果出来才显示 */
@@ -2443,17 +2460,19 @@
   }
   #chatHistoryList {
     display:flex; flex-direction:column; gap:1px;
-    max-height:42vh; overflow:auto; padding-right:2px;
+    max-height:42vh; overflow-x:hidden; overflow-y:auto;
+    scrollbar-gutter:stable; padding-right:2px;
   }
   #chatPanel .chat-history-item {
     flex:0 0 auto; padding:0; border:0; background:transparent;
   }
   #chatPanel .chat-history-image {
     display:block; width:100%; padding:0; border:0; background:transparent;
-    overflow-x:auto; overflow-y:hidden; text-align:left; cursor:zoom-in;
+    border-radius:0; overflow-x:auto; overflow-y:hidden;
+    text-align:left; cursor:zoom-in;
   }
   #chatPanel .chat-history-image img {
-    display:block; width:auto; max-width:none; height:12px;
+    display:block; width:auto; max-width:none; height:10px; border-radius:0;
   }
   #chatPanel .chat-history-empty {
     padding:22px 10px; border:1px dashed #d6d3d1; border-radius:9px;
@@ -4113,6 +4132,7 @@
           <button id="phoneKeyboardBtn" type="button" aria-label="键盘输入" title="向电脑发送键盘文字">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M10 13h.01M14 13h.01M18 13h.01M8 16h8"/></svg>
           </button>
+          <button id="navFloatingStop" class="navStopButton" type="button" title="立即停止自动寻路并松开所有按键" aria-label="停止自动寻路" disabled>■ 停止寻路</button>
           <button id="bgBtn" type="button" aria-label="显示游戏画面" aria-pressed="false" title="切换游戏画面；关闭时只显示标注，不影响识别和挂机">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="eye-off" d="M4 4l16 16"/></svg>
           </button>
@@ -4129,7 +4149,6 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="7" r="2.4"/><path d="M12 9.4v5M9 14.4h6l2 3.6H7l2-3.6Z"/></svg>
           </button>
         </div>
-        <button id="navFloatingStop" class="navStopButton" type="button" title="立即停止自动寻路并松开所有按键" aria-label="停止自动寻路" disabled>■ 停止寻路</button>
         <div class="lie-mobile-hud" id="lieMobileHud" title="测谎成功与失败次数" aria-label="测谎成功与失败次数">
           <span class="r"><span class="k">成功</span><span class="v ok" id="lieMobileSuccess">0</span></span>
           <span class="r"><span class="k">失败</span><span class="v bad" id="lieMobileFail">0</span></span>
@@ -4521,6 +4540,9 @@
             </select>
           </label>
           <button id="channelSwitchBtn" class="mini" type="button" title="识别游戏右下角菜单并切换到所选频道">切换频道</button>
+          <label class="check" title="开启时鼠标按拟人轨迹移动，速度较慢；关闭时直接定位并点击">
+            <input id="channelSwitchHumanMouse" type="checkbox" checked>模拟人鼠标
+          </label>
           <span id="channelSwitchStat">待机</span>
         </div>
         <div class="lierow" id="gameShutdownRow">
@@ -4532,25 +4554,25 @@
           <button id="gameShutdownCancelBtn" class="mini" type="button" title="取消已设定的定时">取消</button>
           <span id="gameShutdownStat">未设定</span>
         </div>
-        <div class="lierow" id="questRow">
-          <label class="channel-switch" title="选择委托所属的大类；不同大类会显示各自对应的任务物品">大类
-            <select id="questCategory" aria-label="委托大类"><option value="sergeant_charlie">查理中士的任务</option></select>
-          </label>
-          <label class="channel-switch" title="选择要提交的任务物品；列表只显示物品名称">任务
-            <select id="questItem" aria-label="任务物品"><option value="">加载中…</option></select>
-          </label>
-          <label class="quest-loops" title="完成完整对话和执行交换的循环次数">循环
-            <input id="questLoops" type="number" min="1" max="999" step="1" value="1" aria-label="委托循环次数"> 次
-          </label>
-          <label class="quest-human-mouse" title="开启时鼠标按拟人轨迹平滑移动并晃动后点击；关闭时鼠标直接瞬间移到目标并点击">模拟人鼠标
-            <span class="switch"><input id="questHumanMouse" type="checkbox" checked aria-label="模拟人鼠标操作"><span class="knob"></span></span>
-          </label>
-          <button id="questRunBtn" class="mini" type="button" title="优先识别人物脸部，被遮挡时改用屋顶定位，并按所选物品循环完成交换">开始任务</button>
-          <button id="questStopBtn" class="mini" type="button" title="停止后续识别与点击" disabled>停止</button>
-          <button id="questResetBtn" class="mini" type="button" title="清除当前委托的执行结果">重置</button>
-          <span id="questStat">待机</span>
-        </div>
-        <pre id="questTrace" class="unlock-trace" hidden aria-live="polite"></pre>
+        <section id="questTaskCard" class="quest-task-card" data-quest-category="sergeant_charlie">
+          <div class="quest-task-heading"><span>查理中士的任务</span></div>
+          <div class="lierow" id="questRow">
+            <label class="channel-switch" title="选择要提交的任务物品；列表只显示物品名称">任务
+              <select id="questItem" aria-label="任务物品"><option value="">加载中…</option></select>
+            </label>
+            <label class="quest-loops" title="完成完整对话和执行交换的循环次数">循环
+              <input id="questLoops" type="number" min="1" max="999" step="1" value="1" aria-label="委托循环次数"> 次
+            </label>
+            <label class="quest-human-mouse" title="开启时鼠标按拟人轨迹平滑移动并晃动后点击；关闭时鼠标直接瞬间移到目标并点击">模拟人鼠标
+              <span class="switch"><input id="questHumanMouse" type="checkbox" checked aria-label="模拟人鼠标操作"><span class="knob"></span></span>
+            </label>
+            <button id="questRunBtn" class="mini" type="button" title="优先识别人物脸部，被遮挡时改用屋顶定位，并按所选物品循环完成交换">开始任务</button>
+            <button id="questStopBtn" class="mini" type="button" title="停止后续识别与点击" disabled>停止</button>
+            <button id="questResetBtn" class="mini" type="button" title="清除当前委托的执行结果">重置</button>
+            <span id="questStat">待机</span>
+          </div>
+          <pre id="questTrace" class="unlock-trace" hidden aria-live="polite"></pre>
+        </section>
         <div class="lierow" id="qualityRow">
           <label class="channel-switch" title="按输出高度选择手机竖屏清晰度；横屏和电脑画面不受影响，设置立即生效">竖屏清晰度</label>
           <div class="quality-picks" id="phoneQualityPicks">
@@ -8236,12 +8258,17 @@
 
   /* ================= 游戏内切换频道 ================= */
   const switchChannel = $("switchChannel"), channelSwitchBtn = $("channelSwitchBtn"),
+    channelSwitchHumanMouse = $("channelSwitchHumanMouse"),
     channelSwitchStat = $("channelSwitchStat");
   let channelSwitchState = null;
   function paintChannelSwitch(s) {
     if (!s) return;
     channelSwitchState = s;
     if (switchChannel) switchChannel.value = String(s.channel || 1);
+    if (channelSwitchHumanMouse) {
+      channelSwitchHumanMouse.checked = s.human_mouse !== false;
+      channelSwitchHumanMouse.disabled = !!s.busy;
+    }
     if (channelSwitchBtn) channelSwitchBtn.disabled = !!s.busy;
     let text = "待机";
     if (s.busy) {
@@ -8279,11 +8306,32 @@
       switchChannel.disabled = false;
     }
   });
+  if (channelSwitchHumanMouse) channelSwitchHumanMouse.addEventListener("change", async () => {
+    const requested = channelSwitchHumanMouse.checked;
+    channelSwitchHumanMouse.disabled = true;
+    try {
+      const s = await postJSON("/api/channel-switch/set", {
+        channel: Number(switchChannel.value),
+        human_mouse: requested,
+      });
+      paintChannelSwitch(s);
+      toast(requested ? "切换频道将模拟人鼠标" : "切换频道将直接快速点击");
+    } catch (e) {
+      channelSwitchHumanMouse.checked = channelSwitchState
+        ? channelSwitchState.human_mouse !== false : true;
+      toast("鼠标模式设置失败: " + e.message, true);
+    } finally {
+      channelSwitchHumanMouse.disabled = !!(channelSwitchState && channelSwitchState.busy);
+    }
+  });
   if (channelSwitchBtn) channelSwitchBtn.addEventListener("click", async () => {
     channelSwitchBtn.disabled = true;
     if (channelSwitchStat) channelSwitchStat.textContent = "正在切换频道…";
     try {
-      const s = await postJSON("/api/channel-switch/switch", { channel: Number(switchChannel.value) });
+      const s = await postJSON("/api/channel-switch/switch", {
+        channel: Number(switchChannel.value),
+        human_mouse: channelSwitchHumanMouse ? channelSwitchHumanMouse.checked : true,
+      });
       paintChannelSwitch(s);
       if (!s.ok) toast("切换频道失败: " + (s.msg || s.error || "未知错误"), true);
     } catch (e) {
@@ -8353,13 +8401,12 @@
   /* ================= 材料委托 ================= */
   const questRunBtn = $("questRunBtn"), questStopBtn = $("questStopBtn"),
     questResetBtn = $("questResetBtn"),
-    questCategory = $("questCategory"),
     questItem = $("questItem"), questLoops = $("questLoops"),
     questHumanMouse = $("questHumanMouse"),
     questStat = $("questStat"), questTrace = $("questTrace");
   const QUEST_HUMAN_MOUSE_KEY = "questHumanMouse";
+  const QUEST_CATEGORY = "sergeant_charlie";
   let questState = null;
-  let questCategoriesSignature = "";
   let questItemsSignature = "";
   if (questHumanMouse) {
     let humanMouse = true;
@@ -8374,13 +8421,6 @@
           questHumanMouse.checked ? "1" : "0");
       } catch (e) { /* 隐私模式 */ }
     });
-  }
-  function selectedQuestCategory() {
-    if (!questCategory || !questState || !Array.isArray(questState.categories)) {
-      return null;
-    }
-    return questState.categories.find((item) =>
-      item && item.id === questCategory.value) || null;
   }
   function fillQuestItems(items, preferred = "") {
     if (!questItem || !Array.isArray(items)) return;
@@ -8397,42 +8437,13 @@
     }
     if (previous && items.includes(previous)) questItem.value = previous;
   }
-  function fillQuestCategories(s) {
-    if (!questCategory || !Array.isArray(s.categories)
-        || !s.categories.length) return;
-    const signature = s.categories.map((item) =>
-      String(item && item.id || "") + "\u001e" + String(item && item.name || "")
-    ).join("\u001f");
-    if (signature === questCategoriesSignature) return;
-    questCategoriesSignature = signature;
-    const previous = questCategory.value;
-    questCategory.replaceChildren(...s.categories.map((item) => {
-      const option = document.createElement("option");
-      option.value = String(item.id || "");
-      option.textContent = String(item.name || "");
-      return option;
-    }));
-    const preferred = s.categories.some((item) => item.id === previous)
-      ? previous : s.category;
-    if (preferred) questCategory.value = preferred;
-  }
-  if (questCategory) {
-    questCategory.addEventListener("change", () => {
-      const category = selectedQuestCategory();
-      if (category) fillQuestItems(category.items);
-    });
-  }
   function paintQuest(s) {
     if (!s) return;
     questState = s;
-    fillQuestCategories(s);
-    const category = selectedQuestCategory();
-    const items = category && Array.isArray(category.items) ? category.items : s.items;
-    if (items && items.length) fillQuestItems(items);
+    if (Array.isArray(s.items) && s.items.length) fillQuestItems(s.items);
     if (questRunBtn) questRunBtn.disabled = !!s.running;
     if (questStopBtn) questStopBtn.disabled = !s.running;
     if (questResetBtn) questResetBtn.disabled = !!s.running;
-    if (questCategory) questCategory.disabled = !!s.running;
     if (questItem) questItem.disabled = !!s.running;
     if (questHumanMouse) questHumanMouse.disabled = !!s.running;
     if (questStat) {
@@ -8464,28 +8475,22 @@
     }
   }
   if (questRunBtn) questRunBtn.addEventListener("click", async () => {
-    const category = questCategory ? questCategory.value : "";
     const item = questItem ? questItem.value : "";
     const loops = Math.max(1, Math.min(999,
       Math.round(Number(questLoops && questLoops.value) || 1)));
     const humanMouse = questHumanMouse ? questHumanMouse.checked : true;
     if (questLoops) questLoops.value = String(loops);
-    if (!category) {
-      toast("请先选择委托大类", true);
-      return;
-    }
     if (!item) {
       toast("请先选择任务物品", true);
       return;
     }
     questRunBtn.disabled = true;
-    if (questCategory) questCategory.disabled = true;
     if (questItem) questItem.disabled = true;
     if (questHumanMouse) questHumanMouse.disabled = true;
     if (questStat) questStat.textContent = "正在执行委托流程…";
     try {
       const pending = postJSON("/api/quest/run", {
-        category, item, loops, human_mouse: humanMouse,
+        category: QUEST_CATEGORY, item, loops, human_mouse: humanMouse,
       });
       // 等服务端真正进入运行态后再启用“停止”，避免启动瞬间的请求竞态。
       pollQuest();
@@ -8498,7 +8503,6 @@
       toast("委托流程失败: " + e.message, true);
     } finally {
       if (questRunBtn) questRunBtn.disabled = !!(questState && questState.running);
-      if (questCategory) questCategory.disabled = !!(questState && questState.running);
       if (questItem) questItem.disabled = !!(questState && questState.running);
       if (questHumanMouse) questHumanMouse.disabled = !!(questState && questState.running);
     }
@@ -12265,6 +12269,7 @@
       input.checked = on;
       if (needRefresh) refresh();
     }
+    window.setNavEnabledUi = apply;
     async function load() {
       try {
         const d = await (await fetch("/api/navdbg/state", { cache: "no-store" })).json();
@@ -13158,7 +13163,8 @@
     const grid = $("appGrid"), panes = $("appPanes");
     if (!grid || !panes) return;
     const menu = $("appMenu");
-    const APP_PANE_WIDTHS = { profile: 280 };
+    // 聊天截图本身宽 672px，PC 端留出内边距后仍能整行显示，避免横向滚动。
+    const APP_PANE_WIDTHS = { profile: 280, chat: 760 };
     const APPS = [
       { id: "bot", label: "挂机", icon: "#ico-bot", direct: true },
       { id: "profile", label: "角色", icon: "#ico-profile", blocks: ["profileDock"], status: "profileSelectedName" },
@@ -13175,7 +13181,7 @@
       { id: "reconnect", label: "重连", icon: "#ico-reconnect", blocks: ["reconnectRow"], status: "reconnectStat" },
       { id: "channel", label: "频道", icon: "#ico-channel", blocks: ["channelSwitchRow"], status: "channelSwitchStat" },
       { id: "shutdown", label: "定时", icon: "#ico-shutdown", blocks: ["gameShutdownRow"], status: "gameShutdownStat" },
-      { id: "quest", label: "委托", icon: "#ico-quest", blocks: ["questRow", "questTrace"], status: "questStat" },
+      { id: "quest", label: "委托", icon: "#ico-quest", blocks: ["questTaskCard"], status: "questStat" },
       { id: "quality", label: "画质", icon: "#ico-quality", blocks: ["qualityRow"], status: "qualityStat" },
     ];
     const paneById = {};
@@ -13912,6 +13918,15 @@
         setTimeout(() => { refreshSetup(); }, 80);
       }
       disarmGoalPick();
+      // 停止寻路后同步关闭地形标注开关，并立即断开 /stream 的 nav=1。
+      const navSwitch = document.getElementById("navSwitch");
+      if (navSwitch) navSwitch.checked = false;
+      window.navEnabled = false;
+      if (typeof window.setNavEnabledUi === "function") {
+        window.setNavEnabledUi(false);
+      } else {
+        refresh();
+      }
       if (window.toast) window.toast("已停止寻路并松开所有按键");
     } catch (e) {
       if (window.toast) window.toast("停止失败：" + (e.message || e), true);
