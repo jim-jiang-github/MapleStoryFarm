@@ -159,6 +159,7 @@ class PrecisionNudgeTest(unittest.TestCase):
             "to": [112.0, 200.0], "dx": 12.0, "dy": 0.0,
             "dir": 1, "precise": True,
         }, events)
+        pilot.precision_goal_eps = 4.0
         pilot.tick((100.0, 200.0), 0.05)
         pilot.tick((100.0, 200.0), 0.05)
         status = pilot.tick((110.0, 200.0), 0.05)
@@ -488,6 +489,50 @@ class PrecisionNudgeTest(unittest.TestCase):
         self.assertIn(("jump", True), events)
         self.assertIn("jumpgrab", pilot.note)
 
+    def test_failed_diagonal_rope_jump_approaches_before_retrying(self):
+        events = []
+
+        class PulseSender:
+            def __call__(self, name, down):
+                events.append((name, bool(down)))
+
+        pilot = Pilot(PulseSender(), tol={"rope_jump_dx": 100.0})
+        step = {
+            "action": "climb", "from": [975.0, 365.0],
+            "to": [975.0, 125.0], "dx": 0.0, "dy": -240.0,
+            "rope_x": 975.0, "rope": [125.0, 365.0],
+            "climb_dir": "up", "need_jump": False,
+        }
+        pilot.set_plan([step])
+        pilot.begin((1050.0, 365.0))
+
+        positions = [
+            (1050.0, 365.0), (1050.0, 350.0), (1048.0, 330.0),
+            (1046.0, 315.0), (1044.0, 320.0), (1042.0, 340.0),
+            (1040.0, 360.0),
+        ]
+        for x, y in positions:
+            pilot.tick((x, y), 0.05)
+        for _ in range(7):
+            status = pilot.tick((1040.0, 365.0), 0.05)
+
+        self.assertEqual(pilot._rope_grab_phase, "approach")
+        self.assertEqual(pilot._grab_n, 1, "抓空前不能原地反复起跳")
+        self.assertEqual(status["keys"], ["left"])
+        self.assertNotIn("up", status["keys"])
+
+        for x in (1036.0, 1032.0, 1028.0, 1024.0):
+            pilot.tick((x, 365.0), 0.05)
+        for _ in range(3):
+            status = pilot.tick((1020.0, 365.0), 0.05)
+
+        self.assertEqual(pilot._rope_grab_phase, "air")
+        self.assertEqual(pilot._grab_n, 2)
+        self.assertEqual(status["keys"], ["left", "up"],
+                         "站稳后应从已经靠近绳子的位置再次斜跳")
+        self.assertGreaterEqual(
+            sum(1 for name, down in events if name == "jump" and down), 2)
+
     def test_midair_rope_jump_does_not_latch_at_sixteen_pixels(self):
         """跳起后横移到绳旁 16px 不能立刻锁存对齐，否则会松开方向飞过绳。"""
         pilot = Pilot(lambda _name, _down: None,
@@ -511,6 +556,56 @@ class PrecisionNudgeTest(unittest.TestCase):
         self.assertIn("left", status["keys"],
                       "空中继续朝绳修正，直到真正升上绳")
         self.assertIn("up", status["keys"])
+
+        # 先越过绳子落到另一侧时仍要反向修正，不能只剩 Up 原地等待。
+        status = pilot.tick((960.0, 330.0), 0.05)
+        self.assertIn("right", status["keys"])
+        self.assertIn("up", status["keys"])
+
+    def test_side_rope_step_approaches_its_closer_launch_window(self):
+        pilot = Pilot(lambda _name, _down: None,
+                      tol={"rope_jump_dx": 100.0})
+        step = {
+            "action": "climb", "from": [1030.0, 365.0],
+            "to": [975.0, 125.0], "dx": -55.0, "dy": -240.0,
+            "rope_x": 975.0, "rope": [125.0, 365.0],
+            "climb_dir": "up", "need_jump": False,
+            "side_launch_dx": 25.0,
+        }
+        pilot.set_plan([step])
+        pilot.begin((1030.0, 365.0))
+
+        done, want = pilot._control(step, "climb", 1030.0, 365.0, 0.05)
+        self.assertFalse(done)
+        self.assertEqual(want, {"left"})
+        self.assertEqual(pilot._grab_n, 0,
+                         "尚未进入导航图给出的近距起跳窗，不能提前跳")
+
+    def test_false_rope_grip_is_cleared_and_retried(self):
+        pilot = Pilot(lambda _name, _down: None,
+                      tol={"rope_jump_dx": 100.0})
+        step = {
+            "action": "climb", "from": [516.0, 1263.0],
+            "to": [491.0, 934.0], "dx": -25.0, "dy": -329.0,
+            "rope_x": 495.0, "rope": [935.0, 1197.0],
+            "climb_dir": "up", "need_jump": True,
+            "side_launch_dx": 21.0,
+        }
+        pilot.set_plan([step])
+        pilot.begin((516.0, 1263.0))
+        pilot._rope_aligned = True
+        pilot._rope_started_on = True
+        pilot._rope_y0 = 1263.0
+        pilot._rope_best_y = 1172.0
+        pilot._rope_launch_y = 1263.0
+
+        done, want = pilot._control(step, "climb", 544.0, 1263.0, 0.05)
+
+        self.assertFalse(done)
+        self.assertFalse(pilot._rope_started_on,
+                         "落回起跳地面必须解除误判抓绳，不能只按上原地停住")
+        self.assertEqual(pilot._rope_grab_phase, "approach")
+        self.assertIn("left", want)
 
     def test_rope_walks_only_until_entering_early_jump_window(self):
         pilot = Pilot(lambda _name, _down: None,

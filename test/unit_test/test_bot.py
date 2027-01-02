@@ -1524,9 +1524,15 @@ check("范围：黄点刚丢失时仍封外侧", "right" not in down_keys(c), c)
 check("范围：黄点丢失后继续巡逻", b._held == -1, (c, b._held))
 check("范围：短暂沿用最后确认的墙", b._diag.get("mm_wall") == 1, b._diag)
 
-# 超过盲走窗口后不再沿用旧墙，避免换地图/换范围后错误封路。
+# 低帧率/高延迟下黄点可能连续丢几帧：超过盲走窗口后仍保守封住最后确认的外侧，
+# 只放行往回走，避免越界后继续朝外按方向；拿到新的可信黄点才解锁。
 c = step(b, m=[], size=(1366, 768), dot=None, now=8001.0)
-check("范围：旧墙超过 0.5s 后失效", b._diag.get("mm_wall") is None, b._diag)
+check("范围：黄点长时间丢失仍保守封住外侧", b._diag.get("mm_wall") == 1, b._diag)
+check("范围：保守封边时仍允许短暂向内退回", b._held == -1, b._held)
+c = step(b, m=[], size=(1366, 768), dot=None, now=8003.2)
+check("范围：向内盲走超时后停住等定位", b._held == 0, b._held)
+c = step(b, m=[], size=(1366, 768), dot=[0.5, 0.5], now=8001.1)
+check("范围：新黄点回到安全区后解锁旧墙", b._diag.get("mm_wall") is None, b._diag)
 
 # 连招等待段必须受范围控制：黄点丢失时松手，且不能继续续招。
 b = make(mode="area")
@@ -1812,6 +1818,106 @@ check("禁用后不出手", ATK not in down_keys(c), c)
 check("禁用后不进候选", b._diag.get("cand_keys") == [], b._diag.get("cand_keys"))
 check("旧配置没有 enabled 视为启用",
       bot.config.clamp_cfg({"skills": [{"key": ATK}]})["skills"][0]["enabled"] is True)
+
+print("\n[41] 范围模式效率与防越界：密度选边、提前折返、短距贴近、预测制动")
+area_view = [0.1, 0.0, 0.9, 1.0]
+area_hud = [0, 0, 1366, 768]
+right_far = [{"name": "Stump", "box": [820, 250, 880, 310], "conf": 0.9}]
+left_near = [{"name": "Stump", "box": [390, 250, 450, 310], "conf": 0.9}]
+b = make(mode="area")
+b.cfg["mm_zone"] = Z
+b._patrol_dir = -1
+c = step(b, m=right_far, size=(1366, 768), dot=[0.5, 0.5],
+         view=area_view, hud=area_hud, now=10000.0)
+check("右侧怪多：原往左巡逻改为往右", b._patrol_dir == 1 and "right" in down_keys(c),
+      (b._patrol_dir, c))
+check("密度选边状态明确", "按怪物分布" in b.snapshot()[1]["act"],
+      b.snapshot()[1]["act"])
+
+b = make(mode="area")
+b.cfg["mm_zone"] = Z
+b._patrol_dir = -1
+c = step(b, m=left_near + right_far, size=(1366, 768), dot=[0.5, 0.5],
+         view=area_view, hud=area_hud, now=10000.0)
+check("密度优势不足迟滞：保持原巡逻方向", b._patrol_dir == -1 and "left" in down_keys(c),
+      (b._patrol_dir, c))
+
+b = make(mode="area")
+b.cfg["mm_zone"] = Z
+b._patrol_dir = 1
+c = step(b, m=[], size=(1366, 768), dot=[0.74, 0.5], now=10100.0)
+check("靠近边界且前方无怪：提前折返不等撞墙",
+      b._patrol_dir == -1 and "left" in down_keys(c), (b._patrol_dir, c))
+check("提前折返状态明确", "提前折返" in b.snapshot()[1]["act"],
+      b.snapshot()[1]["act"])
+
+right_close = [{"name": "Stump", "box": [760, 250, 820, 310], "conf": 0.9}]
+b = make(mode="area")
+b.cfg["mm_zone"] = Z
+b._patrol_dir = 1
+c = step(b, m=right_close, size=(1366, 768), dot=[0.5, 0.5],
+         view=area_view, hud=area_hud, now=10200.0)
+check("技能带外很近的怪：短距离贴近", "right" in down_keys(c), c)
+check("贴近状态明确", "短距离贴近" in b.snapshot()[1]["act"],
+      b.snapshot()[1]["act"])
+
+b = make(mode="area")
+b.cfg["mm_zone"] = Z
+b._patrol_dir = 1
+step(b, m=[], size=(1366, 768), dot=[0.50, 0.5], now=10300.00)
+step(b, m=[], size=(1366, 768), dot=[0.58, 0.5], now=10300.02)
+c = step(b, m=[], size=(1366, 768), dot=[0.62, 0.5], now=10300.04)
+check("预测制动：真实黄点尚未越线就先松朝外键",
+      "right" not in down_keys(c) and b._diag.get("mm_wall") == 1
+      and b._diag.get("pred_dot", [0])[0] > 0.75,
+      (c, b._diag.get("mm_wall"), b._diag.get("pred_dot")))
+
+print("\n[42] 打怪模式分类：经典范围 / 智能范围 / 运行中动态切换")
+ids = [m["id"] for m in bot.config.BOT_MODES]
+check("模式目录包含定点、经典范围、智能范围",
+      ids == ["fixed", "area_classic", "area_smart"], ids)
+check("模式 id 从配置映射到下拉值",
+      bot.config.bot_mode_id({"bot_mode": "area", "area_style": "classic"}) == "area_classic"
+      and bot.config.bot_mode_id({"bot_mode": "area", "area_style": "smart"}) == "area_smart"
+      and bot.config.bot_mode_id({"bot_mode": "fixed"}) == "fixed")
+
+b = make(mode="area")
+b.cfg["mm_zone"] = Z
+b.cfg["area_style"] = "classic"
+b._patrol_dir = -1
+c = step(b, m=right_far, size=(1366, 768), dot=[0.5, 0.5],
+         view=area_view, hud=area_hud, now=10400.0)
+check("经典范围：不按密度选边", b._patrol_dir == -1 and "left" in down_keys(c),
+      (b._patrol_dir, c))
+b = make(mode="area")
+b.cfg["mm_zone"] = Z
+b.cfg["area_style"] = "classic"
+b._patrol_dir = 1
+c = step(b, m=[], size=(1366, 768), dot=[0.74, 0.5], now=10400.0)
+check("经典范围：不在靠近边界时提前折返", b._patrol_dir == 1 and "right" in down_keys(c),
+      (b._patrol_dir, c))
+
+b = make(mode="area")
+b.cfg["mm_zone"] = Z
+b._patrol_dir = -1
+step(b, m=right_far, size=(1366, 768), dot=[0.5, 0.5],
+     view=area_view, hud=area_hud, now=10500.0)
+check("切换前：智能范围已按密度转向", b._patrol_dir == 1, b._patrol_dir)
+b.cfg = bot.config.clamp_cfg(dict(b.cfg, area_style="classic"))
+b._patrol_dir = -1
+b._smart_left, b._smart_right = 2.0, 0.0
+b._area_speed_u_s = 0.5
+b.update_cfg({"area_style": "classic"}, save=False)
+check("动态切换后：密度分和速度预测清零",
+      b._smart_left == 0 and b._area_speed_u_s == 0, (b._smart_left, b._area_speed_u_s))
+c = step(b, m=right_far, size=(1366, 768), dot=[0.5, 0.5],
+         view=area_view, hud=area_hud, now=10500.2)
+check("动态切到经典范围：立即按经典策略走",
+      b._patrol_dir == -1 and "left" in down_keys(c), (b._patrol_dir, c))
+step(b, m=[], size=(1366, 768), dot=[0.8, 0.5], now=10500.4)
+step(b, m=[], size=(1366, 768), dot=None, now=10501.0)
+check("经典范围：黄点丢失 0.5s 后旧墙失效（fail-open）",
+      b._diag.get("mm_wall") is None, b._diag.get("mm_wall"))
 
 print("\n通过 {} / {}".format(ok, ok + fail))
 sys.exit(1 if fail else 0)

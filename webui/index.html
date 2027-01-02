@@ -309,6 +309,7 @@
   .lie-mobile-hud .bad { color: #ef4444; }
   body.phone-preview #tile #detDock, body.phone-preview #tile #profileDock,
   body.phone-preview #tile #skillDock, body.phone-preview #tile #buffDock, body.phone-preview #tile #keyDock, body.phone-preview #tile #lieDock,
+  body.phone-preview #tile #botModeDock,
   body.phone-preview #tile #customKeyDock,
   body.phone-preview #tile #navHudMask,
   body.phone-preview #tile #mmLayer, body.phone-preview #tile .hudstats,
@@ -420,6 +421,7 @@
   .mi-scan { background:linear-gradient(145deg,#60a5fa,#2563eb); }
   .mi-lie { background:linear-gradient(145deg,#fb7185,#dc2626); }
   .mi-key { background:linear-gradient(145deg,#eab308,#a16207); }
+  .mi-mode { background:linear-gradient(145deg,#38bdf8,#0284c7); }
   .mi-violet { background:linear-gradient(145deg,#a78bfa,#6d28d9); }
   .mi-green { background:linear-gradient(145deg,#4ade80,#16a34a); }
   /* 识别与测谎分开：识别在测谎左边，两个入口各自有独立面板。 */
@@ -1674,7 +1676,7 @@
   /* 移进详细面板后，预览上的悬浮定位全部失效，面板内容常规铺开。 */
   .app-pane .dock, .app-pane #detDock, .app-pane #lieDock,
   .app-pane #skillDock, .app-pane #keyDock, .app-pane #buffDock,
-  .app-pane #profileDock, .app-pane #customKeyDock {
+  .app-pane #profileDock, .app-pane #customKeyDock, .app-pane #botModeDock {
     position: static; right: auto; bottom: auto; z-index: auto;
     width: 100%; max-width: none; margin: 0; font-size: 12px;
   }
@@ -1686,7 +1688,8 @@
     pointer-events: auto; border: 0; border-radius: 0; padding: 0;
     background: transparent; box-shadow: none; backdrop-filter: none;
   }
-  .app-pane #skillPopover, .app-pane #keyPopover, .app-pane #buffPopover {
+  .app-pane #skillPopover, .app-pane #keyPopover, .app-pane #buffPopover,
+  .app-pane #botModePopover {
     position: static; display: flex; width: 100%; max-height: none;
     overflow: visible; opacity: 1; visibility: visible; transform: none;
     pointer-events: auto; border: 0; border-radius: 0; padding: 0;
@@ -1796,7 +1799,8 @@
   .quality-picks button.mini { margin-left: 0; }
   /* 预览画面不再保留功能图标入口 */
   #tile #detDock, #tile #lieDock, #tile #skillDock, #tile #keyDock,
-  #tile #buffDock, #tile #profileDock, #tile #customKeyDock { display: none !important; }
+  #tile #buffDock, #tile #profileDock, #tile #customKeyDock,
+  #tile #botModeDock { display: none !important; }
   .unlock-trace {
     margin: 6px 0 0; padding: 6px 8px; border: 1px solid var(--border);
     border-radius: 6px; background: #f8fafc; color: #475569;
@@ -2009,6 +2013,7 @@
   body.mm-zoom-on #tile #keyDock,
   body.mm-zoom-on #tile #lieDock,
   body.mm-zoom-on #tile #customKeyDock,
+  body.mm-zoom-on #tile #botModeDock,
   body.mm-zoom-on #tile .hudstats,
   body.mm-zoom-on .preview-controls { display: none !important; }
   body.mm-zoom-on:not(.mm-zoom-area) #tileWrap #maskLayer { display: none !important; }
@@ -2290,6 +2295,50 @@
     width:58px; padding:2px 4px; border:1px solid var(--border); border-radius:6px;
     font:inherit; font-size:11px; color:var(--text); text-align:center;
   }
+  .bot-mode-select {
+    height:26px; max-width:100%; padding:0 6px; font-size:11px; font-weight:700;
+    border:1px solid #e7e5e4; border-radius:7px; background:#fff; color:#44403c;
+  }
+  #mmZoomTools .bot-mode-select { max-width:130px; }
+  /* 打怪模式入口：独立图标按钮，与快捷键分开 */
+  #botModeDock {
+    position:absolute; right:308px; bottom:8px; z-index:45;
+    font-size:12px; color:#1c1917;
+  }
+  #botModeDockTrigger {
+    width:52px; height:42px; padding:0; border:1px solid rgba(255,255,255,.85);
+    border-radius:12px; background:rgba(240,249,255,.92); color:#0369a1;
+    box-shadow:0 6px 18px rgba(0,0,0,.18); backdrop-filter:blur(6px);
+    font-size:13px; font-weight:800; cursor:default; position:relative;
+  }
+  #botModePopover {
+    position:absolute; right:0; bottom:calc(100% + 8px);
+    width:236px; padding:7px; display:flex; flex-direction:column; gap:6px;
+    border:1px solid rgba(231,229,228,.95); border-radius:12px;
+    background:rgba(255,255,255,.94); box-shadow:0 10px 30px rgba(0,0,0,.18);
+    backdrop-filter:blur(8px); opacity:0; visibility:hidden;
+    transform:translateY(4px); pointer-events:none;
+    transition:opacity .14s ease, transform .14s ease, visibility .14s;
+  }
+  #botModeDock:hover #botModePopover,
+  #botModeDock:focus-within #botModePopover {
+    opacity:1; visibility:visible; transform:translateY(0); pointer-events:auto;
+  }
+  #botModePopover .shortcut-group {
+    padding:6px 7px 7px; border-radius:9px; background:#f7f6f5;
+  }
+  #botModePopover .shortcut-group-head {
+    display:grid; grid-template-columns:1fr 100px; align-items:center; gap:8px;
+  }
+  #botModePopover .shortcut-group-title { font-size:12px; font-weight:800; color:#44403c; }
+  #botModePopover .shortcut-help {
+    margin-top:5px; color:#78716c; font-size:10px; line-height:1.45;
+  }
+  #botModeDock:hover::before,
+  #botModeDock:focus-within::before {
+    content:""; position:absolute; right:0; bottom:calc(100% - 4px);
+    width:52px; height:12px;
+  }
   /* Buff 入口：技能按钮左边的小按钮，悬停后同样向上展开竖向列表 */
   #buffDock {
     position:absolute; right:68px; bottom:8px; z-index:45;
@@ -2307,12 +2356,13 @@
     font-size:10px; line-height:17px; text-align:center;
   }
 
-  #detDockBtn, #lieDockBtn, #skillDockTrigger, #keyDockTrigger, #buffDockTrigger {
+  #detDockBtn, #lieDockBtn, #skillDockTrigger, #keyDockTrigger, #buffDockTrigger,
+  #botModeDockTrigger {
     display:grid; place-items:center; padding:0;
     background:rgba(255,255,255,.94); color:#1c1917;
   }
   #detDockBtn:hover, #lieDockBtn:hover, #skillDockTrigger:hover,
-  #keyDockTrigger:hover, #buffDockTrigger:hover { background:#fff; }
+  #keyDockTrigger:hover, #buffDockTrigger:hover, #botModeDockTrigger:hover { background:#fff; }
   #buffPopover {
     position:absolute; right:0; bottom:calc(100% + 8px);
     width:190px; max-height:min(62vh, 420px); overflow:auto;
@@ -4079,6 +4129,7 @@
   <symbol id="ico-scan" viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 0 1 1-1h3M20 8V5a1 1 0 0 0-1-1h-3M4 16v3a1 1 0 0 0 1 1h3M20 16v3a1 1 0 0 1-1 1h-3"/><circle cx="12" cy="12" r="3.2"/><path d="M12 6.5v2M12 15.5v2M6.5 12h2M15.5 12h2"/></symbol>
   <symbol id="ico-lie" viewBox="0 0 24 24"><path d="M3 12h3l2-5 3 10 3-13 2 8h5"/></symbol>
   <symbol id="ico-key" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="M7 10h.01M11 10h.01M15 10h.01M7.5 14h9"/></symbol>
+  <symbol id="ico-mode" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></symbol>
   <symbol id="ico-custom-key" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="11" rx="2.5"/><path d="M7 11h.01M11 11h.01M15 11h.01M7.5 15h9M18 3v5M15.5 5.5h5"/></symbol>
   <symbol id="ico-chat" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4V5Z"/><path d="M8 9h8M8 12.5h5"/></symbol>
   <symbol id="ico-push" viewBox="0 0 24 24"><path d="M6 17h12c1.7 0 3-1.3 3-3V9a3 3 0 0 0-3-3H6a3 3 0 0 0-3 3v5c0 1.7 1.3 3 3 3Z"/><path d="M9 21h6M12 17v4M8 10.5h8M8 13.5h5"/></symbol>
@@ -4366,6 +4417,18 @@
             </section>
           </div>
         </div>
+        <div id="botModeDock" aria-label="打怪模式">
+          <button id="botModeDockTrigger" class="dock-icon-btn" type="button" aria-label="打怪模式" aria-expanded="false" title="打怪模式：切换经典范围与智能范围，运行中立即生效"><span class="dock-icon-medal mi-mode"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#ico-mode"></use></svg></span></button>
+          <div id="botModePopover">
+            <section class="shortcut-group" aria-label="打怪模式">
+              <div class="shortcut-group-head">
+                <span class="shortcut-group-title">打怪模式</span>
+                <select class="bot-mode-select" data-bot-mode-select aria-label="打怪模式" title="切换范围打怪算法，运行中立即生效"></select>
+              </div>
+              <div id="botModeDesc" class="shortcut-help"></div>
+            </section>
+          </div>
+        </div>
         <div id="buffDock" aria-label="Buff 配置">
           <button id="buffDockTrigger" class="dock-icon-btn" type="button" aria-label="Buff：悬停展开 Buff 列表" aria-expanded="false" title="Buff：悬停展开 Buff 列表"><span class="dock-icon-medal mi-violet"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#ico-buff"></use></svg></span><small id="buffDockCount">0</small></button>
           <div id="buffPopover">
@@ -4385,6 +4448,7 @@
     </div>
 
     <div id="mmZoomTools" aria-label="小地图控制">
+      <select class="bot-mode-select" data-bot-mode-select aria-label="打怪模式" title="切换打怪算法，运行中立即生效"></select>
       <label id="mmZoomModeToggle" class="mm-zoom-toggle range" title="关闭为定点挂机，打开为范围挂机">
         <span id="mmZoomFixedLabel" class="mode-name">定点挂机</span>
         <span class="switch"><input id="mmZoomRangeToggle" type="checkbox" checked aria-label="范围挂机"><span class="knob"></span></span>
@@ -9850,6 +9914,59 @@
       btn.disabled = false;
     }
   }
+  /* 打怪模式目录由 /api/bot/modes 提供，内置清单只用于旧服务降级。
+     以后加新算法：后端 BOT_MODES 增一项，这里会自动出现下拉选项。 */
+  let botModeCatalog = [
+    { id: "fixed", label: "定点挂机",
+      desc: "原地不动，只对技能范围内的目标左右转向攻击",
+      cfg: { bot_mode: "fixed" } },
+    { id: "area_classic", label: "经典范围",
+      desc: "两条竖线之间机械左右往返，撞边或卡住才掉头",
+      cfg: { bot_mode: "area", area_style: "classic" } },
+    { id: "area_smart", label: "智能范围",
+      desc: "按左右怪物密度选边、贴边无怪提前折返、短距贴近并预测制动防越界",
+      cfg: { bot_mode: "area", area_style: "smart" } },
+  ];
+  let lastAreaModeId = "area_smart";
+  function botModeIdOf(cfg) {
+    const c = cfg || botCfgNow || {};
+    if (c.bot_mode === "fixed") return "fixed";
+    return c.area_style === "classic" ? "area_classic" : "area_smart";
+  }
+  function botModeInfo(id) {
+    return botModeCatalog.find((m) => m.id === id) || botModeCatalog[botModeCatalog.length - 1];
+  }
+  function areaModeCatalog() {
+    const area = botModeCatalog.filter((m) =>
+      m.group === "area" || (m.cfg && m.cfg.bot_mode === "area"));
+    return area.length ? area : botModeCatalog;
+  }
+  function paintBotModeSelects(cfg) {
+    const id = botModeIdOf(cfg);
+    const info = botModeInfo(id);
+    if (info.cfg && info.cfg.bot_mode === "area") lastAreaModeId = id;
+    const selected = id === "fixed" ? lastAreaModeId : id;
+    document.querySelectorAll("[data-bot-mode-select]").forEach((sel) => {
+      sel.value = selected;
+      sel.title = info.desc || "";
+    });
+    const desc = $("botModeDesc");
+    if (desc) desc.textContent = info.desc || "";
+  }
+  async function loadBotModes() {
+    try {
+      const r = await fetch("/api/bot/modes", { cache: "no-store" });
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      const d = await r.json();
+      if (Array.isArray(d.modes) && d.modes.length) botModeCatalog = d.modes;
+    } catch (e) { /* 后端旧版本：沿用内置清单 */ }
+    const options = areaModeCatalog();
+    document.querySelectorAll("[data-bot-mode-select]").forEach((sel) => {
+      sel.innerHTML = options.map((m) =>
+        `<option value="${m.id}">${m.label}</option>`).join("");
+    });
+    paintBotModeSelects(botCfgNow);
+  }
   function paintBotMode(cfg) {
     const mode = cfg && cfg.bot_mode;
     const cur = mode === "area" || mode === "patrol" ? "area" : "fixed";
@@ -9874,28 +9991,27 @@
       stopMmCal(false);
     if (typeof paintMm === "function") paintMm();
     if (zoomAreaChanged && typeof layoutLayer === "function") layoutLayer();
+    paintBotModeSelects(cfg);
     paintTogo(cfg);
     drawMasks();
   }
-  async function switchBotMode(mode) {
-    if (!mode || (botCfgNow && botCfgNow.bot_mode === mode)) return;
-    const controls = [...document.querySelectorAll("[data-bot-mode], #mmZoomRangeToggle")];
+  async function switchBotModeId(id) {
+    const info = botModeInfo(id);
+    if (botCfgNow && botModeIdOf(botCfgNow) === id) return;
+    const controls = [...document.querySelectorAll(
+      "[data-bot-mode], [data-bot-mode-select], #mmZoomRangeToggle")];
     controls.forEach((item) => { item.disabled = true; });
     try {
-      const cfg = await setBot({ bot_mode: mode });
+      const cfg = await setBot(info.cfg || {});
       botCfgNow = cfg;
       paintBotMode(cfg);
-      if (mode === "fixed" && typeof mobileRangeEditing !== "undefined"
+      if (info.cfg && info.cfg.bot_mode === "fixed"
+          && typeof mobileRangeEditing !== "undefined"
           && mobileRangeEditing
           && typeof closeMobileRangeEditor === "function")
         closeMobileRangeEditor();
-      if (mode === "area") {
-        toast(mobilePreview.matches
-          ? "已切换到范围巡逻模式，默认覆盖整张小地图"
-          : "已切到范围，默认以小地图最左/最右为界；可拖动蓝线调整");
-      } else if (mode === "fixed" && mobilePreview.matches) {
-        toast("已切换到定点模式");
-      }
+      toast("已切换到" + (info.label || id)
+        + (info.cfg && info.cfg.bot_mode === "area" ? "，可拖动蓝线调整范围" : ""));
     } catch (e) {
       botFail(e);
       paintBotMode(botCfgNow);
@@ -9903,8 +10019,16 @@
       controls.forEach((item) => { item.disabled = false; });
     }
   }
+  function switchBotMode(mode) {
+    if (mode === "area") return switchBotModeId(lastAreaModeId);
+    if (mode === "fixed") return switchBotModeId("fixed");
+    return switchBotModeId(mode);
+  }
   document.querySelectorAll("[data-bot-mode]").forEach((btn) => {
     btn.addEventListener("click", () => switchBotMode(btn.dataset.botMode));
+  });
+  document.querySelectorAll("[data-bot-mode-select]").forEach((sel) => {
+    sel.addEventListener("change", () => switchBotModeId(sel.value));
   });
   const zoomRangeToggle = $("mmZoomRangeToggle");
   if (zoomRangeToggle) {
@@ -9912,6 +10036,7 @@
       switchBotMode(zoomRangeToggle.checked ? "area" : "fixed");
     });
   }
+  loadBotModes();
   const togoEnabled = $("togoEnabled"), togoParams = $("togoParams");
   const togoInterval = $("togoInterval"), togoStay = $("togoStay");
   const togoX = $("togoX"), togoHere = $("togoHere");
@@ -13168,6 +13293,7 @@
     const APP_PANE_WIDTHS = { profile: 280, chat: 760 };
     const APPS = [
       { id: "bot", label: "挂机", icon: "#ico-bot", direct: true },
+      { id: "mode", label: "打怪模式", icon: "#ico-mode", blocks: ["botModeDock"] },
       { id: "profile", label: "角色", icon: "#ico-profile", blocks: ["profileDock"], status: "profileSelectedName" },
       { id: "detect", label: "识别", icon: "#ico-scan", blocks: ["detDock"] },
       { id: "chat", label: "聊天", icon: "#ico-chat", blocks: ["chatPanel"], status: "chatStatus" },

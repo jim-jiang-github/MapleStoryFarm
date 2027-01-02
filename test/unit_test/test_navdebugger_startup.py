@@ -1227,6 +1227,8 @@ class NavDebuggerStartupTests(unittest.TestCase):
         dbg._settle_hist = collections.deque([(100.0, 365.0)])
         dbg.settle_until = 999.0
         dbg.settle_deadline = 999.0
+        dbg.cfg = {"nav_enabled": True}
+        dbg._cfg_file = None
         dbg.info = {}
         dbg.log = collections.deque(maxlen=20)
 
@@ -1244,6 +1246,8 @@ class NavDebuggerStartupTests(unittest.TestCase):
         self.assertIsNone(dbg.route_blocked)
         self.assertEqual(len(dbg.trail), 0)
         self.assertIsNone(dbg.pilot)
+        self.assertFalse(dbg.cfg["nav_enabled"],
+                         "到达后必须立即停止地形和路线标注")
         dbg.release.assert_called_once_with()
         self.assertTrue(dbg._auto_plan_done)
 
@@ -1417,9 +1421,9 @@ class NavDebuggerStartupTests(unittest.TestCase):
 
         self.assertTrue(dbg._at_goal((640.0, 425.0)))
         self.assertTrue(dbg._at_goal((645.0, 426.0)))
-        self.assertTrue(dbg._at_goal((648.0, 425.0)), "8px 验收带内应算到达")
-        self.assertFalse(dbg._at_goal((649.0, 425.0)), "横向超过 8px")
-        self.assertFalse(dbg._at_goal((640.0, 439.0)),
+        self.assertTrue(dbg._at_goal((658.0, 425.0)), "20px 验收带内应算到达")
+        self.assertFalse(dbg._at_goal((661.0, 425.0)), "横向超过 20px")
+        self.assertFalse(dbg._at_goal((640.0, 446.0)),
                          "下落途中擦过目标高度不能算到达")
 
     def test_goal_arrival_requires_consecutive_still_frames(self):
@@ -1429,13 +1433,13 @@ class NavDebuggerStartupTests(unittest.TestCase):
             ground_at=lambda _x, y, tol=8.0, x_tol=0.0: ("ground", 425.0)
             if abs(y - 425.0) <= tol else None))
 
-        dbg._still_n = navdebug.SETTLE_FRAMES - 1
+        dbg._still_n = navdebug.GOAL_SETTLE_FRAMES - 1
         self.assertFalse(dbg._settled_at_goal((641.0, 425.0)),
                          "静止帧数不够时，滑行中经过目标圈不算到达")
-        dbg._still_n = navdebug.SETTLE_FRAMES
+        dbg._still_n = navdebug.GOAL_SETTLE_FRAMES
         self.assertTrue(dbg._settled_at_goal((641.0, 425.0)))
-        dbg._still_n = navdebug.SETTLE_FRAMES
-        self.assertFalse(dbg._settled_at_goal((650.0, 425.0)))
+        dbg._still_n = navdebug.GOAL_SETTLE_FRAMES
+        self.assertFalse(dbg._settled_at_goal((665.0, 425.0)))
 
 
 if __name__ == "__main__":

@@ -161,6 +161,23 @@ def _mm_center_zone(zone, margin=0.0):
     return [lo + margin, 0.0, hi - margin, 1.0]
 
 
+def _mm_center_zone_asym(zone, left_margin=0.0, right_margin=0.0):
+    """按左右各自的内缩量换算黄点中心安全区间（制动余量只加在行进侧）。"""
+    if not zone or len(zone) < 4:
+        return zone
+    try:
+        lo, hi = sorted((float(zone[0]), float(zone[2])))
+        left_margin = max(0.0, float(left_margin))
+        right_margin = max(0.0, float(right_margin))
+    except (TypeError, ValueError):
+        return zone
+    if hi - lo <= left_margin + right_margin + MM_MIN_CENTER_SPAN:
+        mid = (lo + hi) / 2.0
+        half = MM_MIN_CENTER_SPAN / 2.0
+        return [mid - half, 0.0, mid + half, 1.0]
+    return [lo + left_margin, 0.0, hi - right_margin, 1.0]
+
+
 def _mm_return_dir(zone, dot):
     """黄点到达左右安全边界时，返回应走的 X 方向。"""
     if not zone or len(zone) < 4 or not dot or len(dot) < 2:
@@ -263,6 +280,41 @@ def _nearest_box(monsters, cx):
         if best_d is None or d < best_d:
             best, best_d = m["box"], d
     return best
+
+
+def _area_side_scores(char_box, monsters, band, dy_tol, approach_px=0.0):
+    """按左右两侧统计「可达怪」密度，并找出最近的可贴近目标。
+
+    只统计纵向落在技能候选带（band 下扩 dy_tol）里的怪，跟 _band_target
+    的可达口径一致，避免隔着两层平台的怪把人物引向错误方向。距离越近权重
+    越高；approach_px 是技能带水平外侧「短距离贴近」的阈值（像素）。
+
+    返回 (left_score, right_score, left_target, right_target)。
+    """
+    if not char_box or not band or not monsters:
+        return 0.0, 0.0, None, None
+    cx = _cx(char_box)
+    top = float(band[1])
+    bot = float(band[3]) + float(dy_tol)
+    scale_d = max(120.0, float(band[2]) - float(band[0]))
+    scores = {-1: 0.0, 1: 0.0}
+    nearest = {-1: (None, None), 1: (None, None)}
+    for m in monsters:
+        box = m.get("box") if isinstance(m, dict) else None
+        if not box or len(box) != 4:
+            continue
+        if not (box[1] < bot and box[3] > top):
+            continue
+        dx = _cx(box) - cx
+        side = 1 if dx >= 0 else -1
+        dist = abs(dx)
+        scores[side] += 1.0 / (1.0 + dist / scale_d)
+        gap = max(0.0, float(band[0]) - float(box[2]), float(box[0]) - float(band[2]))
+        if gap <= float(approach_px):
+            prev_d = nearest[side][0]
+            if prev_d is None or gap < prev_d:
+                nearest[side] = (gap, m)
+    return scores[-1], scores[1], nearest[-1][1], nearest[1][1]
 
 
 def _band_target(char_box, monsters, band, dy_tol):

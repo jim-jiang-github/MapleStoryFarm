@@ -933,14 +933,15 @@ test("iPhone touch browsers collapse status lines by default and use a full-widt
 test("app icons stay visible, bot toggles directly, and other app details open in a popup", () => {
   assert.match(html, /<div class="app-grid" id="appGrid" aria-label="功能入口"><\/div>/);
   assert.match(html, /<div class="app-panes" id="appPanes"><\/div>/);
-  assert.match(html, /#tile #detDock, #tile #lieDock, #tile #skillDock, #tile #keyDock,\s*#tile #buffDock, #tile #profileDock, #tile #customKeyDock \{ display: none !important; \}/);
+  assert.match(html, /#tile #detDock, #tile #lieDock, #tile #skillDock, #tile #keyDock,\s*#tile #buffDock, #tile #profileDock, #tile #customKeyDock,\s*#tile #botModeDock \{ display: none !important; \}/);
   assert.match(html, /\.app-pane #detDockPanel, \.app-pane #lieDockPanel \{[\s\S]*?opacity: 1; visibility: visible;/);
-  assert.match(html, /\.app-pane #skillPopover, \.app-pane #keyPopover, \.app-pane #buffPopover \{[\s\S]*?display: flex;/);
+  assert.match(html, /\.app-pane #skillPopover, \.app-pane #keyPopover, \.app-pane #buffPopover,\s*\.app-pane #botModePopover \{[\s\S]*?display: flex;/);
   assert.match(html, /\.app-icon:hover \.app-tile::after, \.app-icon\.active \.app-tile::after \{[\s\S]*?linear-gradient\(135deg, #38bdf8, #a855f7 50%, #f97316\)/);
   assert.match(html, /\.app-tile \{\s*width: 36px; height: 36px; border-radius: 10px;/);
   assert.match(html, /\.app-tile svg \{\s*width: 18px; height: 18px;/);
   assert.match(html, /\.app-badge \{\s*position: absolute; top: -4px; right: -4px;/);
   assert.match(html, /\{ id: "bot", label: "挂机", icon: "#ico-bot", direct: true \}/);
+  assert.match(html, /\{ id: "mode", label: "打怪模式", icon: "#ico-mode", blocks: \["botModeDock"\] \}/);
   assert.doesNotMatch(html, /id="botToggle"|id="botWrap"|blocks: \["actions"\]/);
   assert.match(html, /app\.direct/);
   assert.match(html, /if \(btn\.dataset\.app === "bot"\) \{\s*if \(activeApp\) openApp\(""\);\s*toggleBotFromButton\(btn\);/);
@@ -971,6 +972,7 @@ test("app icons stay visible, bot toggles directly, and other app details open i
     html.indexOf("  })();", html.indexOf("  /* ================= App 图标式功能入口")),
   );
   for (const id of ["detDock", "lieDock", "skillDock", "keyDock", "buffDock",
+                    "botModeDock",
                     "profileDock", "partyRow", "friendRow",
                     "reconnectRow", "channelSwitchRow", "gameShutdownRow", "customKeyDock",
                     "questTaskCard", "qualityRow"]) {

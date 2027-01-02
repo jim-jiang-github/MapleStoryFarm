@@ -67,7 +67,9 @@ CLIMB_TOLY = 55.0      # 绳梯端点吸附到地面的 y 容差
 ROPE_GRAB_GAP = 6.0     # 绳梯底端比站立面高出 ≤ 这个 → 直接按「上」就能抓；再高站着够不到，必须跳起抓
 ROPE_GRAB_DX = 40.0    # 判定人在绳上的 x 容差：抓绳半径 + 脚底定位噪声
 CLIMB_COST = 1.9       # 爬绳每像素（比走路慢）
-ROPE_JUMP_COST = 30.0  # 斜跳上绳边固定惩罚：近处 A* 仍走到绳底再爬，远处才顺势跳抓
+ROPE_JUMP_COST = 5.0   # 近距侧跳抓绳的固定代价：让半程安全锚点优于绕到绳底
+ROPE_LAUNCH_SAFETY = 1.00       # 抓绳起跳距离的安全系数（按上升交点时间反推）
+ROPE_LAUNCH_GRAB_TOL = 8.0      # 抓绳碰撞窗口允许的额外横向误差
 CELL = 200.0           # 空间网格，避免 O(n²) 找跳/落邻居
 VERTICAL_JUMP_DX = 12.0  # |dx| ≤ 此值的 jump 是「垂直跳」（原地上跳不按方向键）
 # 游戏里的跳只有两种姿态（真机 2026-11-21 用户结论）：垂直跳、≈45° 斜跳。
@@ -160,6 +162,33 @@ def jump_up_for(dx, up=JUMP_UP, up_dx=None):
     if abs(dx) <= VERTICAL_JUMP_DX:
         return up
     return up if up_dx is None else float(up_dx)
+
+
+def rope_side_launch_dx(rise, up=JUMP_UP, air_speed=0.0,
+                        airtime=0.0, max_dx=100.0, dxmax=JUMP_DX):
+    """根据绳底相对脚底的高度，反推侧方抓绳的建议起跳距离。
+
+    角色按下跳键后，脚底在上升段经过绳底高度 t_up 时，横向已经移动
+    vx × t_up。起跳点离绳心保持这个距离，人物到达绳底高度时才正好
+    位于绳心附近；绳底越高，到达该高度用时越长，允许起跳越远。
+    抛物线由已标定的 jump_up / jump_airtime / jump_air_speed 确定，
+    再乘安全系数留出定位延迟和抓绳碰撞窗口。
+    """
+    rise = max(0.0, float(rise))
+    up = max(1.0, float(up))
+    max_dx = max(0.0, float(max_dx))
+    if rise <= 0.0 or rise >= up or max_dx <= 0.0:
+        return 0.0
+    t = float(airtime) if airtime > 0.0 else 0.56
+    vx = (float(air_speed) if air_speed > 0.0
+          else max(60.0, float(dxmax) / t))
+    v0 = 4.0 * up / t
+    g = 8.0 * up / (t * t)
+    disc = v0 * v0 - 2.0 * g * rise
+    if disc < 0.0:
+        return 0.0
+    t_up = (v0 - math.sqrt(disc)) / g
+    return min(max_dx, max(0.0, vx * t_up * ROPE_LAUNCH_SAFETY))
 
 
 def jump_dx_limit(dy, up=JUMP_UP, dxmax=JUMP_DX, min_up=JUMP_MIN_UP, dx=None,
@@ -923,6 +952,12 @@ class NavGraph:
             return None
         return best, self._seg_y_at(best, x)
 
+    def _rope_launch_dx(self, rise):
+        return rope_side_launch_dx(
+            rise, up=self.jump_up, air_speed=self.jump_air_speed,
+            airtime=self.jump_airtime, max_dx=self.rope_jump_dx,
+            dxmax=self.jump_dx)
+
     def _build(self):
         md = self.md
         self.platform_bounds = self._flat_chain_bounds()
@@ -942,6 +977,22 @@ class NavGraph:
                     s2, gy = hit
                     t = math.hypot(x - s2["x1"], gy - s2["y1"])
                     anchors[int(s2["id"])].append((t, x, gy))
+                # 侧跳起跳点由绳底离地高度反推。在绳底地面左右各放一个
+                # 高度对应的精确锚点，让 A* 停到合适位置再抓绳；锚点高度
+                # 跟随附近可站立地面。
+                bot_hit = self._ground_near(x, yb)
+                side_dx = (self._rope_launch_dx(bot_hit[1] - yb)
+                           if bot_hit is not None else 0.0)
+                if bot_hit is not None and side_dx > 0.0:
+                    _bot_s, bot_gy = bot_hit
+                    for sign in (-1.0, 1.0):
+                        sx = x + sign * side_dx
+                        side_hit = self._ground_near(sx, bot_gy)
+                        if side_hit is None:
+                            continue
+                        s2, gy = side_hit
+                        t = math.hypot(sx - s2["x1"], gy - s2["y1"])
+                        anchors[int(s2["id"])].append((t, sx, gy))
         # 0b) 严格姿态跳锚点：让规划器主动构造正垂直 / 正 45° 的跳
         if self.jump_shape:
             self._add_shape_anchors(anchors)
@@ -1107,26 +1158,33 @@ class NavGraph:
             self.climb_edges.append((kind, x, ya, yb, top, bot))
             self._climb_by_ids[(bot, top)] = info
             self._climb_by_ids[(top, bot)] = info
-            # 斜跳上绳边：绳底同一片地面、离绳 x ≤ rope_jump_dx 的节点直接
+            # 斜跳上绳边：同一高度带、离绳 x ≤ rope_jump_dx 的地面节点直接
             # 连向上的 climb（只连向上 —— 从绳顶下来仍应落在绳底正下方）。
-            # 够得着绳底才连：绳底比脚底高出超过该距离的斜跳峰值就抓不到。
+            # 抓绳是独立的碰撞动作，不等于「斜跳落到绳底高度」：人物从相邻
+            # 地面段离绳约 100px、绳底高出 65px 时也能侧跳抓住。不能只扫
+            # 绳底同一 foothold，也不能套用普通斜跳的落点包络；只需保证
+            # 地面高度接近、绳底在本次跳跃高度内，起跳距离由上升轨迹反推。
             if self.rope_jump_dx > 0:
-                for nid in self.by_fid.get(int(self.nodes[bot][2]), ()):
+                for nid, (nx, ny, _fid) in enumerate(self.nodes):
                     if nid in (bot, top):
                         continue
-                    nx, ny, _ = self.nodes[nid]
                     d = abs(nx - x)
-                    if d > self.rope_jump_dx:
+                    if d > self.rope_jump_dx or d < 1.0:
+                        continue
+                    if abs(ny - bot_y) > CLIMB_TOLY:
                         continue
                     rise = ny - yb               # 绳底比该节点脚底高多少
-                    if rise < 0:                 # 绳底在脚下：不是「往上抓」的场景
+                    if rise < 0:                 # 绳底在脚下：走绳底锚点即可
                         continue
-                    if rise > jump_up_for(d, self.jump_up,
-                                          self.jump_up_dx) - 8.0:
+                    if rise > self.jump_up - 8.0:
+                        continue
+                    launch_dx = self._rope_launch_dx(rise)
+                    if d > launch_dx + ROPE_LAUNCH_GRAB_TOL:
                         continue
                     self._link(nid, top,
                                cost + ROPE_JUMP_COST + d * 0.2, "climb")
-                    self._climb_by_ids[(nid, top)] = info
+                    self._climb_by_ids[(nid, top)] = dict(
+                        info, side_launch_dx=launch_dx)
 
         # 4) 跳 / 落：空间网格找候选，只在不同地面段之间连
         #    搜索框水平半径要罩住最大斜落漂移（drop_dx 开启时随高度缩放）
@@ -1545,6 +1603,7 @@ class NavGraph:
                     "climb_dir": "up" if dy < 0 else "down",
                     "need_jump": bool(info.get("need_jump")) if dy < 0 else False,
                     "height": info.get("height", abs(dy)),
+                    "side_launch_dx": info.get("side_launch_dx", 0.0),
                 })
             elif act == "jump":
                 is_double = (ids[k], ids[k + 1]) in self._double_jump_edges

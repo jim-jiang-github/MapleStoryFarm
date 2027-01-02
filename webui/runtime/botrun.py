@@ -91,13 +91,16 @@ def _bot_state():
     # （client_size 在窗口丢/最小化时是 (0,0)，那种时候给 None 走停手逻辑）
     cw, chh = screen.grabber.client_size
     size = (int(cw), int(chh)) if cw and chh else None
-    # 小地图黄点（fresh 才给，丢了喂 None：bot 的墙自动失效开放）
+    # 小地图黄点：低帧率时按实际抓屏帧率放宽新鲜窗口，避免每帧都被当成
+    # 「黄点丢失」而开放边界；真正的防越界由 bot 的制动余量/预测/失效封锁负责。
     with minimap.mm_lock:
         d = minimap.mm_state["dot"]
         v = minimap.mm_state.get("view")
         hud = minimap.mm_state.get("hud")
         dts = minimap.mm_state["ts"]
-    fresh = dts > 0 and time.time() - dts <= botmod.MM_DOT_STALE
+    fps = float(getattr(screen.grabber, "capture_fps", 0) or 0)
+    dot_stale = max(botmod.MM_DOT_STALE, min(2.5, 2.5 / max(1.0, fps)))
+    fresh = dts > 0 and time.time() - dts <= dot_stale
     dot = d if (d and fresh) else None
     view = v if (v and fresh) else None
     hud = hud if (hud and fresh) else None

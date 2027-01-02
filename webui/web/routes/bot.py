@@ -6,6 +6,7 @@ from fastapi import Body
 from fastapi.responses import JSONResponse
 from fastapi import APIRouter
 
+from bot import config as botconfig
 from capture import screen
 from capture import window
 from inputs import keymap
@@ -16,6 +17,18 @@ from vision import detector
 from vision import statusbars
 
 router = APIRouter()
+
+
+@router.get("/api/bot/modes")
+async def bot_modes():
+    """打怪模式目录：前端下拉框动态生成选项，后续新增模式只需改后端目录。"""
+    cfg, _ = botrun.game_bot.snapshot()
+    modes = []
+    for item in botconfig.BOT_MODES:
+        row = dict(item)
+        row["cfg"] = dict(item.get("cfg") or {})
+        modes.append(row)
+    return JSONResponse({"modes": modes, "current": botconfig.bot_mode_id(cfg)})
 
 
 async def _focus_game_for_bot_start():

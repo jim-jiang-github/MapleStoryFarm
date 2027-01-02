@@ -13,6 +13,32 @@ CONF_FILE = apppaths.data_file("botconf.json")
 
 # 红药/蓝药各 3 格；链、阈值、冷却都按这个长度。
 POT_SLOTS = 3
+
+# 打怪模式目录：前端下拉框直接读这份列表，以后新增模式只需在这里加一项
+# （并在 brain.py 实现对应分支或配置组合），不需要改下拉框代码。
+# cfg 是选中该模式时写进 botconf 的配置补丁；label/desc 用于界面显示。
+BOT_MODES = (
+    {"id": "fixed", "label": "定点挂机", "group": "base",
+     "desc": "原地不动，只对技能范围内的目标左右转向攻击",
+     "cfg": {"bot_mode": "fixed"}},
+    {"id": "area_classic", "label": "经典范围", "group": "area",
+     "desc": "在两条竖线之间机械左右往返，撞边或卡住才掉头；黄点失效后短暂沿用旧墙",
+     "cfg": {"bot_mode": "area", "area_style": "classic"}},
+    {"id": "area_smart", "label": "智能范围", "group": "area",
+     "desc": "按左右怪物密度选边、贴边无怪提前折返、短距贴近，带预测制动与保守封边",
+     "cfg": {"bot_mode": "area", "area_style": "smart"}},
+)
+BOT_MODE_IDS = tuple(m["id"] for m in BOT_MODES)
+
+
+def bot_mode_id(cfg):
+    """把当前配置映射成下拉框的模式 id（兼容老配置与旧 patrol 值）。"""
+    c = cfg or {}
+    if c.get("bot_mode") == "fixed":
+        return "fixed"
+    return "area_classic" if c.get("area_style") == "classic" else "area_smart"
+
+
 # 技能顺序就是使用顺序；数量不设上限。
 # Buff 不参与目标判定：挂机时按间隔释放；到期后每隔 100ms 连按 5 次，
 # HP/MP 下限满足才开始。
@@ -111,6 +137,9 @@ DEFAULTS = {
     #   area  = 范围：在 mm_zone 两条竖线之间追怪，无怪时左右往返
     # 范围模式没设 mm_zone 时，默认两条竖线覆盖整张小地图，之后可在界面上拖动。
     "bot_mode": "area",
+    # 范围模式的具体算法：smart = 密度选边 + 提前折返 + 预测制动；
+    # classic = 原来的机械往返 + 黄点失效短暂沿用旧墙。
+    "area_style": "smart",
     # 下面两项只用于读取旧配置；运行时行为统一由 bot_mode 决定。
     "move": True,
     "patrol": False,
@@ -134,6 +163,16 @@ DEFAULTS = {
     "togo_x": 0.5,
     "togo_interval": 60,   # 每隔多少秒回点一次（1~3600）
     "togo_stay": 10,       # 到达后停留多少秒（0~300）
+    # 范围模式效率与边界安全（旧配置自动补默认值；关掉 area_smart_turn 即回旧往返）
+    "area_smart_turn": True,       # 按左右可达怪密度选边、靠近边界无怪提前折返
+    "area_edge_margin_u": 0.10,    # 距安全边线这个比例内且前方无怪就提前掉头
+    "area_turn_hysteresis": 1.5,   # 换向所需的分数优势，防止左右来回抽风
+    "area_approach_px": 80,        # 技能带外这么近的可达怪，短距离贴近再打
+    "area_brake_margin_u": 0.03,   # 额外内缩的制动余量（HUD 宽度占比）
+    "area_predict_sec": 0.30,      # 按住方向时按实测速度预测这么久后的黄点
+    "area_stale_wall_sec": 1.2,    # 黄点丢失后最后确认的边界墙继续封锁的秒数
+    "area_return_margin_u": 0.03,  # 越界回程要回到安全线内侧这么多才恢复自由巡逻
+    "area_fail_closed": True,      # 黄点失效时保守封锁朝外侧，避免低帧率下继续越界
 }
 
 # 字符串型配置的合法取值，非法就退回默认，免得写进一个谁都不认识的模式
@@ -149,6 +188,7 @@ ENUMS = {"pot_key": _KEY_NAMES, "mp_key": _KEY_NAMES,
                               "漂漂猪", "小白兔", "红螃蟹"),
          "revive_mode": ("town", "here"),
          "bot_mode": ("fixed", "area", "patrol"),
+         "area_style": ("classic", "smart"),
          "input": ("auto", "hid", "soft")}
 
 CLAMP = {
@@ -163,6 +203,13 @@ CLAMP = {
     "togo_x": (0.0, 1.0),
     "togo_interval": (1, 3600),
     "togo_stay": (0, 300),
+    "area_edge_margin_u": (0.0, 0.30),
+    "area_turn_hysteresis": (1.0, 3.0),
+    "area_approach_px": (0, 300),
+    "area_brake_margin_u": (0.0, 0.15),
+    "area_predict_sec": (0.0, 1.0),
+    "area_stale_wall_sec": (0.2, 5.0),
+    "area_return_margin_u": (0.0, 0.15),
     "reconnect_channel": (1, 20),
     "reconnect_account": (1, 5),
     "switch_channel": (1, 30),
@@ -438,6 +485,9 @@ def clamp_cfg(raw):
             out["bot_mode"] = "fixed"
     if out["bot_mode"] == "patrol":
         out["bot_mode"] = "area"
+        # 旧 patrol 配置迁到范围模式时沿用原来的机械往返，别突然换成智能算法
+        if "area_style" not in raw:
+            out["area_style"] = "classic"
     if out["bot_mode"] == "area" and not out["mm_zone"] and not raw.get("mm_zone"):
         # 没设范围时默认以小地图最左/最右为界；显式传了非法范围仍按空处理。
         out["mm_zone"] = list(DEFAULT_MM_ZONE)
@@ -462,6 +512,7 @@ def clamp_cfg(raw):
                               if legacy_key else [])
     for k in ("dy_tol", "base_w", "move_jump_ms", "party_leave_below", "party_leave_minutes",
               "togo_interval", "togo_stay",
+              "area_approach_px",
               "reconnect_channel", "reconnect_account"):   # 像素/人数/频道/账号：整数更好读
         out[k] = int(out[k])
     out["pick_ms"] = PICK_INTERVAL_MS

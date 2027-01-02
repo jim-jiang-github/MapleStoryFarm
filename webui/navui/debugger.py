@@ -93,7 +93,7 @@ JUMP_RISE_NOISE = 6.0       # jump 可及性判据的纵向噪声容忍：规划
                             # 裕量」，物理上却跳得上去（真机 2026-11-21）
 SAME_REPLAN_LIMIT = 3       # 连续这么多次重规划都生成同一步 → 判卡死停机（微步活锁）
 OSC_NET_DX = 150.0          # 连续方向交替且净位移 < 此值 → 判「来回振荡」停机
-STUCK_RECOVER_MAX = 3       # 卡住/大幅跑偏后自动纠错的重试上限（原地无推进才累计）
+STUCK_RECOVER_MAX = 8       # 卡住/大幅跑偏后自动纠错的重试上限（原地无推进才累计）
 STUCK_PROGRESS_DX = 40.0    # 距上次纠错起点位移超过此值 = 有推进，纠错计数清零
 STEP_DEVIATION_MAX = 70.0   # 跳/爬/落实际落点偏离预期终点超过此值记一次纠错
 FALL_OFF_ROUTE_DY = 55.0    # 比预期落点低这么多 px = 跳掉/滑落到下层，必须重规划
@@ -152,8 +152,9 @@ CFG_BOOLS = ("stab_on", "name_on", "show_frame", "show_annot",
              "stab_limits_on", "terrain_log_on", "nav_enabled",
              "input_choice_v2")
 CFG_STRS = ("input", "port", "map_id")
-GOAL_ARRIVE_X = 8.0
-GOAL_ARRIVE_Y = 8.0
+GOAL_ARRIVE_X = 20.0     # 点击终点只要求到达附近，避免最后几像素来回微调
+GOAL_ARRIVE_Y = 20.0
+GOAL_SETTLE_FRAMES = 1   # 到达即停，不再等多帧静止
 SETTLE_MOVE_EPS = 1.5       # 单帧位移 ≤1.5px 才算「没有在滑行」
 
 
@@ -981,10 +982,21 @@ class NavDebugger:
                 pass
 
     def _finish_arrival(self, msg="自动寻路：到达目标，停机 ✅"):
-        """到达后释放按键，并把本轮路线/目标/轨迹从画面上清干净。"""
+        """到达后释放按键、停止标注，并清掉本轮路线/目标/轨迹。"""
         self.auto_run = False
         self._auto_next = False
         self._halt("")
+        # 寻路已经完成，地形标注随本轮任务一起结束。先关运行开关再清状态，
+        # /stream 的下一帧就会直接返回原画面，不再叠加缓存的地形和路线。
+        cfg = getattr(self, "cfg", None)
+        if isinstance(cfg, dict):
+            cfg["nav_enabled"] = False
+            cfg_file = getattr(self, "_cfg_file", None)
+            if cfg_file is not None:
+                try:
+                    _save_cfg(cfg_file, cfg)
+                except OSError as e:
+                    self._log(f"寻路完成后关闭标注开关保存失败：{e}")
         self.err = ""
         self.steps = []
         self.ids = []
@@ -3220,10 +3232,9 @@ class NavDebugger:
             # 步间校对：坐标持续刷新，站稳且过了停顿才用**最新** feet 重规划续跑。
             # 不再用步完成那一帧的旧坐标，这正是延迟累积的根治点。
             if self.mode == "settling":
-                # 先判到达，再检查前台/定位闸门：已经走到点击目标 8px 内时，
+                # 先判到达，再检查前台/定位闸门：已经走到点击目标附近时，
                 # 短暂失焦不能把它改写成「步间校对失败」。
-                # 但必须是「已经停住」的到达：下落/滑行途中擦过目标圈也会
-                # 落在 8px 内，这时候松键还会靠惯性滑出去几十像素。
+                # 到达时脚底必须踩在地面上，避免下落途中擦过目标圈就停机。
                 if self._settled_at_goal(feet):
                     self._finish_arrival()
                     return
@@ -3586,12 +3597,12 @@ class NavDebugger:
             self._halt(f"自动寻路异常：{e}")
 
     def _at_goal(self, feet):
-        """精确点击目标：8px 横向、8px 纵向，且脚底必须踩在地面上。"""
+        """点击目标附近即算到达：20px 横向/纵向，且脚底必须踩在地面上。"""
         if not self.goal or not feet:
             return False
         try:
             grounded = self.nav.md.ground_at(
-                float(feet[0]), float(feet[1]), tol=8.0,
+                float(feet[0]), float(feet[1]), tol=GOAL_ARRIVE_Y,
                 x_tol=GROUND_X_TOL) is not None
         except Exception:                         # noqa: BLE001
             grounded = False
@@ -3609,7 +3620,7 @@ class NavDebugger:
         位移也会在减速的随机静止帧误判，必须连续 SETTLE_FRAMES 帧都稳。
         """
         return bool(feet is not None and self._at_goal(feet)
-                    and self._still_n >= SETTLE_FRAMES)
+                    and self._still_n >= GOAL_SETTLE_FRAMES)
 
     # ---- 跳跃标尺线 -------------------------------------------------------
     def _draw_reach(self, out, feet, w, h):
