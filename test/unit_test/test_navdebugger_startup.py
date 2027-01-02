@@ -1251,6 +1251,136 @@ class NavDebuggerStartupTests(unittest.TestCase):
         dbg.release.assert_called_once_with()
         self.assertTrue(dbg._auto_plan_done)
 
+    def test_goal_snaps_vertically_to_first_surface_below_click(self):
+        from navui import debugger as navdebug
+
+        class Md:
+            footholds = [
+                {"x1": 0.0, "y1": 100.0, "x2": 100.0, "y2": 100.0},
+                {"x1": 0.0, "y1": 200.0, "x2": 100.0, "y2": 200.0},
+            ]
+            ropes = [{"x": 60.0, "y1": 120.0, "y2": 260.0}]
+            ladders = []
+
+            @staticmethod
+            def seg_y_at(seg, x):
+                return seg["y1"] if seg["x1"] <= x <= seg["x2"] else None
+
+        md = Md()
+        self.assertEqual(navdebug.snap_goal_downward(md, 40.0, 40.0),
+                         (40.0, 100.0, "ground"))
+        self.assertEqual(navdebug.snap_goal_downward(md, 40.0, 140.0),
+                         (40.0, 200.0, "ground"),
+                         "只能向下找当前点击后的第一个地面")
+        self.assertEqual(navdebug.snap_goal_downward(md, 62.0, 150.0),
+                         (60.0, 150.0, "rope"),
+                         "点到绳子附近应优先落在第一处绳身")
+        self.assertIsNone(navdebug.snap_goal_downward(md, 40.0, 500.0),
+                          "下方无表面时不能保留半空目标")
+
+    def test_goal_snap_corrects_low_resolution_minimap_click_error(self):
+        from navui import debugger as navdebug
+
+        class Md:
+            footholds = [
+                {"x1": 0.0, "y1": 100.0, "x2": 100.0, "y2": 100.0},
+                {"x1": 0.0, "y1": 300.0, "x2": 100.0, "y2": 300.0},
+            ]
+            ropes = []
+            ladders = []
+
+            @staticmethod
+            def seg_y_at(seg, x):
+                return seg["y1"] if seg["x1"] <= x <= seg["x2"] else None
+
+        md = Md()
+        self.assertEqual(
+            navdebug.snap_goal_downward(
+                md, 40.0, 112.0, fallback_x_tol=48.0, ground_y_tol=18.0),
+            (40.0, 100.0, "ground"),
+            "点击稍微落在可见平台线下方时，应修正回最近的平台",
+        )
+        self.assertEqual(
+            navdebug.snap_goal_downward(
+                md, 120.0, 80.0, fallback_x_tol=48.0, ground_y_tol=18.0),
+            (100.0, 100.0, "ground"),
+            "点击落在小地图平台边缘外侧时，应吸附到附近平台",
+        )
+        self.assertIsNone(
+            navdebug.snap_goal_downward(
+                md, 200.0, 80.0, fallback_x_tol=48.0, ground_y_tol=18.0),
+            "超出合理像素误差后仍不能悬空生成目标",
+        )
+
+    def test_navigation_on_rope_exits_toward_goal_height(self):
+        from nav.navgraph import NavGraph
+
+        graph = NavGraph.__new__(NavGraph)
+        rope = {"x": 246.0, "ya": 1579.0, "yb": 2078.0, "kind": "rope"}
+        graph.on_rope = lambda x, y: rope
+        graph.step_len = 40.0
+        starts = []
+        graph.nearest = lambda x, y: starts.append((x, y)) or 10
+
+        self.assertEqual(
+            graph._path_start_node((238.0, 1614.0), goal_xy=(594.0, 942.0)),
+            10,
+        )
+        self.assertEqual(starts[-1], (246.0, 1579.0),
+                         "目标在上方时应从绳顶地面节点开始规划")
+
+        graph._path_start_node((238.0, 1800.0), goal_xy=(594.0, 2200.0))
+        self.assertEqual(starts[-1], (246.0, 2078.0),
+                         "目标在下方时应从绳底地面节点开始规划")
+
+        steps = graph.steps(
+            [], [], start_xy=(238.0, 1614.0), goal_xy=(594.0, 942.0),
+        )
+        self.assertEqual(steps[0]["action"], "climb")
+        self.assertEqual(steps[0]["climb_dir"], "up")
+        self.assertEqual(steps[0]["to"], [246.0, 1579.0])
+
+    def test_goal_minimap_point_is_converted_on_backend(self):
+        from navui import debugger as navdebug
+
+        class Frame:
+            shape = (768, 1366, 3)
+
+        class Grabber:
+            @staticmethod
+            def snapshot():
+                return Frame()
+
+        class Locator:
+            cw = 127.0
+            ch = 118.0
+            last = {
+                "canvas": [22.5, 155.5],
+                "world": [238.0, 1918.0],
+                "win": [0.0, 0.0],
+            }
+
+            @staticmethod
+            def _hud_crop(frame, normalize=True):
+                return object(), [9.0, 82.0, 136.0, 200.0], 1.0, 1.0
+
+            @staticmethod
+            def canvas_to_world(px, py):
+                return px * 16.0, py * 16.0
+
+        class Nav:
+            mini = Locator()
+
+        class Debugger:
+            grabber = Grabber()
+            nav = Nav()
+
+        point = navdebug._goal_world_from_minimap(
+            Debugger(), 62.5 / 1366.0, 98.0 / 768.0)
+        self.assertIsNotNone(point)
+        self.assertAlmostEqual(point[0], 734.0, places=4)
+        self.assertAlmostEqual(point[1], -314.0, places=4)
+
     def test_new_goal_always_clears_previous_settling_before_start_auto(self):
         class GoalDebugger:
             def __init__(self):

@@ -10,6 +10,22 @@ def _stop_lie():
     lie.stop_for_profile_switch()
 
 
+def _stop_farm_cycle():
+    from runtime import farm_cycle
+
+    if farm_cycle.controller is not None:
+        farm_cycle.controller.stop("切换角色")
+    return ["循环刷怪"]
+
+
+def _reload_farm_cycle():
+    from infra import paths
+    from runtime import farm_cycle
+
+    if farm_cycle.controller is not None:
+        farm_cycle.controller.reload_profile(paths.data_file("farm_cycle.json"))
+
+
 def _stop_navigation():
     from vision import minimap
 
@@ -101,6 +117,7 @@ def _reload_navigation():
 def build_profile_runtime():
     return profile_runtime.ProfileRuntime(
         (
+            ("循环刷怪", _stop_farm_cycle),
             ("测谎接管", _stop_lie),
             ("寻路和标定", _stop_navigation),
             ("挂机", _stop_bot),
@@ -117,6 +134,7 @@ def build_profile_runtime():
             _reload_lie,
             _reload_bot,
             _reload_navigation,
+            _reload_farm_cycle,
         ),
     )
 

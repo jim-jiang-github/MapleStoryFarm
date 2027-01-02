@@ -302,6 +302,14 @@ class Bot:
                 "route": route,
                 "port": s.hid.port if s.hid is not None else s.req_port}
 
+    def area_monster_count(self):
+        """当前范围过滤后的可见怪物数，供循环刷怪判断区域是否暂时清空。"""
+        with self._lock:
+            try:
+                return max(0, int(self._diag.get("filtered_monster_count") or 0))
+            except (AttributeError, TypeError, ValueError):
+                return 0
+
     def begin_input_pause(self, owner):
         """等待当前决策帧结束，释放按键并阻止后续自动输入。"""
         owner = str(owner or "").strip()

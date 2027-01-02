@@ -75,6 +75,8 @@ SETTLE_EPS = 6.0            # 步间校对：脚底坐标连续帧位移 < 这�
 SETTLE_FRAMES = 3           # 需要连续几帧稳定
 SETTLE_MAX_WAIT = 2.5       # 步间校对最长等待（超出强制续跑，防卡死）
 GROUND_X_TOL = 8.0          # 踩地判定的脚底横向误差（定位/平台边缘）
+GOAL_SNAP_X_TOL = 48.0      # 小地图选点的横向纠错（约 3 个世界像素）
+GOAL_SNAP_Y_TOL = 18.0      # 小地图约 1 像素高度的视觉误差
 WALK_CHAIN_DEV = 14.0       # 走路链快续：实际位置离下一步起点 ≤ 这个就不停顿
 WALK_CHAIN_Y_DEV = 60.0     # 快续/沿用的 y 容差：feet 与图节点的纵向差多半是
                             # 定位系统偏差（名字牌/锚定校准几十 px），不算走偏
@@ -156,6 +158,150 @@ GOAL_ARRIVE_X = 20.0     # 点击终点只要求到达附近，避免最后几�
 GOAL_ARRIVE_Y = 20.0
 GOAL_SETTLE_FRAMES = 1   # 到达即停，不再等多帧静止
 SETTLE_MOVE_EPS = 1.5       # 单帧位移 ≤1.5px 才算「没有在滑行」
+
+
+def snap_goal_downward(md, wx, wy, climb_tol=18.0, ground_x_tol=0.0,
+                       fallback_x_tol=0.0, ground_y_tol=0.0):
+    """从点击点向下找第一个可到达表面：地面、绳或梯。
+
+    返回 (x, y, kind)。优先选择点击点下方的表面，绝不把半空点击原样
+    当成终点。绳/梯是竖线，水平误差在 climb_tol 内时视为点在绳梯上。
+
+    小地图原始分辨率较低，一个像素就可能对应十几个世界坐标。严格射线
+    找不到时，可用 fallback_x_tol 在当前像素附近纠错，并用 ground_y_tol
+    修正点击落在平台线下方一点点的视觉误差。
+    """
+    x, y0 = float(wx), float(wy)
+    best = None
+    near_above = None
+    footholds = getattr(md, "footholds", ()) or ()
+    ropes = getattr(md, "ropes", ()) or ()
+    ladders = getattr(md, "ladders", ()) or ()
+    if not footholds and not ropes and not ladders:
+        # 兼容旧测试/适配器：它们只提供 ground_at，没有原始几何。
+        ground = getattr(md, "ground_at", None)
+        if callable(ground):
+            hit = ground(x, y0, tol=60.0, x_tol=ground_x_tol)
+            if hit is not None:
+                seg, gy = hit
+                gx = x
+                try:
+                    lo, hi = sorted((float(seg["x1"]), float(seg["x2"])))
+                    gx = min(hi, max(lo, x))
+                except (KeyError, TypeError, ValueError):
+                    pass
+                return float(gx), float(gy), "ground"
+        return (x, y0, "ground")
+    for seg in footholds:
+        gy = md.seg_y_at(seg, x) if hasattr(md, "seg_y_at") else None
+        gx = x
+        if gy is None and float(ground_x_tol or 0.0) > 0.0:
+            lo, hi = sorted((float(seg.get("x1", 0.0)),
+                             float(seg.get("x2", 0.0))))
+            if lo - ground_x_tol <= x <= hi + ground_x_tol:
+                gx = min(hi, max(lo, x))
+                gy = (md.seg_y_at(seg, gx)
+                      if hasattr(md, "seg_y_at") else None)
+        if gy is not None:
+            gy = float(gy)
+            if y0 > gy >= y0 - float(ground_y_tol or 0.0):
+                cand = (gy, float(gx), "ground")
+                if (near_above is None
+                        or abs(cand[0] - y0) < abs(near_above[0] - y0)):
+                    near_above = cand
+            elif gy >= y0:
+                cand = (gy, float(gx), "ground")
+                if best is None or cand[0] < best[0]:
+                    best = cand
+    for kind, rows in (("rope", ropes), ("ladder", ladders)):
+        for r in rows:
+            rx = float(r.get("x", 0.0))
+            ya, yb = sorted((float(r.get("y1", 0.0)),
+                             float(r.get("y2", 0.0))))
+            if abs(x - rx) > float(climb_tol) or y0 > yb:
+                continue
+            cy = max(ya, y0)
+            cand = (float(cy), rx, kind)
+            if best is None or cand[0] < best[0]:
+                best = cand
+    chosen = near_above or best
+    if chosen is None and float(fallback_x_tol or 0.0) > 0.0:
+        fallback = None
+        for seg in footholds:
+            lo, hi = sorted((float(seg.get("x1", 0.0)),
+                             float(seg.get("x2", 0.0))))
+            gx = min(hi, max(lo, x))
+            xdist = abs(x - gx)
+            if xdist > float(fallback_x_tol):
+                continue
+            gy = md.seg_y_at(seg, gx) if hasattr(md, "seg_y_at") else None
+            if gy is None:
+                continue
+            gy = float(gy)
+            if gy < y0 - float(ground_y_tol or 0.0):
+                continue
+            cand = (xdist, abs(gy - y0), gy, gx, "ground")
+            if fallback is None or cand[:2] < fallback[:2]:
+                fallback = cand
+        for kind, rows in (("rope", ropes), ("ladder", ladders)):
+            for r in rows:
+                rx = float(r.get("x", 0.0))
+                ya, yb = sorted((float(r.get("y1", 0.0)),
+                                 float(r.get("y2", 0.0))))
+                xdist = abs(x - rx)
+                if xdist > float(fallback_x_tol) or y0 > yb:
+                    continue
+                cy = max(ya, y0)
+                cand = (xdist, abs(cy - y0), cy, rx, kind)
+                if fallback is None or cand[:2] < fallback[:2]:
+                    fallback = cand
+        if fallback is not None:
+            chosen = (fallback[2], fallback[3], fallback[4])
+    return (float(chosen[1]), float(chosen[0]), chosen[2]) if chosen else None
+
+
+def _goal_world_from_minimap(dbg, nx, ny):
+    """把完整游戏帧上的归一化小地图点换算成世界坐标。
+
+    使用后端当前帧的 HUD 裁切框、locator 画布和黄点作为锚点。这样选点
+    不依赖浏览器缓存的世界坐标、视野框或相机矩阵。
+    """
+    nav = getattr(dbg, "nav", None)
+    locator = getattr(nav, "mini", None)
+    grabber = getattr(dbg, "grabber", None)
+    if nav is None or locator is None or grabber is None:
+        return None
+    frame = grabber.snapshot()
+    if frame is None or not hasattr(frame, "shape"):
+        return None
+    try:
+        hud, box, _, _ = locator._hud_crop(frame, normalize=True)
+        mini = getattr(locator, "last", {}) or {}
+        dot_canvas = mini.get("canvas")
+        dot_world = mini.get("world")
+        win = mini.get("win") or (0.0, 0.0)
+        if (hud is None or not box or len(box) < 4
+                or not dot_canvas or len(dot_canvas) < 2
+                or not dot_world or len(dot_world) < 2):
+            return None
+        fh, fw = frame.shape[:2]
+        abs_x = float(nx) * float(fw)
+        abs_y = float(ny) * float(fh)
+        x0, y0, x1, y1 = [float(v) for v in box[:4]]
+        if x1 <= x0 or y1 <= y0:
+            return None
+        u = (abs_x - x0) / (x1 - x0)
+        v = (abs_y - y0) / (y1 - y0)
+        click_px = (float(win[0]) + u * float(locator.cw),
+                    float(win[1]) + v * float(locator.ch))
+        click_w = locator.canvas_to_world(*click_px)
+        dot_px_w = locator.canvas_to_world(
+            float(dot_canvas[0]), float(dot_canvas[1]))
+        wx = float(dot_world[0]) + float(click_w[0]) - float(dot_px_w[0])
+        wy = float(dot_world[1]) + float(click_w[1]) - float(dot_px_w[1])
+        return (wx, wy) if math.isfinite(wx) and math.isfinite(wy) else None
+    except (AttributeError, KeyError, TypeError, ValueError, IndexError):
+        return None
 
 
 def _clamp_cfg(cfg):
@@ -4749,6 +4895,8 @@ async def mini_dot():
         frame = dbg.grabber.snapshot()
         if frame is None:
             return JSONResponse({"ok": False})
+        fh, fw = frame.shape[:2]
+        frame_size = [int(fw), int(fh)]
         view = view_full = view_prev = None
         try:
             hud, box, _, _ = dbg.nav.mini._hud_crop(frame, normalize=True)
@@ -4786,14 +4934,15 @@ async def mini_dot():
                         view = view_full
         except Exception:
             return JSONResponse({"ok": False, "view": view,
-                                 "view_full": view_full})
+                                 "view_full": view_full,
+                                 "frame_size": frame_size})
     if not pos:
         nav = dbg.nav
         age = (time.perf_counter() - nav._view_t) if nav._view_t else 0.0
         return JSONResponse({"ok": False, "view": view, "view_prev": view_prev,
                              "view_full": view_full,
+                             "frame_size": frame_size,
                              "view_age": round(age, 4), "view_dt": round(nav._view_dt, 4)})
-    fh, fw = frame.shape[:2]
     nav = dbg.nav
     age = (time.perf_counter() - nav._view_t) if nav._view_t else 0.0
     # 黄叉和范围虚线都必须用同一帧的「黄点世界坐标」和「实测相机」。
@@ -4820,6 +4969,7 @@ async def mini_dot():
                         "hud_box": box,
                         "view": view,
                         "view_full": view_full,
+                        "frame_size": frame_size,
                         "view_prev": view_prev,
                         "view_age": round(age, 4),
                         "view_dt": round(nav._view_dt, 4)})
@@ -4985,7 +5135,19 @@ async def set_goal(request: Request):
             return JSONResponse({"ok": False, "err": "预览图宽度不是数字"})
         if source_w <= 0:
             return JSONResponse({"ok": False, "err": "预览图宽度无效"})
-        if d.get("world_x") is not None and d.get("world_y") is not None:
+        if d.get("mini_x") is not None and d.get("mini_y") is not None:
+            try:
+                mini_x, mini_y = float(d["mini_x"]), float(d["mini_y"])
+            except (TypeError, ValueError):
+                return JSONResponse({"ok": False, "err": "小地图坐标不是数字"})
+            wpt = _goal_world_from_minimap(dbg, mini_x, mini_y)
+            if wpt is None:
+                return JSONResponse({
+                    "ok": False, "err": "小地图定位尚未就绪，请刷新后重试",
+                    "state": dbg.state(),
+                })
+            wx, wy = float(wpt[0]), float(wpt[1])
+        elif d.get("world_x") is not None and d.get("world_y") is not None:
             try:
                 wx, wy = float(d["world_x"]), float(d["world_y"])
             except (TypeError, ValueError):
@@ -5006,20 +5168,27 @@ async def set_goal(request: Request):
                 return JSONResponse({"ok": False,
                                      "err": "相机还没就绪（定位丢失），先等画面出现再点"})
             wx, wy = float(wpt[0]), float(wpt[1])
-        hit = dbg.nav.md.ground_at(wx, wy, tol=60.0, x_tol=GROUND_X_TOL)
-        if hit is not None:
-            seg = hit[0]
-            try:
-                lo, hi = sorted((float(seg["x1"]), float(seg["x2"])))
-            except (KeyError, TypeError, ValueError):
-                pass
-            else:
-                # 预览图和全景定位有几像素横向误差。点到平台边缘外侧但仍在
-                # 容差内时，把目标拉回真实段内，避免最后精确一步送回悬空处。
-                wx = min(max(float(wx), lo), hi)
-        dbg.goal = (wx, float(hit[1]) if hit else wy)
+        snapped = snap_goal_downward(dbg.nav.md, wx, wy,
+                                     climb_tol=24.0,
+                                     ground_x_tol=GROUND_X_TOL,
+                                     fallback_x_tol=GOAL_SNAP_X_TOL,
+                                     ground_y_tol=GOAL_SNAP_Y_TOL)
+        if snapped is None:
+            dbg._log(
+                f"目标点击未命中：世界坐标 ({wx:.1f},{wy:.1f})，"
+                + (f"小地图 ({float(d['mini_x']):.4f},{float(d['mini_y']):.4f})"
+                   if d.get("mini_x") is not None
+                   and d.get("mini_y") is not None else "使用世界坐标")
+            )
+            return JSONResponse({"ok": False,
+                                 "err": "点击位置下方没有地面、绳子或梯子",
+                                 "click_world": [round(wx, 1), round(wy, 1)],
+                                 "state": dbg.state()})
+        wx, wy, goal_kind = snapped
+        dbg.goal = (wx, wy)
+        dbg._goal_snap_kind = goal_kind
         dbg._log(f"目标设为 ({dbg.goal[0]:.0f},{dbg.goal[1]:.0f})"
-                 + ("（已吸附地面）" if hit else "（未吸附地面，A* 会就近吸附）"))
+                 + f"（向下吸附到{ {'ground':'地面','rope':'绳子','ladder':'梯子'}[goal_kind] }）")
         cfg = getattr(dbg, "cfg", None)
         if want_auto and isinstance(cfg, dict) and not cfg.get("nav_enabled", False):
             # 显式提交自动寻路目标就应开始执行；手机导航页没有桌面开关，
@@ -5040,6 +5209,7 @@ async def set_goal(request: Request):
     return JSONResponse({"ok": ok, "err": "" if ok else msg,
                          "reachable": bool(ok),
                          "msg": msg, "goal": list(dbg.goal),
+                         "goal_kind": getattr(dbg, "_goal_snap_kind", ""),
                          "state": dbg.state()})
 
 

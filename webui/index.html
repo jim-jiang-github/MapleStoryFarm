@@ -2065,6 +2065,12 @@
     background: #fff; color: #92400e; font: inherit; cursor: pointer;
   }
   #togoTools button:hover { background: #fef3c7; }
+  #farmCycleDock { min-width: 390px; }
+  #farmCycleDock .cycle-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin:6px 0; }
+  #farmCycleDock input[type="number"] { width:72px; }
+  #farmCycleDock .cycle-area { border:1px solid #d6d3d1; border-radius:8px; padding:7px 9px; margin:6px 0; background:#fff; }
+  #farmCycleDock .cycle-area.active { border-color:#16a34a; box-shadow:0 0 0 1px #16a34a inset; }
+  #farmCycleState { white-space:pre-wrap; padding:7px 9px; border-radius:8px; background:#f5f5f4; margin:6px 0; }
   /* 范围框选引导：固定遮罩覆盖整页，只在识别到的小地图位置留出洞口 */
   #rangeGuide { position:fixed; inset:0; z-index:72; display:none; pointer-events:none; }
   #rangeGuide.rg-show { display:block; }
@@ -4464,6 +4470,36 @@
         <button id="togoHere" type="button" title="把黄线设到当前人物所在的小地图横向位置">设为当前位置</button>
         <button id="togoReset" type="button" title="刚吃到 Buff 时点这里，以当前时刻重新开始计算固定回点周期">重置时间</button>
       </div>
+    </div>
+
+    <div id="farmCycleDock" aria-label="循环刷怪">
+      <div class="cycle-row">
+        <strong>区域循环</strong>
+        <button id="farmCycleStart" type="button">开始循环</button>
+        <button id="farmCycleStop" type="button">停止循环</button>
+      </div>
+      <div id="farmCycleState">尚未配置</div>
+      <div class="cycle-row">
+        <input id="farmCycleName" type="text" value="下层" maxlength="30" aria-label="区域名称" style="width:84px">
+        <label>最长 <input id="farmCycleMax" type="number" min="5" max="3600" value="60"> 秒</label>
+        <label>无怪 <input id="farmCycleClear" type="number" min="0.5" max="60" step="0.5" value="2"> 秒</label>
+      </div>
+      <div class="cycle-row">
+        <label>怪物阈值 <input id="farmCycleThreshold" type="number" min="0" max="50" value="0"></label>
+        <button id="farmCycleUseRange" type="button">采用当前挂机范围</button>
+        <button id="farmCyclePickGoal" type="button">在画面点选目标</button>
+        <button id="farmCycleAdd" type="button">添加区域</button>
+      </div>
+      <div id="farmCycleDraft" style="font-size:12px;color:#57534e">尚未采用范围，也未选择目标</div>
+      <div id="farmCycleAreas"></div>
+    </div>
+
+    <div id="navGoalDock" aria-label="寻路目标">
+      <div class="cycle-row">
+        <strong>放大小地图选点</strong>
+        <button id="navAppZoomPick" type="button">打开小地图并选择目标</button>
+      </div>
+      <div style="font-size:12px;color:#57534e">点击后会沿竖直方向吸附到下方第一个地面、绳子或梯子，半空不能作为落点。</div>
     </div>
 
 
@@ -6958,6 +6994,9 @@
       return;
     }
     if (window.mmZoomOn === true) {
+      // 放大选点模式下必须保留裁剪框到 click 处理器完成坐标换算；
+      // 之前这里先关闭放大层，导致 click 只拿到裁剪图局部坐标。
+      if (window.navGoalAppPick === true || window.farmCyclePickGoal === true) return;
       e.preventDefault();
       window.setMmZoom?.(false);
       return;
@@ -13282,6 +13321,190 @@
     connectWebrtc();
   })();
 
+  /* ================= 独立寻路目标选择 APP ================= */
+  (() => {
+    const pick = document.getElementById("navAppZoomPick");
+    if (!pick) return;
+    pick.addEventListener("click", () => {
+      if (window.navAvailable === false || window.navSetupReady === false) {
+        toast("请先刷新小地图并匹配地图", true); return;
+      }
+      const box = (typeof mmMapBox === "function" ? mmMapBox() : null)
+        || window.navHudBoxNorm;
+      if (!Array.isArray(box) || box.length !== 4) {
+        toast("小地图区域尚未就绪", true); return;
+      }
+      window.navGoalAppPick = true;
+      window.farmCyclePickGoal = false;
+      window.setMmZoom?.(true, box);
+      document.body.classList.add("mm-zoom-area");
+      toast("请点击放大的小地图选择地面、绳子或梯子目标");
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && window.navGoalAppPick === true) {
+        window.navGoalAppPick = false;
+        window.setMmZoom?.(false);
+      }
+    });
+  })();
+
+  /* ================= 多区域循环刷怪 ================= */
+  (() => {
+    const dock = document.getElementById("farmCycleDock");
+    if (!dock) return;
+    const nameEl = document.getElementById("farmCycleName");
+    const maxEl = document.getElementById("farmCycleMax");
+    const clearEl = document.getElementById("farmCycleClear");
+    const thresholdEl = document.getElementById("farmCycleThreshold");
+    const stateEl = document.getElementById("farmCycleState");
+    const listEl = document.getElementById("farmCycleAreas");
+    const draftEl = document.getElementById("farmCycleDraft");
+    let areas = [];
+    let serverState = {running: false, phase: "idle"};
+    let draftZone = null;
+    let draftGoal = null;
+
+    async function cycleRequest(url, body) {
+      const opt = body === undefined ? {cache: "no-store"}
+        : {method: "POST", headers: {"Content-Type": "application/json"},
+           body: JSON.stringify(body), cache: "no-store"};
+      const res = await fetch(url, opt);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.ok === false) throw new Error(data.error || data.msg || "请求失败");
+      return data;
+    }
+
+    function paintDraft() {
+      if (!draftZone && !draftGoal) {
+        draftEl.textContent = "尚未采用范围，也未选择目标";
+        return;
+      }
+      const z = draftZone ? `范围 ${(draftZone[0] * 100).toFixed(1)}%～${(draftZone[2] * 100).toFixed(1)}%` : "未采用范围";
+      const g = draftGoal ? `目标 (${Math.round(draftGoal[0])}, ${Math.round(draftGoal[1])})` : "未选择目标";
+      draftEl.textContent = z + " · " + g;
+    }
+
+    function paintAreas() {
+      listEl.innerHTML = "";
+      areas.forEach((a, i) => {
+        const row = document.createElement("div");
+        row.className = "cycle-area" + (serverState.running && serverState.area_index === i ? " active" : "");
+        const info = document.createElement("span");
+        info.textContent = `${i + 1}. ${a.name} · 最长${a.max_seconds}s · 无怪${a.clear_seconds}s · 阈值${a.monster_threshold}`;
+        const del = document.createElement("button");
+        del.type = "button"; del.textContent = "删除"; del.disabled = serverState.running;
+        del.addEventListener("click", async () => {
+          areas.splice(i, 1); await saveAreas(); paintAreas();
+        });
+        row.append(info, document.createTextNode(" "), del);
+        listEl.appendChild(row);
+      });
+    }
+
+    function paintServerState() {
+      if (!serverState.running) {
+        stateEl.textContent = serverState.error || serverState.message || "未运行";
+      } else if (serverState.phase === "navigating") {
+        stateEl.textContent = `寻路中 → ${serverState.area_name} · 重试 ${serverState.nav_retry || 0}`;
+      } else {
+        stateEl.textContent = `挂机中：${serverState.area_name} · 当前怪物 ${serverState.monsters ?? 0} · 无怪 ${Number(serverState.empty_s || 0).toFixed(1)}s / ${Number(serverState.area_elapsed_s || 0).toFixed(0)}s`;
+      }
+      document.getElementById("farmCycleStart").disabled = !!serverState.running;
+      document.getElementById("farmCycleStop").disabled = !serverState.running;
+    }
+
+    async function saveAreas() {
+      const d = await cycleRequest("/api/farm-cycle/config", {areas});
+      areas = d.config.areas || [];
+    }
+
+    async function refreshCycle() {
+      try {
+        const d = await cycleRequest("/api/farm-cycle");
+        areas = d.config.areas || [];
+        serverState = d.state || serverState;
+        paintAreas(); paintServerState();
+      } catch (e) {
+        stateEl.textContent = e.message || String(e);
+      }
+    }
+
+    window.applyFarmCyclePickedGoal = (goal) => {
+      if (!Array.isArray(goal) || goal.length < 2) return;
+      draftGoal = [Number(goal[0]), Number(goal[1])];
+      window.farmCyclePickGoal = false;
+      paintDraft();
+      toast("循环区域目标已记录");
+    };
+
+    document.getElementById("farmCycleUseRange").addEventListener("click", () => {
+      const zone = botCfgNow && botCfgNow.mm_zone;
+      if (!Array.isArray(zone) || zone.length !== 4) {
+        toast("当前没有可用的挂机范围", true); return;
+      }
+      draftZone = zone.map(Number);
+      paintDraft();
+      toast("已采用当前挂机范围");
+    });
+
+    document.getElementById("farmCyclePickGoal").addEventListener("click", () => {
+      if (window.navSetupReady === false) {
+        toast("请先刷新小地图并匹配地图", true); return;
+      }
+      window.farmCyclePickGoal = true;
+      window.navGoalAppPick = false;
+      const box = (typeof mmMapBox === "function" ? mmMapBox() : null)
+        || window.navHudBoxNorm;
+      window.setMmZoom?.(true, box);
+      document.body.classList.add("mm-zoom-area");
+      toast("请在放大的小地图点击该区域目标，不会立即移动");
+    });
+
+    document.getElementById("farmCycleAdd").addEventListener("click", async () => {
+      if (!draftZone || !draftGoal) {
+        toast("请先采用挂机范围和选择目标", true); return;
+      }
+      const area = {
+        name: (nameEl.value || "区域").trim(),
+        mm_zone: draftZone,
+        goal: draftGoal,
+        max_seconds: Number(maxEl.value) || 60,
+        clear_seconds: Number(clearEl.value) || 2,
+        monster_threshold: Math.max(0, Math.round(Number(thresholdEl.value) || 0)),
+      };
+      areas.push(area);
+      try {
+        await saveAreas();
+        draftZone = null; draftGoal = null;
+        paintDraft(); paintAreas();
+        nameEl.value = areas.length === 1 ? "上层" : `区域 ${areas.length + 1}`;
+        toast("循环区域已添加");
+      } catch (e) {
+        areas.pop(); toast(e.message || "保存失败", true);
+      }
+    });
+
+    document.getElementById("farmCycleStart").addEventListener("click", async () => {
+      try {
+        await saveAreas();
+        const d = await cycleRequest("/api/farm-cycle/start", {});
+        serverState = d.state || serverState; paintAreas(); paintServerState();
+        toast("循环刷怪已开始");
+      } catch (e) { toast(e.message || "启动失败", true); }
+    });
+    document.getElementById("farmCycleStop").addEventListener("click", async () => {
+      try {
+        const d = await cycleRequest("/api/farm-cycle/stop", {});
+        serverState = d.state || serverState; paintAreas(); paintServerState();
+        toast("循环刷怪已停止");
+      } catch (e) { toast(e.message || "停止失败", true); }
+    });
+
+    paintDraft(); paintAreas(); paintServerState();
+    refreshCycle();
+    setInterval(refreshCycle, 1000);
+  })();
+
   /* ================= App 图标式功能入口 =================
      把两块区域里的功能拆成一个个图标，原来的详细设置只做搬家，ID 和事件
      绑定全部保留；除挂机按钮直接启停外，点击图标才展开对应面板。 */
@@ -13294,6 +13517,8 @@
     const APPS = [
       { id: "bot", label: "挂机", icon: "#ico-bot", direct: true },
       { id: "mode", label: "打怪模式", icon: "#ico-mode", blocks: ["botModeDock"] },
+      { id: "cycle", label: "循环刷怪", icon: "#ico-mode", blocks: ["farmCycleDock"] },
+      { id: "navigate", label: "寻路", icon: "#ico-reconnect", blocks: ["navGoalDock"] },
       { id: "profile", label: "角色", icon: "#ico-profile", blocks: ["profileDock"], status: "profileSelectedName" },
       { id: "detect", label: "识别", icon: "#ico-scan", blocks: ["detDock"] },
       { id: "chat", label: "聊天", icon: "#ico-chat", blocks: ["chatPanel"], status: "chatStatus" },
@@ -13711,6 +13936,8 @@
     lastMiniView = null;
     window.lastMiniViewNorm = null;
     window.lastMiniViewFullNorm = null;
+    window.lastMiniFrameSize = null;
+    window.lastMiniAnchor = null;
     viewA = null;
     viewB = null;
     hudView.style.display = "none";
@@ -13774,6 +14001,8 @@
       window.navHudBoxNorm = null;
       window.lastMiniViewNorm = null;
       window.lastMiniViewFullNorm = null;
+      window.lastMiniFrameSize = null;
+      window.lastMiniAnchor = null;
       setMiniWorldMark(null, null);
       if (window.mmZoomOn) window.setMmZoom?.(false);
       hudMask.classList.remove("ng-on");
@@ -13862,6 +14091,10 @@
       const now = performance.now();
       const next = Array.isArray(d.view) ? d.view : null;
       const nextFull = Array.isArray(d.view_full) ? d.view_full : next;
+      if (Array.isArray(d.frame_size) && d.frame_size.length >= 2
+          && Number(d.frame_size[0]) > 0 && Number(d.frame_size[1]) > 0) {
+        window.lastMiniFrameSize = [Number(d.frame_size[0]), Number(d.frame_size[1])];
+      }
       const prev = Array.isArray(d.view_prev) ? d.view_prev : lastMiniView;
       const moved = next && prev && next.some((v, i) => v !== prev[i]);
       const prevFull = window.lastMiniViewFullNorm;
@@ -13880,6 +14113,18 @@
       }
       const markChanged = setMiniWorldMark(
         d.ok ? d.world : null, d.ok ? d.cam_M : null, false);
+      if (d.ok && Array.isArray(d.dot) && Array.isArray(d.world)
+          && Array.isArray(d.cam_M) && Array.isArray(d.hud_box)
+          && Array.isArray(d.canvas)) {
+        window.lastMiniAnchor = {
+          dot: d.dot.map(Number),
+          world: d.world.map(Number),
+          cam_M: d.cam_M,
+          hud_box: d.hud_box.map(Number),
+          canvas: d.canvas.map(Number),
+          win: Array.isArray(d.win) ? d.win.map(Number) : [0, 0],
+        };
+      }
       if (!next) {
         // 新角色还没算出视窗时立刻收起旧角色的紫框，不要留着误导。
         lastMiniView = null;
@@ -14001,6 +14246,7 @@
   // 寻路面板不再自带画面，目标点直接在主页预览画面上选。
   const previewMask = document.getElementById("maskLayer");
   const pickGoalBtn = document.getElementById("navPickGoalBtn");
+  if (pickGoalBtn) pickGoalBtn.hidden = true;
   function disarmGoalPick() {
     window.navPickGoalArmed = false;
     document.body.classList.remove("nav-pick-goal");
@@ -14070,6 +14316,91 @@
   });
   previewMask?.addEventListener("click", async (event) => {
     if (event.button !== 0) return;
+    if (window.navGoalAppPick === true) {
+      if (window.mmCalOn || window.navSetupReady === false) return;
+      const pick = toNorm(event);
+      const [pickWidth, pickHeight] = frameSize();
+      if (!pickWidth || !pickHeight) return;
+      const zbox = window.mmZoomOn === true
+        ? ([window.mmZoomBox,
+            (typeof mmMapBox === "function" ? mmMapBox() : null),
+            window.navHudBoxNorm].find((box) => Array.isArray(box)
+              && box.length === 4 && box.every(Number.isFinite)
+              && box[2] > box[0] && box[3] > box[1]) || null)
+        : null;
+      const fullPick = Array.isArray(zbox) && zbox.length === 4
+        ? {x: zbox[0] + pick.x * (zbox[2] - zbox[0]),
+           y: zbox[1] + pick.y * (zbox[3] - zbox[1])} : pick;
+      const worldGoal = minimapWorldFromNorm(fullPick);
+      const goalBody = {
+        auto: true, mini_x: fullPick.x, mini_y: fullPick.y,
+        pick_x: pick.x, pick_y: pick.y, zoom_box: zbox,
+      };
+      if (worldGoal) {
+        goalBody.world_x = worldGoal[0];
+        goalBody.world_y = worldGoal[1];
+      }
+      try {
+        const res = await fetch("/api/navdbg/goal", {
+          method: "POST", headers: {"Content-Type": "application/json"},
+          body: JSON.stringify(goalBody),
+          cache: "no-store",
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.ok === false) {
+          throw new Error(data.err || data.msg || "目标设置失败");
+        }
+        window.navGoalAppPick = false;
+        window.setMmZoom?.(false);
+        toast("已吸附到" + ({ground: "地面", rope: "绳子", ladder: "梯子"}[data.goal_kind] || "可到达表面")
+          + "，开始寻路");
+        refreshSetup();
+      } catch (e) {
+        toast("目标选择失败：" + (e.message || e), true);
+      }
+      return;
+    }
+    if (window.farmCyclePickGoal === true) {
+      if (window.mmCalOn || window.navSetupReady === false) return;
+      const pick = toNorm(event);
+      const [pickWidth, pickHeight] = frameSize();
+      if (!pickWidth || !pickHeight) return;
+      const zbox = window.mmZoomOn === true
+        ? ([window.mmZoomBox,
+            (typeof mmMapBox === "function" ? mmMapBox() : null),
+            window.navHudBoxNorm].find((box) => Array.isArray(box)
+              && box.length === 4 && box.every(Number.isFinite)
+              && box[2] > box[0] && box[3] > box[1]) || null)
+        : null;
+      const fullPick = Array.isArray(zbox) && zbox.length === 4
+        ? {x: zbox[0] + pick.x * (zbox[2] - zbox[0]),
+           y: zbox[1] + pick.y * (zbox[3] - zbox[1])} : pick;
+      const worldGoal = minimapWorldFromNorm(fullPick);
+      const goalBody = {
+        auto: false, mini_x: fullPick.x, mini_y: fullPick.y,
+        pick_x: pick.x, pick_y: pick.y, zoom_box: zbox,
+      };
+      if (worldGoal) {
+        goalBody.world_x = worldGoal[0];
+        goalBody.world_y = worldGoal[1];
+      }
+      try {
+        const res = await fetch("/api/navdbg/goal", {
+          method: "POST", headers: {"Content-Type": "application/json"},
+          body: JSON.stringify(goalBody),
+          cache: "no-store",
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.ok === false || !Array.isArray(data.goal)) {
+          throw new Error(data.err || data.msg || "目标不可用");
+        }
+        window.setMmZoom?.(false);
+        window.applyFarmCyclePickedGoal?.(data.goal);
+      } catch (e) {
+        window.toast?.("目标选择失败：" + (e.message || e), true);
+      }
+      return;
+    }
     if (panel.hidden && !window.navPickGoalArmed) return;
     if (window.mmCalOn || window.mmZoomOn || window.navSetupReady === false
         || (window.navPickGoalArmed !== true
@@ -14131,16 +14462,78 @@
   }
 
   function minimapWorldFromNorm(point) {
-    const mark = window.miniWorldMark;
+    const fullSize = Array.isArray(window.lastMiniFrameSize)
+      && window.lastMiniFrameSize.length >= 2
+      ? window.lastMiniFrameSize
+      : (Array.isArray(window.lastClientSize)
+        && window.lastClientSize.length >= 2
+        ? window.lastClientSize : frameSize());
+    const [fw, fh] = fullSize.map(Number);
+    if (![fw, fh].every(Number.isFinite) || fw <= 0 || fh <= 0) return null;
+
     const view = (Array.isArray(window.lastMiniViewFullNorm)
       && window.lastMiniViewFullNorm.length >= 4)
       ? window.lastMiniViewFullNorm
       : (mmCfgNow && mmCfgNow.view);
-    if (!mark || !mark.cam_M || !Array.isArray(view) || view.length < 4) return null;
+    if (!Array.isArray(view) || view.length < 4) return null;
     const [vx0, vy0, vx1, vy1] = view.map(Number);
-    const [fw, fh] = frameSize();
-    if (![vx0, vy0, vx1, vy1, fw, fh].every(Number.isFinite)
-        || vx1 <= vx0 || vy1 <= vy0 || fw <= 0 || fh <= 0) return null;
+
+    // 黄点、世界坐标和 locator 画布尺寸来自同一次识别。用黄点作为锚点
+    // 直接按小地图画布换算，可避开相机矩阵平滑、旧视窗或裁剪图尺寸带来
+    // 的误差；目标在视窗外时也能按小地图比例稳定外推。
+    const anchor = window.lastMiniAnchor;
+    if (anchor && [anchor.dot, anchor.world, anchor.hud_box,
+        anchor.canvas, anchor.win].every(Array.isArray)
+        && anchor.hud_box.length >= 4 && anchor.canvas.length >= 2
+        && anchor.dot.length >= 2 && anchor.world.length >= 2) {
+      const box = anchor.hud_box.map(Number);
+      const canvas = anchor.canvas.map(Number);
+      const win = anchor.win.map(Number);
+      const [bw, bh] = [box[2] - box[0], box[3] - box[1]];
+      if (bw > 0 && bh > 0 && canvas[0] > 0 && canvas[1] > 0) {
+        const toCanvas = (p) => {
+          const x = Number(p.x) * fw;
+          const y = Number(p.y) * fh;
+          return [
+            Number(win[0]) + (x - box[0]) / bw * canvas[0],
+            Number(win[1]) + (y - box[1]) / bh * canvas[1],
+          ];
+        };
+        const dot = toCanvas({x: anchor.dot[0], y: anchor.dot[1]});
+        const clicked = toCanvas(point);
+        const viewA = toCanvas({x: vx0, y: vy0});
+        const viewB = toCanvas({x: vx1, y: vy1});
+        let worldW = fw;
+        let worldH = fh;
+        const cam = anchor.cam_M;
+        if (Array.isArray(cam)) {
+          const m = (Array.isArray(cam[0]) ? cam.flat() : cam).map(Number);
+          if (m.length >= 6 && m.every(Number.isFinite)) {
+            const pts = [[0, 0], [fw, 0], [0, fh], [fw, fh]].map(([x, y]) => [
+              m[0] * x + m[1] * y + m[2],
+              m[3] * x + m[4] * y + m[5],
+            ]);
+            worldW = Math.max(...pts.map((p) => p[0]))
+              - Math.min(...pts.map((p) => p[0]));
+            worldH = Math.max(...pts.map((p) => p[1]))
+              - Math.min(...pts.map((p) => p[1]));
+          }
+        }
+        const spanX = Math.abs(viewB[0] - viewA[0]);
+        const spanY = Math.abs(viewB[1] - viewA[1]);
+        if (spanX > 0 && spanY > 0 && worldW > 0 && worldH > 0) {
+          const wx = Number(anchor.world[0])
+            + (clicked[0] - dot[0]) * worldW / spanX;
+          const wy = Number(anchor.world[1])
+            + (clicked[1] - dot[1]) * worldH / spanY;
+          if ([wx, wy].every(Number.isFinite)) return [wx, wy];
+        }
+      }
+    }
+
+    const mark = window.miniWorldMark;
+    if (!mark || !mark.cam_M || ![vx0, vy0, vx1, vy1].every(Number.isFinite)
+        || vx1 <= vx0 || vy1 <= vy0) return null;
     // 当前游戏视窗在小地图上的投影是线性映射；即使目标暂时不在画面内也可外推。
     const sx = (point.x - vx0) / (vx1 - vx0) * fw;
     const sy = (point.y - vy0) / (vy1 - vy0) * fh;
@@ -14198,7 +14591,9 @@
     }
   }
 
+  const NAV_LEGACY_LONG_PRESS = false;
   function startNavLongPress(event) {
+    if (!NAV_LEGACY_LONG_PRESS) return;
     // 手机横屏显示摇杆时留给远程鼠标控制；隐藏摇杆后长按画面触发自动寻路。
     if (mobilePreview.matches && landscapePhone.matches
         && !document.body.classList.contains("phone-pad-hidden")) return;

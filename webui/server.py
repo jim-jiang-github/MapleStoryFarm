@@ -55,11 +55,11 @@ import uvicorn
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import settings  # noqa: E402
 from capture import screen, window  # noqa: E402
-from infra import bootstrap  # noqa: E402
+from infra import bootstrap, paths  # noqa: E402
 from infra import launcher, resources, simulator_launcher, tray as service_tray  # noqa: E402
 from infra.lifecycle import ApplicationServices  # noqa: E402
 from runtime import (autounlock, botrun, channelswitch, chat as chat_runtime,  # noqa: E402,F401
-                     loginflow,
+                     farm_cycle, loginflow,
                      friendrequest, gameshutdown, navbridge, partyinvite, phonecontrol,
                      push_service,
                      reconnect, revive, uistate, upgrade)
@@ -77,6 +77,7 @@ from web.routes import debug as r_debug  # noqa: E402
 from web.routes import detect as r_detect  # noqa: E402
 from web.routes import friendrequest as r_friendrequest  # noqa: E402
 from web.routes import gameshutdown as r_gameshutdown  # noqa: E402
+from web.routes import farm_cycle as r_farm_cycle  # noqa: E402
 from web.routes import input_test as r_input_test
 from web.routes import launcher as r_launcher  # noqa: E402
 from web.routes import lie as r_lie  # noqa: E402
@@ -153,10 +154,19 @@ def build_services(debug_frames=False):
         )
         navfeature.preload()
 
+    farm_cycle.bind(
+        botrun.game_bot,
+        lambda: (navfeature.navdbg.dbg
+                 if navfeature.available and navfeature.navdbg is not None else None),
+        paths.data_file("farm_cycle.json"),
+        window.bring_to_front,
+    )
+
     services = ApplicationServices((
         ("capture", start_capture, stop_capture),
         ("bot", botrun.start, botrun.stop),
         ("navigation", start_navigation, navfeature.shutdown),
+        ("farm-cycle", farm_cycle.start, farm_cycle.stop),
         ("bars", statusbars.start, statusbars.stop),
         ("motion", motion.start, motion.stop),
         ("minimap", start_minimap, minimap.stop),
@@ -206,6 +216,7 @@ def create_app(services, *, auto_start=True):
         r_pages, r_status, r_bars, r_detect, r_input_test, r_launcher, r_bot, r_minimap,
         r_chat,
         r_masks, r_char, r_stream, r_debug, r_lie, r_profiles, r_partyinvite,
+        r_farm_cycle,
         r_friendrequest, r_upgrade,
         r_channelswitch, r_onboarding,
         r_resources, r_revive, r_autounlock, r_gameshutdown, r_phonecontrol,

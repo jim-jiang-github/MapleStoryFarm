@@ -804,3 +804,55 @@ test("minimap preview polling supplies world coordinates and camera transform", 
   assert.doesNotMatch(debuggerPy, /cv2\.drawMarker\(out, q, \(255, 0, 0\)/);
   assert.doesNotMatch(debuggerPy, /cv2\.drawMarker\(out, mq, \(0, 255, 255\)/);
 });
+
+test("zoomed minimap picks use the original frame size for world projection", () => {
+  const html = fs.readFileSync(
+    path.join(__dirname, "..", "..", "webui", "index.html"), "utf8",
+  );
+  const debuggerPy = fs.readFileSync(
+    path.join(__dirname, "..", "..", "webui", "navui", "debugger.py"), "utf8",
+  );
+  const match = html.match(/function minimapWorldFromNorm\(point\) \{[\s\S]*?\n  \}/);
+  assert.ok(match, "desktop page should define minimapWorldFromNorm");
+
+  const context = {
+    window: {
+      miniWorldMark: {
+        cam_M: [[2, 0, 100], [0, 4, 200]],
+      },
+      lastMiniViewFullNorm: [0.1, 0.2, 0.5, 0.6],
+      // 兼容尚未重启的旧后端：它不返回 frame_size，仍可从统计接口取得整帧尺寸。
+      lastClientSize: [1366, 768],
+    },
+    // 放大码流时页面显示的是一张更小的裁剪图。
+    frameSize: () => [250, 120],
+  };
+  const result = vm.runInNewContext(
+    `${match[0]}; minimapWorldFromNorm({x: 0.3, y: 0.4})`, context,
+  );
+  assert.ok(Math.abs(result[0] - 1466) < 1e-6);
+  assert.ok(Math.abs(result[1] - 1736) < 1e-6);
+
+  context.window.lastMiniFrameSize = [1000, 500];
+  context.window.lastMiniViewFullNorm = [0.1, 0.2, 0.9, 0.8];
+  context.window.lastMiniAnchor = {
+    dot: [0.1, 0.2],
+    world: [100, 200],
+    cam_M: [[1, 0, 0], [0, 1, 0]],
+    hud_box: [0, 0, 1000, 500],
+    canvas: [100, 50],
+    win: [0, 0],
+  };
+  const anchored = vm.runInNewContext(
+    `${match[0]}; minimapWorldFromNorm({x: 0.5, y: 0.5})`, context,
+  );
+  assert.ok(Math.abs(anchored[0] - 600) < 1e-6);
+  assert.ok(Math.abs(anchored[1] - 450) < 1e-6);
+
+  assert.match(html, /window\.lastMiniFrameSize = \[Number\(d\.frame_size\[0\]\)/);
+  assert.match(debuggerPy, /"frame_size": frame_size/);
+  assert.match(
+    html,
+    /if \(window\.mmZoomOn === true\) \{[\s\S]{0,260}?window\.navGoalAppPick === true \|\| window\.farmCyclePickGoal === true\) return;/,
+  );
+});

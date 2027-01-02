@@ -1316,8 +1316,10 @@ class NavGraph:
         起点有没有落在节点上（snap 偏大 = 中心→脚底 anchor_dy 或定位偏了）、
         可达节点占比、可达集合最高爬到哪、离目标还差多少。
         """
-        s = self.nearest(*start_xy)
         target = self.top_goal() if goal_xy is None else goal_xy
+        raw_start = self.nearest(*start_xy)
+        s = self._path_start_node(start_xy, goal_xy=target)
+        sx, sy, _ = self.nodes[raw_start]
         g = self.nearest(*target)
         seen = {s}
         stack = [s]
@@ -1336,7 +1338,6 @@ class NavGraph:
             best_y = self.nodes[best][1]
         else:
             frontier, best_y = None, 0.0
-        sx, sy, _ = self.nodes[s]
         return {
             "start_node": s, "goal_node": g, "goal_reachable": g in seen,
             "reachable": len(seen), "total": len(self.nodes),
@@ -1390,14 +1391,27 @@ class NavGraph:
                 bd, best = d, {"x": x, "ya": ya, "yb": yb, "kind": kind}
         return best
 
-    def _path_start_node(self, start_xy):
-        """解析 A* 起点；仍在绳身中间时先落到绳底附近的地面节点。"""
+    def _rope_exit_y(self, rope, start_y, goal_xy=None):
+        """绳上起步时，按目标所在方向选择先离开绳子的上端或下端。"""
+        if goal_xy is not None:
+            try:
+                goal_y = float(goal_xy[1])
+                ya, yb = float(rope["ya"]), float(rope["yb"])
+                return ya if abs(goal_y - ya) <= abs(goal_y - yb) else yb
+            except (KeyError, TypeError, ValueError, IndexError):
+                pass
+        # 没有目标时保留旧行为：靠近绳顶先上平台，其余先下到绳底。
+        return (float(rope["ya"]) if float(start_y) <= float(rope["ya"]) + 15.0
+                else float(rope["yb"]))
+
+    def _path_start_node(self, start_xy, goal_xy=None):
+        """解析 A* 起点；在绳上时从目标方向对应的绳端地面起步。"""
         s = self.nearest(*start_xy)
         rope = self.on_rope(*start_xy)
         if rope is not None:
-            # 人还在绳身中间：A* 从绳底附近的地面节点起步，steps() 会
-            # 在最前面补一条下绳的 climb 步（首步本来就是 climb 时不补）。
-            s = self.nearest(rope["x"], rope["yb"])
+            exit_y = self._rope_exit_y(
+                rope, float(start_xy[1]), goal_xy=goal_xy)
+            s = self.nearest(rope["x"], exit_y)
         return s
 
     def _astar_nodes(self, s, g):
@@ -1441,7 +1455,7 @@ class NavGraph:
 
     def path(self, start_xy, goal_xy):
         """A*。返回 (node_ids, actions, total_cost)；不可达返回 (None,None,inf)。"""
-        s = self._path_start_node(start_xy)
+        s = self._path_start_node(start_xy, goal_xy=goal_xy)
         g = self.nearest(*goal_xy)
         return self._astar_nodes(s, g)
 
@@ -1490,7 +1504,7 @@ class NavGraph:
         完整可达时 blocked 为 None；不可达时 blocked 是从最远可达节点
         指向点击目标的红色区间。
         """
-        s = self._path_start_node(start_xy)
+        s = self._path_start_node(start_xy, goal_xy=goal_xy)
         g = self.nearest(*goal_xy)
         seen = {s}
         stack = [s]
@@ -1533,15 +1547,13 @@ class NavGraph:
           climb: rope_x, rope(ya,yb), climb_dir(up/down), need_jump, height
         """
         out = []
-        # 起点在绳上、A* 首步又不是爬绳：按上下方向离开绳子再走地面步。
-        # 靠近绳顶时按「上」翻上平台；其余按「下」落到绳底。
-        # 否则执行器会对着半空发 WALK，人物一动不动。
-        if start_xy is not None and (not acts or acts[0] != "climb"):
+        # 起点在绳上时，先从目标所在方向对应的绳端离开；A* 的起点节点
+        # 也是这个绳端，随后才能接着执行地面路线。
+        if start_xy is not None:
             rope = self.on_rope(*start_xy)
             if rope is not None:
                 sy = float(start_xy[1])
-                near_top = sy <= rope["ya"] + 15.0
-                dest_y = rope["ya"] if near_top else rope["yb"]
+                dest_y = self._rope_exit_y(rope, sy, goal_xy=goal_xy)
                 out.append({
                     "action": "climb",
                     "from": [round(float(start_xy[0]), 1),
@@ -1552,7 +1564,7 @@ class NavGraph:
                     "dir": 0,
                     "rope_x": rope["x"],
                     "rope": [rope["ya"], rope["yb"]],
-                    "climb_dir": "up" if near_top else "down",
+                    "climb_dir": "up" if dest_y < sy else "down",
                     "need_jump": False,
                     "height": abs(dest_y - sy),
                 })
